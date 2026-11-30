@@ -66,6 +66,8 @@ class Submission:
     authorized_gpu_hours: float = 0
     constraint: str | None = None
     prefer: str | None = None
+    after_ok: tuple[str, ...] = ()
+    after_corr: tuple[str, ...] = ()
 
     def __post_init__(self):
         for name, minimum in (
@@ -84,6 +86,16 @@ class Submission:
             or self.count == 1
         ):
             raise ValueError("Invalid array throttle")
+        for name, pattern in (
+            ("after_ok", r"[1-9][0-9]*(?:_[0-9]+)?"),
+            ("after_corr", r"[1-9][0-9]*"),
+        ):
+            ids = getattr(self, name)
+            if not isinstance(ids, (tuple, list)) or any(
+                not isinstance(job_id, str) or not re.fullmatch(pattern, job_id) for job_id in ids
+            ):
+                raise ValueError(f"Invalid {name} job IDs")
+            object.__setattr__(self, name, tuple(ids))
         for bound in (self.authorized_core_hours, self.authorized_gpu_hours):
             if isinstance(bound, bool) or not math.isfinite(bound) or bound < 0:
                 raise ValueError("Expected finite nonnegative authorization bounds")

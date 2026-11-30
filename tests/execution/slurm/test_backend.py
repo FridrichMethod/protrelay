@@ -24,6 +24,7 @@ class KitReplies:
         self.code = 0
         self.body = {}
         self.calls = []
+        self.submit_help = "shk submit [--after-corr JOBID] --after-corr, --aftercorr JOBID"
         self.version = version
         monkeypatch.setattr(subprocess, "run", self.run)
         self.executable = tmp_path / "bound-kit"
@@ -44,6 +45,8 @@ class KitReplies:
             return subprocess.CompletedProcess(
                 command, 0, stdout=f"sherlock-kit {self.version} (git abc)\n", stderr=""
             )
+        if command[1:] == ["submit", "--help"]:
+            return subprocess.CompletedProcess(command, 0, stdout=self.submit_help, stderr="")
         assert command[1:5] == [
             "--site",
             self.site,
@@ -74,6 +77,64 @@ def test_compatible_site_and_schema_additions(monkeypatch, tmp_path, site, versi
     args = fake.calls[-1]
     assert args[args.index("--submission-token") + 1] == fake.assignment.token
     assert args[args.index("--task") + 1] == fake.assignment.token
+
+
+@pytest.mark.parametrize(
+    ("after_ok", "after_corr", "expected"),
+    [
+        ((), (), []),
+        (("42_0", "43"), (), ["--after-ok", "42_0", "43"]),
+        ((), ("44",), ["--after-corr", "44"]),
+        (("42_1",), ("44", "45"), ["--after-ok", "42_1", "--after-corr", "44", "45"]),
+    ],
+)
+def test_submission_dependencies_reach_kit(
+    monkeypatch, tmp_path, after_ok, after_corr, expected
+):
+    fake = KitReplies(monkeypatch, tmp_path)
+    fake.job = replace(fake.job, count=2, after_ok=after_ok, after_corr=after_corr)
+    assignment = replace(fake.assignment, admit=("a", "b"), shard={"slurm_array_count": 2})
+    fake.body = {"action": "submitted", "job_id": "91"}
+    assert fake.backend.submit(assignment).state == "pending"
+    args = fake.calls[-1]
+    assert args[args.index("--array") + 1 :] == ["2", *expected]
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("after_ok", "42"),
+        ("after_ok", ["42:43"]),
+        ("after_ok", [True]),
+        ("after_corr", ["42_0"]),
+        ("after_corr", ["0"]),
+        ("after_corr", None),
+    ],
+)
+def test_submission_rejects_invalid_dependencies(tmp_path, field, value):
+    with pytest.raises(ValueError, match=field):
+        Submission(tmp_path / "worker.sh", 5, 1, "1G", **{field: value})
+
+
+def test_submission_freezes_dependency_lists(tmp_path):
+    ids = ["23_1"]
+    job = Submission(tmp_path / "worker.sh", 5, 1, "1G", after_ok=ids)
+    ids.append("24")
+    assert job.after_ok == ("23_1",)
+
+
+def test_unsupported_correlation_releases_claim_without_dispatch(monkeypatch, tmp_path):
+    fake = KitReplies(monkeypatch, tmp_path)
+    fake.submit_help = "shk submit --after-ok JOBID"
+    fake.job = replace(fake.job, after_corr=("23",))
+    fake.body = {"action": "submitted", "job_id": "91"}
+    result = fake.backend.submit(fake.assignment)
+    assert result.state == "not_submitted"
+    assert "--after-corr" in result.provenance["reply"]["before_dispatch"]
+    assert not any("--submission-token" in call for call in fake.calls)
+    with pytest.raises(KitError, match="--after-corr"):
+        fake.backend.client.dry_run("worker-fixture", fake.job)
+    assert sum(call[1:] == ["submit", "--help"] for call in fake.calls) == 1
 
 
 def test_old_kit_rejected_before_dispatch(monkeypatch, tmp_path):

@@ -53,6 +53,8 @@ def test_cli_dispatches_offline_with_explicit_profile(tmp_path, profile, command
         "args = sys.argv[1:]\n"
         "if args == ['--version']:\n"
         "    print('sherlock-kit 0.13.0 (test)')\n"
+        "elif args == ['submit', '--help']:\n"
+        "    print('shk submit [--after-corr JOBID] --after-corr, --aftercorr JOBID')\n"
         "else:\n"
         "    task = args[args.index('--task') + 1]\n"
         "    print(json.dumps(dict(schema_version=1, ok=True, action='dry_run', argv=args,\n"
@@ -60,6 +62,10 @@ def test_cli_dispatches_offline_with_explicit_profile(tmp_path, profile, command
     )
     executable.chmod(0o755)
     extra = ["--project-dir", tmp_path] if override else []
+    if override:
+        extra.extend(
+            ["--array-count", "2", "--after-ok", "20_0", "--after-ok", "23", "--aftercorr", "21", "22"]
+        )
     result = invoke(command, profile, "--shk", executable, *extra, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     response = json.loads(result.stdout)
@@ -69,6 +75,12 @@ def test_cli_dispatches_offline_with_explicit_profile(tmp_path, profile, command
     assert argv[:5] == ["--site", "marlowe", "--project-dir", str(project_dir), "submit"]
     assert "--dry-run" in argv and "--no-requeue" in argv
     assert argv[argv.index("--partition") + 1] == "batch"
+    if override:
+        assert argv[argv.index("--array") :] == [
+            "--array", "2", "--after-ok", "20_0", "23", "--after-corr", "21", "22", "--dry-run",
+        ]
+    else:
+        assert "--array" not in argv and "--after-ok" not in argv and "--after-corr" not in argv
 
 
 def test_cli_identifies_missing_bound_executable(tmp_path, profile):

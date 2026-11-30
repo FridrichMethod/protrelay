@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import asdict, dataclass
+from functools import cached_property
 from pathlib import Path
 
 from protrelay.contracts import file_digest
@@ -104,6 +105,20 @@ class KitClient:
             raise KitRefusal(code, data)
         return data
 
+    @cached_property
+    def _supports_after_corr(self) -> bool:
+        result = subprocess.run(
+            [self.executable, "submit", "--help"], capture_output=True, text=True, check=False
+        )
+        if result.returncode:
+            raise KitError(f"Unable to read submit options from {self.executable}")
+        return any(word.rstrip(",") == "--after-corr" for word in result.stdout.split())
+
+    def check_dependencies(self, job: Submission) -> None:
+        """Check optional Kit flags locally before dispatching a dependent job."""
+        if job.after_corr and not self._supports_after_corr:
+            raise KitError(f"{self.executable} submit does not support --after-corr")
+
     def _request(
         self, task: str, job: Submission, *, dry_run: bool
     ) -> tuple[int, dict]:
@@ -144,11 +159,16 @@ class KitClient:
             value = getattr(job, key)
             if value:
                 args.extend([f"--{key}", value])
+        if job.after_ok:
+            args.extend(["--after-ok", *job.after_ok])
+        if job.after_corr:
+            args.extend(["--after-corr", *job.after_corr])
         if dry_run:
             args.append("--dry-run")
         return self._call(*args)
 
     def dry_run(self, task: str, job: Submission) -> dict:
+        self.check_dependencies(job)
         data = self._success(self._request(task, job, dry_run=True), "dry_run")
         spec = data.get("spec", {})
         if (

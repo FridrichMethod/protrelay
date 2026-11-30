@@ -101,6 +101,16 @@ client = KitClient(profile, "/path/to/shk")
    and the same restart count. If using an array, set `slurm_array_count` in
    the frozen shard and supply `count` and optional `throttle` in the job.
    Whole-array capacity and cost use the count including unstarted elements.
+
+   For same-site dependencies, pass `after_ok=("123", "124_3")` to wait for
+   successful jobs or individual array elements. Pass `after_corr=("125",)`
+   to release each downstream array element when the corresponding upstream
+   element succeeds. Supply both to require both conditions. Identifiers
+   belong to the site handling this submission. A whole-array ID in
+   `after_ok` waits for the entire array. The selected Kit must expose
+   `shk submit --after-corr` for index-matched dependencies. The offline
+   CLI accepts `--array-count 4 --after-ok 123 124_3 --after-corr 125`.
+   Workers still require their registered manifests and staged inputs.
 4. The attempt token serves as both the Kit task label and submission token.
    Recovery reads the same site/project, task and campaign; it does not stage
    inputs again. An unknown submit reply retains the hint and its deadline.

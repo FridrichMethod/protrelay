@@ -73,6 +73,7 @@ class SlurmBackend:
         try:
             job = self.prepare(assignment)
             self._validate_cost(assignment, job)
+            self.client.check_dependencies(job)
         except (ValueError, OSError, RuntimeError) as exc:
             return self._observe(
                 "not_submitted", {"before_dispatch": str(exc)}, restartable=False
