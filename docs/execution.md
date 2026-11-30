@@ -8,7 +8,10 @@ identifies one launch. A scheduler job ID is an attribute of that attempt.
 
 ## Standalone worker
 
-Pass one JSON file to the installed command `protrelay worker shard.json`.
+Pass one JSON file to the installed command `protrelay worker shard.json`
+on the workstation or inside your Slurm allocation. Both use the CPU wheel and
+the tool binding in the manifest. The [batch script](../examples/slurm/worker.sh)
+runs this entry point through your site's scheduler.
 For example the following local CPU shard uses two explicitly supplied sequences
 and creates query-only alignments without an external search. Set the executable
 to your installed CPU interpreter, the output directory to writable storage and
@@ -77,10 +80,13 @@ backend = LocalBackend(Path("local-launches"))
 assignments = campaign.dispatch([local], {"local": backend})
 ```
 
-Supply local and Slurm resources in the same dispatch call to reserve disjoint
-shards and launch on multiple sites concurrently. Slot counts include active
-assignments. For comparable protocols, supply observed throughput in members/s,
-a refill window and estimated setup, transfer and queue seconds. These estimates
+Supply a resource and backend for each site your project selects. A project
+scheduler can implement `submit(assignment)` and `status(assignment)`,
+returning an `Observation` from each. The [sherlock-kit integration](slurm.md)
+provides these callbacks for a configured Kit site. Supply multiple resources
+in one dispatch call to reserve disjoint shards across sites. Slot counts
+include active assignments. For comparable protocols, supply observed throughput
+in members/s, a refill window and estimated setup, transfer and queue seconds. These estimates
 limit new work per pass. Refresh snapshots and durations before the next refill.
 For billed sites, set per-attempt worst-case core-hours and GPU-hours (including
 array width and restarts), and set the explicit aggregate using
@@ -90,7 +96,7 @@ releases its reservation.
 
 Run `campaign.reconcile(backends)` on restart or when a check is due. A committed
 intent precedes the launch. Transport failure, scheduler delay, requeue or absent
-accounting records preserve the owner. The Slurm backend queries by the saved
+accounting records preserve the owner. The sherlock-kit backend queries by the saved
 intent token. Respect its next-check time. Bind a LocalBackend instance to the
 same local state directory across restarts. A worker that dies without terminal
 evidence retains ownership pending explicit reconciliation.
@@ -111,7 +117,7 @@ with `campaign.results(shard_id)`.
 For an automatic refill call `campaign.advance(resources, backends,
 collectors=...)`. A pass groups due status checks by site, reconciles verified
 terminal returns, then assigns newly available capacity. Supply a collector
-callback per remote site that retrieves the complete declared return with Kit.
+callback per remote site that retrieves the complete declared return.
 LocalBackend has a built-in collector. A failed transfer retains its owner and
 the pass returns the token and error alongside the other new assignments.
 `campaign.population(shard_id)` returns the original denominator, unique
@@ -127,10 +133,12 @@ native replies arrive. A terminal partial-return read also runs the adapter
 collector against journaled, unacknowledged native outputs. A recovered result
 identifies the interruption and leaves its native exit code unknown.
 
-For Slurm selective returns, set `return_checkpoint` to the export directory
-and allowed roles defined by the Slurm return API. Each admitted member refreshes
-the checksummed snapshot. When on-site campaign scoring owns the compact return,
-the scorer publishes it after reading the raw native products.
+For selective returns on any worker, set `return_checkpoint` in the shard,
+for example `{"directory": "/scratch/project/export", "roles": ["a3m_A"]}`.
+Give each worker, including each array element, its own absolute export
+directory. Each admitted member refreshes the checksummed snapshot. When
+on-site campaign scoring owns the compact return, the scorer publishes it
+after reading the raw native products.
 
 A local launch receipt stores the host, process ID and available process birth
 and boot identity. The installed worker persists its lifecycle before native

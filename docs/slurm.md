@@ -1,34 +1,58 @@
-# Remote workers
+# Slurm workers
 
-A workstation dispatches disjoint finite shards to configured Slurm resources through
-the public `shk` CLI. Install a supported upstream Git release into a separate local
-environment or bind an existing executable. A deployment supplies its remote worker
-executable, installation bindings and Kit configuration. The CPU package installs
-independently. Version negotiation accepts sherlock-kit 0.13 and newer releases.
-Each dispatch records the version line, executable and source identity reported by
-the installation. Responses use schema version 1.
+## Run a shard in your allocation
 
-## Offline request
-
-With a compatible local Kit executable, the following commands validate the complete
-batch request through `shk submit --dry-run`. They read the example deployment
-configuration shipped in the wheel. To validate a deployment, pass the path
-to the consuming project's site profile.
+On the compute node, put the installed `protrelay` on `PATH` and make the
+shard, its inputs and its bound tool installation accessible. The manifest's
+`output_dir` must be writable there. The same command runs on a workstation.
 
 ```sh
-python -m protrelay.execution.slurm dry-run sherlock --shk /path/to/shk
-python -m protrelay.execution.slurm dry-run marlowe --shk /path/to/shk
-python -m protrelay.execution.slurm dry-run ./configs/sites/sherlock/profile.json --shk /path/to/shk
+protrelay worker "/path/to/shard.json"
 ```
 
-The [packaged site templates](../src/protrelay/execution/slurm/profiles)
-declare the Kit project, partition, billing, requeue behavior and runtime-binding
-file. The example account and scratch paths are for offline validation. In the
-consuming repository, set `kit_project` to the directory containing its
-`sherlock-kit.toml` and
-`runtime_bindings` to its tool binding map. The site profile resolves both
-paths relative to its own directory. An empty map provides zero eligible tools.
-A site supported by another Kit release uses the same JSON profile format.
+You can also pass the [worker script](../examples/slurm/worker.sh) and the
+manifest path to your site's submission command, with the account, partition,
+resources and time limit selected by your project. To try the script on a
+workstation or inside an existing allocation, download it and run
+`sh worker.sh "/path/to/shard.json"`. The script uses only the installed
+worker. The [worker guide](execution.md) includes a runnable CPU shard.
+
+## Dispatch through sherlock-kit
+
+For workstation-driven remote dispatch, monitoring, recovery and collection,
+ProtRelay includes an optional Python adapter. The consuming project supplies
+its `shk` executable (sherlock-kit 0.13 or newer), site profile and remote
+worker installation. Constructing a `KitClient` checks the executable version.
+Each dispatch records the version line, executable and source identity. Kit
+responses use schema version 1.
+
+Copy the three source templates for your site into the consuming repository.
+
+| Site | Site profile | Kit project | Runtime bindings |
+| --- | --- | --- | --- |
+| Sherlock | [profile.json](../examples/sherlock-kit/sherlock/profile.json) | [sherlock-kit.toml](../examples/sherlock-kit/sherlock/sherlock-kit.toml) | [sherlock-bindings.json](../examples/sherlock-kit/sherlock/sherlock-bindings.json) |
+| Marlowe | [profile.json](../examples/sherlock-kit/marlowe/profile.json) | [sherlock-kit.toml](../examples/sherlock-kit/marlowe/sherlock-kit.toml) | [marlowe-bindings.json](../examples/sherlock-kit/marlowe/marlowe-bindings.json) |
+
+The templates use placeholder scratch paths and, on Marlowe, an example
+account. Set the actual project settings and populate the tool binding map
+before dispatch. An empty map provides zero eligible tools. Each profile
+resolves `kit_project` (the directory containing `sherlock-kit.toml`) and
+`runtime_bindings` relative to the profile's own directory. Another
+Kit-supported site can use the same JSON format.
+
+Use your local Kit executable and the profile file to validate an offline
+request through `shk submit --dry-run`.
+
+```sh
+protrelay sherlock-kit dry-run deployment/sherlock/profile.json --shk /path/to/shk
+```
+
+Both `protrelay slurm dry-run FILE` and
+`python -m protrelay.execution.slurm dry-run FILE` accept the same
+`--shk` option. Use `--project-dir DIR` to override `kit_project`.
+To migrate a bare `sherlock` or `marlowe` argument, replace it with the path
+to your copy of `profile.json`. Replace `SiteProfile.example(site)` with
+`SiteProfile.load(Path("deployment") / site / "profile.json")`.
 
 Read the bound Kit's `shk --site SITE rules workstation` before site work. For
 Sherlock, verify the user's existing master with the project Kit's doctor, then
@@ -42,10 +66,18 @@ execution. Starting and stopping a requeued allocation may itself incur charges;
 include that overhead in an authorized budget. Actual costs come from allocation
 accounting.
 
-## Worker dispatch, recovery and return
+### Kit dispatch, recovery and return
 
-1. Load a `SiteProfile` and construct `KitClient(profile, executable)`. Its
-   `capacity(job)` reads the union of configured partitions for the job shape.
+```python
+from pathlib import Path
+from protrelay.integrations.sherlock_kit import KitClient, SiteProfile, SlurmBackend
+
+profile = SiteProfile.load(Path("deployment/sherlock/profile.json"))
+client = KitClient(profile, "/path/to/shk")
+```
+
+1. Call `client.capacity(job)` to read the union of configured partitions
+   for the job shape.
    Supply eligible tools/protocols and resource observations to the coordinator.
    Use `SlurmBackend(client, prepare)` for that site's dispatch callbacks.
 2. The coordinator writes each shard, owner and unique attempt token to its
