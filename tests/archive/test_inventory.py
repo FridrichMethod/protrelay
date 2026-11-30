@@ -178,3 +178,20 @@ def test_failed_directory_scan_is_reported(tree):
             inventory_tree(tree)
     finally:
         subdir.chmod(0o700)
+
+
+@pytest.mark.parametrize("updated", [b"longer replacement", b"two\n"])
+def test_file_changes_during_hashing_invalidate_inventory(tree, monkeypatch, updated):
+    from protrelay.archive.inventory import inventory_tree
+
+    member = tree / "data/a"
+    os.utime(member, ns=(0, 0))
+    original_digest = hashlib.file_digest
+
+    def digest_after_write(stream, algorithm):
+        member.write_bytes(updated)
+        return original_digest(stream, algorithm)
+
+    monkeypatch.setattr(hashlib, "file_digest", digest_after_write)
+    with pytest.raises(ValueError, match="changed"):
+        inventory_tree(tree)

@@ -90,13 +90,22 @@ def _scan_directory(fd: int, path: PurePosixPath, entries: list[dict]) -> None:
         elif stat.S_ISREG(info.st_mode):
             with open_file_at(fd, name) as stream:
                 info = os.fstat(stream.fileno())
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                after = os.fstat(stream.fileno())
+                if (
+                    info.st_size != after.st_size
+                    or info.st_mode != after.st_mode
+                    or info.st_mtime_ns != after.st_mtime_ns
+                    or info.st_ctime_ns != after.st_ctime_ns
+                ):
+                    raise ValueError(f"Archive member changed during inventory: {child}")
                 entries.append(
                     {
                         "path": str(child),
                         "type": "file",
                         "mode": stat.S_IMODE(info.st_mode),
                         "size": info.st_size,
-                        "sha256": hashlib.file_digest(stream, "sha256").hexdigest(),
+                        "sha256": digest,
                     }
                 )
         elif stat.S_ISLNK(info.st_mode):
