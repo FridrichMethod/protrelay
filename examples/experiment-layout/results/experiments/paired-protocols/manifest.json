@@ -1,0 +1,15 @@
+{
+  "study_id": "paired-protocols",
+  "provenance": "Hand-authored documentation fixture",
+  "protocol_definition": "PLAN.md",
+  "sampling_unit": "input-protocol pair",
+  "planned_units": 2,
+  "returned_fixture_units": 1,
+  "scientific_observations": 0,
+  "response_table": {
+    "payload_root_binding": "STUDY_PAYLOAD_ROOT",
+    "path": "responses.tsv",
+    "size_bytes": 68,
+    "sha256": "66db5e2eb505a6f2dd81a6a004f124851d63b5ed0f02c7f9c13497b9ba801816"
+  }
+}

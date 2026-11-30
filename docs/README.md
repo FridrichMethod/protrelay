@@ -9,6 +9,7 @@
 | [Environments](environments.md) and [installation](installation.md) | Executable, venv, Conda, Apptainer and optional upstream provisioning |
 | [Execution](execution.md) and [Slurm](slurm.md) | Standalone workers, shard reconciliation, batch scripts and optional sherlock-kit dispatch |
 | [Pipeline](pipeline.md) | Lineage, supplied inputs, stage entry, selective export |
+| [Experiment directory layout](experiment-layout.md) | Study plans, handoffs, reports and payload locators |
 | [Archive readback](archive.md) | File and Git identities, indexed byte ranges, directory verification and isolated recovery |
 | [Analysis](analysis.md) | Explicit selections, confidence, geometry and diversity |
 
