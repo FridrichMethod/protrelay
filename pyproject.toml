@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "protrelay"
-version = "0.1.0"
+version = "0.1.1"
 readme = "README.md"
 description = "Compose protein design and structure prediction workflows on workstations and Slurm clusters"
 keywords = ["protein-design", "structure-prediction", "bioinformatics", "slurm"]
