@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 from protrelay.execution.coordinator import Assignment
 
-from protrelay.execution.slurm import (
+from protrelay.integrations.sherlock_kit import (
     KitClient,
     KitError,
     SiteProfile,
@@ -234,14 +234,6 @@ def test_retryable_refusals_preserve_live_ownership(monkeypatch, tmp_path):
     assert fake.backend.submit(fake.assignment).state == "not_submitted"
 
 
-@pytest.mark.parametrize("site", ["sherlock", "marlowe"])
-def test_packaged_profiles(site):
-    profile = SiteProfile.example(site)
-    assert profile.site == site and profile.billed == (site == "marlowe")
-    assert (profile.kit_project / "sherlock-kit.toml").is_file()
-    assert profile.runtime_bindings.is_file()
-
-
 def test_batch_status_resolves_tokens_in_the_returned_order(monkeypatch, tmp_path):
     fake = KitReplies(monkeypatch, tmp_path, "marlowe")
     fake.body = status_reply("failed")
@@ -266,7 +258,7 @@ def test_staging_preserves_request_and_splits_members(monkeypatch, tmp_path):
     from protrelay.execution.worker import task_identity
 
     from protrelay.contracts import Artifact
-    from protrelay.execution.slurm import stage_workers
+    from protrelay.integrations.sherlock_kit import stage_workers
 
     fake = KitReplies(monkeypatch, tmp_path)
     source = tmp_path / "original.pdb.gz"

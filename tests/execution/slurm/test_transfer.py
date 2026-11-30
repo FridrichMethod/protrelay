@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from protrelay.execution.slurm import KitError, render_worker_script
+from protrelay.integrations.sherlock_kit import KitError, render_worker_script
 
 from .test_backend import KitReplies
 
@@ -76,7 +76,7 @@ def test_terminal_partial_array_joins_compact_artifacts_on_separate_roots(tmp_pa
     from protrelay.execution.coordinator import Assignment
 
     from protrelay.contracts import Artifact, identity
-    from protrelay.execution.slurm import (
+    from protrelay.integrations.sherlock_kit import (
         ReturnLocation,
         checkpoint_return,
         collect_returns,
