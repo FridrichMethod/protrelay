@@ -72,12 +72,20 @@ def validate_tree_manifest(manifest: dict) -> None:
         raise ValueError("Archive inventory content digest differs")
 
 
-def _scan_directory(fd: int, path: PurePosixPath, entries: list[dict]) -> None:
+def _scan_directory(
+    fd: int,
+    path: PurePosixPath,
+    entries: list[dict],
+    restore_parent: os.stat_result | None,
+) -> None:
+    directory = os.fstat(fd)
+    if restore_parent is not None and os.path.samestat(directory, restore_parent):
+        raise ValueError("Archive restore must use an isolated destination")
     entries.append(
         {
             "path": str(path),
             "type": "directory",
-            "mode": stat.S_IMODE(os.fstat(fd).st_mode),
+            "mode": stat.S_IMODE(directory.st_mode),
             "size": 0,
         }
     )
@@ -86,7 +94,7 @@ def _scan_directory(fd: int, path: PurePosixPath, entries: list[dict]) -> None:
         info = os.stat(name, dir_fd=fd, follow_symlinks=False)
         if stat.S_ISDIR(info.st_mode):
             with open_directory(Path(name), dir_fd=fd) as subdir:
-                _scan_directory(subdir, child, entries)
+                _scan_directory(subdir, child, entries, restore_parent)
         elif stat.S_ISREG(info.st_mode):
             with open_file_at(fd, name) as stream:
                 info = os.fstat(stream.fileno())
@@ -123,11 +131,9 @@ def _scan_directory(fd: int, path: PurePosixPath, entries: list[dict]) -> None:
             raise ValueError(f"Unsupported archive member: {child}")
 
 
-def inventory_tree(root: Path) -> dict:
-    """Record each directory, regular file and direct file symlink under a physical root."""
+def _inventory(fd: int, restore_parent: os.stat_result | None = None) -> dict:
     entries: list[dict] = []
-    with open_directory(root) as fd:
-        _scan_directory(fd, PurePosixPath("."), entries)
+    _scan_directory(fd, PurePosixPath("."), entries, restore_parent)
     entries.sort(key=lambda row: row["path"])
     manifest = {
         "entries": entries,
@@ -138,16 +144,27 @@ def inventory_tree(root: Path) -> dict:
     return manifest
 
 
-def verify_tree(manifest: dict, root: Path) -> dict:
-    """Require exact member, byte, link and mode identity at the supplied root."""
-    validate_tree_manifest(manifest)
-    if inventory_tree(root) != manifest:
+def inventory_tree(root: Path) -> dict:
+    """Record each directory, regular file and direct file symlink under a physical root."""
+    with open_directory(root) as fd:
+        return _inventory(fd)
+
+
+def _verify(manifest: dict, fd: int, restore_parent: os.stat_result | None = None) -> dict:
+    if _inventory(fd, restore_parent) != manifest:
         raise ValueError("Archive payload differs from its inventory")
     return {
         "status": "verified",
         "content_sha256": manifest["content_sha256"],
         "bytes": manifest["bytes"],
     }
+
+
+def verify_tree(manifest: dict, root: Path) -> dict:
+    """Require exact member, byte, link and mode identity at the supplied root."""
+    validate_tree_manifest(manifest)
+    with open_directory(root) as fd:
+        return _verify(manifest, fd)
 
 
 def _copy_members(entries: list[dict], source: int, dest: int) -> None:
@@ -196,20 +213,16 @@ def restore_tree(manifest: dict, root: Path, destination: Path) -> dict:
             pass
         else:
             raise ValueError("Archive restore destination already exists")
-        # Paths containing symlinks are refused by descriptor-relative opens.
-        source_path, dest_path = Path(os.path.abspath(root)), Path(os.path.abspath(target))
-        if dest_path.is_relative_to(source_path) or source_path.is_relative_to(dest_path):
-            raise ValueError("Archive restore must use an isolated destination")
-        verify_tree(manifest, root)
-        try:
-            os.mkdir(target.name, mode=0o700, dir_fd=parent)
-        except FileExistsError as exc:
-            raise ValueError("Archive restore destination already exists") from exc
-        with (
-            open_directory(root) as source,
-            open_directory(Path(target.name), dir_fd=parent) as dest,
-        ):
-            _copy_members(manifest["entries"], source, dest)
+        with open_directory(root) as source:
+            # Reject a destination parent reachable inside the source, including
+            # through another mount or another spelling of its physical path.
+            _verify(manifest, source, restore_parent=os.fstat(parent))
+            try:
+                os.mkdir(target.name, mode=0o700, dir_fd=parent)
+            except FileExistsError as exc:
+                raise ValueError("Archive restore destination already exists") from exc
+            with open_directory(Path(target.name), dir_fd=parent) as dest:
+                _copy_members(manifest["entries"], source, dest)
     verify_tree(manifest, root)
     return {
         **verify_tree(manifest, destination),
