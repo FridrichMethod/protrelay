@@ -9,10 +9,12 @@ the public interfaces.
 
 Install the CPU distribution independently of native environments. Package driver
 resources with their adapters. Bind existing installations explicitly. Never modify
-a project installation to run a test. Remote Slurm operations use the public
-sherlock-kit CLI (minimum 0.13) and site rules. Billed or live work requires
-explicit authorization. Python requirements for native drivers follow their
-upstream environments.
+a project installation to run a test. Keep workers on workstations and inside
+Slurm allocations independent of sherlock-kit. The optional sherlock-kit
+integration uses the project's public `shk` CLI (minimum 0.13), explicit site
+profile and applicable site rules. Billed or live work requires explicit
+authorization. Python requirements for native drivers follow their upstream
+environments.
 
 Give each writer a separate ignored .worktrees/ checkout. Preserve unique outputs.
 Write English ASCII project text. Test installed distributions outside the checkout.

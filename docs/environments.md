@@ -76,24 +76,22 @@ Apptainer smoke test when the runtime is available.
 
 ## Reusing a cluster deployment
 
-Keep site profiles, Kit project settings and tool bindings in the repository
-that runs the workflow. The packaged
-[Sherlock and Marlowe templates](../src/protrelay/execution/slurm/profiles)
-illustrate the site schema and have empty binding maps. For each model, bind
-the upstream source revision, interpreter or container, weights, and required
-databases.
+Keep tool bindings in the repository that runs the workflow. For a worker on a
+workstation or in an allocation, use `dataclasses.asdict(load_binding(path, tool))`
+as the `binding` in the worker manifest. For each model, bind its upstream
+source revision, interpreter or container, weights, and required databases.
 
-Set the site profile's `runtime_bindings` value to the binding JSON path
-relative to the profile's directory.
-The following lookup resolves the deployment for constructing the worker
-manifest. Supply the Kit project and work directory for the selected site and
-stage the resulting manifest and its input artifacts there.
+For the optional sherlock-kit integration, the [deployment guide](slurm.md)
+links downloadable site templates with empty binding maps. Populate the map
+in your project's copy and set the site profile's `runtime_bindings` to its
+path, relative to the profile's directory. The following lookup constructs the
+worker binding for a deployment that has an OpenDDE installation.
 
 ```python
 from dataclasses import asdict
 from pathlib import Path
 
-from protrelay.execution.slurm.jobs import SiteProfile
+from protrelay.integrations.sherlock_kit import SiteProfile
 from protrelay.runtime import load_binding
 
 site = SiteProfile.load(Path("deployment/sherlock/profile.json"))

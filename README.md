@@ -26,6 +26,11 @@ chains on CPU, without model weights, a GPU, or a network MSA search. Inspect
 `query-only-output/example-1/results.json` for the member's disposition,
 output paths, and checksums.
 
+To run a supplied shard on your workstation or inside a Slurm allocation, use
+`protrelay worker /path/to/shard.json`. The same CPU installation works in
+both places. A [minimal batch script](examples/slurm/worker.sh) runs the
+worker in an allocation with the resources your project selects.
+
 ## Supported workflow stages
 
 | Stage | Tools or measurements |
@@ -38,11 +43,11 @@ output paths, and checksums.
 
 Install native tools separately. `protrelay install TOOL` shows the upstream
 recipe, supported profiles, and source/model lock. Bind an executable, venv,
-Conda prefix, or Apptainer image for each deployed tool. Local workers launch
-directly. Slurm execution uses an external `shk` CLI (sherlock-kit 0.13 or
-newer), with example profiles for Sherlock and Marlowe.
-Keep actual runtime bindings and site settings in the project running the
-workflow and pass its profiles to ProtRelay.
+Conda prefix, or Apptainer image for each deployed tool. For remote dispatch,
+monitoring and collection through sherlock-kit, supply your project's
+`shk >= 0.13` and an explicit site profile. The [Slurm guide](docs/slurm.md)
+links the Sherlock and Marlowe templates. Keep runtime bindings and deployment
+settings in the project running the workflow.
 
 ## Documentation and tests
 
