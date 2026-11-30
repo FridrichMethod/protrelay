@@ -1,0 +1,112 @@
+{
+  "source": {
+    "url": "https://github.com/bytedance/PXDesign.git",
+    "branch": "main",
+    "sha": "f788441313c84c3074fe9596ac2433f96b15c763",
+    "provenance_url": "https://github.com/bytedance/PXDesign/commit/f788441313c84c3074fe9596ac2433f96b15c763"
+  },
+  "code_license": "Apache-2.0",
+  "python": "3.11",
+  "models": [
+    {
+      "id": "pxdesign_v0.1.0",
+      "generation_mode": "hotspot_only"
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "pxdesign_v0.1.0.pt",
+      "kind": "url",
+      "url": "https://pxdesign.tos-cn-beijing.volces.com/release_model/pxdesign_v0.1.0.pt",
+      "destination": "checkpoint/pxdesign_v0.1.0.pt",
+      "sha256": null,
+      "role": "checkpoint"
+    },
+    {
+      "id": "protenix_base_default_v0.5.0.pt",
+      "kind": "url",
+      "url": "https://pxdesign.tos-cn-beijing.volces.com/release_model/protenix_base_default_v0.5.0.pt",
+      "destination": "checkpoint/protenix_base_default_v0.5.0.pt",
+      "sha256": null,
+      "role": "checkpoint"
+    },
+    {
+      "id": "protenix_mini_default_v0.5.0.pt",
+      "kind": "url",
+      "url": "https://pxdesign.tos-cn-beijing.volces.com/release_model/protenix_mini_default_v0.5.0.pt",
+      "destination": "checkpoint/protenix_mini_default_v0.5.0.pt",
+      "sha256": null,
+      "role": "checkpoint"
+    },
+    {
+      "id": "protenix_mini_tmpl_v0.5.0.pt",
+      "kind": "url",
+      "url": "https://pxdesign.tos-cn-beijing.volces.com/release_model/protenix_mini_tmpl_v0.5.0.pt",
+      "destination": "checkpoint/protenix_mini_tmpl_v0.5.0.pt",
+      "sha256": null,
+      "role": "checkpoint"
+    },
+    {
+      "id": "components.v20240608.cif",
+      "kind": "url",
+      "url": "https://pxdesign.tos-cn-beijing.volces.com/release_data/components.v20240608.cif",
+      "destination": "ccd_cache/components.v20240608.cif",
+      "sha256": null,
+      "role": "ccd_or_metadata"
+    },
+    {
+      "id": "components.v20240608.cif.rdkit_mol.pkl",
+      "kind": "url",
+      "url": "https://pxdesign.tos-cn-beijing.volces.com/release_data/components.v20240608.cif.rdkit_mol.pkl",
+      "destination": "ccd_cache/components.v20240608.cif.rdkit_mol.pkl",
+      "sha256": null,
+      "role": "ccd_or_metadata"
+    },
+    {
+      "id": "clusters-by-entity-40.txt",
+      "kind": "url",
+      "url": "https://pxdesign.tos-cn-beijing.volces.com/release_data/clusters-by-entity-40.txt",
+      "destination": "ccd_cache/clusters-by-entity-40.txt",
+      "sha256": null,
+      "role": "ccd_or_metadata"
+    }
+  ],
+  "binding_entry": "python",
+  "binding_kinds": [
+    "executable",
+    "venv",
+    "conda",
+    "sif"
+  ],
+  "transitive_sources": [
+    {
+      "name": "protenix-pxd",
+      "url": "https://github.com/bytedance/Protenix.git",
+      "ref": "v0.5.0+pxd",
+      "sha": "d18aa1daadd02a001b32bc7fa2278fc8a2f8f025"
+    },
+    {
+      "name": "pxdbench",
+      "url": "https://github.com/bytedance/PXDesignBench.git",
+      "ref": "v0.1.2",
+      "sha": "f6d0d72496c23ca1374df5943754f3454ae8c549"
+    },
+    {
+      "name": "colabdesign",
+      "url": "https://github.com/sokrypton/ColabDesign.git",
+      "ref": "main",
+      "sha": "e31a56fe1d9b4de25c8697f3a28b75892941cc72"
+    }
+  ],
+  "metadata_overrides": {
+    "protenix": {
+      "torch": "==2.8.0"
+    }
+  },
+  "source_snapshot_exceptions": {
+    "path": "configs/environments/snapshot-exceptions.json",
+    "scope": "platform-modernization-qualification-only",
+    "per_host_entries": 1,
+    "installed_metadata_overrides": false
+  }
+}

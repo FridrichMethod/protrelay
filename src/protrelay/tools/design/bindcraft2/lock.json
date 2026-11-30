@@ -1,0 +1,103 @@
+{
+  "source": {
+    "path": "vendor/bindcraft2",
+    "url": "https://github.com/PacesaLab/BindCraft2.git",
+    "ref": "audited-main",
+    "sha": "8c1a858fdc1bfc94c60846ff11a0d01c9aa44136",
+    "provenance_url": "https://github.com/PacesaLab/BindCraft2/commit/8c1a858fdc1bfc94c60846ff11a0d01c9aa44136",
+    "branch": "main"
+  },
+  "code_license": "BindCraft2 Source-Available License (Hosting-Restricted)",
+  "python": "3.12",
+  "models": [
+    {
+      "id": "bindcraft2",
+      "name": "BindCraft2-benchmark-protein-context"
+    }
+  ],
+  "artifacts": [],
+  "binding_entry": "python",
+  "binding_kinds": [
+    "executable",
+    "venv",
+    "conda",
+    "sif"
+  ],
+  "bundled_source_weights": [
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_negative/v_48_002.npz",
+      "size": 6681030,
+      "sha256": "864997cfcfe760e639fae72e7e9a38ac6f3dd8c04a3f8a3592c0a56f8238142e"
+    },
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_negative/v_48_010.npz",
+      "size": 6681030,
+      "sha256": "144322f94b75d75513b38dc351877871425d9b1505abbaf8d045b2b301a5ce99"
+    },
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_negative/v_48_020.npz",
+      "size": 6681030,
+      "sha256": "b166276f80a45cb3de24bceb3b47b2f47a60ff654660f09837cd775846411ad1"
+    },
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_negative/v_48_030.npz",
+      "size": 6681030,
+      "sha256": "c0e50445656ce80f8a8f429c22b2ef0e66c7c248c616381aaf236ee1106574c1"
+    },
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_neutral/v_48_002.npz",
+      "size": 6681030,
+      "sha256": "21158f9a3d21136099c1ec4c9f50d995443ce2f9778437449fdf19aecfc07fb3"
+    },
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_neutral/v_48_010.npz",
+      "size": 6681030,
+      "sha256": "e30a284b945602f2410c910091c16ad2b2da58118a5701e1c4ac1c10da271a7e"
+    },
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_neutral/v_48_020.npz",
+      "size": 6681030,
+      "sha256": "58db738bbf867ca9b9290ce3a6581b94649f108683ac0e6a10de6b4aeeed30b4"
+    },
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_neutral/v_48_030.npz",
+      "size": 6681030,
+      "sha256": "bcee51deacfc7527e80b8bdf91e480eb170444f1188af208bccae69513261ce7"
+    },
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_positive/v_48_002.npz",
+      "size": 6681030,
+      "sha256": "659f52a3737cff3f470a825f1dc86316162a679f9ef3af8f5f908611a269f234"
+    },
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_positive/v_48_010.npz",
+      "size": 6681030,
+      "sha256": "75cb6f72e3bdc6833882ec9a0c7768fe73783975081cd6d1cc0bc666f93e9d19"
+    },
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_positive/v_48_020.npz",
+      "size": 6681030,
+      "sha256": "9b8b55fcb8a428ba85f583be828d1a8d14ab2fe0e02474979c3dcbae146795f5"
+    },
+    {
+      "path": "bindcraft/weights/proteinmpnn/weights_positive/v_48_030.npz",
+      "size": 6681030,
+      "sha256": "2820dd7f088ad69e2a3e793a0b2c9a16370266a3816ced19e4057efeb84a3348"
+    }
+  ],
+  "asset_policy": {
+    "af2_models": [
+      "params_model_1_multimer_v3.npz",
+      "params_model_2_multimer_v3.npz",
+      "params_model_3_multimer_v3.npz",
+      "params_model_4_multimer_v3.npz",
+      "params_model_5_multimer_v3.npz",
+      "params_model_1_ptm.npz",
+      "params_model_2_ptm.npz"
+    ],
+    "external_af2_binding": "explicit read-only host profile.af_params_dir",
+    "mpnn_variant": "negative",
+    "mpnn_model": "v_48_020",
+    "bundled_mpnn_path": "bindcraft/weights/proteinmpnn/weights_negative/v_48_020.npz"
+  }
+}

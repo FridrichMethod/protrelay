@@ -1,0 +1,15 @@
+# ProtRelay documentation
+
+| Guide | Coverage |
+| --- | --- |
+| [Architecture](architecture.md) and [interfaces](interfaces.md) | Contracts, scientific identity, native invocation and readback |
+| [Design](design.md) | RFD4, BindCraft2, BoltzGen, PXDesign and native generation replay |
+| [Folding](fold.md) | OpenDDE, ESMFold2, Boltz and Protenix |
+| [Sequence, MSA, ensembles and stability](aux-tools.md) | LigandMPNN, ColabFold, BioEmu2 and absolute stability prediction |
+| [Environments](environments.md) and [installation](installation.md) | Executable, venv, Conda, Apptainer and optional upstream provisioning |
+| [Execution](execution.md) and [Slurm](slurm.md) | Local workers, shard reconciliation, Kit protocol and deployment profiles |
+| [Pipeline](pipeline.md) | Lineage, supplied inputs, stage entry, selective export |
+| [Analysis](analysis.md) | Explicit selections, confidence, geometry and diversity |
+
+Consult each upstream's source/model lock with `protrelay install TOOL`.
+The [third-party notices](../THIRD_PARTY_NOTICES.md) describe the applicable software.

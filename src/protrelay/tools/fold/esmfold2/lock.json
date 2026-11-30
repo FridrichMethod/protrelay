@@ -1,0 +1,87 @@
+{
+  "source": {
+    "url": "https://github.com/Biohub/esm.git",
+    "branch": "main",
+    "sha": "8f0834cbc350aeaf507f755475873f7c61fa44a1",
+    "provenance_url": "https://github.com/Biohub/esm/commit/8f0834cbc350aeaf507f755475873f7c61fa44a1"
+  },
+  "code_license": "MIT",
+  "python": "3.12",
+  "models": [
+    {
+      "id": "biohub/ESMFold2-Fast",
+      "revision": "c6c7958d63f5f2f1f0fed0bb9462316f8ccceea6",
+      "msa": false,
+      "training_cutoff": "2021-09"
+    },
+    {
+      "id": "biohub/ESMFold2",
+      "revision": "8fc3ff471022fdce52c77030685eb775de0c00a3",
+      "msa": true,
+      "training_cutoff": "2021-09"
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "biohub/ESMFold2-Fast",
+      "kind": "hf_snapshot",
+      "repo_id": "biohub/ESMFold2-Fast",
+      "revision": "c6c7958d63f5f2f1f0fed0bb9462316f8ccceea6",
+      "destination": "hf",
+      "sha256": null,
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.bin",
+        "*.pth",
+        "*.pkl",
+        "*.txt",
+        "*.model",
+        "*.pt"
+      ]
+    },
+    {
+      "id": "biohub/ESMFold2",
+      "kind": "hf_snapshot",
+      "repo_id": "biohub/ESMFold2",
+      "revision": "8fc3ff471022fdce52c77030685eb775de0c00a3",
+      "destination": "hf",
+      "sha256": null,
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.bin",
+        "*.pth",
+        "*.pkl",
+        "*.txt",
+        "*.model",
+        "*.pt"
+      ]
+    },
+    {
+      "id": "biohub/ESMC-6B",
+      "kind": "hf_snapshot",
+      "repo_id": "biohub/ESMC-6B",
+      "revision": "45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a",
+      "destination": "hf",
+      "sha256": null,
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.bin",
+        "*.pth",
+        "*.pkl",
+        "*.txt",
+        "*.model",
+        "*.pt"
+      ]
+    }
+  ],
+  "binding_kinds": [
+    "executable",
+    "venv",
+    "conda",
+    "sif"
+  ],
+  "entrypoint": "python"
+}

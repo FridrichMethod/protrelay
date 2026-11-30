@@ -1,0 +1,151 @@
+# Shard execution and recovery
+
+Place the SQLite ownership database on durable local storage at the coordinator.
+All coordinators for one campaign must use that same file. Use separate stores
+for independent campaigns. An immutable shard describes its tool, ordered member
+requests, input roles and digests, effective protocol and dtype. Its attempt token
+identifies one launch. A scheduler job ID is an attribute of that attempt.
+
+## Standalone worker
+
+Pass one JSON file to the installed command `protrelay worker shard.json`.
+For example the following local CPU shard uses two explicitly supplied sequences
+and creates query-only alignments without an external search. Set the executable
+to your installed CPU interpreter, the output directory to writable storage and
+use a fresh attempt token for each independent launch.
+
+```json
+{
+  "schema_version": 1,
+  "shard_id": "example",
+  "attempt": "example-1",
+  "tool": "colabfold",
+  "binding": {"kind": "executable", "entrypoint": "python3"},
+  "protocol": {"dtype": "cpu", "mode": "query-only"},
+  "members": [
+    {"member_id": "example-a", "spec": {"mode": "query-only", "chains": [
+      {"id": "A", "sequence": "AGT"}, {"id": "B", "sequence": "SEP"}
+    ]}}
+  ],
+  "timeout": 60,
+  "output_dir": "/tmp/protrelay-example"
+}
+```
+
+Use `inputs` for staged content. Each item is an `Artifact` with unique
+`role`, site-specific `path` and `sha256`. Reference it inside adapter
+specs with `{"$artifact":"role-name"}` to keep physical paths out of the
+scientific identity. The worker validates every staged digest before native
+preparation. Site binding options are merged into the adapter's runtime map.
+Put protocol-sensitive parameters and source/model identities in the protocol.
+Bindings eligible for a protocol must implement its effective settings.
+
+Members are prepared separately and compatible resident requests run together.
+Set `unit_spec` to an RFD4 native request to execute a frozen multi-member RNG
+unit. Its ordered `members`, `batch_size` and `seed` are retained even when
+handoff admits only a subset. An interrupted attempt can retain verified
+published members. Native preparation and new processes use fresh directories.
+Each result records the tool disposition, artifacts and available native
+provenance. The worker atomically publishes member records and the final
+`<output_dir>/<attempt>/results.json`. Reentry to the same attempt verifies
+the immutable request and published artifacts before reuse.
+
+## Coordinator
+
+Register the worker payload without an attempt, binding or admission subset.
+Add `requirements.size` (in the same input-shape units as the resource),
+`requirements.stageable_sites`, and optionally `requirements.requires_site`
+when scoring must remain with raw data. Populate one `Resource` per site with
+the observed slot count, available tool bindings, compatible protocol IDs and
+maximum input size. Use `identity(shard["protocol"])` from `protrelay.contracts`
+for the protocol ID. Specify model and replay compatibility in this protocol.
+Declare `max_attempts` on the shard to bound retries (default two).
+
+```python
+from pathlib import Path
+from protrelay.contracts import identity
+from protrelay.execution import Coordinator, Resource
+from protrelay.execution.local import LocalBackend
+
+campaign = Coordinator(Path("campaign.sqlite"))
+shard = {k: v for k, v in worker_document.items() if k not in {"attempt", "binding"}}
+shard["requirements"] = {"size": 6, "stageable_sites": ["local"]}
+campaign.register(shard)
+local = Resource("local", {"colabfold": worker_document["binding"]},
+                 frozenset([identity(shard["protocol"])]), slots=1, max_size=100)
+backend = LocalBackend(Path("local-launches"))
+assignments = campaign.dispatch([local], {"local": backend})
+```
+
+Supply local and Slurm resources in the same dispatch call to reserve disjoint
+shards and launch on multiple sites concurrently. Slot counts include active
+assignments. For comparable protocols, supply observed throughput in members/s,
+a refill window and estimated setup, transfer and queue seconds. These estimates
+limit new work per pass. Refresh snapshots and durations before the next refill.
+For billed sites, set per-attempt worst-case core-hours and GPU-hours (including
+array width and restarts), and set the explicit aggregate using
+`campaign.authorize(site, core_hours=..., gpu_hours=...)`. Unresolved and used
+attempts consume their reserved maximum. Only a definitively unsubmitted attempt
+releases its reservation.
+
+Run `campaign.reconcile(backends)` on restart or when a check is due. A committed
+intent precedes the launch. Transport failure, scheduler delay, requeue or absent
+accounting records preserve the owner. The Slurm backend queries by the saved
+intent token. Respect its next-check time. Bind a LocalBackend instance to the
+same local state directory across restarts. A worker that dies without terminal
+evidence retains ownership pending explicit reconciliation.
+
+For each returning attempt, stage and verify all artifacts in the declared
+return policy. Supply the versioned envelope to `campaign.accept_return(token,
+envelope)`. For a local attempt use `backend.collect(assignment)`. A terminal
+partial shard can supply `partial_return(attempt_directory)` after its files
+have arrived. Repeated or out-of-order imports preserve member counts. After
+confirmed non-restartable terminal status **and** reconciliation of all
+available returns, set `reconciled=True` on this call to release the owner.
+A subsequent dispatch admits only outstanding members. An empty envelope
+represents affirmative reconciliation of a terminal attempt that produced
+no members. A transfer failure or an empty status query cannot establish that
+outcome. All attempts' failed/missing/rejected dispositions remain queryable
+with `campaign.results(shard_id)`.
+
+For an automatic refill call `campaign.advance(resources, backends,
+collectors=...)`. A pass groups due status checks by site, reconciles verified
+terminal returns, then assigns newly available capacity. Supply a collector
+callback per remote site that retrieves the complete declared return with Kit.
+LocalBackend has a built-in collector. A failed transfer retains its owner and
+the pass returns the token and error alongside the other new assignments.
+`campaign.population(shard_id)` returns the original denominator, unique
+admitted member records in their frozen order and outstanding IDs.
+
+Use digest-bound artifact roles for native file inputs. The worker checks prepared
+precision, named model, seed and overlapping native settings against the protocol,
+then compares native precision observations when available. A protocol containing
+`model_assets` binds the canonical digest of the validated asset inventory.
+Host installations reside in the binding. The worker records each prepared
+invocation durably before dispatch. Compatible resident members publish as their
+native replies arrive. A terminal partial-return read also runs the adapter
+collector against journaled, unacknowledged native outputs. A recovered result
+identifies the interruption and leaves its native exit code unknown.
+
+For Slurm selective returns, set `return_checkpoint` to the export directory
+and allowed roles defined by the Slurm return API. Each admitted member refreshes
+the checksummed snapshot. When on-site campaign scoring owns the compact return,
+the scorer publishes it after reading the raw native products.
+
+A local launch receipt stores the host, process ID and available process birth
+and boot identity. The installed worker persists its lifecycle before native
+preparation and after normal exit or a handled failure. An interrupted launch
+that never reached native preparation can release through terminal reconciliation.
+Abrupt process death with possible detached descendants retains ownership until
+their fate is established.
+
+Use `protrelay.execution.model_asset_fingerprint(binding)` when freezing a
+deployed protocol. Flat model receipts and deployment receipts containing
+`identity.assets` bind to the same canonical role, byte size and SHA256 map.
+Site profiles with registered digests and native inventory paths support
+offline fingerprinting. A profile with only role digests reads the sizes from
+the deployment files. Native launch verifies the physical source and asset
+bytes. A protocol can also name required role digests under `asset_digests`
+or supply a `weight_sha256` for `weight_role` (default `checkpoint`).
+An unbound planning protocol must be regenerated with its deployment before
+dispatch.

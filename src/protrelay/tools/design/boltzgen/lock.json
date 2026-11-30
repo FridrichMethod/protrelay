@@ -1,0 +1,57 @@
+{
+  "source": {
+    "url": "https://github.com/HannesStark/boltzgen.git",
+    "branch": "main",
+    "sha": "bbf7e8ff0011620d8d3529f3b931af2d7d7fc8ce",
+    "provenance_url": "https://github.com/HannesStark/boltzgen/commit/bbf7e8ff0011620d8d3529f3b931af2d7d7fc8ce"
+  },
+  "code_license": "MIT",
+  "python": "3.13",
+  "models": [
+    {
+      "id": "boltzgen1_diverse"
+    },
+    {
+      "id": "boltzgen1_adherence"
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "boltzgen1_diverse.ckpt",
+      "kind": "hf_file",
+      "repo_id": "boltzgen/boltzgen-1",
+      "repo_type": "model",
+      "revision": "c1be29e1f82ffcc72264f64b993c43fb4e0d17f0",
+      "filename": "boltzgen1_diverse.ckpt",
+      "destination": "cache/boltzgen1_diverse.ckpt",
+      "sha256": null
+    },
+    {
+      "id": "boltzgen1_adherence.ckpt",
+      "kind": "hf_file",
+      "repo_id": "boltzgen/boltzgen-1",
+      "repo_type": "model",
+      "revision": "c1be29e1f82ffcc72264f64b993c43fb4e0d17f0",
+      "filename": "boltzgen1_adherence.ckpt",
+      "destination": "cache/boltzgen1_adherence.ckpt",
+      "sha256": null
+    },
+    {
+      "id": "mols.zip",
+      "kind": "hf_file",
+      "repo_id": "boltzgen/inference-data",
+      "repo_type": "dataset",
+      "revision": "c3d36fd276e9caf098c75d4113c6d5eb320b1a4c",
+      "filename": "mols.zip",
+      "destination": "cache/mols.zip",
+      "sha256": null
+    }
+  ],
+  "binding_entry": "python",
+  "binding_kinds": [
+    "executable",
+    "venv",
+    "conda",
+    "sif"
+  ]
+}

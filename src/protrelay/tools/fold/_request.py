@@ -1,0 +1,237 @@
+"""Prepare one molecular system and publish native draw files."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from pathlib import Path
+
+import gemmi
+
+from protrelay.contracts import Artifact, Molecule, NativeInvocation, ToolResult
+
+
+def system(spec):
+    value = spec["molecule"]
+    return value if isinstance(value, Molecule) else Molecule.from_dict(value)
+
+
+def options(spec, defaults):
+    settings = {**defaults, **spec.get("settings", {})}
+    unknown = settings.keys() - defaults.keys()
+    if unknown:
+        raise ValueError(f"Unsupported folding settings: {sorted(unknown)}")
+    for key, default in defaults.items():
+        value = settings[key]
+        if type(default) is int and (type(value) is not int or value <= 0):
+            raise ValueError(f"{key} must be a positive integer")
+        if type(default) is bool and key != "use_kernels" and type(value) is not bool:
+            raise ValueError(f"{key} must be boolean")
+    if settings.get("dtype", "bf16") not in {"fp32", "bf16"}:
+        raise ValueError("dtype must be fp32 or bf16")
+    if type(settings["use_kernels"]) is not bool and settings["use_kernels"] != "auto":
+        raise ValueError("use_kernels must be boolean or auto")
+    return settings
+
+
+def name_and_seed(spec):
+    name, seed = spec.get("name", "input"), spec.get("seed", 0)
+    if not isinstance(name, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_.-]*", name
+    ):
+        raise ValueError(
+            "Use a single safe filename component for the fold request name"
+        )
+    if type(seed) is not int or seed < 0:
+        raise ValueError("seed must be a nonnegative integer")
+    return name, seed
+
+
+def features(spec, mol, field):
+    supplied = spec.get(field, {})
+    proteins = {c.instance_id for c in mol.components if c.kind == "protein"}
+    if not isinstance(supplied, dict) or not supplied.keys() <= proteins:
+        raise ValueError(f"{field} must name supplied protein instances")
+    return supplied
+
+
+def write_json(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(payload, indent=2, allow_nan=False) + "\n"
+    if path.exists() and path.read_text() != data:
+        raise ValueError(f"Different native input already exists at {path}")
+    path.write_text(data)
+
+
+def build(
+    tool,
+    module,
+    spec,
+    workdir,
+    native,
+    expected,
+    settings,
+    *,
+    suffix="json",
+    model=None,
+):
+    mol = system(spec)
+    name, seed = name_and_seed(spec)
+    workdir = Path(workdir).resolve()
+    path = workdir / f"{name}.{suffix}"
+    # JSON is also a YAML 1.2 document, including on Boltz's .yaml entry point.
+    write_json(path, native)
+    req = {
+        "input": str(path),
+        "out": str(workdir / "native"),
+        "seed": seed,
+        "backend": tool,
+        "model": {"name": model or tool},
+        "settings": settings,
+        "use_kernels": settings["use_kernels"],
+    }
+    if spec.get("runtime"):
+        req["runtime"] = dict(spec["runtime"])
+    if "guided" in settings:
+        req["guided"] = settings["guided"]
+    compatible = {
+        k: v
+        for k, v in settings.items()
+        if k not in {"samples_per_seed", "max_parallel_samples"}
+    }
+    compatibility = {"model": req["model"], "backend": tool, **compatible}
+    return NativeInvocation(
+        tool,
+        (),
+        str(workdir),
+        {k: str(v) for k, v in expected.items()},
+        {
+            "name": name,
+            "seed": seed,
+            "molecule": mol.to_dict(),
+            "settings": settings,
+            "resident": {
+                "module": str(Path(module).resolve().with_name("resident.py")),
+                "engine": "torch",
+                "compatibility": compatibility,
+                "request": req,
+            },
+        },
+    )
+
+
+def validate_instances(tokens, molecule):
+    by_chain = {}
+    for token in tokens:
+        by_chain.setdefault(token["chain"], []).append(token)
+    if set(by_chain) != {c.instance_id for c in molecule.components}:
+        raise ValueError("Native and requested chain instances differ")
+    for component in molecule.components:
+        records = by_chain[component.instance_id]
+        names = [r.get("resname", r.get("ccd")) for r in records]
+        if component.kind == "protein":
+            value = "".join(
+                gemmi.find_tabulated_residue(n).one_letter_code for n in names
+            )
+            if (
+                any(r["polymer"] != "protein" for r in records)
+                or value != component.value
+            ):
+                raise ValueError(
+                    f"Native protein sequence differs on {component.instance_id}"
+                )
+        elif set(names) != {component.value} or any(
+            r["polymer"] == "protein" for r in records
+        ):
+            raise ValueError(
+                f"Native ligand identity differs on {component.instance_id}"
+            )
+
+
+def collect_draws(inv, member_id, reader, ordered=None):
+    settings = inv.settings
+    count = settings["settings"]["samples_per_seed"]
+    mol = system(settings)
+    counts = Counter(c.role for c in mol.components)
+    roles = (
+        {c.role: c.instance_id for c in mol.components}
+        if max(counts.values()) == 1
+        else {c.instance_id: c.instance_id for c in mol.components}
+    )
+    files = []
+    draws = []
+    for ordinal, rank in enumerate(ordered if ordered is not None else range(count)):
+        prefix = "" if count == 1 else f"draw_{rank}_"
+        paths = {
+            k.removeprefix(prefix): Path(v)
+            for k, v in inv.expected.items()
+            if k.startswith(prefix)
+        }
+        present = {k: v for k, v in paths.items() if v.is_file() and v.stat().st_size}
+        absent = sorted(paths.keys() - present.keys())
+        row = {
+            "ordinal": ordinal,
+            "state": "missing" if absent else "complete",
+            "missing": absent,
+        }
+        if ordered is not None:
+            row["native_rank"] = rank
+        if inv.tool.startswith("esmfold2"):
+            marker = paths["structure"].with_name("invalid.json")
+            if marker.is_file():
+                present["native_invalid"] = marker
+                raw = marker.with_name("invalid-confidence.npz")
+                if raw.is_file():
+                    present["native_invalid_confidence"] = raw
+                row.update(state="failed", error="Native ESMFold2 invalid confidence")
+        if not absent:
+            try:
+                data = reader(present, roles)
+                validate_instances(data.tokens, mol)
+                row["schema"] = data.schema
+                row["has_pae"] = data.pae is not None
+            except (
+                OSError,
+                KeyError,
+                TypeError,
+                IndexError,
+                RuntimeError,
+                ValueError,
+            ) as exc:
+                row.update(state="failed", error=str(exc))
+        out_prefix = "" if count == 1 else f"draw_{ordinal}_"
+        files.extend(Artifact.from_path(out_prefix + k, v) for k, v in present.items())
+        draws.append(row)
+    state = "complete"
+    for other in ("missing", "failed"):
+        if any(draw["state"] == other for draw in draws):
+            state = other
+    return ToolResult(
+        member_id,
+        inv.tool,
+        state,
+        tuple(files),
+        {
+            "molecule": settings["molecule"],
+            "seed": settings["seed"],
+            "settings": settings["settings"],
+            "draws": draws,
+        },
+    )
+
+
+def prediction_paths(name, seed, count, workdir):
+    root = Path(workdir).resolve() / "native" / name / f"seed_{seed}" / "predictions"
+    results = {}
+    for i in range(count):
+        prefix = "" if count == 1 else f"draw_{i}_"
+        results.update(
+            {
+                prefix + "structure": root / f"{name}_sample_{i}.cif",
+                prefix + "full_confidence": root / f"{name}_full_data_sample_{i}.json",
+                prefix + "confidence": root
+                / f"{name}_summary_confidence_sample_{i}.json",
+            }
+        )
+    return results

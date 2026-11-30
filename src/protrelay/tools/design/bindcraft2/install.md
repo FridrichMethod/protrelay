@@ -1,0 +1,7 @@
+# bindcraft2 native installation
+
+Use the source revision and bundled MPNN files from lock.json. Stage AF2 parameters under af_params_dir and bind the selected checkpoint from the matching weights directory as mpnn_checkpoint. Supply source_dir, source_sha and a checksummed asset_inventory, or asset_identity and assets. Model execution uses the Python interpreter from the installation and reads the native source with Git. Preserve upstream LICENSE and third-party notices, including its hosting restrictions.
+
+Check out the upstream source at the exact revision in lock.json and follow the instructions bundled with that revision. Select a host executable, venv or Conda prefix providing that interpreter, or an Apptainer image containing it. Pass host installation paths through the runtime binding. The CPU distribution contains neither model weights nor the upstream program.
+
+[Upstream installation and license](https://github.com/PacesaLab/BindCraft2/tree/8c1a858fdc1bfc94c60846ff11a0d01c9aa44136)

@@ -1,0 +1,292 @@
+"""Standalone ESM3dG / SaProtdG scoring driver for the ``absolute-stability`` conda
+env (never imported by the controller package; its ``esm``/``torch`` imports must
+stay out of the controller env). Referenced by path from ``tools/stability.py``.
+
+Loads a 3-checkpoint ensemble of the fine-tuned stability model and, per input
+structure, writes a ``*_stability.json`` sidecar with the ensemble-mean folding free energy:
+
+- monomer mode: ``{"dg": <kcal/mol>, "chain": ...}`` reports binder foldability.
+- complex mode: ``dg_binder``, ``dg_target``, ``dg_AB`` (also recorded as
+  ``complex_folding_stability``), per-checkpoint predictions and ``dg_AB_std``.
+  These estimate folding stability; no binding free-energy difference is emitted.
+
+Both modes retain the three checkpoint paths and predictions. SaProt additionally
+uses the explicit absolute Foldseek executable supplied by the command wrapper.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from contextlib import contextmanager
+from pathlib import Path
+
+import numpy as np
+
+STRUCTURE_GLOBS = ("*.pdb", "*.cif")
+VARIANT_CKPTS = {
+    "esm3": {
+        "augmented": [
+            f"esm3dg_weights/ESM3dG_weights_augmented_{i}_lora.ckpt" for i in (1, 2, 3)
+        ],
+        "plain": [f"esm3dg_weights/ESM3dG_weights_{i}_lora.ckpt" for i in (1, 2, 3)],
+    },
+    "saprot": {
+        "augmented": [
+            f"saprotdg_weights/SaProtdG_weights_augmented_{i}_lora.ckpt"
+            for i in (1, 2, 3)
+        ],
+        "plain": [
+            f"saprotdg_weights/SaProtdG_weights_{i}_lora.ckpt" for i in (1, 2, 3)
+        ],
+    },
+}
+
+
+def _scalar(x: object) -> float:
+    return float(np.asarray(x, dtype=float).reshape(-1)[0])
+
+
+def file_record(path):
+    """Standalone content receipt, independent of the controller environment."""
+    path = Path(path).resolve(strict=True)
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return {
+        "path": str(path),
+        "sha256": digest.hexdigest(),
+        "size": path.stat().st_size,
+        "media_type": "application/octet-stream"
+        if path.suffix != ".cif"
+        else "chemical/x-cif",
+    }
+
+
+@contextmanager
+def _checkpoint_watch(member, receipts, events):
+    """Record each successful torch load for one ensemble member, including repeat paths."""
+    from unittest.mock import patch
+
+    import torch
+
+    original = torch.load
+
+    def load(source, *args, **kwargs):
+        result = original(source, *args, **kwargs)
+        path = (
+            source if isinstance(source, (str, Path)) else getattr(source, "name", None)
+        )
+        event = {"member": member, "requested_path": None, "artifact": None}
+        if isinstance(path, (str, Path)):
+            path = Path(path).absolute()
+            resolved = str(path.resolve(strict=True))
+            if resolved not in receipts:
+                receipts[resolved] = file_record(path)
+            event.update(requested_path=str(path), artifact=receipts[resolved])
+        events.append(event)
+        return result
+
+    with patch.object(torch, "load", load):
+        yield
+
+
+def observed_foldseek(original, observations):
+    """Retain executable/input identities from actual completed native tokenization."""
+
+    def tokenize(executable, structure, chains, *args, **kwargs):
+        binary, source = file_record(executable), file_record(structure)
+        result = original(executable, structure, chains, *args, **kwargs)
+        if not result or file_record(executable) != binary:
+            raise ValueError(
+                "Foldseek returned no native tokenization or its executable changed"
+            )
+        observations.append(
+            {
+                "executable": binary,
+                "structure": source,
+                "chains": list(chains),
+                "returned_chains": sorted(result),
+            }
+        )
+        return result
+
+    return tokenize
+
+
+class Ensemble:
+    """Keep the native three-member model ensemble loaded for multiple structures."""
+
+    def __init__(self, model, variant, weights_dir):
+        import importlib
+
+        module = "ESM3dG" if model == "esm3" else "SaProtdG"
+        self.module = importlib.import_module(module)
+        self.predict_monomer = getattr(self.module, module + "_predict")
+        self.predict_complex = getattr(self.module, module + "_predict_complex")
+        self.model = model
+        self.variant = variant
+        root = Path(weights_dir).resolve()
+        self.checkpoints = [str(root / c) for c in VARIANT_CKPTS[model][variant]]
+        self.artifacts = {}
+        self.initial_loads = []
+        self.models = []
+        for member, checkpoint in enumerate(self.checkpoints, 1):
+            with _checkpoint_watch(member, self.artifacts, self.initial_loads):
+                self.models.append(getattr(self.module, module)(checkpoint))
+        self.checkpoint_receipts = [
+            self.artifacts[str(Path(c).resolve())] for c in self.checkpoints
+        ]
+        self.base = None
+        if model == "esm3":
+            bases = {
+                e["artifact"]["path"]
+                for e in self.initial_loads
+                if e["requested_path"]
+                and Path(e["requested_path"]).name == "esm3_sm_open_v1.pth"
+            }
+            if len(bases) != 1:
+                raise ValueError(
+                    "Native ESM3 loader did not expose its actual base checkpoint"
+                )
+            self.base = self.artifacts[bases.pop()]
+
+    def score(
+        self, structure, *, chain, complex_mode, binder_chain, target_chain, foldseek
+    ):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+
+        calls = []
+        observer = nullcontext()
+        kwargs = {}
+        if self.model == "saprot":
+            observer = patch.object(
+                self.module,
+                "get_struc_seq",
+                observed_foldseek(self.module.get_struc_seq, calls),
+            )
+            kwargs["foldseek_path"] = foldseek
+        consumed = {
+            "prediction_returned": True,
+            "structure": file_record(structure),
+            "checkpoints": self.checkpoint_receipts,
+        }
+        events = []
+        with observer:
+            predict = self.predict_complex if complex_mode else self.predict_monomer
+            chains = (binder_chain, target_chain) if complex_mode else (chain,)
+            returned = []
+            for member, native_model in enumerate(self.models, 1):
+                with _checkpoint_watch(member, self.artifacts, events):
+                    returned.append(
+                        predict(native_model, str(structure), *chains, **kwargs)
+                    )
+        consumed["torch_loads"] = events
+        if complex_mode:
+            predictions = [
+                dict(zip(("dg_binder", "dg_target", "dg_AB"), map(_scalar, row)))
+                for row in returned
+            ]
+            means = {
+                key: float(np.mean([row[key] for row in predictions]))
+                for key in predictions[0]
+            }
+            result = {
+                **means,
+                "complex_folding_stability": means["dg_AB"],
+                "checkpoint_predictions": predictions,
+                "dg_AB_std": float(
+                    np.std([row["dg_AB"] for row in predictions], ddof=1)
+                ),
+                "binder_chain": binder_chain,
+                "target_chain": target_chain,
+                "interpretation": "folding stability; not binding free energy",
+            }
+        else:
+            dgs = [_scalar(row[1]) for row in returned]
+            result = {
+                "chain": chain,
+                "dg": float(np.mean(dgs)),
+                "dg_std": float(np.std(dgs, ddof=1)),
+                "checkpoint_predictions": dgs,
+            }
+        if self.model == "saprot":
+            if not calls:
+                raise ValueError("Native SaProt prediction did not execute Foldseek")
+            consumed.update(foldseek=calls[0]["executable"], foldseek_calls=calls)
+        else:
+            consumed["base_snapshot"] = self.base
+        return dict(
+            result,
+            structure=str(Path(structure).resolve()),
+            model=self.model,
+            variant=self.variant,
+            checkpoint_files=self.checkpoints,
+            units="kcal/mol",
+            higher_is_more_stable=True,
+            n_ensemble=len(self.models),
+            consumed=consumed,
+        )
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--input", required=True, help="structure file or directory")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--weights-dir", required=True)
+    ap.add_argument("--model", choices=("esm3", "saprot"), default="esm3")
+    ap.add_argument("--variant", choices=("augmented", "plain"), default="augmented")
+    ap.add_argument("--chain", default="A", help="monomer chain id")
+    ap.add_argument(
+        "--complex", action="store_true", help="score binder+target complex"
+    )
+    ap.add_argument("--binder-chain", default="A")
+    ap.add_argument("--target-chain", default="B")
+    ap.add_argument(
+        "--foldseek", default="foldseek", help="foldseek binary (SaProt only)"
+    )
+    ap.add_argument("--limit", type=int, default=None, help="cap number of structures")
+    args = ap.parse_args()
+
+    ensemble = Ensemble(args.model, args.variant, args.weights_dir)
+    inp = Path(args.input)
+    if inp.is_dir():
+        structures = sorted({p for g in STRUCTURE_GLOBS for p in inp.rglob(g)})
+    else:
+        structures = [inp]
+    if not structures:
+        raise FileNotFoundError(
+            f"no {' / '.join(STRUCTURE_GLOBS)} structures under {inp}"
+        )
+    if args.limit:
+        structures = structures[: args.limit]
+
+    out = Path(args.out).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+
+    for struct in structures:
+        # Unique sidecar name: flatten the path relative to the scanned root so
+        # same-stem designs in different subdirs don't clobber each other.
+        stem = (
+            "__".join(struct.relative_to(inp).with_suffix("").parts)
+            if inp.is_dir()
+            else struct.stem
+        )
+        record = ensemble.score(
+            struct,
+            chain=args.chain,
+            complex_mode=args.complex,
+            binder_chain=args.binder_chain,
+            target_chain=args.target_chain,
+            foldseek=args.foldseek,
+        )
+        dest = out / f"{stem}_stability.json"
+        dest.write_text(json.dumps(record, indent=2, allow_nan=False))
+        print(f"[stability] {struct.name} -> {dest.name}: {record}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,96 @@
+{
+  "source": {
+    "url": "https://github.com/bytedance/Protenix.git",
+    "branch": "main",
+    "sha": "85767b811c40ed46e73a9b39519cf6bfca8701ba",
+    "provenance_url": "https://github.com/bytedance/Protenix/commit/85767b811c40ed46e73a9b39519cf6bfca8701ba"
+  },
+  "code_license": "Apache-2.0",
+  "python": "3.12",
+  "models": [
+    {
+      "id": "protenix-v2",
+      "role": "primary",
+      "training_cutoff": "2021-09-30",
+      "max_tokens": 2560
+    },
+    {
+      "id": "protenix_base_20250630_v1.0.0",
+      "role": "regression",
+      "training_cutoff": "2025-06-30"
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "protenix-v2.pt",
+      "kind": "url",
+      "url": "https://protenix.tos-cn-beijing.volces.com/checkpoint/protenix-v2.pt",
+      "destination": "checkpoint/protenix-v2.pt",
+      "sha256": null,
+      "role": "checkpoint"
+    },
+    {
+      "id": "protenix_base_20250630_v1.0.0.pt",
+      "kind": "url",
+      "url": "https://protenix.tos-cn-beijing.volces.com/checkpoint/protenix_base_20250630_v1.0.0.pt",
+      "destination": "checkpoint/protenix_base_20250630_v1.0.0.pt",
+      "sha256": null,
+      "role": "checkpoint"
+    },
+    {
+      "id": "components.cif",
+      "kind": "url",
+      "url": "https://protenix.tos-cn-beijing.volces.com/common/components.cif",
+      "destination": "common/components.cif",
+      "sha256": null,
+      "role": "ccd_or_template_metadata"
+    },
+    {
+      "id": "components.cif.rdkit_mol.pkl",
+      "kind": "url",
+      "url": "https://protenix.tos-cn-beijing.volces.com/common/components.cif.rdkit_mol.pkl",
+      "destination": "common/components.cif.rdkit_mol.pkl",
+      "sha256": null,
+      "role": "ccd_or_template_metadata"
+    },
+    {
+      "id": "clusters-by-entity-40.txt",
+      "kind": "url",
+      "url": "https://protenix.tos-cn-beijing.volces.com/common/clusters-by-entity-40.txt",
+      "destination": "common/clusters-by-entity-40.txt",
+      "sha256": null,
+      "role": "ccd_or_template_metadata"
+    },
+    {
+      "id": "obsolete_release_date.csv",
+      "kind": "url",
+      "url": "https://protenix.tos-cn-beijing.volces.com/common/obsolete_release_date.csv",
+      "destination": "common/obsolete_release_date.csv",
+      "sha256": null,
+      "role": "ccd_or_template_metadata"
+    },
+    {
+      "id": "obsolete_to_successor.json",
+      "kind": "url",
+      "url": "https://protenix.tos-cn-beijing.volces.com/common/obsolete_to_successor.json",
+      "destination": "common/obsolete_to_successor.json",
+      "sha256": null,
+      "role": "ccd_or_template_metadata"
+    },
+    {
+      "id": "release_date_cache.json",
+      "kind": "url",
+      "url": "https://protenix.tos-cn-beijing.volces.com/common/release_date_cache.json",
+      "destination": "common/release_date_cache.json",
+      "sha256": null,
+      "role": "ccd_or_template_metadata"
+    }
+  ],
+  "binding_kinds": [
+    "executable",
+    "venv",
+    "conda",
+    "sif"
+  ],
+  "entrypoint": "python"
+}

@@ -1,0 +1,50 @@
+--- a/run.py
++++ b/run.py
+@@ -24,7 +24,7 @@
+ from sc_utils import Packer, pack_side_chains
+
+
+-def main(args) -> None:
++def predict(args, loaded) -> None:
+     """
+     Inference function
+     """
+@@ -51,6 +51,10 @@
+     if args.save_stats:
+         if not os.path.exists(base_folder + "stats"):
+             os.makedirs(base_folder + "stats", exist_ok=True)
++    return predict_backbone(args, loaded, device, base_folder, seed)
++
++
++def load_models(args, device):
+     if args.model_type == "protein_mpnn":
+         checkpoint_path = args.checkpoint_protein_mpnn
+     elif args.model_type == "ligand_mpnn":
+@@ -117,6 +121,11 @@
+         model_sc.to(device)
+         model_sc.eval()
+
++    return model, model_sc if args.pack_side_chains else None, checkpoint_path, atom_context_num
++
++
++def predict_backbone(args, loaded, device, base_folder, seed):
++    model, model_sc, checkpoint_path, atom_context_num = loaded
+     if args.pdb_path_multi:
+         with open(args.pdb_path_multi, "r") as fh:
+             pdb_paths = list(json.load(fh))
+@@ -674,7 +683,7 @@
+                         )
+
+
+-if __name__ == "__main__":
++def argument_parser():
+     argparser = argparse.ArgumentParser(
+         formatter_class=argparse.ArgumentDefaultsHelpFormatter
+     )
+@@ -986,5 +995,4 @@
+         help="1-pack side chains using ligand context, 0 - do not use it.",
+     )
+
+-    args = argparser.parse_args()
+-    main(args)
++    return argparser

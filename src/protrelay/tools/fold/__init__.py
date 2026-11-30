@@ -1,0 +1,1 @@
+"""Native structure prediction adapters."""

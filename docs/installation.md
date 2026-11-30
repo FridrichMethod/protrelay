@@ -1,0 +1,28 @@
+# Install the CPU package and optional native tools
+
+Use the wheel directly in a Python 3.11+ environment. For development, run
+`make check` to build and install a wheel in an isolated test environment. To
+test a particular wheel, run `make WHEEL=/absolute/path/to/protrelay.whl check`
+using its full distribution filename. CPU installation includes adapter code,
+native drivers and small input resources. Supply upstream sources, model weights,
+databases and any required license separately.
+
+`protrelay install TOOL` prints the adapter's native installation instructions,
+model/source lock and supported pre-resolved profiles. Existing local installations
+or Apptainer images can be bound directly as described in [environments](environments.md).
+Record actual source, assets, dtype, device and runtime provenance for each run.
+
+For RFD4 and BindCraft2 an operator can install a hash-locked Conda environment
+from an existing, clean upstream checkout. A destination is dedicated to that
+source and package resolution. This operation invokes Conda and uv and may
+download large dependencies. Run it only during explicit deployment.
+
+```sh
+protrelay install rfd4 --profile local-blackwell --source /deploy/RFD4-Proteina \
+  --destination /deploy/envs/rfd4 --apply
+```
+
+The returned binding names the interpreter prefix and entry point. Complete its
+native and asset fields from the chosen adapter's guide. Keep the source checkout
+at its declared path for the editable upstream installation. Installing or
+updating the CPU wheel and running an ordinary worker do not run this recipe.

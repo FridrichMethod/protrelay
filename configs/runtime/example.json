@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "bindings": {
+    "colabfold": {
+      "kind": "executable",
+      "entrypoint": "python3",
+      "version_argv": ["--version"]
+    }
+  }
+}

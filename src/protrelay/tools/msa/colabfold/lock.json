@@ -1,0 +1,11 @@
+{
+  "implementation": "protrelay standard library ticket transport",
+  "protocol_reference": {
+    "source_url": "https://github.com/jwohlwend/boltz.git",
+    "commit": "89548dacc84a22186f061449c4562ddb9a2ebc44",
+    "file": "src/boltz/data/msa/mmseqs2.py",
+    "upstream_protocol": "https://github.com/sokrypton/ColabFold"
+  },
+  "requires_python": ">=3.11",
+  "database_revision": "set per request"
+}

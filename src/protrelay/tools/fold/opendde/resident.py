@@ -1,0 +1,135 @@
+"""Keep one pinned OpenDDE inference runner across offline, B=1 requests."""
+
+from __future__ import annotations
+
+import importlib
+import os
+import shlex
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import patch
+
+from . import _kernel_policy, _opendde_driver
+
+RNG_POLICY = "opendde-native-per-job-seed-v1"
+
+
+class Adapter:
+    """Retain verified weights and rebind the input pipeline for every complex."""
+
+    def __init__(self, request):
+        self.binding = _opendde_driver.asset_binding(request["runtime"])
+        source = _opendde_driver.verify_binding(self.binding)
+        os.environ["OPENDDE_RIGID_CONTACT"] = "off"
+        self.native = _opendde_driver.offline_runner(source)
+        self.native.init_logging()
+        self.selection = None
+        policy = _kernel_policy.normalize_policy(request["use_kernels"])
+        if policy == "auto":
+            self.selection = _kernel_policy.resident_decision(request)
+            if self.selection["selected_dtype"] != request["settings"]["dtype"]:
+                raise ValueError(
+                    "Allocated device selected a dtype outside the requested fold protocol"
+                )
+        fused = (
+            self.selection["selected_kernel_backend"] == "fused"
+            if self.selection
+            else policy == "true"
+        )
+        args = _opendde_driver.native_arguments(
+            request["input"],
+            request["out"],
+            self.binding,
+            request["seed"],
+            samples=request["settings"]["samples_per_seed"],
+            guided=request["guided"],
+            kernel="cuequivariance" if fused else "torch",
+            settings=request["settings"],
+        )
+        configs = self.native.build_inference_config(
+            arg_str=shlex.join(args[1:]), fill_required_with_null=True
+        )
+        runner_type = self.native.InferenceRunner
+        original_load = runner_type.load_checkpoint
+        with patch.object(
+            runner_type, "load_checkpoint", autospec=True, side_effect=original_load
+        ) as load:
+            self.runner = runner_type(configs)
+        if self.runner.configs.dtype != request["settings"]["dtype"]:
+            raise ValueError(
+                "Effective OpenDDE dtype differs from requested fold protocol"
+            )
+        if load.call_count != 1:
+            raise RuntimeError(
+                f"OpenDDE initialized its checkpoint {load.call_count} times"
+            )
+        if self.runner.device.type != "cuda" or self.runner.foldcp_config.enabled:
+            raise RuntimeError("Resident OpenDDE requires a single CUDA device")
+        # init_env resolves runtime-dependent values once. Length-based mutations by
+        # infer_predict apply to a deep copy for each complex.
+        self.base = self.runner.configs.model_copy(deep=True)
+        self.initialization_timings = {
+            "runner_class": type(self.runner).__name__,
+            "checkpoint_loads": load.call_count,
+        }
+
+    def predict(self, request):
+        """Run the native feature, seed, diffusion and output lifecycle for one owner."""
+        if self.binding != _opendde_driver.asset_binding(request["runtime"]):
+            raise ValueError(
+                "OpenDDE source or asset binding changed in a resident session"
+            )
+        configs = self.base.model_copy(deep=True)
+        configs.input_json_path = request["input"]
+        configs.dump_dir = request["out"]
+        configs.seeds = [request["seed"]]
+        configs.sample_diffusion.N_sample = request["settings"]["samples_per_seed"]
+        configs.sample_diffusion.guidance["enable"] = request["guided"]
+        self.runner.update_model_configs(configs)
+        self.runner.init_basics()
+        self.runner.init_dumper(
+            need_atom_confidence=True, sorted_by_ranking_score=False
+        )
+        trace = nullcontext(None)
+        if self.selection is not None:
+            _kernel_policy.bind_resident_selection(self.selection, Path(request["out"]))
+            from ._native_compute import NativeCompute
+
+            trace = NativeCompute(Path(request["out"]).parent / "native-compute.json")
+        with trace as active:
+            if active:
+                if self.selection["selected_kernel_backend"] == "fused":
+                    importlib.import_module("cuequivariance_torch.primitives.triangle")
+                    active.watch_cueq()
+                active.watch_forward(type(self.runner), "predict")
+            native_forward = self.runner.predict
+            features = []
+
+            def observed(data):
+                dimensions = {
+                    key: int(data[key])
+                    for key in ("N_asym", "N_token", "N_atom", "N_msa")
+                }
+                features.append({"sample_name": str(data["sample_name"]), **dimensions})
+                return native_forward(data)
+
+            with patch.object(self.runner, "predict", new=observed):
+                self.native.infer_predict(self.runner, configs)
+            if len(features) != 1:
+                raise RuntimeError(
+                    f"OpenDDE expected one complex forward, saw {len(features)}"
+                )
+        return {
+            "input_json": configs.input_json_path,
+            "native_features": features[0],
+            "dump_dir": self.runner.dump_dir,
+            "dtype": configs.dtype,
+            "complex_batch_size": 1,
+            "samples_per_seed": configs.sample_diffusion.N_sample,
+            "seeds": configs.seeds,
+            "sorted_by_ranking_score": configs.sorted_by_ranking_score,
+            "guidance": request["guided"],
+            "num_cycles": configs.model.N_cycle,
+            "num_steps": configs.sample_diffusion.N_step,
+            "native_draw_chunk_size": configs.infer_setting.sample_diffusion_chunk_size,
+        }

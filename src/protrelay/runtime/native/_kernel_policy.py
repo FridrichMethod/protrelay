@@ -1,0 +1,377 @@
+"""Select optional model operators in the allocated vendor environment.
+
+The subprocess smoke can fail without contaminating the native model's CUDA
+context. Selection receipts describe the smoke and policy, while native forward
+observations are produced separately.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import runpy
+import shlex
+import subprocess
+import sys
+from collections.abc import Callable
+from contextlib import ExitStack
+from importlib import import_module
+from pathlib import Path
+from typing import Any, Literal
+from unittest.mock import patch
+
+Policy = Literal["auto", "true", "false"]
+HERE = Path(__file__).resolve()
+
+
+def normalize_policy(value: object) -> Policy:
+    """Translate historical boolean settings without string truthiness."""
+    if value is None or value is False or value == "false":
+        return "false"
+    if value is True or value == "true":
+        return "true"
+    if value == "auto":
+        return "auto"
+    raise ValueError(f"use_kernels must be auto, true or false, got {value!r}")
+
+
+def select_kernel(
+    policy: Policy, cc: tuple[int, int], smoke: Callable[[], str | None]
+) -> tuple[str, str | None]:
+    """Resolve optional dispatch from capability and a completed smoke."""
+    if policy == "false" or (policy == "auto" and cc[0] == 7):
+        return "reference", None
+    if policy == "true":
+        return "fused", None
+    error = smoke()
+    return ("fused" if error is None else "reference"), error
+
+
+def allocated_device(torch: Any) -> dict[str, Any]:
+    """Use CUDA's visible-device namespace in the current interpreter."""
+    if not torch.cuda.is_available() or torch.cuda.device_count() != 1:
+        raise RuntimeError("Kernel auto requires exactly one visible CUDA GPU")
+    props = torch.cuda.get_device_properties(0)
+    device_uuid = str(props.uuid).removeprefix("GPU-")
+    return {
+        "name": props.name,
+        "cc": list(torch.cuda.get_device_capability(0)),
+        "uuid": "GPU-" + device_uuid,
+        "total_mib": props.total_memory // (1024 * 1024),
+        "cuda": torch.version.cuda,
+        "torch": torch.__version__,
+        "python": sys.executable,
+    }
+
+
+def _validate(torch: Any, value: Any, shape: Any) -> None:
+    torch.cuda.synchronize()
+    if (
+        value.shape != shape
+        or not value.is_cuda
+        or not torch.isfinite(value).all().item()
+    ):
+        raise RuntimeError(
+            "CUDA smoke returned the wrong shape, device or nonfinite output"
+        )
+
+
+def _observe(owner, name, dispatch, label):
+    operation = getattr(owner, name)
+    if callable(getattr(operation, "forward", None)):
+        owner, name, operation = operation, "forward", operation.forward
+
+    def observed(*args, **kwargs):
+        value = operation(*args, **kwargs)
+        dispatch.add(label)
+        return value
+
+    return patch.object(owner, name, observed)
+
+
+def _cueq(torch: Any, dtype: Any, backend: str) -> None:
+    from cuequivariance_torch.primitives.triangle import (
+        triangle_attention,
+        triangle_multiplicative_update,
+    )
+
+    width = 128
+    channels = {"protenix": 256, "opendde": 384}.get(backend, 128)
+    heads = 8 if backend == "protenix" else 4
+    pair = torch.randn((1, width, width, channels), device="cuda", dtype=dtype)
+    ones = torch.ones(channels, device="cuda", dtype=dtype)
+    zeros = torch.zeros_like(ones)
+    weights = torch.eye(channels, device="cuda", dtype=dtype)
+    mask = torch.ones(pair.shape[:-1], device="cuda", dtype=dtype)
+    q = torch.rand((1, width, heads, width, 32), device="cuda", dtype=dtype)
+    bias = torch.zeros((1, 1, heads, width, width), device="cuda", dtype=dtype)
+    dispatch: set[str] = set()
+    tmu = import_module("cuequivariance_ops_torch.triangle_multiplicative_update")
+    with (
+        _observe(tmu, "fused_sigmoid_gated_dual_gemm", dispatch, "multiplication"),
+        _observe(torch.ops.cuequivariance, "triangle_attention", dispatch, "attention"),
+    ):
+        result = triangle_multiplicative_update(
+            pair,
+            direction="outgoing",
+            mask=mask,
+            norm_in_weight=ones,
+            norm_in_bias=zeros,
+            p_in_weight=weights.repeat(2, 1),
+            g_in_weight=weights.repeat(2, 1),
+            norm_out_weight=ones,
+            norm_out_bias=zeros,
+            p_out_weight=weights,
+            g_out_weight=weights,
+            eps=1e-5,
+        )
+        _validate(torch, result, pair.shape)
+        result = triangle_attention(
+            q, q, q, bias, mask=mask[:, :, None, None, :].bool(), scale=32**-0.5
+        )
+        _validate(torch, result, q.shape)
+    if dispatch != {"attention", "multiplication"}:
+        raise RuntimeError(
+            f"cuEquivariance fused smoke reached only {sorted(dispatch)}"
+        )
+
+
+def _esm(torch: Any, dtype: Any) -> None:
+    from esm.models.esmfold2 import layers
+
+    pair = torch.randn((1, 32, 32, 256), device="cuda", dtype=dtype)
+    token = torch.randn((1, 32, 768), device="cuda", dtype=dtype)
+    mask = torch.ones((1, 32), device="cuda", dtype=torch.bool)
+    pair_mask = torch.ones(pair.shape[:-1], device="cuda", dtype=torch.float32)
+    block = layers.PairUpdateBlock(256).to(device="cuda").eval()
+    attention = (
+        layers.AttentionPairBias(768, 256, 16, use_conditioning=False).cuda().eval()
+    )
+    block.set_kernel_backend("fused")
+    attention.set_kernel_backend("fused")
+    dispatch: set[str] = set()
+    with ExitStack() as stack, torch.autocast("cuda", dtype=dtype):
+        for symbol, name in (
+            ("_fused_trimul_with_residual", "triangle"),
+            ("_fused_pair_bias", "pair_bias"),
+        ):
+            stack.enter_context(_observe(layers, symbol, dispatch, name))
+        stack.enter_context(
+            _observe(block.pair_transition, "_fused_swiglu", dispatch, "swiglu")
+        )
+        _validate(torch, block(pair, pair_mask), pair.shape)
+        _validate(torch, attention(token, None, pair, attention_mask=mask), token.shape)
+    if dispatch != {"triangle", "pair_bias", "swiglu"}:
+        raise RuntimeError(f"ESMFold2 fused smoke reached only {sorted(dispatch)}")
+
+
+def _pxdesign(torch: Any, dtype: Any) -> None:
+    os.environ["LAYERNORM_TYPE"] = "fast_layernorm"
+    from protenix.openfold_local.model.primitives import LayerNorm
+
+    layer = LayerNorm(128).to("cuda")
+    if type(layer).__name__ != "FusedLayerNorm":
+        raise RuntimeError(
+            "PXDesign did not load its GPU layer normalization extension"
+        )
+    sample = torch.ones((4, 16, 128), device="cuda", dtype=dtype)
+    _validate(torch, layer(sample), sample.shape)
+
+
+def probe(backend: str, requested_dtype: str, binding: Path | None = None) -> None:
+    """Run both device visibility and applicable optional primitives."""
+    import torch
+
+    dtype = torch.bfloat16 if requested_dtype == "bf16" else torch.float32
+    with torch.inference_mode():
+        if backend == "reference":
+            eye = torch.eye(16, device="cuda", dtype=torch.float32)
+            result = eye @ eye
+            _validate(torch, result, eye.shape)
+            if not torch.equal(result, eye):
+                raise RuntimeError(
+                    "CUDA identity product differs from the expected matrix"
+                )
+        elif backend in {"boltz", "boltzgen", "protenix", "opendde"}:
+            _cueq(torch, dtype, backend)
+        elif backend == "pxdesign":
+            if binding is None:
+                raise ValueError("PXDesign fused probe requires a frozen extension")
+            extension = runpy.run_path(
+                str(HERE.parents[2] / "tools/design/pxdesign/_pxdesign_layernorm.py")
+            )
+            extension["load"](json.loads(binding.read_text(encoding="utf-8")))
+            if dtype != torch.float32:
+                _pxdesign(torch, torch.float32)
+            _pxdesign(torch, dtype)
+        elif backend.startswith("esmfold2"):
+            _esm(torch, dtype)
+        else:
+            raise ValueError(f"No optional primitive smoke for {backend}")
+
+
+def _isolated_probe(
+    backend: str, dtype: str, binding: Path | None = None
+) -> str | None:
+    command = [sys.executable, "-P", "-B", str(HERE), "probe", backend, dtype]
+    if binding is not None:
+        command.extend(["--pxdesign-layernorm", str(binding)])
+    try:
+        result = subprocess.run(
+            command,
+            timeout=120,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        return str(error)
+    return (
+        None if result.returncode == 0 else result.stdout or f"Exit {result.returncode}"
+    )
+
+
+def decision(backend: str, dtype: str, receipt: Path) -> dict[str, Any]:
+    """Record isolated reference and optional execution on the allocated GPU."""
+    if dtype not in {"bf16", "fp32"}:
+        raise ValueError(f"Unsupported native precision: {dtype!r}")
+    import torch
+
+    device = allocated_device(torch)
+    cc = tuple(device["cc"])
+    binding_path = receipt.with_name("pxdesign-layernorm-binding.json")
+    binding = (
+        json.loads(binding_path.read_text(encoding="utf-8"))
+        if backend == "pxdesign" and binding_path.is_file()
+        else None
+    )
+    errors = {}
+    reference_error = _isolated_probe("reference", "fp32")
+    if reference_error is not None:
+        errors["reference"] = reference_error
+    selected = None
+    if reference_error is None:
+        optional_policy: Policy = (
+            "false"
+            if (
+                backend in {"ligandmpnn", "rfd4"}
+                or (backend == "pxdesign" and binding is None)
+            )
+            else "auto"
+        )
+        selected, optional_error = select_kernel(
+            optional_policy,
+            cc,
+            lambda: (
+                _isolated_probe(backend, dtype, binding_path)
+                if binding is not None
+                else _isolated_probe(backend, dtype)
+            ),
+        )
+        if optional_error is not None:
+            errors["fused"] = optional_error
+    result = {
+        "requested_kernel_policy": "auto",
+        "selected_kernel_backend": selected,
+        "requested_dtype": dtype,
+        "device": device,
+        "probe_errors": errors,
+        "reference_smoke_ok": reference_error is None,
+        "optional_path_applicable": backend not in {"ligandmpnn", "rfd4"},
+        "selected_dtype": "fp32"
+        if cc[0] == 7
+        and (
+            backend in {"boltz", "boltzgen", "pxdesign", "protenix", "opendde", "rfd4"}
+            or backend.startswith("esmfold2")
+        )
+        else dtype,
+    }
+    if binding is not None:
+        result["pxdesign_fast_layernorm"] = binding
+    with receipt.open("x", encoding="utf-8") as handle:
+        json.dump(result, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    if selected is None:
+        raise RuntimeError("CUDA reference smoke failed. See " + str(receipt))
+    return result
+
+
+def shell_selection(
+    backend: str, dtype: str, out: Path, *, standalone: bool = False
+) -> str:
+    """Read the decision from the vendor interpreter, after setting its environment."""
+    setup = []
+    if standalone:
+        template = shlex.quote(str(out.resolve() / f".protrelay-{backend}.XXXXXXXX"))
+        setup = [
+            f'RR_EVIDENCE="$(mktemp -d {template})" || exit $?',
+            'RR_SELECTION="$RR_EVIDENCE/kernel-selection.json"',
+        ]
+        receipt = '"$RR_SELECTION"'
+    else:
+        receipt = shlex.quote(str(out.resolve() / "kernel-selection.json"))
+    command = shlex.join(["python", "-P", "-B", str(HERE), "decide", backend, dtype])
+    query = shlex.quote(
+        'import json,sys; print(json.load(open(sys.argv[1]))["selected_dtype"])'
+    )
+    return "\n".join(
+        [
+            *setup,
+            f'RR_KERNEL="$({command} {receipt})" || exit $?',
+            f'RR_DTYPE="$(python -c {query} {receipt})" || exit $?',
+        ]
+    )
+
+
+def resident_decision(request: dict[str, Any]) -> dict[str, Any]:
+    """Resolve once per new resident CUDA process."""
+    dtype = request["settings"].get("dtype", "bf16")
+    return decision(
+        request["backend"], dtype, Path(request["out"]).parent / "kernel-selection.json"
+    )
+
+
+def bind_resident_selection(selection: dict[str, Any], output: Path) -> None:
+    """Keep one decision receipt per task and refuse a changed CUDA device."""
+    import torch
+
+    if selection["device"] != allocated_device(torch):
+        raise RuntimeError(
+            "Resident model CUDA device differs from its kernel selection"
+        )
+    receipt = output.parent / "kernel-selection.json"
+    if receipt.exists():
+        if json.loads(receipt.read_text(encoding="utf-8")) != selection:
+            raise ValueError("Resident task already has a different kernel selection")
+        return
+    with receipt.open("x", encoding="utf-8") as handle:
+        json.dump(selection, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("decide", "probe"))
+    parser.add_argument("backend")
+    parser.add_argument("dtype", choices=("bf16", "fp32"))
+    parser.add_argument("receipt", nargs="?", type=Path)
+    parser.add_argument("--pxdesign-layernorm", type=Path)
+    args = parser.parse_args()
+    if args.pxdesign_layernorm is not None and (args.action, args.backend) != (
+        "probe",
+        "pxdesign",
+    ):
+        parser.error("A PXDesign extension requires the PXDesign probe")
+    if args.action == "probe":
+        probe(args.backend, args.dtype, args.pxdesign_layernorm)
+    else:
+        if args.receipt is None:
+            parser.error("A decision receipt path is required")
+        result = decision(args.backend, args.dtype, args.receipt)
+        print(result["selected_kernel_backend"])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,5 @@
+# Offline example. Supply the authorized account and scratch root for a deployment.
+site = "marlowe"
+project = "protrelay-example"
+account = "marlowe-m000000"
+remote_root = "/scratch/m000000/USER/protrelay"

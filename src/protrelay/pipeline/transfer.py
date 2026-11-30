@@ -1,0 +1,201 @@
+"""Stage verified parent geometry and return compact, evaluator-bound scores."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import shutil
+import tempfile
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from protrelay.contracts import Artifact, file_digest, identity
+
+
+@dataclass(frozen=True)
+class ParentOutcome:
+    """One campaign decision for a parent and one shared prediction."""
+
+    parent_id: str
+    prediction_id: str
+    disposition: str
+    measurements: dict[str, float | None]
+    evaluator: str
+    parameters: dict
+    inputs: dict[str, str]
+    evidence: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        if not all(
+            (self.parent_id, self.prediction_id, self.disposition, self.evaluator, self.inputs)
+        ):
+            raise ValueError("Incomplete parent outcome provenance")
+        if any(
+            isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+            for v in self.measurements.values()
+            if v is not None
+        ):
+            raise ValueError("Score measurements must be finite scalar values or None")
+        if any(not isinstance(v, str) or not v for v in self.inputs.values()):
+            raise ValueError("Every score input needs an identity")
+
+    @property
+    def score_id(self) -> str:
+        """Reuse a measurement only for the same inputs and evaluation protocol."""
+        return identity(
+            {
+                "schema_version": 1,
+                "parent_id": self.parent_id,
+                "prediction_id": self.prediction_id,
+                "evaluator": self.evaluator,
+                "parameters": self.parameters,
+                "inputs": self.inputs,
+            }
+        )
+
+
+def _outcome_index(outcomes: Iterable[ParentOutcome]) -> dict[str, ParentOutcome]:
+    indexed = {}
+    for outcome in outcomes:
+        if outcome.score_id in indexed and indexed[outcome.score_id] != outcome:
+            raise ValueError("Conflicting outcome from identical evaluation inputs")
+        indexed[outcome.score_id] = outcome
+    return indexed
+
+
+def _atomic_publish(payload: bytes, path: Path) -> None:
+    """Publish an immutable receipt; duplicate delivery must match byte for byte."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+            try:
+                os.link(temporary, path)
+            except FileExistsError:
+                if path.read_bytes() != payload:
+                    raise ValueError(f"Conflicting existing receipt {path}") from None
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def write_scores(outcomes: Iterable[ParentOutcome], path: Path) -> Artifact:
+    """Publish a complete score batch, including negatives and missing measurements."""
+    indexed = _outcome_index(outcomes)
+    rows = [{"score_id": key, **asdict(indexed[key])} for key in sorted(indexed)]
+    encoded = json.dumps({"schema_version": 1, "outcomes": rows}, sort_keys=True, allow_nan=False)
+    _atomic_publish((encoded + "\n").encode(), Path(path))
+    return Artifact.from_path("scores", path)
+
+
+def read_scores(path: Path | Artifact) -> list[ParentOutcome]:
+    """Validate evaluator-bound identity and read the compact returned decisions."""
+    local = path.verify() if isinstance(path, Artifact) else Path(path)
+    data = json.loads(local.read_bytes())
+    if data.get("schema_version") != 1:
+        raise ValueError("Unsupported score manifest schema")
+    rows = []
+    for row in data["outcomes"]:
+        score_id = row.pop("score_id")
+        outcome = ParentOutcome(**row)
+        if score_id != outcome.score_id:
+            raise ValueError("Score inputs or evaluator changed")
+        rows.append(outcome)
+    if len(_outcome_index(rows)) != len(rows):
+        raise ValueError("Duplicate score identity")
+    return rows
+
+
+def _stage(assets: Mapping[str, Artifact], destination: Path) -> dict[str, Artifact]:
+    """Build a checksummed, immutable directory, atomically visible to another site."""
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    staged = {}
+    members = {}
+    with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
+        bundle = Path(scratch) / "bundle"
+        bundle.mkdir()
+        for parent, artifact in sorted(assets.items()):
+            if not isinstance(parent, str) or not parent:
+                raise ValueError("Invalid parent identity")
+            source = artifact.verify()
+            # The native suffix informs format detection (including compressed CIF).
+            suffix = "".join(source.suffixes[-2:]) if source.suffix == ".gz" else source.suffix
+            name = artifact.sha256 + suffix
+            copy = bundle / name
+            if not copy.exists():
+                shutil.copyfile(source, copy)
+                if file_digest(copy) != artifact.sha256:
+                    raise ValueError(f"Source changed during staging for {parent}")
+            members[parent] = {"role": artifact.role, "path": name, "sha256": artifact.sha256}
+            staged[parent] = Artifact(artifact.role, str(destination / name), artifact.sha256)
+        document = json.dumps({"schema_version": 1, "members": members}, sort_keys=True)
+        manifest = bundle / "manifest.json"
+        manifest.write_text(document + "\n")
+        try:
+            bundle.rename(destination)
+        except OSError:
+            if not destination.is_dir():
+                raise
+            if (destination / "manifest.json").read_bytes() != manifest.read_bytes():
+                raise ValueError(
+                    f"Destination already contains another bundle: {destination}"
+                ) from None
+            allowed = {v["path"] for v in members.values()} | {"manifest.json"}
+            if {p.name for p in destination.iterdir()} != allowed:
+                raise ValueError(f"Unexpected files in staged bundle: {destination}") from None
+        for artifact in staged.values():
+            artifact.verify()
+    return staged
+
+
+def read_staged_parents(destination: Path) -> dict[str, Artifact]:
+    """Resolve a transferred bundle relative to its new root and verify every file."""
+    root = Path(destination)
+    document = json.loads((root / "manifest.json").read_bytes())
+    if document.get("schema_version") != 1:
+        raise ValueError("Unsupported staged parent schema")
+    assets = {}
+    for parent, metadata in document["members"].items():
+        name = metadata["path"]
+        if name in {"", ".", "..", "manifest.json"} or name != Path(name).name:
+            raise ValueError("Invalid staged filename")
+        path = root / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Expected a regular staged file for {parent}")
+        artifact = Artifact(metadata["role"], str(path), metadata["sha256"])
+        artifact.verify()
+        assets[parent] = artifact
+    return assets
+
+
+def stage_parents(parents: Mapping[str, Artifact], destination: Path) -> dict[str, Artifact]:
+    """Stage the declared lossless parent structures at the scoring site."""
+    return _stage(parents, destination)
+
+
+def export_backbones(
+    outcomes: Iterable[ParentOutcome],
+    backbones: Mapping[str, Artifact],
+    destination: Path,
+) -> dict[str, Artifact]:
+    """Fetch only positively selected native binder backbones at the generation site.
+
+    An optional parent_backbone input digest binds the score directly to a native
+    backbone. The caller supplies the parent-to-native-backbone map from generation
+    lineage when the scored parent geometry and the returned backbone differ.
+    """
+    selected = {}
+    for outcome in _outcome_index(outcomes).values():
+        if outcome.disposition == "pass":
+            artifact = backbones[outcome.parent_id]
+            if artifact.role != "backbone":
+                raise ValueError("Expected native backbone artifact from the generation owner")
+            if outcome.inputs.get("parent_backbone", artifact.sha256) != artifact.sha256:
+                raise ValueError("Returned backbone does not match scored parent")
+            selected[outcome.parent_id] = artifact
+    return _stage(selected, destination)

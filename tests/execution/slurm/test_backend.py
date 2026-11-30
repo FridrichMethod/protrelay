@@ -1,0 +1,315 @@
+"""Recorded Kit wire shapes with one isolated subprocess transport."""
+
+import json
+import shlex
+import subprocess
+from dataclasses import replace
+
+import pytest
+from protrelay.execution.coordinator import Assignment
+
+from protrelay.execution.slurm import (
+    KitClient,
+    KitError,
+    SiteProfile,
+    SlurmBackend,
+    Submission,
+    UnsupportedSchema,
+)
+
+
+class KitReplies:
+    def __init__(self, monkeypatch, tmp_path, site="sherlock", version="0.13.0"):
+        self.site = site
+        self.code = 0
+        self.body = {}
+        self.calls = []
+        self.version = version
+        monkeypatch.setattr(subprocess, "run", self.run)
+        self.executable = tmp_path / "bound-kit"
+        self.executable.touch(mode=0o755)
+        self.profile = SiteProfile(
+            site, tmp_path, "partition", False, False, tmp_path / "bindings"
+        )
+        self.job = Submission(tmp_path / "worker.sh", 30, 4, "8G", gpus=1)
+        self.assignment = Assignment("token1", site, "shard", "task", {}, ("m",))
+        self.backend = SlurmBackend(self.client(), lambda _: self.job)
+
+    def client(self):
+        return KitClient(self.profile, self.executable)
+
+    def run(self, command, **kwargs):
+        self.calls.append(command)
+        if command[-1] == "--version":
+            return subprocess.CompletedProcess(
+                command, 0, stdout=f"sherlock-kit {self.version} (git abc)\n", stderr=""
+            )
+        assert command[1:5] == [
+            "--site",
+            self.site,
+            "--project-dir",
+            str(self.profile.kit_project),
+        ]
+        body = {"schema_version": 1, "ok": self.code == 0, **self.body}
+        return subprocess.CompletedProcess(
+            command, self.code, stdout=json.dumps(body), stderr=""
+        )
+
+
+@pytest.mark.parametrize("version", ["0.13.0", "0.14.1"])
+@pytest.mark.parametrize("site", ["sherlock", "marlowe", "another"])
+def test_compatible_site_and_schema_additions(monkeypatch, tmp_path, site, version):
+    fake = KitReplies(monkeypatch, tmp_path, site, version)
+    fake.body = {
+        "action": "submitted",
+        "job_id": "23",
+        "executor": "ssh",
+        "future_field": [],
+        **({"site": site} if site != "sherlock" else {}),
+    }
+    observation = fake.backend.submit(fake.assignment)
+    assert (observation.state, observation.job_id) == ("pending", "23")
+    assert observation.provenance["kit"]["source"] == "git abc"
+    assert observation.provenance["kit"]["version"] == version
+    args = fake.calls[-1]
+    assert args[args.index("--submission-token") + 1] == fake.assignment.token
+    assert args[args.index("--task") + 1] == fake.assignment.token
+
+
+def test_old_kit_rejected_before_dispatch(monkeypatch, tmp_path):
+    with pytest.raises(KitError, match=">=0.13"):
+        KitReplies(monkeypatch, tmp_path, version="0.12.0")
+
+
+def test_unknown_schema_and_site_mismatch(monkeypatch, tmp_path):
+    fake = KitReplies(monkeypatch, tmp_path, "marlowe")
+    fake.body = {"schema_version": 2}
+    with pytest.raises(UnsupportedSchema):
+        fake.backend.submit(fake.assignment)
+    fake.body = {"executor": "ssh", "action": "submitted", "job_id": "42"}
+    with pytest.raises(KitError, match="different site"):
+        fake.backend.submit(fake.assignment)
+
+
+def test_unknown_reply_and_restart(monkeypatch, tmp_path):
+    fake = KitReplies(monkeypatch, tmp_path, "marlowe")
+    hint = shlex.join(
+        [
+            "shk",
+            "--project-dir",
+            str(tmp_path),
+            "--site",
+            "marlowe",
+            "--executor",
+            "ssh",
+            "status",
+            "--task",
+            "token1",
+            "--campaign",
+            "protrelay",
+        ]
+    )
+    fake.code = 5
+    fake.body = {
+        "action": "unknown",
+        "name": "shk.example.task.id",
+        "next": f"{hint} (not before 2040-01-01T00:00:00Z)",
+    }
+    result = fake.backend.submit(fake.assignment)
+    assert result.state == "unknown" and result.next == fake.body["next"]
+    assert result.check_after > 60
+    fake.body["next"] = fake.body["next"].replace("token1", "wrong")
+    with pytest.raises(KitError, match="different task"):
+        fake.backend.submit(fake.assignment)
+
+    # Restart opens the same Kit binding and uses the saved token after the deadline.
+    def no_preparation(_):
+        pytest.fail("status recovery prepared another submission")
+
+    restarted = SlurmBackend(fake.client(), no_preparation)
+    fake.code = 0
+    fake.body = status_reply("live")
+    assert restarted.status(fake.assignment).job_id == "42"
+    assert fake.calls[-1][-6:] == [
+        "status",
+        "--task",
+        "token1",
+        "--campaign",
+        "protrelay",
+        "--details",
+    ]
+    with pytest.raises(KitError, match="deadline"):
+        restarted.status(replace(fake.assignment, check_at=10**12))
+    fake.body = status_reply("failed")
+    terminal = restarted.status(replace(fake.assignment, job_id="42"))
+    assert terminal.state == "terminal" and not terminal.restartable
+
+
+def status_reply(state):
+    tasks = {
+        "count": 1,
+        "missing": 0,
+        "pending": int(state == "live"),
+        "running": 0,
+        "completed": 0,
+        "failed": int(state == "failed"),
+    }
+    details = {
+        "queue": [{"comment": "token1"}] if state == "live" else [],
+        "jobs": [],
+        "complete": True,
+    }
+    current = {
+        "job_id": "42",
+        "tasks": tasks,
+        "cost": {"final": state == "failed"},
+        "anomalies": [],
+    }
+    return {
+        "site": "marlowe",
+        "executor": "ssh",
+        "truncated": False,
+        "details": details,
+        "names": [
+            {
+                "state": state,
+                "task": "token1",
+                "campaign": "protrelay",
+                "current": current,
+                "history": [],
+            }
+        ],
+    }
+
+
+def test_partial_or_unresolved_array_keeps_claim(monkeypatch, tmp_path):
+    fake = KitReplies(monkeypatch, tmp_path, "marlowe")
+    assignment = replace(
+        fake.assignment, job_id="42", admit=("a", "b"), shard={"slurm_array_count": 2}
+    )
+    fake.body = status_reply("failed")
+    assert fake.backend.status(assignment).state == "unknown"
+    fake.body["details"]["complete"] = False
+    assert fake.backend.status(fake.assignment).state == "unknown"
+    fake.body = status_reply("live")
+    fake.body["details"]["queue"][0]["comment"] = "other"
+    assert fake.backend.status(fake.assignment).state == "unknown"
+    fake.body = status_reply("new")
+    fake.body["names"][0]["current"] = None
+    assert fake.backend.status(fake.assignment).state == "unknown"
+
+
+def test_reservations_cover_every_element_and_restart(monkeypatch, tmp_path):
+    fake = KitReplies(monkeypatch, tmp_path, "marlowe")
+    fake.backend.client.profile = replace(fake.profile, billed=True)
+    fake.job = replace(
+        fake.job, count=2, restarts=1, authorized_core_hours=8, authorized_gpu_hours=2
+    )
+    assignment = replace(
+        fake.assignment, admit=("a", "b"), shard={"slurm_array_count": 2}
+    )
+    result = fake.backend.submit(assignment)
+    assert result.state == "not_submitted" and "reservation" in str(result.provenance)
+    assert all(call[-1] == "--version" for call in fake.calls)
+    reserved = {"billed": True, "core_hours": 8, "gpu_hours": 2}
+    assignment = replace(assignment, provenance={"reserved_cost": reserved})
+    fake.body = {
+        "action": "submitted",
+        "job_id": "42",
+        "executor": "ssh",
+        "site": "marlowe",
+    }
+    assert fake.backend.submit(assignment).state == "pending"
+    fake.job = replace(fake.job, authorized_gpu_hours=1.9)
+    result = fake.backend.submit(assignment)
+    assert result.state == "not_submitted" and "bound" in str(result.provenance)
+
+
+def test_retryable_refusals_preserve_live_ownership(monkeypatch, tmp_path):
+    fake = KitReplies(monkeypatch, tmp_path)
+    fake.code = 3
+    fake.body = {"error": "live"}
+    assert fake.backend.submit(fake.assignment).state == "unknown"
+    fake.body = {"action": "preflight", "job_submitted": False}
+    assert fake.backend.submit(fake.assignment).state == "not_submitted"
+
+
+@pytest.mark.parametrize("site", ["sherlock", "marlowe"])
+def test_packaged_profiles(site):
+    profile = SiteProfile.example(site)
+    assert profile.site == site and profile.billed == (site == "marlowe")
+    assert (profile.kit_project / "sherlock-kit.toml").is_file()
+    assert profile.runtime_bindings.is_file()
+
+
+def test_batch_status_resolves_tokens_in_the_returned_order(monkeypatch, tmp_path):
+    fake = KitReplies(monkeypatch, tmp_path, "marlowe")
+    fake.body = status_reply("failed")
+    failed = fake.body["names"][0]
+    failed["name"] = "shk.failed"
+    pending = status_reply("live")["names"][0]
+    pending.update(task="token2", name="shk.pending")
+    pending["current"]["job_id"] = "51"
+    fake.body["names"] = [pending, failed]
+    fake.body["details"]["queue"].append({"name": "shk.pending", "comment": "token2"})
+    result = fake.backend.status_many(
+        [fake.assignment, replace(fake.assignment, token="token2")]
+    )
+    assert result["token1"].state == "terminal"
+    assert (result["token2"].state, result["token2"].job_id) == ("pending", "51")
+    assert fake.calls[-1].count("status") == 1
+
+
+def test_staging_preserves_request_and_splits_members(monkeypatch, tmp_path):
+    from dataclasses import asdict
+
+    from protrelay.execution.worker import task_identity
+
+    from protrelay.contracts import Artifact
+    from protrelay.execution.slurm import stage_workers
+
+    fake = KitReplies(monkeypatch, tmp_path)
+    source = tmp_path / "original.pdb.gz"
+    source.write_bytes(b"coords")
+    artifact = Artifact.from_path("structure", source)
+    shard = {
+        "schema_version": 1,
+        "shard_id": "s",
+        "tool": "opendde",
+        "protocol": {"dtype": "fp32"},
+        "members": [{"member_id": key} for key in ["a", "b", "c"]],
+        "inputs": [asdict(artifact)],
+        "slurm_array_count": 2,
+    }
+    assignment = replace(
+        fake.assignment,
+        shard=shard,
+        task_id=task_identity(shard),
+        admit=("a", "b", "c"),
+    )
+    client = fake.client()
+    seen = []
+
+    def push(bundle, remote):
+        seen.extend(
+            json.loads(path.read_text())
+            for path in sorted(bundle.glob("worker-*.json"))
+        )
+        assert (
+            bundle / "inputs" / (artifact.sha256 + ".pdb.gz")
+        ).read_bytes() == b"coords"
+        assert remote == "/input/token1"
+        return "e" * 64
+
+    monkeypatch.setattr(client, "stage", push)
+    staged = stage_workers(
+        client,
+        assignment,
+        remote_inputs="/input",
+        remote_outputs="/output",
+        local_scratch=tmp_path,
+    )
+    assert [doc["admit"] for doc in seen] == [["a", "c"], ["b"]]
+    assert all(task_identity(doc) == assignment.task_id for doc in seen)
+    assert len(set(staged.output_dirs)) == 2
+    assert staged.input_bundle == ("/input/token1", "e" * 64)

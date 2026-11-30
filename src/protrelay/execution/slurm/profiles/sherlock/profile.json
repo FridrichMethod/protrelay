@@ -1,0 +1,8 @@
+{
+  "site": "sherlock",
+  "kit_project": ".",
+  "partition": "gpu",
+  "billed": false,
+  "requeue": false,
+  "runtime_bindings": "sherlock-bindings.json"
+}

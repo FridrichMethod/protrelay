@@ -1,0 +1,418 @@
+"""Finite native shards with per-member receipts and deterministic replay."""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import math
+import os
+import re
+import subprocess
+import tempfile
+from dataclasses import asdict
+from pathlib import Path
+
+from protrelay.contracts import Artifact, NativeInvocation, ToolResult, identity
+from .protocol import check_binding, check_invocation, check_observed, portable
+
+
+class PublicationError(Exception):
+    """A verified native return could not be durably published."""
+
+
+def write_json(path: Path, value) -> None:
+    """Atomically publish an fsynced JSON document on the destination filesystem."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            json.dump(value, stream, allow_nan=False, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+        except BaseException:
+            pending.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(pending, path)
+        descriptor = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def identifier(value: str) -> str:
+    if not isinstance(value, str) or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value
+    ):
+        raise ValueError("Invalid ID for local storage")
+    return value
+
+
+def members_of(shard: dict) -> list[str]:
+    if shard.get("schema_version") != 1:
+        raise ValueError("Unsupported shard schema")
+    identifier(shard["shard_id"])
+    ids = [identifier(entry["member_id"]) for entry in shard["members"]]
+    if not ids or len(ids) != len(set(ids)):
+        raise ValueError("A finite shard needs distinct ordered members")
+    if not isinstance(shard["protocol"], dict) or not shard["protocol"].get("dtype"):
+        raise ValueError("Protocol requires the effective dtype")
+    if shard["tool"] == "rfd4" and (len(ids) > 1 or "unit_spec" in shard):
+        unit = shard.get("unit_spec", {})
+        if (
+            [entry["member_id"] for entry in unit.get("members", [])] != ids
+            or type(unit.get("seed")) is not int
+            or type(unit.get("batch_size")) is not int
+            or unit["batch_size"] <= 0
+        ):
+            raise ValueError(
+                "RFD4 replay requires seed, ordered members and the frozen native width"
+            )
+    return ids
+
+
+def task_identity(shard: dict) -> str:
+    members_of(shard)
+    inputs = [
+        {"role": item["role"], "sha256": item["sha256"]}
+        for item in shard.get("inputs", [])
+    ]
+    roles = [item["role"] for item in inputs]
+    if len(set(roles)) != len(roles):
+        raise ValueError("Duplicate input artifact roles")
+    locators = {str(item["path"]): item["role"] for item in shard.get("inputs", [])}
+    members = portable(shard["members"], locators, roles)
+    unit = portable(shard.get("unit_spec"), locators, roles)
+    return identity(
+        {
+            "tool": shard["tool"],
+            "protocol": shard["protocol"],
+            "members": members,
+            "unit": unit,
+            "inputs": sorted(inputs, key=lambda x: x["role"]),
+        }
+    )
+
+
+def read_result(row: dict) -> ToolResult:
+    result = ToolResult(
+        **(row | {"artifacts": tuple(Artifact(**a) for a in row["artifacts"])})
+    )
+    if result.state not in {"complete", "failed", "rejected", "missing"}:
+        raise ValueError("Unknown native disposition")
+    for artifact in result.artifacts:
+        artifact.verify()
+    return result
+
+
+def _resolve(value, inputs):
+    if isinstance(value, dict):
+        if value.keys() == {"$artifact"}:
+            return inputs[value["$artifact"]]
+        return {k: _resolve(v, inputs) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve(v, inputs) for v in value]
+    return value
+
+
+def _prepare(module, spec, inputs, binding, workdir, protocol):
+    spec = _resolve(spec, inputs)
+    native = dict(binding.get("native", {}))
+    if binding.get("assets"):
+        native["assets"] = binding["assets"]
+    if receipt := binding.get("source", {}).get("asset_receipt"):
+        native["asset_identity"] = receipt
+    supplied = spec.get("runtime", {})
+    if any(supplied[k] != native[k] for k in native.keys() & supplied.keys()):
+        raise ValueError(
+            "Adapter runtime option conflicts with the bound native installation"
+        )
+    inv = module.prepare(spec | {"runtime": native | supplied}, workdir)
+    check_invocation(inv, protocol, binding)
+    return inv
+
+
+def _failure(tool, member, exc):
+    return ToolResult(
+        member, tool, "failed", metadata={"error": str(exc), "kind": type(exc).__name__}
+    )
+
+
+def _collected(module, inv, member, run, tool, protocol, *, partial=False):
+    try:
+        result = module.collect(inv, member)
+        check_observed(result, run, protocol)
+        if result.member_id != member or result.tool != inv.tool:
+            raise ValueError("Adapter returned another tool or member")
+        if (
+            run.returncode
+            and result.state != "rejected"
+            and not (partial and result.state == "complete")
+        ):
+            result = _failure(
+                tool,
+                member,
+                RuntimeError(f"native exit {run.returncode}: {run.stderr[-2000:]}"),
+            )
+        for artifact in result.artifacts:
+            artifact.verify()
+    except (ValueError, TypeError, KeyError, RuntimeError, OSError) as exc:
+        result = _failure(tool, member, exc)
+    return ToolResult(
+        member,
+        tool,
+        result.state,
+        result.artifacts,
+        result.metadata | {"execution": run.provenance, "returncode": run.returncode},
+    )
+
+
+def run_worker(path: Path) -> dict:
+    """Run a frozen worker document locally or inside its allocation."""
+    path = Path(path)
+    shard = json.loads(path.read_text())
+    if not shard.get("local_lifecycle"):
+        return _run(shard)
+    from .local import process_identity
+
+    lifecycle = path.parent / "worker.json"
+    started = {"attempt": shard["attempt"], **process_identity(os.getpid())}
+    write_json(lifecycle, started | {"state": "running"})
+    try:
+        result = _run(shard)
+    except BlockingIOError:
+        # Another live worker has the attempt lock.
+        raise
+    except Exception as exc:
+        write_json(lifecycle, started | {"state": "terminal", "error": str(exc)})
+        raise
+    write_json(lifecycle, started | {"state": "terminal"})
+    return result
+
+
+def _run(shard):
+    from protrelay.runtime import launch, run_resident
+    from protrelay.tools import adapter
+
+    task_id = task_identity(shard)
+    members = members_of(shard)
+    attempt = identifier(shard["attempt"])
+    admit = shard.get("admit", members)
+    if not admit or len(set(admit)) != len(admit) or not set(admit) <= set(members):
+        raise ValueError("Invalid admission subset")
+    timeout = shard["timeout"]
+    if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("Expected a finite positive timeout")
+    root = Path(shard["output_dir"])
+    if not root.is_absolute():
+        raise ValueError("An absolute output directory is required")
+    directory = root / attempt
+    directory.mkdir(parents=True, exist_ok=True)
+    inputs = {}
+    for item in shard.get("inputs", []):
+        artifact = Artifact(**item)
+        if artifact.role in inputs:
+            raise ValueError("Duplicate input artifact role")
+        inputs[artifact.role] = str(artifact.verify().resolve())
+    meta = {
+        "schema_version": 1,
+        "shard_id": shard["shard_id"],
+        "attempt": attempt,
+        "protocol_id": identity(shard["protocol"]),
+        "task_id": task_id,
+    }
+    with (directory / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        frozen = directory / "request.json"
+        if frozen.exists() and json.loads(frozen.read_text()) != shard:
+            raise ValueError("Attempt token reused with changed request")
+        write_json(frozen, shard)
+        records = directory / "members"
+        records.mkdir(exist_ok=True)
+        rows = {}
+        for member in admit:
+            record = records / f"{member}.json"
+            if record.exists():
+                rows[member] = asdict(read_result(json.loads(record.read_text())))
+        module = adapter(shard["tool"])
+        binding = shard["binding"]
+        check_binding(binding, shard["protocol"], deployed=True)
+        journal = directory / "prepared"
+
+        def checkpoint():
+            if config := shard.get("return_checkpoint"):
+                from .slurm.returns import checkpoint_return
+
+                try:
+                    checkpoint_return(meta | {"results": list(rows.values())}, config)
+                except (OSError, ValueError, KeyError) as exc:
+                    raise PublicationError("Cannot publish return checkpoint") from exc
+
+        def remember(member, inv):
+            write_json(journal / f"{member}.json", asdict(inv))
+
+        checkpoint()
+
+        def publish(result):
+            row = asdict(result)
+            write_json(records / f"{result.member_id}.json", row)
+            rows[result.member_id] = row
+            checkpoint()
+
+        if journal.exists() and any(m not in rows for m in admit):
+            for recovered in partial_return(directory)["results"]:
+                if recovered["member_id"] not in rows and recovered["state"] in (
+                    "complete",
+                    "rejected",
+                ):
+                    publish(read_result(recovered))
+        missing = [m for m in admit if m not in rows]
+        native = (
+            Path(tempfile.mkdtemp(prefix="native-", dir=directory))
+            if missing
+            else directory
+        )
+        errors = (
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            RuntimeError,
+            subprocess.SubprocessError,
+        )
+        if missing and "unit_spec" in shard:
+            try:
+                inv = _prepare(
+                    module,
+                    shard["unit_spec"],
+                    inputs,
+                    binding,
+                    native,
+                    shard["protocol"],
+                )
+                for member in missing:
+                    remember(member, inv)
+                run = launch(binding, inv, timeout=timeout)
+                for member in missing:
+                    publish(
+                        _collected(
+                            module,
+                            inv,
+                            member,
+                            run,
+                            shard["tool"],
+                            shard["protocol"],
+                            partial=True,
+                        )
+                    )
+            except errors as exc:
+                for member in missing:
+                    if member not in rows:
+                        publish(_failure(shard["tool"], member, exc))
+        elif missing:
+            prepared = []
+            for entry in shard["members"]:
+                member = entry["member_id"]
+                if member in missing:
+                    try:
+                        workdir = native / member
+                        workdir.mkdir()
+                        inv = _prepare(
+                            module,
+                            entry["spec"],
+                            inputs,
+                            binding,
+                            workdir,
+                            shard["protocol"],
+                        )
+                        remember(member, inv)
+                        prepared.append((member, inv))
+                    except errors as exc:
+                        publish(_failure(shard["tool"], member, exc))
+            if prepared:
+                try:
+
+                    def completed(index, run):
+                        member, inv = prepared[index]
+                        if member not in rows:
+                            publish(
+                                _collected(
+                                    module,
+                                    inv,
+                                    member,
+                                    run,
+                                    shard["tool"],
+                                    shard["protocol"],
+                                )
+                            )
+
+                    runs = run_resident(
+                        binding,
+                        [inv for _, inv in prepared],
+                        timeout=timeout,
+                        on_result=completed,
+                    )
+                    if len(runs) != len(prepared):
+                        raise ValueError("Resident run count differs from member count")
+                    for index, run in enumerate(runs):
+                        completed(index, run)
+                except errors as exc:
+                    for member, _ in prepared:
+                        if member not in rows:
+                            publish(_failure(shard["tool"], member, exc))
+        document = meta | {"results": [rows[m] for m in admit]}
+        write_json(directory / "results.json", document)
+        return document
+
+
+def partial_return(directory: Path) -> dict:
+    """Snapshot durable member receipts after a worker is confirmed terminal."""
+    shard = json.loads((directory / "request.json").read_text())
+    from protrelay.runtime import Run
+    from protrelay.tools import adapter
+
+    rows = []
+    for member in shard.get("admit", members_of(shard)):
+        record = directory / "members" / f"{member}.json"
+        if record.exists():
+            row = json.loads(record.read_text())
+            read_result(row)
+            rows.append(row)
+            continue
+        prepared = directory / "prepared" / f"{member}.json"
+        if prepared.exists():
+            inv = NativeInvocation(**json.loads(prepared.read_text()))
+            evidence = {
+                "recovered_after_interruption": True,
+                "binding": identity(shard["binding"]),
+                "settings": {k: v for k, v in inv.settings.items() if k != "resident"},
+            }
+            run = Run(None, "", "", evidence)
+            result = _collected(
+                adapter(shard["tool"]),
+                inv,
+                member,
+                run,
+                shard["tool"],
+                shard["protocol"],
+                partial=True,
+            )
+        else:
+            result = ToolResult(
+                member,
+                shard["tool"],
+                "missing",
+                metadata={"reason": "No prepared invocation or member receipt"},
+            )
+        rows.append(json.loads(json.dumps(asdict(result))))
+    return {
+        "schema_version": 1,
+        "shard_id": shard["shard_id"],
+        "attempt": shard["attempt"],
+        "task_id": task_identity(shard),
+        "protocol_id": identity(shard["protocol"]),
+        "results": rows,
+    }

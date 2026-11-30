@@ -1,0 +1,132 @@
+{
+  "source": {
+    "url": "https://github.com/yehlincho/absolute-stability-predictor.git",
+    "branch": "main",
+    "sha": "c55db530f67dcaefb083954750af66212e4da76b",
+    "provenance_url": "https://github.com/yehlincho/absolute-stability-predictor/commit/c55db530f67dcaefb083954750af66212e4da76b"
+  },
+  "code_license": "MIT",
+  "python": "3.12",
+  "models": [
+    {
+      "id": "ESM3dG",
+      "ensemble": "augmented_1,augmented_2,augmented_3"
+    },
+    {
+      "id": "SaProtdG",
+      "ensemble": "augmented_1,augmented_2,augmented_3"
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "esm3dg_weights/ESM3dG_weights_augmented_1_lora.ckpt",
+      "kind": "hf_file",
+      "repo_id": "Yehlin/absolute-stability",
+      "repo_type": "model",
+      "revision": "e2b3ecdd2cb3ded6adc62cc703d7f3fa4ab0e5a0",
+      "filename": "esm3dg_weights/ESM3dG_weights_augmented_1_lora.ckpt",
+      "destination": "weights/esm3dg_weights/ESM3dG_weights_augmented_1_lora.ckpt",
+      "sha256": null
+    },
+    {
+      "id": "esm3dg_weights/ESM3dG_weights_augmented_2_lora.ckpt",
+      "kind": "hf_file",
+      "repo_id": "Yehlin/absolute-stability",
+      "repo_type": "model",
+      "revision": "e2b3ecdd2cb3ded6adc62cc703d7f3fa4ab0e5a0",
+      "filename": "esm3dg_weights/ESM3dG_weights_augmented_2_lora.ckpt",
+      "destination": "weights/esm3dg_weights/ESM3dG_weights_augmented_2_lora.ckpt",
+      "sha256": null
+    },
+    {
+      "id": "esm3dg_weights/ESM3dG_weights_augmented_3_lora.ckpt",
+      "kind": "hf_file",
+      "repo_id": "Yehlin/absolute-stability",
+      "repo_type": "model",
+      "revision": "e2b3ecdd2cb3ded6adc62cc703d7f3fa4ab0e5a0",
+      "filename": "esm3dg_weights/ESM3dG_weights_augmented_3_lora.ckpt",
+      "destination": "weights/esm3dg_weights/ESM3dG_weights_augmented_3_lora.ckpt",
+      "sha256": null
+    },
+    {
+      "id": "saprotdg_weights/SaProtdG_weights_augmented_1_lora.ckpt",
+      "kind": "hf_file",
+      "repo_id": "Yehlin/absolute-stability",
+      "repo_type": "model",
+      "revision": "e2b3ecdd2cb3ded6adc62cc703d7f3fa4ab0e5a0",
+      "filename": "saprotdg_weights/SaProtdG_weights_augmented_1_lora.ckpt",
+      "destination": "weights/saprotdg_weights/SaProtdG_weights_augmented_1_lora.ckpt",
+      "sha256": null
+    },
+    {
+      "id": "saprotdg_weights/SaProtdG_weights_augmented_2_lora.ckpt",
+      "kind": "hf_file",
+      "repo_id": "Yehlin/absolute-stability",
+      "repo_type": "model",
+      "revision": "e2b3ecdd2cb3ded6adc62cc703d7f3fa4ab0e5a0",
+      "filename": "saprotdg_weights/SaProtdG_weights_augmented_2_lora.ckpt",
+      "destination": "weights/saprotdg_weights/SaProtdG_weights_augmented_2_lora.ckpt",
+      "sha256": null
+    },
+    {
+      "id": "saprotdg_weights/SaProtdG_weights_augmented_3_lora.ckpt",
+      "kind": "hf_file",
+      "repo_id": "Yehlin/absolute-stability",
+      "repo_type": "model",
+      "revision": "e2b3ecdd2cb3ded6adc62cc703d7f3fa4ab0e5a0",
+      "filename": "saprotdg_weights/SaProtdG_weights_augmented_3_lora.ckpt",
+      "destination": "weights/saprotdg_weights/SaProtdG_weights_augmented_3_lora.ckpt",
+      "sha256": null
+    },
+    {
+      "id": "biohub/esm3-sm-open-v1",
+      "kind": "hf_snapshot",
+      "repo_id": "biohub/esm3-sm-open-v1",
+      "revision": "47f0545b2b6daf26a93439a3cd610f4f7f3d5478",
+      "destination": "hf",
+      "sha256": null,
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.bin",
+        "*.pth",
+        "*.pkl",
+        "*.txt",
+        "*.model",
+        "*.pt"
+      ],
+      "provenance_url": "https://huggingface.co/api/models/biohub/esm3-sm-open-v1/revision/47f0545b2b6daf26a93439a3cd610f4f7f3d5478"
+    },
+    {
+      "id": "westlake-repl/SaProt_650M_AF2",
+      "kind": "hf_snapshot",
+      "repo_id": "westlake-repl/SaProt_650M_AF2",
+      "revision": "d9b9ad00ef61c0990e611b2b43f2231c7de24b38",
+      "destination": "hf",
+      "sha256": null,
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.bin",
+        "*.pth",
+        "*.pkl",
+        "*.txt",
+        "*.model",
+        "*.pt"
+      ]
+    }
+  ],
+  "transitive_sources": [
+    {
+      "name": "esm-for-stability",
+      "url": "https://github.com/Biohub/esm.git",
+      "sha": "ba4d7124864eed323a93bf3cfefcd958f573b75a",
+      "reason": "Preserve validated ESM3 API separately from ESMFold2 runtime migration."
+    }
+  ],
+  "metadata_overrides": {
+    "absolute-stability-predictor": {
+      "biotite": "==1.7.1"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+.worktrees/
+.venv/
+.artifacts/
+.superpowers/
+__pycache__/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+/query-only-output/
+/configs/runtime/*.json
+!/configs/runtime/example.json

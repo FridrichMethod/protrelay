@@ -1,0 +1,209 @@
+"""Directional residue-normalized ipSAE and confidence on explicit protein token axes."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+import numpy as np
+
+
+def _selection(cutoff, comparison, frame_policy):
+    if not np.isfinite(cutoff) or cutoff <= 0:
+        raise ValueError("PAE cutoff must be positive and finite")
+    if comparison not in ("<", "<=") or frame_policy not in ("ignore", "valid_rows"):
+        raise ValueError("Unknown PAE comparison or aligned-row frame policy")
+
+
+def _frames(has_frame, size):
+    if has_frame is None:
+        return None
+    values = np.asarray(has_frame)
+    if (
+        values.shape != (size,)
+        or values.dtype.kind not in "biu"
+        or not np.isin(values, (0, 1)).all()
+    ):
+        raise ValueError("Frame mask must have one boolean or 0/1 integer per token")
+    return values.astype(bool)
+
+
+def _direction(pae, cutoff, comparison):
+    selected = pae < cutoff if comparison == "<" else pae <= cutoff
+    counts = selected.sum(axis=1)
+    d0 = np.maximum(1.0, 1.24 * (np.maximum(26, counts) - 15) ** (1.0 / 3.0) - 1.8)
+    kernel = 1.0 / (1.0 + (pae / d0[:, None]) ** 2)
+    scores = np.divide(
+        (kernel * selected).sum(axis=1),
+        counts,
+        out=np.zeros(len(pae), dtype=float),
+        where=counts > 0,
+    )
+    best = int(scores.argmax())
+    return float(scores[best]), int(counts[best]), float(selected.mean())
+
+
+def directional_ipsae(
+    pae, cutoff, *, comparison="<", frame_policy="ignore", has_frame=None
+):
+    """Score one rectangular PAE block. Rows supply frames and columns supply partners."""
+    _selection(cutoff, comparison, frame_policy)
+    if pae is None:
+        return None, None
+    errors = np.asarray(pae, dtype=float)
+    if errors.ndim != 2 or min(errors.shape) == 0:
+        raise ValueError("Directional PAE must be nonempty and two-dimensional")
+    if not np.isfinite(errors).all() or np.any(errors < 0):
+        raise ValueError("Pair PAE must contain finite nonnegative errors")
+    if frame_policy == "valid_rows":
+        frames = _frames(has_frame, len(errors))
+        if frames is None or not frames.any():
+            return None, None
+        errors = errors[frames]
+    score, n0, _ = _direction(errors, cutoff, comparison)
+    return score, n0
+
+
+def _pair_metrics(pae, direction, rows, columns, cutoff, comparison, frames):
+    block = None if pae is None else pae[np.ix_(rows, columns)]
+    if block is not None:
+        if not np.isfinite(block).all() or np.any(block < 0):
+            raise ValueError("Pair PAE must contain finite nonnegative errors")
+        block = block[frames[rows]] if frames is not None else block[:0]
+    score = n0 = coverage = mean = p50 = p95 = None
+    if block is not None and block.size:
+        score, n0, coverage = _direction(block, cutoff, comparison)
+        mean = float(block.mean())
+        p50, p95 = map(float, np.quantile(block, [0.5, 0.95]))
+    return {
+        f"ipsae_{direction}": score,
+        f"ipsae_n0_{direction}": n0,
+        f"pair_pae_{direction}_A": mean,
+        f"pair_pae_{direction}_p50_A": p50,
+        f"pair_pae_{direction}_p95_A": p95,
+        f"pair_pae_{direction}_coverage": coverage,
+    }
+
+
+def confidence_metrics(
+    pae,
+    plddt,
+    tokens: Sequence[Mapping],
+    *,
+    binder_role: str,
+    target_role: str,
+    plddt_scale: str = "0-100",
+    pae_cutoff: float = 10.0,
+    low_confidence_threshold: float = 70.0,
+    interface_residues=None,
+    comparison: str = "<",
+    frame_policy: str = "ignore",
+    has_frame=None,
+):
+    """Measure two directed protein interfaces on a residue-level native token map.
+
+    The first role supplies the optional interface residue mask. Rows give alignment
+    frames. Both directed PAE means, quantiles and coverage use the selected rows.
+    pLDDT and PAE can be supplied independently.
+    """
+    _selection(pae_cutoff, comparison, frame_policy)
+    if plddt_scale not in ("0-1", "0-100") or not 0 <= low_confidence_threshold <= 100:
+        raise ValueError("Invalid confidence scale or low-confidence threshold")
+    proteins = np.asarray([t.get("polymer") == "protein" for t in tokens], dtype=bool)
+    identities = [
+        (t.get("chain", t.get("role")), t.get("residue"))
+        for t, protein in zip(tokens, proteins, strict=True)
+        if protein
+    ]
+    if any(None in key for key in identities) or len(identities) != len(
+        set(identities)
+    ):
+        raise ValueError("Protein tokens require unique chain and residue identifiers")
+    roles = np.asarray([t.get("role") for t in tokens])
+    first, second = proteins & (roles == binder_role), proteins & (roles == target_role)
+    if binder_role == target_role or not first.any() or not second.any():
+        raise ValueError("Expected two distinct nonempty protein roles")
+    size = len(tokens)
+    interface = np.zeros(size, dtype=bool)
+    if interface_residues is not None:
+        selected = {str(r) for r in interface_residues}
+        # A residue ID selection is always scoped to a single chain instance.
+        chains = {
+            t.get("chain", binder_role)
+            for t, keep in zip(tokens, first, strict=True)
+            if keep
+        }
+        if len(chains) != 1:
+            raise ValueError(
+                "An interface residue selection requires a single chain instance"
+            )
+        available = {
+            str(t["residue"]) for t, keep in zip(tokens, first, strict=True) if keep
+        }
+        if selected - available:
+            raise ValueError("Interface selection refers to an absent protein residue")
+        interface = first & np.asarray(
+            [str(t.get("residue")) in selected for t in tokens]
+        )
+    binder_mean = target_mean = low_fraction = interface_mean = None
+    if plddt is not None:
+        values = np.asarray(plddt, dtype=float)
+        maximum = 1.0 if plddt_scale == "0-1" else 100.0
+        if values.shape != (size,) or not np.isfinite(values[proteins]).all():
+            raise ValueError("Invalid protein confidence or confidence axes")
+        if np.any((values[proteins] < 0) | (values[proteins] > maximum)):
+            raise ValueError("Protein confidence outside the declared scale")
+        scaled = values * (100.0 / maximum)
+        binder_mean, target_mean = (
+            float(scaled[first].mean()),
+            float(scaled[second].mean()),
+        )
+        low_fraction = float((scaled[first] < low_confidence_threshold).mean())
+        if interface.any():
+            interface_mean = float(scaled[interface].mean())
+    errors = None if pae is None else np.asarray(pae, dtype=float)
+    if errors is not None and errors.shape != (size, size):
+        raise ValueError("PAE dimensions do not match the token map")
+    frames = (
+        np.ones(size, dtype=bool)
+        if frame_policy == "ignore"
+        else _frames(has_frame, size)
+    )
+    pair = _pair_metrics(
+        errors, "forward", first, second, pae_cutoff, comparison, frames
+    )
+    pair.update(
+        _pair_metrics(errors, "reverse", second, first, pae_cutoff, comparison, frames)
+    )
+    scores = (pair["ipsae_forward"], pair["ipsae_reverse"])
+    return {
+        **pair,
+        "ipsae_min": min(scores) if None not in scores else None,
+        "binder_role": binder_role,
+        "target_role": target_role,
+        "pair_scope": {"first_role": binder_role, "second_role": target_role},
+        "binder_token_indices": np.flatnonzero(first).tolist(),
+        "target_token_indices": np.flatnonzero(second).tolist(),
+        "binder_plddt": binder_mean,
+        "target_plddt": target_mean,
+        "binder_interface_plddt": interface_mean,
+        "binder_interface_residue_count": int(interface.sum())
+        if interface_residues is not None
+        else None,
+        "binder_low_confidence_fraction": low_fraction,
+        "binder_low_confidence_threshold": low_confidence_threshold,
+        "raw_plddt_units": plddt_scale,
+        "plddt_units": "0-100",
+        "pae_units": "angstrom",
+        "ipsae_formula": "dunbrack-d0res-min-v1",
+        "ipsae_pae_cutoff_A": pae_cutoff,
+        "ipsae_comparison": comparison,
+        "ipsae_frame_policy": frame_policy,
+        "availability": {
+            "plddt": "available" if plddt is not None else "unavailable",
+            "interface_plddt": "available"
+            if interface_mean is not None
+            else "unavailable",
+            "pae": "available" if errors is not None else "unavailable",
+            "ipsae": "available" if None not in scores else "unavailable",
+        },
+    }

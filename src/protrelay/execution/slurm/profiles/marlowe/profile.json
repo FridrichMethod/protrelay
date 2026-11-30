@@ -1,0 +1,8 @@
+{
+  "site": "marlowe",
+  "kit_project": ".",
+  "partition": "preempt",
+  "billed": true,
+  "requeue": true,
+  "runtime_bindings": "marlowe-bindings.json"
+}
