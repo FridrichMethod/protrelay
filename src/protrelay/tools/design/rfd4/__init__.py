@@ -23,11 +23,24 @@ from .._products import (
     workspace,
     write_json,
 )
+from . import _rfd4_driver
 from .chemistry import verify_target_chemistry
-from .inventory import source_inventory
+from .inventory import cif_block, source_inventory
 
 HERE = Path(__file__).resolve().parent
 CHARGE_POLICY = "locked-CCD-canonical-protomer/raw-unknown-only-v1"
+
+
+def verify_source_projection(path: Path) -> None:
+    """Verify that RFD4's in-memory label projection preserves authored CIF chemistry."""
+    inventory = source_inventory(path)
+    block = cif_block(path)
+    categories = {
+        name.strip("_."): block.get_mmcif_category(name, raw=True)
+        for name in block.get_mmcif_category_names()
+    }
+    projected = _rfd4_driver.project_categories(categories, inventory)
+    _rfd4_driver.verify_projection_literals(categories, projected, inventory)
 
 
 def _protocol_value(value):

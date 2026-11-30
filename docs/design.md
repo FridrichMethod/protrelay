@@ -30,6 +30,12 @@ optional Cys exclusion, spacer labels, and fixed atom and residue masks. The
 native program applies its own contig and condition language. A pre-annotated
 file uses its existing annotations without source reconstruction.
 
+Call `protrelay.tools.design.rfd4.verify_source_projection(path)` with the path
+to a source mmCIF to check its RFD4 label and entity mapping before native
+materialization. The CPU operation checks protected literal atom and chemistry
+fields and resolves both endpoints of each authored connection against the atom
+inventory. It performs the projection in memory and returns `None` on success.
+
 Source and model locks, installation recipes and applicable license texts live
 beside each adapter. Model environments are provisioned separately from the CPU
 wheel. Native implementation and source-level regression fixtures provide no
