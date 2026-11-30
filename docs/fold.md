@@ -27,6 +27,25 @@ settings and feature sources. Worker execution supplies the actual host binding.
 The `runtime.native` fields consumed by each model and its source/model lock
 are documented with the adapter in its installation recipe.
 
+Construct a ligand with `Component("L", "ligand", "ATP", "cofactor")` for a CCD
+entry or `Component("L", "ligand", "N[C@@H](C)C(=O)[O-]", "substrate", encoding="smiles")`
+for a literal SMILES. Explicit `encoding="ccd"` uses the same serialized molecule
+and prediction ID as the four-argument CCD form. Separate copies have distinct
+instance IDs. The literal SMILES participates in the prediction ID with its
+encoding, including charge and stereochemistry.
+
+Each complete SMILES draw exposes `smiles_atom_maps[instance_id]` under
+`ToolResult.metadata["draws"]`. Its keys are decimal strings giving zero-based
+RDKit atom indices in the source SMILES before hydrogen removal. Each entry
+identifies the native CIF atom name, element and zero-based confidence token.
+Ordinary explicit hydrogen atoms are omitted from the map. Preparation raises
+an error for molecules with retained explicit hydrogens, such as deuterium.
+Collection verifies the prepared input digest and exported atom names and
+elements against the pinned backend's naming convention. ESMFold2 also records
+the literal ligand on its consumed native input object. Use the original
+SMILES for source bond orders and stereochemistry. Native coordinate and
+confidence files can omit those properties.
+
 | Package | Native input options and draw products |
 | --- | --- |
 | [OpenDDE](../src/protrelay/tools/fold/opendde/INSTALL.md) | Explicit protein/CCD entities, local paired and unpaired MSAs, optional `constraint` and `settings.guided`. Cycles, steps, seed, diffusion draws and dtype are recorded. Coordinates, summary and full data are keyed by draw ordinal. |

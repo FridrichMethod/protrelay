@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Compose protein design and structure prediction workflows on workstations and Slurm clusters"
 keywords = ["protein-design", "structure-prediction", "bioinformatics", "slurm"]
 requires-python = ">=3.11"
-dependencies = ["numpy", "gemmi", "biopython", "PyYAML>=6"]
+dependencies = ["numpy", "gemmi", "biopython", "PyYAML>=6", "rdkit"]
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 

@@ -31,7 +31,10 @@ def native_inputs(payload, protein_class, ligand_class, msa_class):
                 protein_class(id=chain["id"], sequence=chain["sequence"], **kwargs)
             )
         elif chain["type"] == "ligand":
-            sequences.append(ligand_class(id=chain["id"], ccd=[chain["ccd"]]))
+            if ("smiles" in chain) == ("ccd" in chain):
+                raise ValueError("Supply exactly one native ligand encoding")
+            ligand = {"smiles": chain["smiles"]} if "smiles" in chain else {"ccd": [chain["ccd"]]}
+            sequences.append(ligand_class(id=chain["id"], **ligand))
         else:
             raise ValueError("Unsupported chain type")
     return sequences
@@ -183,6 +186,10 @@ def consumption_receipt(payload, sequences):
                 if actual.msa.sequences != expected:
                     raise ValueError("Native parsed MSA differs from frozen A3M")
                 row["msa_sequences"] = list(actual.msa.sequences)
+        elif "smiles" in requested:
+            if actual.smiles != requested["smiles"] or actual.ccd is not None:
+                raise ValueError("Native consumed SMILES changed")
+            row["smiles"] = actual.smiles
         else:
             if actual.ccd != [requested["ccd"]]:
                 raise ValueError("Native consumed CCD changed")

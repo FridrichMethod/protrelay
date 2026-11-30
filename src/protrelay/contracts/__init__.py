@@ -45,12 +45,27 @@ class Component:
     kind: Literal["protein", "ligand"]
     value: str
     role: str
+    encoding: Literal["ccd", "smiles"] | None = None
 
     def __post_init__(self):
         if self.kind not in ("protein", "ligand") or not all(
-            (self.instance_id, self.value, self.role)
+            (self.instance_id, isinstance(self.value, str) and self.value.strip(), self.role)
         ):
             raise ValueError("Invalid molecular component")
+        if self.kind == "ligand":
+            if self.encoding is None:
+                object.__setattr__(self, "encoding", "ccd")
+            elif self.encoding not in ("ccd", "smiles"):
+                raise ValueError("Unknown ligand encoding")
+        elif self.encoding is not None:
+            raise ValueError("A protein cannot have a ligand encoding")
+
+    def to_dict(self) -> dict:
+        data = asdict(self)
+        if self.encoding != "smiles":
+            # Existing CCD/protein inputs and prediction keys use these four fields.
+            del data["encoding"]
+        return data
 
 
 @dataclass(frozen=True)
@@ -63,7 +78,7 @@ class Molecule:
             raise ValueError("Expected distinct molecular instance IDs")
 
     def to_dict(self):
-        return {"components": [asdict(c) for c in self.components]}
+        return {"components": [c.to_dict() for c in self.components]}
 
     @classmethod
     def from_dict(cls, data):

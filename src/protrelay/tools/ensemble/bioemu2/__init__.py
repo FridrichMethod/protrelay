@@ -32,6 +32,8 @@ def native_system(components: list[dict]) -> dict:
                 raise ValueError("Invalid protein sequence")
             entry = {"entity_type": "protein", "sequence": component.value}
         else:
+            if component.encoding != "ccd":
+                raise ValueError("BioEmu2 requires a CCD ligand")
             if not re.fullmatch(r"[A-Z0-9]+", component.value):
                 raise ValueError("Invalid CCD ID")
             entry = {"entity_type": "ligand", "ccd_code": component.value}
