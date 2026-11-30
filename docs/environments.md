@@ -7,7 +7,7 @@ inputs, and output roles. The runtime never upgrades a bound installation.
 
 A JSON profile has `schema_version` 1 and a `bindings` object keyed by tool ID.
 Load a binding with `load_binding(profile, tool)`. The
-[CPU example](../configs/runtime/example.json) selects the system Python
+[CPU example](../examples/query_only_binding.json) selects the system Python
 interpreter for the query-only ColabFold adapter. A model binding records the
 paths to that tool's installation and its assets on the execution host.
 The source object records the model revision and checksum of the existing asset
@@ -76,15 +76,15 @@ Apptainer smoke test when the runtime is available.
 
 ## Reusing a cluster deployment
 
-Start with the [Sherlock](../configs/sites/sherlock/profile.json) or
-[Marlowe](../configs/sites/marlowe/profile.json) site profile. Each example
-has an empty binding map. Fill in the Kit project settings and record the
-tools available on that site. For each model, bind the upstream source
-revision, interpreter or container, weights, and required databases.
-Keep machine-specific profiles in your deployment.
+Keep site profiles, Kit project settings and tool bindings in the repository
+that runs the workflow. The packaged
+[Sherlock and Marlowe templates](../src/protrelay/execution/slurm/profiles)
+illustrate the site schema and have empty binding maps. For each model, bind
+the upstream source revision, interpreter or container, weights, and required
+databases.
 
-Install or copy the selected JSON in the deployment alongside the Kit site
-profile. Set that profile's runtime_bindings value to the JSON filename.
+Set the site profile's `runtime_bindings` value to the binding JSON path
+relative to the profile's directory.
 The following lookup resolves the deployment for constructing the worker
 manifest. Supply the Kit project and work directory for the selected site and
 stage the resulting manifest and its input artifacts there.

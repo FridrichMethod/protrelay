@@ -2,8 +2,10 @@
 
 ProtRelay owns target-independent tool adapters, runtime bindings, shard execution,
 lineage and measurements. Place native preparation, invocation and readback together
-under the tool family. Keep target names, thresholds, controls and study permissions
-in consuming projects. Use one public implementation per purpose.
+under the tool family. Use one public implementation per purpose. Consuming
+repositories own their runtime bindings, Kit projects, site profiles, targets,
+thresholds, controls and study permissions. Use portable examples to document
+the public interfaces.
 
 Install the CPU distribution independently of native environments. Package driver
 resources with their adapters. Bind existing installations explicitly. Never modify

@@ -1,6 +1,17 @@
 # Install the CPU package and optional native tools
 
-Use the wheel directly in a Python 3.11+ environment. For development, run
+In the consuming project's Python 3.11+ environment, install from the public
+Git default branch:
+
+```sh
+python -m pip install "protrelay @ git+https://github.com/FridrichMethod/protrelay.git"
+```
+
+A fresh install resolves the current commit on `main`. To refresh an existing
+environment even when the package version is unchanged, add `--force-reinstall`
+to the command. The installed `direct_url.json` records the resolved Git
+revision for run provenance.
+You can also install a built wheel directly. For development, run
 `make check` to build and install a wheel in an isolated test environment. To
 test a particular wheel, run `make WHEEL=/absolute/path/to/protrelay.whl check`
 using its full distribution filename. CPU installation includes adapter code,

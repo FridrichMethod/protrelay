@@ -12,20 +12,23 @@ the installation. Responses use schema version 1.
 
 With a compatible local Kit executable, the following commands validate the complete
 batch request through `shk submit --dry-run`. They read the example deployment
-configuration shipped in the wheel. Use `--project-dir /path/to/site-project` to
-validate an actual deployment.
+configuration shipped in the wheel. To validate a deployment, pass the path
+to the consuming project's site profile.
 
 ```sh
 python -m protrelay.execution.slurm dry-run sherlock --shk /path/to/shk
 python -m protrelay.execution.slurm dry-run marlowe --shk /path/to/shk
+python -m protrelay.execution.slurm dry-run ./configs/sites/sherlock/profile.json --shk /path/to/shk
 ```
 
-The examples under [configs/sites](../configs/sites) declare the Kit project,
-partition, billing, requeue behavior and runtime-binding file. The example account
-and scratch paths are for offline validation. For a deployment, copy the site
-directory, supply the user's authorized project/account and physical paths, and
-populate its binding map. An empty map provides zero eligible tools. A site
-supported by another Kit release uses the same JSON profile format.
+The [packaged site templates](../src/protrelay/execution/slurm/profiles)
+declare the Kit project, partition, billing, requeue behavior and runtime-binding
+file. The example account and scratch paths are for offline validation. In the
+consuming repository, set `kit_project` to the directory containing its
+`sherlock-kit.toml` and
+`runtime_bindings` to its tool binding map. The site profile resolves both
+paths relative to its own directory. An empty map provides zero eligible tools.
+A site supported by another Kit release uses the same JSON profile format.
 
 Read the bound Kit's `shk --site SITE rules workstation` before site work. For
 Sherlock, verify the user's existing master with the project Kit's doctor, then

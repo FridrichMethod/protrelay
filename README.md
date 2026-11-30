@@ -12,20 +12,17 @@ failed, and missing results individually so interrupted shards can resume.
 
 ## Quick start
 
-With Python 3.11 or newer on Linux, run the following from a shell:
+Install the current GitHub `main` in your project's Python 3.11+ environment
+on Linux. The Python API and CLI are available from that environment.
 
 ```sh
-git clone https://github.com/FridrichMethod/protrelay.git
-cd protrelay
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install .
+python -m pip install "protrelay @ git+https://github.com/FridrichMethod/protrelay.git"
 protrelay tools
-python examples/query_only.py
 ```
 
-The example writes query-only alignments for two supplied protein chains on
-CPU. It runs without model weights, a GPU, or a network MSA search. Inspect
+To run a local worker, download the [query-only example](examples/query_only.py)
+and run `python query_only.py`. It writes alignments for two supplied protein
+chains on CPU, without model weights, a GPU, or a network MSA search. Inspect
 `query-only-output/example-1/results.json` for the member's disposition,
 output paths, and checksums.
 
@@ -44,6 +41,8 @@ recipe, supported profiles, and source/model lock. Bind an executable, venv,
 Conda prefix, or Apptainer image for each deployed tool. Local workers launch
 directly. Slurm execution uses an external `shk` CLI (sherlock-kit 0.13 or
 newer), with example profiles for Sherlock and Marlowe.
+Keep actual runtime bindings and site settings in the project running the
+workflow and pass its profiles to ProtRelay.
 
 ## Documentation and tests
 
