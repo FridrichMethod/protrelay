@@ -51,8 +51,11 @@ class KitClient:
             raise KitError(f"Unable to resolve Kit executable {executable}")
         self.executable = str(Path(path).absolute())
         result = subprocess.run(
-            [self.executable, "--version"], capture_output=True, text=True, check=True
+            [self.executable, "--version"], capture_output=True, text=True, check=False
         )
+        if result.returncode:
+            detail = result.stderr.strip() or result.stdout.strip() or "no output"
+            raise KitError(f"{self.executable} --version failed (exit {result.returncode}): {detail}")
         line = result.stdout.strip()
         match = re.fullmatch(r"sherlock-kit (\d+\.\d+(?:\.\d+)?) \(([^\n]+)\)", line)
         if not match:

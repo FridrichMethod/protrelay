@@ -79,6 +79,27 @@ def test_cli_identifies_missing_bound_executable(tmp_path, profile):
     assert "Traceback" not in result.stderr
 
 
+def test_failed_version_probe_reports_status_and_stderr(tmp_path, profile):
+    from protrelay.integrations.sherlock_kit import KitClient, KitError, SiteProfile
+
+    executable = tmp_path / "broken-shk"
+    executable.write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = "--version" ] || exit 99\n'
+        "echo 'Kit environment unavailable' >&2\n"
+        "exit 42\n"
+    )
+    executable.chmod(0o755)
+    with pytest.raises(KitError) as error:
+        KitClient(SiteProfile.load(profile), executable)
+    message = str(error.value)
+    assert str(executable) in message and "--version" in message
+    assert "42" in message and "Kit environment unavailable" in message
+    result = invoke(["protrelay.cli", "sherlock-kit"], profile, "--shk", executable, cwd=tmp_path)
+    assert result.returncode != 0 and message in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 @pytest.mark.parametrize("site", ["sherlock", "marlowe"])
 def test_retired_profile_shorthand_gives_copy_and_load_paths(tmp_path, site):
     from protrelay.execution.slurm.jobs import SiteProfile
