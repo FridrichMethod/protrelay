@@ -13,6 +13,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, identity
+from .checkpoints import checkpoint_return
 from .protocol import check_binding, check_invocation, check_observed, portable
 
 
@@ -244,8 +245,6 @@ def _run(shard):
 
         def checkpoint():
             if config := shard.get("return_checkpoint"):
-                from .slurm.returns import checkpoint_return
-
                 try:
                     checkpoint_return(meta | {"results": list(rows.values())}, config)
                 except (OSError, ValueError, KeyError) as exc:

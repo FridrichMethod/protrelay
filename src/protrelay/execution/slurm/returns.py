@@ -1,19 +1,15 @@
-"""Publish compact return checkpoints and join verified array-element bundles."""
+"""Join verified array-element return bundles."""
 
 from __future__ import annotations
 
 import json
-import os
-import shutil
-import tempfile
-import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
+from protrelay.contracts import identity
+from protrelay.execution.checkpoints import checkpoint_return as checkpoint_return
 from protrelay.execution.coordinator import Assignment
 from protrelay.pipeline import read_worker_results
-
-from protrelay.contracts import Artifact, file_digest, identity
 
 from .client import KitClient, KitRefusal
 
@@ -43,108 +39,6 @@ class ReturnLocation:
                 str(PurePosixPath(self.remote_root) / subpath),
                 self.local_root / subpath,
             )
-
-
-def _object(source: Artifact, store: Path) -> Path:
-    """Keep a verified independent copy; hard-link it into successive checkpoints."""
-    if len(source.sha256) != 64 or any(
-        c not in "abcdef0123456789" for c in source.sha256
-    ):
-        raise ValueError("Malformed return artifact identity")
-    path = store / source.sha256
-    if not path.exists():
-        with tempfile.NamedTemporaryFile(dir=store, delete=False) as handle:
-            pending = Path(handle.name)
-        try:
-            shutil.copyfile(source.verify(), pending)
-            if file_digest(pending) != source.sha256:
-                raise ValueError("Artifact changed while exporting")
-            try:
-                os.link(pending, path)
-            except FileExistsError:
-                pass
-        finally:
-            pending.unlink(missing_ok=True)
-    if file_digest(path) != source.sha256:
-        raise ValueError("Cached transfer object changed")
-    return path
-
-
-def checkpoint_return(
-    envelope: dict, config: dict, *, derived: dict[str, list[Artifact]] | None = None
-):
-    """Publish a consistent Kit bundle with explicit roles and optional site scores.
-
-    The destination is a symlink to a complete immutable snapshot. A killed job
-    leaves the last complete one readable. Snapshots share content-addressed data.
-    """
-    destination = Path(config["directory"])
-    roles = config["roles"]
-    if not destination.is_absolute() or not isinstance(roles, list):
-        raise ValueError("Require absolute export directory and explicit output roles")
-    if destination.exists() and not destination.is_symlink():
-        raise FileExistsError(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    depot = destination.with_name("." + destination.name + "-checkpoints")
-    objects = depot / "objects"
-    objects.mkdir(parents=True, exist_ok=True)
-    retained = {}
-    records = []
-    derived = derived or {}
-    for row in envelope["results"]:
-        member = row["member_id"]
-        artifacts = [
-            Artifact(**art) for art in row["artifacts"] if art["role"] in roles
-        ]
-        artifacts += derived.get(member, [])
-        metadata = dict(row["metadata"])
-        # Keep raw signal identities and site locators available for future reevaluation.
-        metadata["native_files"] = row["artifacts"]
-        state = row["state"]
-        if (
-            state == "complete"
-            and config.get("requires_score")
-            and not derived.get(member)
-        ):
-            state = "failed"
-            metadata["return_error"] = "Site score unavailable"
-        files = []
-        for artifact in artifacts:
-            object_path = _object(artifact, objects)
-            retained[artifact.sha256] = object_path
-            files.append(asdict(artifact) | {"path": "objects/" + artifact.sha256})
-        records.append(row | {"artifacts": files, "metadata": metadata, "state": state})
-    if derived.keys() - {row["member_id"] for row in records}:
-        raise ValueError("Site score belongs to an unexpected worker member")
-    document = envelope | {"results": records}
-    snapshot = depot / identity(document)
-    if not snapshot.exists():
-        with tempfile.TemporaryDirectory(dir=depot) as scratch:
-            stage = Path(scratch) / "bundle"
-            stage.mkdir()
-            blob = stage / "objects"
-            blob.mkdir()
-            hashes = {}
-            for digest, path in retained.items():
-                os.link(path, blob / digest)
-                hashes["objects/" + digest] = digest
-            result = stage / "return.json"
-            result.write_text(
-                json.dumps(document, sort_keys=True, allow_nan=False) + "\n"
-            )
-            hashes["return.json"] = file_digest(result)
-            (stage / "SHA256SUMS").write_text(
-                "".join(
-                    f"{digest}  {name}\n" for name, digest in sorted(hashes.items())
-                )
-            )
-            os.rename(stage, snapshot)
-    pointer = destination.with_name(f".{destination.name}-{uuid.uuid4().hex}")
-    pointer.symlink_to(snapshot.relative_to(destination.parent))
-    try:
-        os.replace(pointer, destination)
-    finally:
-        pointer.unlink(missing_ok=True)
 
 
 def _never_started(assignment: Assignment, index: int, count: int) -> bool:
