@@ -1,4 +1,4 @@
-"""Slurm execution through a configured sherlock-kit CLI."""
+"""Compatibility imports for the sherlock-kit integration."""
 
 from .backend import SlurmBackend
 from .client import KitClient, KitError, UnsupportedSchema
@@ -9,14 +9,14 @@ from .staging import StagedWorkers, stage_workers
 __all__ = [
     "KitClient",
     "KitError",
+    "ReturnLocation",
     "SiteProfile",
     "SlurmBackend",
+    "StagedWorkers",
     "Submission",
     "UnsupportedSchema",
-    "render_worker_script",
-    "StagedWorkers",
-    "stage_workers",
-    "ReturnLocation",
     "checkpoint_return",
     "collect_returns",
+    "render_worker_script",
+    "stage_workers",
 ]

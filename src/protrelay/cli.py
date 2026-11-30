@@ -15,16 +15,18 @@ from .tools import TOOLS, adapter
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["slurm"]:
-        from .execution.slurm.__main__ import main as slurm_cli
+    if argv and argv[0] in ("sherlock-kit", "slurm"):
+        from .integrations.sherlock_kit.__main__ import main as kit_cli
 
-        return slurm_cli(argv[1:])
+        return kit_cli(argv[1:], prog=f"protrelay {argv[0]}")
 
     parser = argparse.ArgumentParser(prog="protrelay", description=__doc__)
     parser.add_argument("--version", action="version", version=version("protrelay"))
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("tools", help="List installed native adapters and model variants")
-    commands.add_parser("slurm", help="Plan a Slurm array through the bound Kit executable")
+    commands.add_parser(
+        "sherlock-kit", aliases=["slurm"], help="Plan a Slurm array through a bound Kit executable"
+    )
     worker = commands.add_parser("worker", help="Run a finite shard on this host")
     worker.add_argument("shard", type=Path)
     prepare = commands.add_parser("prepare", help="Materialize one native request from JSON")
