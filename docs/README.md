@@ -9,6 +9,7 @@
 | [Environments](environments.md) and [installation](installation.md) | Executable, venv, Conda, Apptainer and optional upstream provisioning |
 | [Execution](execution.md) and [Slurm](slurm.md) | Local workers, shard reconciliation, Kit protocol and deployment profiles |
 | [Pipeline](pipeline.md) | Lineage, supplied inputs, stage entry, selective export |
+| [Archive readback](archive.md) | File and Git identities, indexed byte ranges, directory verification and isolated recovery |
 | [Analysis](analysis.md) | Explicit selections, confidence, geometry and diversity |
 
 Consult each upstream's source/model lock with `protrelay install TOOL`.
