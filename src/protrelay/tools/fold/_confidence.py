@@ -101,6 +101,7 @@ def _token(atom: Mapping[str, Any]) -> dict[str, Any]:
     result = {key: atom[key] for key in keys}
     if atom["polymer"] != "protein":
         result["atom"] = atom["atom"]
+        result["element"] = atom["element"]
     return result
 
 

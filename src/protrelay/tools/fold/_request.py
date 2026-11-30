@@ -9,7 +9,9 @@ from pathlib import Path
 
 import gemmi
 
-from protrelay.contracts import Artifact, Molecule, NativeInvocation, ToolResult
+from protrelay.contracts import Artifact, Molecule, NativeInvocation, ToolResult, file_digest
+
+from . import _smiles
 
 
 def system(spec):
@@ -77,6 +79,7 @@ def build(
     model=None,
 ):
     mol = system(spec)
+    ligands = _smiles.source_ligands(mol, tool)
     name, seed = name_and_seed(spec)
     workdir = Path(workdir).resolve()
     path = workdir / f"{name}.{suffix}"
@@ -110,6 +113,7 @@ def build(
             "name": name,
             "seed": seed,
             "molecule": mol.to_dict(),
+            **({"smiles_inputs": ligands, "input_sha256": file_digest(path)} if ligands else {}),
             "settings": settings,
             "resident": {
                 "module": str(Path(module).resolve().with_name("resident.py")),
@@ -141,7 +145,7 @@ def validate_instances(tokens, molecule):
                 raise ValueError(
                     f"Native protein sequence differs on {component.instance_id}"
                 )
-        elif set(names) != {component.value} or any(
+        elif (component.encoding == "ccd" and set(names) != {component.value}) or any(
             r["polymer"] == "protein" for r in records
         ):
             raise ValueError(
@@ -189,6 +193,13 @@ def collect_draws(inv, member_id, reader, ordered=None):
             try:
                 data = reader(present, roles)
                 validate_instances(data.tokens, mol)
+                if settings.get("smiles_inputs"):
+                    native_input = settings["resident"]["request"]["input"]
+                    if file_digest(Path(native_input)) != settings["input_sha256"]:
+                        raise ValueError("Prepared native SMILES input changed")
+                    row["smiles_atom_maps"] = _smiles.map_tokens(
+                        settings["smiles_inputs"], data, inv.tool
+                    )
                 row["schema"] = data.schema
                 row["has_pae"] = data.pae is not None
             except (

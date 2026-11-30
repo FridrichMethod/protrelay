@@ -47,7 +47,7 @@ def prepare(spec, workdir):
     chains = []
     for i, c in enumerate(mol.components):
         chain = {"id": c.instance_id, "role": c.role, "type": c.kind}
-        chain["sequence" if c.kind == "protein" else "ccd"] = c.value
+        chain["sequence" if c.kind == "protein" else c.encoding] = c.value
         if c.instance_id in msa:
             features = msa[c.instance_id]
             if not features or features.keys() - {"paired", "unpaired"}:

@@ -72,7 +72,14 @@ def prepare(spec, workdir):
                 {"protein": {"id": c.instance_id, "sequence": c.value, "msa": loc}}
             )
         else:
-            sequences.append({"ligand": {"id": c.instance_id, "ccd": c.value}})
+            # Boltz groups ligands by str(value) before checking the encoding.
+            # A singleton CCD list keeps mixed-encoding entities distinct.
+            value = c.value
+            if c.encoding == "ccd" and any(
+                other.encoding == "smiles" and other.value == value for other in mol.components
+            ):
+                value = [value]
+            sequences.append({"ligand": {"id": c.instance_id, c.encoding: value}})
     native = {"version": 1, "sequences": sequences}
     if spec.get("boltz_templates"):
         templates = []
@@ -119,6 +126,16 @@ def prepare(spec, workdir):
     )
 
 
+def _native_chain_map(components):
+    """Boltz assigns asym IDs after grouping copies of each molecular entity."""
+    groups = {}
+    for c in components:
+        key = (c["kind"], c.get("encoding"), c["value"])
+        groups.setdefault(key, []).append(c["instance_id"])
+    ordered = [chain for copies in groups.values() for chain in copies]
+    return {str(i): chain for i, chain in enumerate(ordered)}
+
+
 def collect(invocation, member_id):
     settings = invocation.settings
     count = settings["settings"]["samples_per_seed"]
@@ -151,10 +168,7 @@ def collect(invocation, member_id):
             p["pae"],
             p["confidence"],
             r,
-            confidence_chain_map={
-                str(i): c["instance_id"]
-                for i, c in enumerate(settings["molecule"]["components"])
-            },
+            confidence_chain_map=_native_chain_map(settings["molecule"]["components"]),
         ),
         ranks,
     )

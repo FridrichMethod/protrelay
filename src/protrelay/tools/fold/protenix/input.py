@@ -45,7 +45,10 @@ def entities(spec, workdir):
     for index, c in enumerate(mol.components):
         base = {"id": [c.instance_id], "count": 1}
         if c.kind == "ligand":
-            result.append({"ligand": {**base, "ligand": "CCD_" + c.value}})
+            if c.encoding == "smiles" and c.value.startswith(("CCD_", "FILE_")):
+                raise ValueError("SMILES must not start with a reserved native ligand prefix")
+            value = c.value if c.encoding == "smiles" else "CCD_" + c.value
+            result.append({"ligand": {**base, "ligand": value}})
             continue
         protein = {
             **base,

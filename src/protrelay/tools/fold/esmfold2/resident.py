@@ -272,6 +272,7 @@ class Adapter:
                     chain_infos,
                     payload,
                     Path(request["out"]),
+                    consumed=_driver.consumption_receipt(payload, sequences),
                     samples_per_seed=request["settings"].get("samples_per_seed", 1),
                     seed=request["seed"],
                     num_loops=request["settings"].get("num_loops", 3),

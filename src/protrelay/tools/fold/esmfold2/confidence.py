@@ -38,6 +38,17 @@ def read_esmfold2_confidence(
         raise ValueError("ESMFold2 token chemical identities differ from native CIF")
     if observed != expected:
         raise ValueError("Native ESMFold2 protein tokens differ from exported residues")
+    for chain in summary.get("consumed", {}).get("chains", []):
+        if "smiles" not in chain:
+            continue
+        # Native decode writes unmasked atoms in chain token order. A dropped
+        # atom or a multi-atom token would make positional pairing ambiguous.
+        rows = [t for t in tokens if t["chain"] == chain["id"]]
+        exported = [a for a in atoms if a["chain"] == chain["id"]]
+        for token, atom in zip(rows, exported, strict=True):
+            if token["atom_count"] != 1 or token["ccd"] != atom["resname"]:
+                raise ValueError("ESMFold2 SMILES token differs from exported atom")
+            token.update(atom=atom["atom"], element=atom["element"])
     for token in tokens:
         if (
             token.get("polymer") == "protein"
