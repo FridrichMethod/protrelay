@@ -8,8 +8,8 @@ import numpy as np
 
 
 def _selection(cutoff, comparison, frame_policy):
-    if not np.isfinite(cutoff) or cutoff <= 0:
-        raise ValueError("PAE cutoff must be positive and finite")
+    if not np.isfinite(cutoff) or cutoff < 0:
+        raise ValueError("PAE cutoff must be finite and nonnegative")
     if comparison not in ("<", "<=") or frame_policy not in ("ignore", "valid_rows"):
         raise ValueError("Unknown PAE comparison or aligned-row frame policy")
 

@@ -15,6 +15,21 @@ def test_boundary_and_row_specific_normalization():
     assert n0 == 125
 
 
+def test_zero_cutoff_only_selects_exact_zero_with_inclusive_comparison():
+    errors = [[0.0, np.nextafter(0.0, 1.0)]]
+    assert directional_ipsae(errors, 0) == (0.0, 0)
+    assert directional_ipsae(errors, 0, comparison="<=") == (1.0, 1)
+    assert directional_ipsae(
+        errors, 0, comparison="<=", frame_policy="valid_rows", has_frame=[False]
+    ) == (None, None)
+
+
+@pytest.mark.parametrize("cutoff", [-1.0, np.inf, -np.inf, np.nan])
+def test_invalid_cutoff(cutoff):
+    with pytest.raises(ValueError, match="PAE cutoff"):
+        directional_ipsae([[0.0]], cutoff)
+
+
 def _measure(*, frames=None, frame_policy="ignore", plddt=(0.8, 0.4, 0.9), pae=True):
     tokens = [
         {"polymer": "protein", "role": "probe", "chain": "U", "residue": i}

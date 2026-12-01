@@ -53,7 +53,9 @@ containing zero partners. Take the maximum row score within each direction.
 The report includes the winning partner count, both directional scores and
 their minimum. Pair mean and quantiles include all partners on the eligible
 rows. `comparison="<"` and `frame_policy="ignore"` use the strict-cutoff
-definition. `comparison="<="` includes equality. With `frame_policy="valid_rows"`,
+definition. `comparison="<="` includes equality. Both comparisons accept finite,
+nonnegative cutoffs. At zero, `"<"` selects no partners and `"<="` selects only
+partners with exactly zero PAE. With `frame_policy="valid_rows"`,
 `has_frame` selects the aligned rows independently in each direction; the partner
 axis stays complete. A missing mask or an empty eligible direction gives a
 missing score. The result identifies the formula, units, threshold, comparison
