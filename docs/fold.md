@@ -119,7 +119,18 @@ zero.
 
 A sidecar that carries role labels must agree with the instance map. When an
 ESMFold2 sidecar has no role labels, the labels come from the instance map.
+
 `describe_confidence(native)` applies the same definitions to the object of a
 per-format reader. It reports producer, variant and anything else the object does not
 establish as `unknown` or `None` and never infers the producer from a layout
 shared by two tools.
+
+The ESMFold2 reader also requires that the sidecar's protein tokens appear in the
+same order as the protein residues of the exported CIF (chain, author residue and
+residue name), and that each chain carries one native asym ID that no other chain
+uses. A sidecar token without a native asym ID is accepted. These checks apply to
+`esmfold2.collect` and to `read_confidence` alike, because both decode the draw
+with the same reader.
+
+A native JSON document must be finite. A draw whose summary scores are NaN is a
+failed draw in `collect` and is refused by `read_confidence`.

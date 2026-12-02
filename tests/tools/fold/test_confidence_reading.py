@@ -15,6 +15,7 @@ from protrelay.tools.fold import (
     protenix,
     read_confidence,
 )
+from protrelay.tools.fold.esmfold2.confidence import _check_asym_ids
 from protrelay.tools.fold.opendde import read_opendde_native_confidence
 from protrelay.tools.fold.protenix import read_protenix_confidence
 
@@ -103,6 +104,30 @@ def test_esmfold2_sidecar_with_exchanged_labels_is_not_complete(tmp_path, exchan
     result = esmfold2.collect(inv, "m")
     assert result.state == "failed"
     assert result.metadata["draws"][0]["error"]
+
+
+def test_esmfold2_native_asym_ids_name_one_chain_each(tmp_path):
+    inv = esmfold2_group(tmp_path, two_proteins())
+    shared = esmfold2_sidecar()
+    for token in shared["tokens"]:
+        token["native_asym_id"] = 0
+    Path(inv.expected["confidence"]).write_text(json.dumps(shared))
+    result = esmfold2.collect(inv, "m")
+    assert result.state == "failed"
+    assert "asym" in result.metadata["draws"][0]["error"]
+    split = esmfold2_sidecar()
+    split["tokens"].append({**split["tokens"][0], "native_asym_id": 9})
+    with pytest.raises(ValueError, match="multiple native asym IDs"):
+        _check_asym_ids(split["tokens"])
+
+
+def test_esmfold2_sidecar_without_asym_ids_is_read(tmp_path):
+    inv = esmfold2_group(tmp_path, two_proteins())
+    plain = esmfold2_sidecar()
+    for token in plain["tokens"]:
+        del token["native_asym_id"]
+    Path(inv.expected["confidence"]).write_text(json.dumps(plain))
+    assert esmfold2.collect(inv, "m").state == "complete"
 
 
 PAE = np.array([[1.0, 5.0], [6.0, 2.0]])
