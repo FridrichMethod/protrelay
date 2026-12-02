@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import numbers
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -119,8 +120,10 @@ def _arrays(pae: Any, plddt: Any, count: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _score(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise ValueError("Native pair ipTM must be a number")
     result = float(value)
-    if isinstance(value, bool) or not np.isfinite(result) or not 0 <= result <= 1:
+    if not np.isfinite(result) or not 0 <= result <= 1:
         raise ValueError("Native pair ipTM outside 0-1")
     return result
 

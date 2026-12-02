@@ -129,6 +129,14 @@ def test_an_undeclared_vector_that_is_read_on_one_scale_only_is_measured(plddt):
     assert result["binder_plddt"] == pytest.approx(np.mean(plddt[:2]))
 
 
+def test_an_undeclared_vector_is_judged_on_its_protein_tokens_only():
+    tokens = _tokens3() + [{"polymer": "ligand", "role": "x", "chain": "W", "residue": 1}]
+    with pytest.raises(ValueError, match="plddt_scale"):
+        confidence_metrics(
+            None, (0.9, 0.8, 0.9, 90.0), tokens, binder_role="probe", target_role="site"
+        )
+
+
 def test_undeclared_scale_checks_only_protein_tokens_and_needs_no_vector():
     tokens = _tokens3() + [{"polymer": "ligand", "role": "x", "chain": "W", "residue": 1}]
     assert confidence_metrics(

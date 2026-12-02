@@ -19,6 +19,7 @@ from protrelay.tools.fold import (
     protenix,
     read_confidence,
 )
+from protrelay.tools.fold import _confidence, _request
 from protrelay.tools.fold.esmfold2.confidence import _check_asym_ids
 from protrelay.tools.fold.opendde import read_opendde_native_confidence
 from protrelay.tools.fold.protenix import read_protenix_confidence
@@ -152,6 +153,15 @@ def test_esmfold2_reader_itself_refuses_exchanged_or_unknown_role_labels(tmp_pat
     )
     with pytest.raises(ValueError, match="role label"):
         esmfold2_reader(inv, {"A": "A", "B": "B"})
+    for label in ("", None, 3):
+        Path(inv.expected["confidence"]).write_text(
+            json.dumps(esmfold2_sidecar(roles=("enzyme", label)))
+        )
+        if label is None:
+            assert len(esmfold2_reader(inv, {"A": "A", "B": "B"}).tokens) == 2
+        else:
+            with pytest.raises(ValueError, match="role label"):
+                esmfold2_reader(inv, {"A": "A", "B": "B"})
 
 
 def test_esmfold2_native_asym_ids_name_one_chain_each(tmp_path):
@@ -635,3 +645,153 @@ def test_a_legacy_native_object_describes_itself_without_guessing_its_producer(t
     unknown = describe_confidence(legacy)
     assert unknown.plddt_definition == "unknown"
     assert unknown.layout == "unrecorded-layout"
+
+
+def forged_complete(result):
+    """The result re-hashed after its files changed, with every draw record marked complete."""
+    metadata = json.loads(json.dumps(result.metadata))
+    for row in metadata["draws"]:
+        row["state"] = "complete"
+    artifacts = tuple(type(a).from_path(a.role, Path(a.path)) for a in result.artifacts)
+    return ToolResult(result.member_id, result.tool, "complete", artifacts, metadata)
+
+
+def test_native_arrays_are_nonnegative_finite_and_on_the_declared_zero_one_scale():
+    pae, plddt = np.ones((2, 2)), np.array([0.5, 0.5])
+    assert all(a.shape == s for a, s in zip(_confidence._arrays(pae, plddt, 2), [(2, 2), (2,)]))
+    with pytest.raises(ValueError, match="nonnegative"):
+        _confidence._arrays(-pae, plddt, 2)
+    with pytest.raises(ValueError, match="nonnegative"):
+        _confidence._arrays(np.array([[1.0, np.nan], [1.0, 1.0]]), plddt, 2)
+    for bad in ([90.0, 80.0], [1.0001, 0.5], [-0.1, 0.5], [np.nan, 0.5], [np.inf, 0.5]):
+        with pytest.raises(ValueError, match="0-1"):
+            _confidence._arrays(pae, np.array(bad), 2)
+    # The closed ends of the declared units are values.
+    _confidence._arrays(np.zeros((2, 2)), np.array([0.0, 1.0]), 2)
+    with pytest.raises(ValueError, match="dimensions"):
+        _confidence._arrays(pae, plddt, 3)
+
+
+def test_a_boltz_draw_with_negative_pae_or_percent_plddt_is_failed_and_unreadable(tmp_path):
+    for label, array, values in (
+        ("pae", "pae", -PAE),
+        ("plddt", "plddt", np.array([90.0, 80.0])),
+    ):
+        molecule, inv = boltz_group(tmp_path / label, [0])
+        np.savez(inv.expected[array], **{array: values})
+        result = boltz.collect(inv, "m")
+        assert result.state == "failed"
+        error = result.metadata["draws"][0]["error"]
+        assert ("nonnegative" if label == "pae" else "0-1") in error
+        with pytest.raises(ValueError, match="failed"):
+            read_confidence(result, 0, instances=molecule)
+        # A result forged complete over the same files meets the same check in the reader.
+        with pytest.raises(ValueError, match="nonnegative|0-1"):
+            read_confidence(forged_complete(result), 0, instances=molecule)
+
+
+@pytest.mark.parametrize("bad", [True, False, "0.5", None, [0.5], {"a": 1}, 1.5, -0.1])
+@pytest.mark.parametrize("key", ["iptm", "ptm"])
+def test_a_global_score_must_be_a_number_in_zero_one_not_a_boolean(tmp_path, key, bad):
+    molecule = two_proteins()
+    inv = protenix_group(protenix, tmp_path, molecule)
+    result = protenix.collect(inv, "m")
+    rewrite(inv.expected["confidence"], lambda d: d.update({key: bad}))
+    reading_of_result = forged_complete(result)
+    if bad is None:
+        reading = read_confidence(reading_of_result, 0, instances=molecule)
+        assert getattr(reading, f"global_{key}_availability") == "unavailable"
+        return
+    with pytest.raises(ValueError, match=f"global {key} must be a number"):
+        read_confidence(reading_of_result, 0, instances=molecule)
+
+
+def test_a_pair_score_must_be_a_number_not_a_boolean_or_text():
+    for bad in (True, False, "0.5", None, 1.5, float("nan")):
+        with pytest.raises(ValueError, match="pair ipTM"):
+            _confidence._score(bad)
+    assert _confidence._score(0) == 0.0 and _confidence._score(np.float32(1.0)) == 1.0
+
+
+def draws_of(*rows, **settings):
+    metadata = {"draws": list(rows)}
+    if settings:
+        metadata["settings"] = settings
+    return ToolResult("m", "protenix", "complete", (), metadata)
+
+
+def test_draw_ordinals_are_integers_inside_the_recorded_draws():
+    rows = [{"ordinal": 0, "state": "complete"}, {"ordinal": 1, "state": "complete"}]
+    assert _request.draw_group(draws_of(*rows), 1)[0] is rows[1]
+    for bad in (True, False, 1.0, 0.0, "1", None, 2, -1, -2):
+        with pytest.raises(ValueError, match="Draw ordinal"):
+            _request.draw_group(draws_of(*rows), bad)
+
+
+def test_the_declared_draw_count_must_equal_the_recorded_draws():
+    rows = [{"ordinal": 0, "state": "complete"}, {"ordinal": 1, "state": "complete"}]
+    _request.draw_group(draws_of(*rows, samples_per_seed=2), 0)
+    for declared in (1, 5, 3):
+        with pytest.raises(ValueError, match="declared draw count"):
+            _request.draw_group(draws_of(*rows, samples_per_seed=declared), 0)
+
+
+def test_a_draw_record_must_carry_its_own_position_as_ordinal():
+    rows = [{"ordinal": 1, "state": "complete"}, {"ordinal": 0, "state": "complete"}]
+    for ordinal in (0, 1):
+        with pytest.raises(ValueError, match="carries ordinal"):
+            _request.draw_group(draws_of(*rows), ordinal)
+    with pytest.raises(ValueError, match="carries ordinal"):
+        _request.draw_group(draws_of({"state": "complete"}), 0)
+
+
+def test_one_draw_cannot_list_the_same_artifact_role_twice(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(protenix, tmp_path, molecule, settings={"samples_per_seed": 2})
+    result = protenix.collect(inv, "m")
+    read_confidence(result, 0, instances=molecule)
+    again = next(a for a in result.artifacts if a.role == "draw_1_confidence")
+    doubled = ToolResult(
+        result.member_id, result.tool, result.state, (*result.artifacts, again), result.metadata
+    )
+    with pytest.raises(ValueError, match="draw_1_confidence|lists artifact role confidence twice"):
+        read_confidence(doubled, 1, instances=molecule)
+    assert read_confidence(doubled, 0, instances=molecule).draw == 0
+
+
+def test_the_record_of_a_draw_must_agree_with_its_native_files(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(protenix, tmp_path, molecule)
+    result = protenix.collect(inv, "m")
+    assert result.metadata["draws"][0]["schema"] == "protenix-full-native-v1"
+    assert result.metadata["draws"][0]["has_pae"] is True
+    read_confidence(result, 0, instances=molecule)
+    for field, value in (("schema", "boltz-native-v1"), ("has_pae", False)):
+        forged = copy_result(result)
+        forged.metadata["draws"][0][field] = value
+        with pytest.raises(ValueError, match="record differs from its native files"):
+            read_confidence(forged, 0, instances=molecule)
+    inv = esmfold2_group(tmp_path / "esm", molecule, pae=False)
+    result = esmfold2.collect(inv, "m")
+    assert result.metadata["draws"][0]["has_pae"] is False
+    forged = copy_result(result)
+    forged.metadata["draws"][0]["has_pae"] = True
+    with pytest.raises(ValueError, match="record differs from its native files"):
+        read_confidence(forged, 0, instances=molecule)
+
+
+def native_tokens(*chains):
+    roles = {"A": "binder", "B": "target"}
+    return [
+        {"chain": c, "residue": "1", "resname": "ALA", "polymer": "protein", "role": roles.get(c)}
+        for c in chains
+    ]
+
+
+def test_native_chains_must_be_exactly_the_requested_instances():
+    molecule = two_proteins()
+    _request.validate_instances(native_tokens("A", "B"), molecule)
+    for chains in (("A",), ("A", "B", "C"), ("A", "C"), ("C", "D")):
+        with pytest.raises(ValueError, match="chain instances differ"):
+            _request.validate_instances(native_tokens(*chains), molecule)
+
