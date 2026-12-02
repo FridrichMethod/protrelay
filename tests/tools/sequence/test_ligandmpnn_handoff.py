@@ -436,3 +436,53 @@ def test_a_selector_cannot_name_a_residue_whose_insertion_code_is_not_a_letter(t
         )
     assert not (tmp_path / "run" / "backbone" / "icode.pdb").exists()
     assert not (tmp_path / "run" / "structure_conversion.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("policy", "name", "sequence", "dropped", "atoms"),
+    [
+        ("highest-occupancy", "THR", "ATG", 5, ("OG1", "CG2")),
+        ("first", "SER", "ASG", 6, ("OG",)),
+    ],
+)
+def test_microheterogeneity_follows_the_conformer_policy(
+    tmp_path, policy, name, sequence, dropped, atoms
+):
+    # Residue 2 is SER (conformer A, occupancy 0.40) and THR (conformer B, 0.60) at one identity.
+    invocation = prepare(tmp_path, "microheterogeneity.cif", structure={"altloc": policy})
+    record = ligandmpnn.read_conversion(invocation)
+    assert [(row.auth_number, row.residue_name) for row in record.conversion.numbering] == [
+        (1, "ALA"),
+        (2, name),
+        (3, "GLY"),
+    ]
+    assert record.conversion.chain_sequences == (("A", sequence),)
+    assert record.conversion.atoms_dropped_by_altloc == dropped
+    assert record.flags == ("unknown_mode",)  # the conformer choice itself is not flagged
+    pdb = (tmp_path / "run" / "backbone" / "microheterogeneity.pdb").read_text()
+    side_chain = {line[12:16].strip() for line in pdb.splitlines() if line[17:20] == name}
+    assert side_chain == {"N", "CA", "C", "O", *atoms}
+    assert {line[17:20] for line in pdb.splitlines() if line.startswith("ATOM")} == {
+        "ALA",
+        name,
+        "GLY",
+    }
+
+
+def test_microheterogeneity_needs_a_conformer_policy_and_cannot_be_selected(tmp_path):
+    with pytest.raises(ValueError, match="alternate locations"):
+        prepare(tmp_path, "microheterogeneity.cif")
+    structure = {"altloc": "first"}
+    with pytest.raises(ValueError, match="names several residues"):
+        prepare(tmp_path, "microheterogeneity.cif", structure=structure, fixed_residues=["A2"])
+    structure = {"altloc": "first", "selectors": "label"}
+    with pytest.raises(ValueError, match="names several residues"):
+        prepare(
+            tmp_path, "microheterogeneity.cif", structure=structure, redesigned_residues=["A:2"]
+        )
+    assert not (tmp_path / "run" / "backbone" / "microheterogeneity.pdb").exists()
+    assert not (tmp_path / "run" / "structure_conversion.json").exists()
+    invocation = prepare(
+        tmp_path, "microheterogeneity.cif", structure={"altloc": "first"}, fixed_residues=["A1"]
+    )
+    assert request(invocation)["fixed_residues"] == "A1"
