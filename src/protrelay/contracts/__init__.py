@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
 from .attempts import Assignment as Assignment, Observation as Observation
 from .wire import Wire as Wire, WireError as WireError
+
+
+#: Availability states of a Measurement.
+MEASUREMENT_STATES = ("measured", "not_applicable", "unavailable")
 
 
 def identity(value: Any) -> str:
@@ -108,9 +113,38 @@ class ToolResult:
 
 @dataclass(frozen=True)
 class Measurement:
+    """One scalar observation with its unit, evaluator, parameters and input identities.
+
+    ``availability`` separates a value that was ``measured`` from one that is
+    ``not_applicable`` to the configuration and one that is ``unavailable`` for want of an
+    input. Only a measured record has a value, and zero and negative values are values.
+    Left empty, it is ``measured`` for a value and ``unavailable`` for ``None``, which is how
+    a record of six fields reads. ``reason`` names why a value is absent.
+    """
+
     name: str
     value: float | None
     units: str
     evaluator: str
     parameters: dict[str, Any]
     inputs: tuple[str, ...]
+    availability: str = ""
+    reason: str = ""
+
+    def __post_init__(self):
+        value = self.value
+        if value is not None and (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+        ):
+            raise ValueError(f"Measurement {self.name!r} needs a finite number or None")
+        state = self.availability or ("measured" if value is not None else "unavailable")
+        if state not in MEASUREMENT_STATES:
+            raise ValueError(f"Unknown measurement availability {state!r}")
+        if (state == "measured") != (value is not None):
+            raise ValueError(
+                f"Measurement {self.name!r} is {state} and must "
+                + ("have a value" if state == "measured" else "have no value")
+            )
+        object.__setattr__(self, "availability", state)
