@@ -13,6 +13,8 @@ from pathlib import Path
 
 from protrelay.contracts import Artifact, file_digest, identity
 
+from .selection import BACKBONE_ROLE, Selected
+
 
 @dataclass(frozen=True)
 class ParentOutcome:
@@ -178,9 +180,26 @@ def stage_parents(parents: Mapping[str, Artifact], destination: Path) -> dict[st
     return _stage(parents, destination)
 
 
+def _native_backbone(entry: Selected) -> Artifact:
+    """The artifact of an explicit selection, if it is native coordinates and not a stand-in."""
+    if entry.is_placeholder:
+        raise ValueError(
+            f"Placeholder structure {entry.role} cannot be exported as the native backbone"
+        )
+    native = entry.mode == "raw_native" or (
+        entry.mode == "placeholder" and entry.placeholder_flag is False
+    )
+    if entry.kind != "structure" or not native:
+        raise ValueError(
+            f"Expected a raw native structure, selected {entry.role} "
+            f"({entry.kind or 'undeclared'}, {entry.mode or 'undeclared'})"
+        )
+    return entry.artifact
+
+
 def export_backbones(
     outcomes: Iterable[ParentOutcome],
-    backbones: Mapping[str, Artifact],
+    backbones: Mapping[str, Artifact | Selected],
     destination: Path,
 ) -> dict[str, Artifact]:
     """Fetch only positively selected native binder backbones at the generation site.
@@ -188,13 +207,25 @@ def export_backbones(
     An optional parent_backbone input digest binds the score directly to a native
     backbone. The caller supplies the parent-to-native-backbone map from generation
     lineage when the scored parent geometry and the returned backbone differ.
+
+    A map value is either an ``Artifact`` of role ``backbone`` (the digest is compared when
+    the score records one) or an explicit ``Selected`` raw artifact from ``select_artifact``.
+    A ``Selected`` value must be native coordinates: a sequence-ready placeholder is an
+    error, as is a role that is not a raw structure, and the score must record the digest of
+    that file under ``parent_backbone``.
     """
     selected = {}
     for outcome in _outcome_index(outcomes).values():
         if outcome.disposition == "pass":
-            artifact = backbones[outcome.parent_id]
-            if artifact.role != "backbone":
-                raise ValueError("Expected native backbone artifact from the generation owner")
+            entry = backbones[outcome.parent_id]
+            if isinstance(entry, Selected):
+                artifact = _native_backbone(entry)
+                if "parent_backbone" not in outcome.inputs:
+                    raise ValueError("The score does not record the digest of its parent backbone")
+            else:
+                artifact = entry
+                if artifact.role != BACKBONE_ROLE:
+                    raise ValueError("Expected native backbone artifact from the generation owner")
             if outcome.inputs.get("parent_backbone", artifact.sha256) != artifact.sha256:
                 raise ValueError("Returned backbone does not match scored parent")
             selected[outcome.parent_id] = artifact
