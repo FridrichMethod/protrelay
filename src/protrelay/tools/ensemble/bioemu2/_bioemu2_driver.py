@@ -1,4 +1,9 @@
-"""Standalone adapter for the pinned BioEmu2 native API, executed in its own env."""
+"""Standalone adapter for the registered BioEmu2 native API, executed in its own env.
+
+This file runs both as a script path and as a module of the synthetic package the resident
+process builds, and it cannot import protrelay. It therefore uses the standard library only and
+reads the registered revisions from the sibling lock.json.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +14,67 @@ import os
 import subprocess
 from pathlib import Path
 
-SOURCE_SHA = "8d4a2b7238716a94543ceaf411dfe32f99c1ae7c"
+# adapter_api values of lock.json revisions that this driver and its resident can serve.
+ADAPTER_API = frozenset({1})
+_LOCK = Path(__file__).absolute().with_name("lock.json")
+
+
+def _pairs(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def registered_revisions(lock_file=None):
+    """Return (id, source sha, adapter_api) of every revision in the sibling lock.json."""
+    path = Path(_LOCK if lock_file is None else lock_file)
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_pairs)
+        if document["schema_version"] != 2:
+            raise ValueError("schema_version must be 2")
+        rows = [
+            (entry["id"], entry["source"]["sha"], entry["adapter_api"])
+            for entry in document["revisions"]
+        ]
+        if not rows:
+            raise ValueError("no revisions are registered")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"Invalid BioEmu2 lock {path}: {error!r}") from error
+    return rows
+
+
+def select_revision(sha, lock_file=None):
+    """Return the id of the revision whose source sha is exactly this one, else refuse."""
+    rows = registered_revisions(lock_file)
+    for identifier, registered, api in rows:
+        if registered == sha:
+            if type(api) is not int or api not in ADAPTER_API:
+                raise ValueError(
+                    f"BioEmu2 revision {identifier} declares adapter_api {api!r}; "
+                    f"this driver supports {sorted(ADAPTER_API)}"
+                )
+            return identifier
+    listing = ", ".join(f"{identifier}={registered}" for identifier, registered, _ in rows)
+    raise ValueError(
+        f"BioEmu2 source revision differs from audited request: {sha!r} is not registered; "
+        f"registered: {listing}"
+    )
+
+
+def __getattr__(name):
+    """SOURCE_SHA is the only registered source sha, read lazily from lock.json."""
+    if name != "SOURCE_SHA":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    rows = registered_revisions()
+    if len(rows) != 1:
+        raise AttributeError(
+            f"SOURCE_SHA is ambiguous with {len(rows)} registered BioEmu2 revisions; "
+            "select a revision by its source sha with protrelay.revisions.lock('bioemu2')"
+        )
+    return rows[0][1]
 
 
 def digest(path):
@@ -64,8 +129,10 @@ class Runtime:
             capture_output=True,
             text=True,
         ).stdout.strip()
-        if revision != SOURCE_SHA:
-            raise ValueError("BioEmu2 source revision differs from audited request")
+        select_revision(revision)
+        declared = request["model_identity"].get("source_sha")
+        if declared is not None and declared != revision:
+            raise ValueError("BioEmu2 source revision differs from the requested model identity")
         if subprocess.run(
             ["git", "-C", str(source), "diff", "--quiet", "HEAD"], check=False
         ).returncode:

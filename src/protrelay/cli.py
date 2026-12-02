@@ -42,7 +42,11 @@ def main(argv=None):
     )
     install.add_argument("tool", choices=TOOLS)
     install.add_argument(
-        "--profile", choices=("local-blackwell", "sherlock-h100"), default="local-blackwell"
+        "--profile",
+        default="local-blackwell",
+        help="Locked environment profile to build with --apply (default: %(default)s). The "
+        "source checkout must be at a registered revision that declares it; "
+        "'protrelay install TOOL' lists the registered revisions and their profiles",
     )
     install.add_argument("--source", type=Path)
     install.add_argument("--destination", type=Path)

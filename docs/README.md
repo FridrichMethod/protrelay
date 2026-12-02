@@ -7,6 +7,7 @@
 | [Folding](fold.md) | OpenDDE, ESMFold2, Boltz and Protenix |
 | [Sequence, MSA, ensembles and stability](aux-tools.md) | LigandMPNN, ColabFold, BioEmu2 and absolute stability prediction |
 | [Environments](environments.md) and [installation](installation.md) | Executable, venv, Conda, Apptainer and optional upstream provisioning |
+| [Native revisions](revisions.md) | Per-tool registry of supported source revisions in `lock.json`, selection, launch checks and adding a revision |
 | [Execution](execution.md) and [Slurm](slurm.md) | Standalone workers, shard reconciliation, batch scripts and optional sherlock-kit dispatch |
 | [Pipeline](pipeline.md) | Lineage, supplied inputs, stage entry, selective export |
 | [Experiment directory layout](experiment-layout.md) | Study plans, handoffs, reports and payload locators |

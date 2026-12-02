@@ -1,59 +1,66 @@
 {
-  "source": {
-    "url": "https://github.com/jwohlwend/boltz.git",
-    "branch": "main",
-    "sha": "b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc",
-    "provenance_url": "https://github.com/jwohlwend/boltz/commit/b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc"
-  },
-  "code_license": "MIT",
-  "python": "3.12",
-  "models": [
-    {
-      "id": "boltz2_conf",
-      "protein_binder_affinity_head": false
-    }
-  ],
-  "artifacts": [
-    {
-      "id": "boltz2_conf.ckpt",
-      "kind": "hf_file",
-      "repo_id": "boltz-community/boltz-2",
-      "repo_type": "model",
-      "revision": "6fdef46d763fee7fbb83ca5501ccceff43b85607",
-      "filename": "boltz2_conf.ckpt",
-      "destination": "cache/boltz2_conf.ckpt",
-      "sha256": null
-    },
-    {
-      "id": "boltz2_aff.ckpt",
-      "kind": "hf_file",
-      "repo_id": "boltz-community/boltz-2",
-      "repo_type": "model",
-      "revision": "6fdef46d763fee7fbb83ca5501ccceff43b85607",
-      "filename": "boltz2_aff.ckpt",
-      "destination": "cache/boltz2_aff.ckpt",
-      "sha256": "dcc5cd3722b1c9eaa34267e4ae32f55cbbf1963f4c19319381ccfa30fdd2ca9e",
-      "size": 2062139170,
-      "role": "unconditional_native_cli_startup_prerequisite_not_used_for_protein_affinity",
-      "checksum_source": "https://huggingface.co/api/models/boltz-community/boltz-2/tree/6fdef46d763fee7fbb83ca5501ccceff43b85607?recursive=true&expand=false",
-      "download_status": "not_downloaded_by_audit_upstream_lfs_sha256_verified"
-    },
-    {
-      "id": "mols.tar",
-      "kind": "hf_file",
-      "repo_id": "boltz-community/boltz-2",
-      "repo_type": "model",
-      "revision": "6fdef46d763fee7fbb83ca5501ccceff43b85607",
-      "filename": "mols.tar",
-      "destination": "cache/mols.tar",
-      "sha256": null
-    }
-  ],
+  "schema_version": 2,
   "binding_kinds": [
     "executable",
     "venv",
     "conda",
     "sif"
   ],
-  "entrypoint": "python"
+  "entrypoint": "python",
+  "revisions": [
+    {
+      "id": "gb1ebfc4",
+      "adapter_api": 1,
+      "source": {
+        "url": "https://github.com/jwohlwend/boltz.git",
+        "branch": "main",
+        "sha": "b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc",
+        "provenance_url": "https://github.com/jwohlwend/boltz/commit/b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc"
+      },
+      "code_license": "MIT",
+      "python": "3.12",
+      "models": [
+        {
+          "id": "boltz2_conf",
+          "protein_binder_affinity_head": false
+        }
+      ],
+      "artifacts": [
+        {
+          "id": "boltz2_conf.ckpt",
+          "kind": "hf_file",
+          "repo_id": "boltz-community/boltz-2",
+          "repo_type": "model",
+          "revision": "6fdef46d763fee7fbb83ca5501ccceff43b85607",
+          "filename": "boltz2_conf.ckpt",
+          "destination": "cache/boltz2_conf.ckpt",
+          "sha256": null
+        },
+        {
+          "id": "boltz2_aff.ckpt",
+          "kind": "hf_file",
+          "repo_id": "boltz-community/boltz-2",
+          "repo_type": "model",
+          "revision": "6fdef46d763fee7fbb83ca5501ccceff43b85607",
+          "filename": "boltz2_aff.ckpt",
+          "destination": "cache/boltz2_aff.ckpt",
+          "sha256": "dcc5cd3722b1c9eaa34267e4ae32f55cbbf1963f4c19319381ccfa30fdd2ca9e",
+          "size": 2062139170,
+          "role": "unconditional_native_cli_startup_prerequisite_not_used_for_protein_affinity",
+          "checksum_source": "https://huggingface.co/api/models/boltz-community/boltz-2/tree/6fdef46d763fee7fbb83ca5501ccceff43b85607?recursive=true&expand=false",
+          "download_status": "not_downloaded_by_audit_upstream_lfs_sha256_verified"
+        },
+        {
+          "id": "mols.tar",
+          "kind": "hf_file",
+          "repo_id": "boltz-community/boltz-2",
+          "repo_type": "model",
+          "revision": "6fdef46d763fee7fbb83ca5501ccceff43b85607",
+          "filename": "mols.tar",
+          "destination": "cache/mols.tar",
+          "sha256": null
+        }
+      ]
+    }
+  ]
 }

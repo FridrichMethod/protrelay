@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import fcntl
 import json
 import re
@@ -10,6 +11,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+from . import revisions
 from .contracts import file_digest as sha256
 from .tools import TOOLS
 
@@ -173,35 +175,65 @@ def _install_packages(
     return receipts / "installed.json"
 
 
+def _locked_profiles(registry: revisions.Lock | None) -> list[str]:
+    """Names of the environment profiles that any registered revision provides, sorted."""
+    if registry is None:
+        return []
+    return sorted({name for revision in registry.revisions for name in revision.environments})
+
+
 def install_plan(tool: str) -> dict:
-    """Read the upstream installation instructions and available frozen resolutions."""
+    """Read the upstream installation instructions, the lock and its registered revisions."""
     package = files(TOOLS[tool])
     guide = next((item for item in package.iterdir() if item.name.lower() == "install.md"), None)
     if guide is None:
         raise ValueError(f"Installation guide unavailable for {tool}")
-    locks = package.joinpath("locks")
-    profiles = (
-        sorted(path.name for path in locks.iterdir() if path.is_dir()) if locks.is_dir() else []
-    )
-    plan = {
+    registry = revisions.lock(tool)
+    if registry is None:
+        document, rows = json.loads(package.joinpath("lock.json").read_text()), []
+    else:
+        document = copy.deepcopy(registry.raw)
+        rows = [
+            {
+                "id": revision.id,
+                "source_sha": revision.sha,
+                "adapter_api": revision.adapter_api,
+                "profiles": sorted(revision.environments),
+            }
+            for revision in registry.revisions
+        ]
+    return {
         "tool": tool,
         "instructions": guide.read_text(encoding="utf-8"),
-        "locked_profiles": profiles,
-        "lock": json.loads(package.joinpath("lock.json").read_text()),
+        "locked_profiles": _locked_profiles(registry),
+        "revisions": rows,
+        "lock": document,
     }
-    if profiles:
-        plan["source_sha"] = json.loads(locks.joinpath(profiles[0], "resolution.json").read_text())[
-            "source_sha"
-        ]
-    return plan
 
 
 def install_runtime(tool: str, profile: str, source: Path, destination: Path) -> dict:
-    """Build or resume an explicitly selected locked Conda prefix and return a binding."""
-    if profile not in install_plan(tool)["locked_profiles"]:
+    """Build or resume a locked Conda prefix for the revision the source checkout is at.
+
+    The checkout's HEAD must be a registered revision of the tool, and that revision must
+    declare the profile; its resolution directory is the one the revision names.
+    """
+    registry = revisions.lock(tool)
+    profiles = _locked_profiles(registry)
+    if not profiles:
         raise ValueError(f"Use the upstream installation recipe for {tool}")
+    if profile not in profiles:
+        raise ValueError(
+            f"{tool} has no locked profile {profile!r}; locked profiles: {', '.join(profiles)}"
+        )
     source = source.resolve(strict=True)
-    resolution = Path(str(files(TOOLS[tool]).joinpath("locks", profile, "resolution.json")))
+    revision = registry.select(source_identity(source)["source_sha"])
+    environments = revision.environments
+    if profile not in environments:
+        raise ValueError(
+            f"{tool} revision {revision.id} has no locked profile {profile!r}; "
+            f"locked profiles: {', '.join(sorted(environments)) or 'none'}"
+        )
+    resolution = revisions.lock_path(tool).parent / environments[profile] / "resolution.json"
     record, requirements, explicit = _validated_resolution(resolution, source)
     destination = destination.absolute()
     destination.parent.mkdir(parents=True, exist_ok=True)

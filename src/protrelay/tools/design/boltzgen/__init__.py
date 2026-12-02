@@ -17,7 +17,7 @@ from .._products import (
 )
 from ._boltzgen_protocol import validate_receipt
 from .backbone import prepare_boltzgen_backbone
-from .controls import VENDOR_HASHES, validate_output
+from .controls import validate_output, vendor_hashes
 
 HERE = Path(__file__).resolve().parent
 
@@ -76,7 +76,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         controls = {
             **controls,
             "schema": "protrelay-boltzgen-controls-v1",
-            "vendor_sha256": VENDOR_HASHES,
+            "vendor_sha256": vendor_hashes(rt.get("source_sha")),
             "adapter_sha256": {
                 name: file_digest(HERE / name)
                 for name in (

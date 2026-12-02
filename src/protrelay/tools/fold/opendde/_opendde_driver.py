@@ -1,4 +1,8 @@
-"""Standard-library launcher for pinned OpenDDE direct offline GPU inference."""
+"""Standard-library launcher for registered OpenDDE direct offline GPU inference.
+
+The vendor process loads this module as ``_protrelay_native._opendde_driver`` and cannot import
+``protrelay``, so the registered revisions are read from the sibling ``lock.json`` here.
+"""
 
 from __future__ import annotations
 
@@ -8,18 +12,109 @@ import json
 import subprocess
 from pathlib import Path
 
-SOURCE_SHA = "9d0d9c975178074c1ce722d2d6eefac8b7057062"
-CHECKPOINT_SHA = "7b826620390afad877ee2babc6a4d0df81b94d3a0be030959853d6a7da0807cc"
+ADAPTER_API = frozenset({1})
+CHECKPOINT_ARTIFACT = "opendde.pt"
+_LOCK_SCHEMA = 2
 
 
-def verify_binding(binding):
-    """Check the exact source and all asset bytes before importing the vendor."""
+def _revisions(lock_path=None):
+    """Read the registered revisions of the sibling lock with the standard library."""
+    path = Path(lock_path) if lock_path is not None else Path(__file__).with_name("lock.json")
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        version = document["schema_version"]
+        if type(version) is not int or version != _LOCK_SCHEMA:
+            raise ValueError(f"schema_version must be {_LOCK_SCHEMA}")
+        revisions = document["revisions"]
+        if not isinstance(revisions, list) or not revisions:
+            raise ValueError("revisions must be a non-empty list")
+        for entry in revisions:
+            if (
+                not isinstance(entry["id"], str)
+                or type(entry["adapter_api"]) is not int
+                or not isinstance(entry["source"]["sha"], str)
+                or not all(isinstance(model["id"], str) for model in entry["models"])
+                or not all(isinstance(item["id"], str) for item in entry["artifacts"])
+            ):
+                raise ValueError(f"malformed revision {entry['id']!r}")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ValueError(f"Invalid OpenDDE lock {path}: {error!r}") from error
+    return revisions
+
+
+def _listing(revisions):
+    return ", ".join(f"{entry['id']}={entry['source']['sha']}" for entry in revisions)
+
+
+def registered_revision(source_sha, lock_path=None):
+    """Return the lock entry whose source.sha is exactly this 40-hex string."""
+    revisions = _revisions(lock_path)
+    for entry in revisions:
+        if isinstance(source_sha, str) and entry["source"]["sha"] == source_sha:
+            return entry
+    raise ValueError(
+        f"OpenDDE source revision {source_sha!r} is not registered; "
+        f"registered: {_listing(revisions)}"
+    )
+
+
+def checkpoint_sha256(entry):
+    """Return the registered sha256 of the revision's checkpoint artifact."""
+    for artifact in entry["artifacts"]:
+        if artifact["id"] == CHECKPOINT_ARTIFACT:
+            digest = artifact.get("sha256")
+            if isinstance(digest, str):
+                return digest
+            break
+    raise ValueError(f"OpenDDE revision {entry['id']} registers no {CHECKPOINT_ARTIFACT} digest")
+
+
+def default_model(entry):
+    """Return the revision's model id when it registers exactly one, else require a declaration."""
+    models = [model["id"] for model in entry["models"]]
+    if len(models) != 1:
+        raise ValueError(
+            f"OpenDDE revision {entry['id']} registers models {models}; declare model_name"
+        )
+    return models[0]
+
+
+def __getattr__(name):
+    """Expose SOURCE_SHA and CHECKPOINT_SHA of the only registered revision."""
+    if name not in {"SOURCE_SHA", "CHECKPOINT_SHA"}:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    revisions = _revisions()
+    if len(revisions) != 1:
+        raise AttributeError(
+            f"{name} is ambiguous with {len(revisions)} registered OpenDDE revisions; "
+            f"select one with registered_revision(source_sha); registered: {_listing(revisions)}"
+        )
+    entry = revisions[0]
+    return entry["source"]["sha"] if name == "SOURCE_SHA" else checkpoint_sha256(entry)
+
+
+def verify_binding(binding, *, model_name=None, lock_path=None):
+    """Check the registered source, model and all asset bytes before importing the vendor."""
     source = Path(binding["source_dir"]).resolve(strict=True)
+    entry = registered_revision(binding["source_sha"], lock_path)
+    if model_name is None:
+        model_name = default_model(entry)
     revision = subprocess.check_output(
         ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
     ).strip()
-    if revision != SOURCE_SHA or binding["source_sha"] != SOURCE_SHA:
+    if revision != binding["source_sha"]:
         raise ValueError("OpenDDE source is not the pinned revision")
+    if entry["adapter_api"] not in ADAPTER_API:
+        raise ValueError(
+            f"OpenDDE revision {entry['id']} needs adapter_api {entry['adapter_api']}; "
+            f"this adapter supports {sorted(ADAPTER_API)}"
+        )
+    models = [model["id"] for model in entry["models"]]
+    if model_name not in models:
+        raise ValueError(
+            f"OpenDDE model {model_name!r} is not registered for revision {entry['id']}; "
+            f"registered models: {models}"
+        )
     if subprocess.run(
         ["git", "-C", str(source), "diff", "--quiet", "HEAD"], check=False
     ).returncode:
@@ -28,7 +123,7 @@ def verify_binding(binding):
     if (
         set(assets)
         != {"checkpoint", "ccd_components_file", "ccd_components_rdkit_mol_file"}
-        or assets["checkpoint"]["sha256"] != CHECKPOINT_SHA
+        or assets["checkpoint"]["sha256"] != checkpoint_sha256(entry)
     ):
         raise ValueError("OpenDDE checkpoint/common assets must be explicitly bound")
     for item in assets.values():
@@ -43,13 +138,24 @@ def verify_binding(binding):
 
 
 def native_arguments(
-    inputs, out, binding, seed, *, samples=5, guided=True, kernel="torch", settings=None
+    inputs,
+    out,
+    binding,
+    seed,
+    *,
+    model_name=None,
+    samples=5,
+    guided=True,
+    kernel="torch",
+    settings=None,
 ):
     """Pass the declared samples per seed to native diffusion with ranking disabled."""
     if type(samples) is not int or samples < 1:
         raise ValueError("Unsupported OpenDDE samples per seed")
     if type(guided) is not bool:
         raise ValueError("OpenDDE guidance must be boolean")
+    if model_name is None:
+        model_name = default_model(registered_revision(binding["source_sha"]))
     settings = settings or {}
     assets = binding["assets"]
     return [
@@ -59,7 +165,7 @@ def native_arguments(
         "--dump_dir",
         str(out),
         "--model_name",
-        "opendde_v1",
+        model_name,
         "--load_checkpoint_path",
         assets["checkpoint"]["path"],
         "--data.ccd_components_file",

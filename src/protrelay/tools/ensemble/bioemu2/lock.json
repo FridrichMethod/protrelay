@@ -1,36 +1,43 @@
 {
-  "source": {
-    "url": "https://github.com/microsoft/bioemu2.git",
-    "branch": "main",
-    "sha": "8d4a2b7238716a94543ceaf411dfe32f99c1ae7c",
-    "provenance_url": "https://github.com/microsoft/bioemu2/commit/8d4a2b7238716a94543ceaf411dfe32f99c1ae7c"
-  },
-  "models": [
+  "schema_version": 2,
+  "revisions": [
     {
-      "id": "bioemu2-preview"
+      "id": "v0.1.0rc0-14-g8d4a2b7",
+      "adapter_api": 1,
+      "source": {
+        "url": "https://github.com/microsoft/bioemu2.git",
+        "branch": "main",
+        "sha": "8d4a2b7238716a94543ceaf411dfe32f99c1ae7c",
+        "provenance_url": "https://github.com/microsoft/bioemu2/commit/8d4a2b7238716a94543ceaf411dfe32f99c1ae7c"
+      },
+      "models": [
+        {
+          "id": "bioemu2-preview"
+        }
+      ],
+      "artifacts": [
+        {
+          "id": "checkpoint.ckpt",
+          "kind": "hf_file",
+          "repo_id": "microsoft/bioemu2",
+          "repo_type": "model",
+          "revision": "dd4b0c1b69984b68edcb6200a544213be4d75242",
+          "filename": "checkpoints/bioemu2-preview/checkpoint.ckpt",
+          "destination": "checkpoint/checkpoint.ckpt",
+          "sha256": "3b4ba9236b7b458f47b40b694847b6bb4110c744becd6d2c53de7b1d04c07a81"
+        },
+        {
+          "id": "config.yaml",
+          "kind": "hf_file",
+          "repo_id": "microsoft/bioemu2",
+          "repo_type": "model",
+          "revision": "dd4b0c1b69984b68edcb6200a544213be4d75242",
+          "filename": "checkpoints/bioemu2-preview/config.yaml",
+          "destination": "checkpoint/config.yaml",
+          "sha256": "90326e3b77e524420f5aad68a777355ecbbbe07bc006ddf88f7ee921b0f772e3"
+        }
+      ],
+      "code_license": "MIT"
     }
-  ],
-  "artifacts": [
-    {
-      "id": "checkpoint.ckpt",
-      "kind": "hf_file",
-      "repo_id": "microsoft/bioemu2",
-      "repo_type": "model",
-      "revision": "dd4b0c1b69984b68edcb6200a544213be4d75242",
-      "filename": "checkpoints/bioemu2-preview/checkpoint.ckpt",
-      "destination": "checkpoint/checkpoint.ckpt",
-      "sha256": "3b4ba9236b7b458f47b40b694847b6bb4110c744becd6d2c53de7b1d04c07a81"
-    },
-    {
-      "id": "config.yaml",
-      "kind": "hf_file",
-      "repo_id": "microsoft/bioemu2",
-      "repo_type": "model",
-      "revision": "dd4b0c1b69984b68edcb6200a544213be4d75242",
-      "filename": "checkpoints/bioemu2-preview/config.yaml",
-      "destination": "checkpoint/config.yaml",
-      "sha256": "90326e3b77e524420f5aad68a777355ecbbbe07bc006ddf88f7ee921b0f772e3"
-    }
-  ],
-  "code_license": "MIT"
+  ]
 }

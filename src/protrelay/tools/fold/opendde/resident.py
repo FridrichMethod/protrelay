@@ -19,7 +19,8 @@ class Adapter:
 
     def __init__(self, request):
         self.binding = _opendde_driver.asset_binding(request["runtime"])
-        source = _opendde_driver.verify_binding(self.binding)
+        model_name = request["model"]["name"]
+        source = _opendde_driver.verify_binding(self.binding, model_name=model_name)
         os.environ["OPENDDE_RIGID_CONTACT"] = "off"
         self.native = _opendde_driver.offline_runner(source)
         self.native.init_logging()
@@ -41,6 +42,7 @@ class Adapter:
             request["out"],
             self.binding,
             request["seed"],
+            model_name=model_name,
             samples=request["settings"]["samples_per_seed"],
             guided=request["guided"],
             kernel="cuequivariance" if fused else "torch",

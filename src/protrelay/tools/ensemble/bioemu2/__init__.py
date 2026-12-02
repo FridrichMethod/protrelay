@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
+from protrelay import revisions
 from protrelay.contracts import (
     Artifact,
     Molecule,
@@ -18,7 +19,7 @@ from protrelay.contracts import (
 )
 from protrelay.tools.msa.colabfold import validate_a3m
 
-from ._bioemu2_driver import SOURCE_SHA
+from ._bioemu2_driver import ADAPTER_API
 
 
 def native_system(components: list[dict]) -> dict:
@@ -112,8 +113,12 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     model = spec.get("model_identity")
     if model is None:
         model = json.loads(Path(runtime["asset_identity"]).read_text())
-    if model["source_sha"] != SOURCE_SHA:
-        raise ValueError("BioEmu2 source differs from the native driver lock")
+    registered = revisions.lock("bioemu2").select(model["source_sha"])
+    if registered.adapter_api not in ADAPTER_API:
+        raise ValueError(
+            f"BioEmu2 revision {registered.id} declares adapter_api {registered.adapter_api}; "
+            f"this adapter supports {sorted(ADAPTER_API)}"
+        )
     request = {
         "system": system,
         "profile": profile,
@@ -188,8 +193,14 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
     profile = settings["profile"]
     try:
         receipt = json.loads(Path(invocation.expected["receipt"]).read_text())
+        request_path = Path(settings["request"])
+        if file_digest(request_path) != settings["request_sha256"]:
+            raise ValueError("Stored BioEmu2 request bytes changed")
+        request = json.loads(request_path.read_text())
+        # Readback follows the revision the stored request declares, never a current one.
+        declared = request["model_identity"]["source_sha"]
         if (
-            receipt["source_sha"] != SOURCE_SHA
+            receipt["source_sha"] != declared
             or receipt["request_sha256"] != settings["request_sha256"]
             or receipt["resolved_profile"] != profile
             or [r["seed"] for r in receipt["runs"]] != profile["seeds"]
@@ -197,10 +208,7 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
             raise ValueError(
                 "BioEmu2 native receipt source, request, profile or seed differs"
             )
-        request_path = Path(settings["request"])
-        if file_digest(request_path) != settings["request_sha256"]:
-            raise ValueError("Stored BioEmu2 request bytes changed")
-        request = json.loads(request_path.read_text())
+        revisions.lock("bioemu2").select(declared)
         if (
             file_digest(Path(request["chemistry_contract"]))
             != request["input_identities"]["chemistry"]

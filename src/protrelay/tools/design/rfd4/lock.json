@@ -1,75 +1,86 @@
 {
-  "source": {
-    "path": "vendor/rfd4-proteina",
-    "url": "https://github.com/RosettaCommons/RFD4-Proteina.git",
-    "ref": "audited-main",
-    "sha": "834392d06fd78883edb2b4ef358abdbbc39f3dd6",
-    "provenance_url": "https://github.com/RosettaCommons/RFD4-Proteina/commit/834392d06fd78883edb2b4ef358abdbbc39f3dd6",
-    "branch": "main"
-  },
-  "code_license": "BSD-3-Clause",
-  "python": "3.12",
-  "models": [
-    {
-      "id": "rfd4",
-      "name": "RFD4-Proteina-a06e2509",
-      "repository": "nvidia/RFD4-Proteina",
-      "revision": "a06e2509c7033b010fc43614e9fd840303588502",
-      "matching_autoencoder": "same native bundle"
-    }
-  ],
-  "artifacts": [
-    {
-      "id": "model.safetensors",
-      "kind": "url",
-      "url": "https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/model.safetensors",
-      "destination": "bundle/model.safetensors",
-      "sha256": "5b549dd61adb2f6c6b5cb95bda13f40f5e31556b4e6c755edc0ca6f011c68fb0",
-      "size": 1742660596,
-      "role": "native_bundle"
-    },
-    {
-      "id": "config.json",
-      "kind": "url",
-      "url": "https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/config.json",
-      "destination": "bundle/config.json",
-      "sha256": "154ea927ab8005b7eac2d047a792147fb4606ab4878e496aa8414b6b40dad368",
-      "size": 7270,
-      "role": "native_bundle"
-    },
-    {
-      "id": "release-checkpoints.json",
-      "kind": "url",
-      "url": "https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/release-checkpoints.json",
-      "destination": "bundle/release-checkpoints.json",
-      "sha256": "17b8b56247bcae1caf5b39e758c40178863572de0485048dd41f261c93ad16c4",
-      "size": 3755,
-      "role": "native_bundle"
-    },
-    {
-      "id": "provenance.json",
-      "kind": "url",
-      "url": "https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/provenance.json",
-      "destination": "bundle/provenance.json",
-      "sha256": "fd139226f0d18202a012434c40cb94ed2c3c429f525774095262b4bc56b7aca6",
-      "size": 2480,
-      "role": "native_bundle"
-    },
-    {
-      "id": "LICENSE",
-      "kind": "url",
-      "url": "https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/LICENSE",
-      "destination": "bundle/LICENSE",
-      "sha256": "0927a01536709c20efa64834482fd4d50c9bb954353dbcf35c95a98675545470",
-      "size": 1533,
-      "role": "native_bundle"
-    }
-  ],
+  "schema_version": 2,
   "binding_entry": "python",
   "binding_kinds": [
     "executable",
     "venv",
     "conda",
     "sif"
+  ],
+  "revisions": [
+    {
+      "id": "v0.0.3-22-g834392d",
+      "adapter_api": 1,
+      "source": {
+        "path": "vendor/rfd4-proteina",
+        "url": "https://github.com/RosettaCommons/RFD4-Proteina.git",
+        "ref": "audited-main",
+        "sha": "834392d06fd78883edb2b4ef358abdbbc39f3dd6",
+        "provenance_url": "https://github.com/RosettaCommons/RFD4-Proteina/commit/834392d06fd78883edb2b4ef358abdbbc39f3dd6",
+        "branch": "main"
+      },
+      "code_license": "BSD-3-Clause",
+      "python": "3.12",
+      "models": [
+        {
+          "id": "rfd4",
+          "name": "RFD4-Proteina-a06e2509",
+          "repository": "nvidia/RFD4-Proteina",
+          "revision": "a06e2509c7033b010fc43614e9fd840303588502",
+          "matching_autoencoder": "same native bundle"
+        }
+      ],
+      "artifacts": [
+        {
+          "id": "model.safetensors",
+          "kind": "url",
+          "url": "https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/model.safetensors",
+          "destination": "bundle/model.safetensors",
+          "sha256": "5b549dd61adb2f6c6b5cb95bda13f40f5e31556b4e6c755edc0ca6f011c68fb0",
+          "size": 1742660596,
+          "role": "native_bundle"
+        },
+        {
+          "id": "config.json",
+          "kind": "url",
+          "url": "https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/config.json",
+          "destination": "bundle/config.json",
+          "sha256": "154ea927ab8005b7eac2d047a792147fb4606ab4878e496aa8414b6b40dad368",
+          "size": 7270,
+          "role": "native_bundle"
+        },
+        {
+          "id": "release-checkpoints.json",
+          "kind": "url",
+          "url": "https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/release-checkpoints.json",
+          "destination": "bundle/release-checkpoints.json",
+          "sha256": "17b8b56247bcae1caf5b39e758c40178863572de0485048dd41f261c93ad16c4",
+          "size": 3755,
+          "role": "native_bundle"
+        },
+        {
+          "id": "provenance.json",
+          "kind": "url",
+          "url": "https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/provenance.json",
+          "destination": "bundle/provenance.json",
+          "sha256": "fd139226f0d18202a012434c40cb94ed2c3c429f525774095262b4bc56b7aca6",
+          "size": 2480,
+          "role": "native_bundle"
+        },
+        {
+          "id": "LICENSE",
+          "kind": "url",
+          "url": "https://huggingface.co/nvidia/RFD4-Proteina/resolve/a06e2509c7033b010fc43614e9fd840303588502/LICENSE",
+          "destination": "bundle/LICENSE",
+          "sha256": "0927a01536709c20efa64834482fd4d50c9bb954353dbcf35c95a98675545470",
+          "size": 1533,
+          "role": "native_bundle"
+        }
+      ],
+      "environments": {
+        "local-blackwell": "locks/local-blackwell",
+        "sherlock-h100": "locks/sherlock-h100"
+      }
+    }
   ]
 }

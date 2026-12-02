@@ -25,7 +25,9 @@ invocation = opendde.prepare({
 For production measurements, specify the binding, checkpoint, dtype, sample
 settings and feature sources. Worker execution supplies the actual host binding.
 The `runtime.native` fields consumed by each model and its source/model lock
-are documented with the adapter in its installation recipe.
+are documented with the adapter in its installation recipe. OpenDDE takes its native
+model name from `runtime.model_name`, else from the registered revision selected by
+`runtime.source_sha` ([native revisions](revisions.md)).
 
 Construct a ligand with `Component("L", "ligand", "ATP", "cofactor")` for a CCD
 entry or `Component("L", "ligand", "N[C@@H](C)C(=O)[O-]", "substrate", encoding="smiles")`

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import json
 import runpy
 import subprocess
 import sys
@@ -13,15 +14,66 @@ from pathlib import Path
 from unittest.mock import patch
 
 RNG_POLICY = "ligandmpnn-native-draw-seed-after-model-init-v1"
-DRIVER_SHA256 = "10c588aeb8eb7280289b317bbbc78caab98760c15cf19a4c09517dd8eeeb1bd1"
+# This module runs inside the vendor process and cannot import protrelay, so it reads the
+# schema 2 lock.json beside it with the standard library instead of protrelay.revisions.
+ADAPTER_API = frozenset({1})
+SCHEMA_VERSION = 2
 
 
-def _load_driver(source: Path) -> dict:
-    """Expose the pinned CLI's argument parser, model loader and inference loop."""
+def _registered_drivers(lock_path: Path) -> list[tuple[str, object, str]]:
+    """Return (id, adapter_api, sha256 of upstream run.py) for each registered revision."""
+    try:
+        document = json.loads(lock_path.read_text(encoding="utf-8"))
+        if document["schema_version"] != SCHEMA_VERSION:
+            raise ValueError(f"schema_version must be {SCHEMA_VERSION}")
+        drivers = []
+        for revision in document["revisions"]:
+            guarded = revision.get("guarded_files")
+            if (
+                guarded is not None
+                and guarded["root"] == "."
+                and "run.py" in guarded["files"]
+            ):
+                drivers.append(
+                    (
+                        revision["id"],
+                        revision["adapter_api"],
+                        guarded["files"]["run.py"],
+                    )
+                )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise ValueError(
+            f"Cannot use the LigandMPNN revision lock {lock_path}: {error}"
+        ) from error
+    return drivers
+
+
+def _require_registered(digest: str, lock_path: Path) -> None:
+    """Refuse a run.py whose digest no supported registered revision declares."""
+    drivers = _registered_drivers(lock_path)
+    matching = [(name, api) for name, api, known in drivers if known == digest]
+    if not matching:
+        registered = ", ".join(f"{name}={known}" for name, _, known in drivers)
+        raise ValueError(
+            "Unsupported LigandMPNN run.py for resident execution: "
+            f"sha256 {digest} is not registered; registered: {registered}"
+        )
+    if not any(type(api) is int and api in ADAPTER_API for _, api in matching):
+        name, api = matching[0]
+        raise ValueError(
+            f"LigandMPNN revision {name} needs adapter_api {api!r}; "
+            f"this adapter supports {sorted(ADAPTER_API)}"
+        )
+
+
+def _load_driver(source: Path, lock_path: Path | None = None) -> dict:
+    """Expose the registered CLI's argument parser, model loader and inference loop."""
     driver = source / "run.py"
     original = driver.read_bytes()
-    if hashlib.sha256(original).hexdigest() != DRIVER_SHA256:
-        raise ValueError("Unsupported LigandMPNN run.py for resident execution")
+    _require_registered(
+        hashlib.sha256(original).hexdigest(),
+        lock_path or Path(__file__).with_name("lock.json"),
+    )
     patch = Path(__file__).with_name("_ligandmpnn_resident.patch").resolve()
     with tempfile.TemporaryDirectory(prefix="protrelay-ligandmpnn-") as directory:
         path = Path(directory) / "run.py"

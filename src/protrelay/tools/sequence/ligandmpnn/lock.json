@@ -1,26 +1,39 @@
 {
-  "source": {
-    "url": "https://github.com/dauparas/LigandMPNN.git",
-    "branch": "main",
-    "sha": "26ec57ac976ade5379920dbd43c7f97a91cf82de",
-    "provenance_url": "https://github.com/dauparas/LigandMPNN/commit/26ec57ac976ade5379920dbd43c7f97a91cf82de"
-  },
-  "code_license": "MIT",
-  "python": "3.11",
-  "models": [
+  "schema_version": 2,
+  "revisions": [
     {
-      "id": "ligandmpnn_v_32_020_25",
-      "backbone_noise_angstrom": 0.2
-    }
-  ],
-  "artifacts": [
-    {
-      "id": "ligandmpnn_v_32_020_25.pt",
-      "kind": "url",
-      "url": "https://files.ipd.uw.edu/pub/ligandmpnn/ligandmpnn_v_32_020_25.pt",
-      "destination": "model_params/ligandmpnn_v_32_020_25.pt",
-      "sha256": null,
-      "role": "checkpoint"
+      "id": "g26ec57a",
+      "adapter_api": 1,
+      "source": {
+        "url": "https://github.com/dauparas/LigandMPNN.git",
+        "branch": "main",
+        "sha": "26ec57ac976ade5379920dbd43c7f97a91cf82de",
+        "provenance_url": "https://github.com/dauparas/LigandMPNN/commit/26ec57ac976ade5379920dbd43c7f97a91cf82de"
+      },
+      "code_license": "MIT",
+      "python": "3.11",
+      "models": [
+        {
+          "id": "ligandmpnn_v_32_020_25",
+          "backbone_noise_angstrom": 0.2
+        }
+      ],
+      "artifacts": [
+        {
+          "id": "ligandmpnn_v_32_020_25.pt",
+          "kind": "url",
+          "url": "https://files.ipd.uw.edu/pub/ligandmpnn/ligandmpnn_v_32_020_25.pt",
+          "destination": "model_params/ligandmpnn_v_32_020_25.pt",
+          "sha256": null,
+          "role": "checkpoint"
+        }
+      ],
+      "guarded_files": {
+        "root": ".",
+        "files": {
+          "run.py": "10c588aeb8eb7280289b317bbbc78caab98760c15cf19a4c09517dd8eeeb1bd1"
+        }
+      }
     }
   ]
 }

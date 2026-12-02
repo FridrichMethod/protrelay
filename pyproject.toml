@@ -25,7 +25,7 @@ protrelay = "protrelay.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"*" = ["*.json", "*.yaml", "*.patch", "*.sh", "*.md", "*.toml", "*.txt", "locks/*/*.txt", "locks/*/*.json"]
+"*" = ["*.json", "*.yaml", "*.patch", "*.sh", "*.md", "*.toml", "*.txt", "locks/**/*.txt", "locks/**/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

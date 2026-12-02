@@ -40,9 +40,11 @@ def test_ensemble_preparation_and_complete_raw_collection(tmp_path):
 
     import numpy as np
 
+    from protrelay import revisions
     from protrelay.contracts import file_digest
     from protrelay.tools.ensemble import bioemu2
 
+    source_sha = revisions.lock("bioemu2").revisions[0].sha
     source = tmp_path / "reference.cif"
     source.write_text("data_model\n")
     atoms = [["A", 1, "ALA", "CA", "C"]]
@@ -62,7 +64,7 @@ def test_ensemble_preparation_and_complete_raw_collection(tmp_path):
         "runtime": {
             k: str(tmp_path / k) for k in ("source_dir", "checkpoint_path", "ccd_cache")
         },
-        "model_identity": {"source_sha": bioemu2.SOURCE_SHA, "assets": {}},
+        "model_identity": {"source_sha": source_sha, "assets": {}},
         "profile": {
             "seeds": [123],
             "mode": "propagation",
@@ -86,7 +88,7 @@ def test_ensemble_preparation_and_complete_raw_collection(tmp_path):
         json.dumps(
             {
                 "request_sha256": inv.settings["request_sha256"],
-                "source_sha": bioemu2.SOURCE_SHA,
+                "source_sha": source_sha,
                 "resolved_profile": inv.settings["profile"],
                 "runs": [{"seed": 123, "raw_frames": 3}],
             }
