@@ -219,6 +219,30 @@ def test_required_member_and_member_type_errors_name_the_field():
         wire.check([], "score_batch")
 
 
+@pytest.mark.parametrize("huge", [10**400, -(10**400)], ids=["positive", "negative"])
+def test_an_integer_beyond_the_float_range_is_a_wire_error(huge):
+    document = summary()
+    document["observations"][0]["value"] = huge
+    with pytest.raises(WireError, match=r"observations\[0\]\.value: expected number"):
+        wire.check(document, "observation_summary")
+    document = measurements()
+    document["measurements"][0]["value"] = huge
+    with pytest.raises(WireError, match=r"measurements\[0\]\.value: expected number"):
+        wire.check(document, "measurement_set")
+    with pytest.raises(WireError, match=r"observations\[0\]\.value"):
+        wire.loads(
+            '{"schema_version": 1, "molecule": {}, "total": 0, "observed": 0, '
+            '"observations": [{"role": "r", "instances": [], "value": 1' + "0" * 400 + "}]}",
+            "observation_summary",
+        )
+
+
+def test_integers_within_the_float_range_remain_numbers():
+    document = summary()
+    document["observations"][0]["value"] = 10**300
+    assert wire.check(document, "observation_summary").version == 1
+
+
 def test_nested_rows_refuse_unexpected_members():
     document = envelope()
     document["results"][0]["artifacts"][0]["extra"] = 1

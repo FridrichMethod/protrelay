@@ -232,6 +232,16 @@ for _doc in DOCUMENTS:
         _OWNERS.setdefault(_name, set()).add(_doc)
 
 
+def is_number(value: Any) -> bool:
+    """True for an int or float (not a bool) that is finite and within the float range."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _is(value: Any, type_: str) -> bool:
     if type_ == "any":
         return True
@@ -240,9 +250,7 @@ def _is(value: Any, type_: str) -> bool:
     if type_ == "int":
         return isinstance(value, int) and not isinstance(value, bool)
     if type_ == "number":
-        return (
-            isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-        )
+        return is_number(value)
     if type_ == "bool":
         return isinstance(value, bool)
     if type_ == "list":

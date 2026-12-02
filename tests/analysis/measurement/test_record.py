@@ -56,6 +56,12 @@ def test_a_value_must_be_a_finite_number_not_a_bool(bad):
         make(bad)
 
 
+@pytest.mark.parametrize("huge", [10**400, -(10**400)], ids=["positive", "negative"])
+def test_an_integer_beyond_the_float_range_is_refused_not_an_overflow(huge):
+    with pytest.raises(ValueError, match="finite number"):
+        make(huge)
+
+
 def test_measured_requires_a_value_and_the_states_are_closed():
     with pytest.raises(ValueError, match="measured"):
         make(None, availability="measured")

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
 from .attempts import Assignment as Assignment, Observation as Observation
 from .wire import Wire as Wire, WireError as WireError
+from .wire import is_number
 
 
 #: Availability states of a Measurement.
@@ -133,11 +133,7 @@ class Measurement:
 
     def __post_init__(self):
         value = self.value
-        if value is not None and (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-        ):
+        if value is not None and not is_number(value):
             raise ValueError(f"Measurement {self.name!r} needs a finite number or None")
         state = self.availability or ("measured" if value is not None else "unavailable")
         if state not in MEASUREMENT_STATES:
