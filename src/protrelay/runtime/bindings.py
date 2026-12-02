@@ -147,6 +147,38 @@ class Binding:
                 raise ValueError(f"Inconsistent deployment asset record: {role}")
         return inventory
 
+    def asset_records(self) -> dict[str, dict] | None:
+        """Return the verified path, size and digest records a record-form binding hands over.
+
+        A deployment may state `native.assets` as one record per role next to the plain
+        locators in `assets`. The records must equal the registered inventory, which in turn
+        must agree with the locators and the pinned digests. A binding without records, or
+        without locators to compare them with, has no record form and returns None.
+        """
+        records = self.native.get("assets")
+        if not (
+            self.assets
+            and isinstance(records, dict)
+            and records
+            and all(isinstance(record, dict) for record in records.values())
+        ):
+            return None
+        if records != self.registered_assets():
+            raise ValueError("Native asset records differ from the registered inventory")
+        return records
+
+    def runtime_assets(self, runtime: dict) -> dict:
+        """Present the plain locators of a prepared runtime as this binding's asset records.
+
+        The installation states one representation of its assets. A prepared request that
+        names the same files by plain locator is presented in that representation, so the
+        launcher compares like with like; any other value is left for the launcher to refuse.
+        """
+        records = self.asset_records()
+        if records is not None and runtime.get("assets") == self.assets:
+            return {**runtime, "assets": records}
+        return runtime
+
     def check_assets(self) -> dict[str, str]:
         """Verify bound files against any registered source and asset inventories."""
         receipt = self.source.get("asset_receipt")

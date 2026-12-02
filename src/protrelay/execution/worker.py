@@ -138,6 +138,12 @@ def _prepare(module, spec, inputs, binding, workdir, protocol, *, validated_tool
         check_bound_spec(validated_tool, spec, inputs)
     spec = _resolve(spec, inputs)
     native = dict(binding.get("native", {}))
+    if binding.get("assets") and isinstance(native.get("assets"), dict):
+        # Verify once, before any member is prepared, that record-form assets match the
+        # registered inventory. The launcher presents the records; the request keeps locators.
+        from protrelay.runtime import Binding
+
+        Binding.parse(binding).asset_records()
     if binding.get("assets"):
         native["assets"] = binding["assets"]
     if receipt := binding.get("source", {}).get("asset_receipt"):

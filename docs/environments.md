@@ -105,6 +105,21 @@ When a deployment supplies `native.asset_inventory` and
 SHA-256 digests and byte counts offline. The worker checks deployed file
 sizes and hashes their contents before launch.
 
+A binding states its assets in one of two forms. In the flat form `assets` maps each
+role to a locator and an optional receipt (`source.asset_receipt`) carries size and
+digest; the prepared request keeps the locators and the receipt path. In the record form
+`native.assets` maps each role to a `{path, sha256, size}` record next to the locators. The
+records must equal the registered inventory, which must agree with the locators and the
+pinned digests: `Binding.asset_records()` returns them or raises `ValueError`. The worker
+runs that check when it prepares a member, and the resident launcher repeats it for each
+group. When a prepared request names the bound files by locator, the launcher presents the
+records, so the resident process receives the installation's own representation. A request
+that names other files conflicts with the installation and is refused. A wrong path, size
+or digest in the records, the inventory or the pinned digests is refused before a member
+starts, and changed file sizes or bytes are refused by `run_resident` before any group is
+built. A worker preparation, an unbound preparation and a direct adapter call reach the same
+representation, because the launcher makes the choice.
+
 The same interface accepts a new site already supported by the Kit. The Kit
 dry run reads the site profile and can run before the native files are mounted.
 Use on_result(index, run) with run_resident to verify and persist each member

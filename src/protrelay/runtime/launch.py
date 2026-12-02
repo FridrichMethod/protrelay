@@ -252,7 +252,7 @@ def _group(binding, invocations, timeout, on_result):
         for i, inv in enumerate(invocations):
             spec = inv.settings["resident"]
             request = dict(spec["request"])
-            supplied = request.get("runtime", {})
+            supplied = binding.runtime_assets(request.get("runtime", {}))
             if any(
                 key in supplied and value != supplied[key]
                 for key, value in binding.native.items()
