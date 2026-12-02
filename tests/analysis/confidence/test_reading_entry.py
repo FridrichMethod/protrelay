@@ -396,13 +396,41 @@ def test_a_reading_without_instance_evidence_is_refused():
     with pytest.raises(ValueError, match="no instance map"):
         confidence_metrics_from_reading(legacy, **KWARGS)
     with pytest.raises(ValueError, match="no instance map"):
-        confidence_metrics_from_reading(reading_of(instances={"": ""}, addressing="x"), **KWARGS)
+        confidence_metrics_from_reading(reading_of(instances={}, addressing="unknown"), **KWARGS)
     with pytest.raises(ValueError, match="addressing contradicts"):
         confidence_metrics_from_reading(
             reading_of(addressing="instance", instances=INSTANCES), **KWARGS
         )
     with pytest.raises(TypeError, match="ConfidenceReading"):
         confidence_metrics_from_reading(native, **KWARGS)
+
+
+def test_a_legacy_reading_is_measured_only_with_a_trusted_instance_map():
+    native = reading_of().native
+    legacy = describe_confidence(native, producer="opendde")
+    measured = confidence_metrics_from_reading(legacy, instances=INSTANCES, **KWARGS)
+    same(
+        {k: v for k, v in new_entry(CASES["strict10"]).items() if k not in ENVELOPE},
+        {k: v for k, v in measured.items() if k not in ENVELOPE},
+    )
+    source = measured["confidence_source"]
+    assert source["instances"] == INSTANCES
+    assert source["addressing"] == "role"
+    assert source["content_verification"] == "no content-verification evidence"
+    assert source["group_digest"] is None and source["draw"] is None
+    assert measured["producer"] == "opendde"
+    assert new_entry(CASES["strict10"])["confidence_source"]["content_verification"] == (
+        "draw-files-verified"
+    )
+    # The supplied map is checked against every token and against the reading.
+    with pytest.raises(ValueError, match="not mapped to its instance"):
+        confidence_metrics_from_reading(legacy, instances={"B": "t", "L": "l", "T": "b"}, **KWARGS)
+    with pytest.raises(ValueError, match="differs from the reading"):
+        confidence_metrics_from_reading(
+            reading_of(), instances={"B": "t", "L": "l", "T": "b"}, **KWARGS
+        )
+    same_map = confidence_metrics_from_reading(reading_of(), instances=INSTANCES, **KWARGS)
+    assert same_map["ipsae_forward"] == measured["ipsae_forward"]
 
 
 def test_roles_must_name_declared_labels():

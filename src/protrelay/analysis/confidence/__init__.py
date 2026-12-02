@@ -221,6 +221,8 @@ def confidence_metrics(
 
 
 EVALUATOR = "protrelay-confidence-metrics-v1"
+VERIFIED = "draw-files-verified"
+UNVERIFIED = "no content-verification evidence"
 _SOURCE_FIELDS = (
     "producer",
     "variant",
@@ -245,16 +247,28 @@ _SOURCE_FIELDS = (
 )
 
 
-def _reading_labels(reading, tokens):
-    """Return the token labels of a reading after checking them against its instance map."""
-    instances = reading.instances
-    if reading.addressing not in ("role", "instance") or not instances:
+def _reading_instances(reading, supplied):
+    """Return the instance map and addressing of a reading, or of a trusted caller map."""
+    declared = dict(reading.instances)
+    if supplied is not None:
+        supplied = dict(supplied)
+        if declared and declared != supplied:
+            raise ValueError("The supplied instance map differs from the reading")
+        declared = supplied
+    if not declared:
         raise ValueError(
-            "The confidence reading carries no instance map; obtain it from read_confidence"
+            "The confidence reading carries no instance map; obtain it from read_confidence "
+            "or supply the trusted instance map"
         )
-    by_role = reading.addressing == "role"
-    if by_role != (len(set(instances.values())) == len(instances)):
+    unique = len(set(declared.values())) == len(declared)
+    if reading.addressing in ("role", "instance") and (reading.addressing == "role") != unique:
         raise ValueError("Reading addressing contradicts its instance map")
+    return declared, "role" if unique else "instance"
+
+
+def _reading_labels(tokens, instances, addressing):
+    """Return the token labels after checking every token against the instance map."""
+    by_role = addressing == "role"
     for token in tokens:
         instance = token.get("chain")
         label = instances.get(instance) if by_role else instance
@@ -285,6 +299,7 @@ def confidence_metrics_from_reading(
     interface_residues=None,
     comparison: str = "<",
     frame_policy: str = "ignore",
+    instances: Mapping[str, str] | None = None,
 ):
     """Measure two directed protein interfaces of a `ConfidenceReading`.
 
@@ -295,19 +310,24 @@ def confidence_metrics_from_reading(
     instance IDs when it is "instance". Every token must map to its declared
     instance, otherwise the reading is refused. A missing PAE gives an unavailable
     ipSAE; a missing frame mask follows `frame_policy`. The thresholds are required
-    because the consumer owns them. Every key of `confidence_metrics` keeps its meaning and
-    value. The envelope adds the evaluator, parameters, input digest, producer, pLDDT
-    definition and the full evidence of the reading under `confidence_source`.
+    because the consumer owns them. A reading from `describe_confidence` has no instance
+    map; the caller can supply the trusted `{instance_id: role}` map as `instances`,
+    which must agree with every token and with the map of a reading that has one. Such
+    a reading has no draw or digest evidence, and the result says so. Every key of
+    `confidence_metrics` keeps its meaning and value. The envelope adds the evaluator,
+    parameters, input digest, producer, pLDDT definition and the full evidence of the
+    reading under `confidence_source`.
     """
     missing = [n for n in ("native", "instances", *_SOURCE_FIELDS) if not hasattr(reading, n)]
     if missing:
         raise TypeError(f"Expected a ConfidenceReading; missing {missing}")
     tokens = list(reading.native.tokens)
-    labels = _reading_labels(reading, tokens)
+    declared, addressing = _reading_instances(reading, instances)
+    labels = _reading_labels(tokens, declared, addressing)
     for role in (binder_role, target_role):
         if role not in labels:
             raise ValueError(
-                f"Unknown {reading.addressing} {role!r}; the reading addresses {sorted(labels)}"
+                f"Unknown {addressing} {role!r}; the reading addresses {sorted(labels)}"
             )
     pae, has_frame = _reading_arrays(reading)
     result = confidence_metrics(
@@ -344,7 +364,11 @@ def confidence_metrics_from_reading(
             "inputs": {"confidence_group_digest": reading.group_digest},
             "confidence_source": {
                 **{name: getattr(reading, name) for name in _SOURCE_FIELDS},
-                "instances": dict(reading.instances),
+                "addressing": addressing,
+                "instances": declared,
+                "content_verification": VERIFIED
+                if reading.group_digest is not None
+                else UNVERIFIED,
             },
         }
     )

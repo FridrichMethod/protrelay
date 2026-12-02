@@ -52,7 +52,7 @@ PAE/protein axes raise an error.
 
 `confidence_metrics_from_reading(reading, *, binder_role, target_role, pae_cutoff,
 low_confidence_threshold, interface_residues=None, comparison="<",
-frame_policy="ignore")` measures the `ConfidenceReading` returned by
+frame_policy="ignore", instances=None)` measures the `ConfidenceReading` returned by
 `protrelay.tools.fold.read_confidence`. Token map, PAE, pLDDT, frame mask and
 pLDDT scale come from the reading, so a 0-1 value of 0.9 is reported as 90 and no
 scale is assumed. The thresholds are required keyword arguments because the
@@ -61,7 +61,12 @@ consumer owns them. Roles are token labels: role names when
 role is not an address). The reading is refused when it carries no instance map,
 when a token does not map to its declared instance, when a role is not a declared
 label, or when its PAE or frame mask contradicts the declared availability. A
-reading from `describe_confidence` has no instance map and cannot be measured.
+reading from `describe_confidence` has no instance map and is measured only when
+the caller supplies the trusted `{instance_id: role}` map as `instances`; the map
+must agree with every token and with the map of a reading that has one. The
+result states under `confidence_source["content_verification"]` whether the
+reading comes from a verified draw (`draw-files-verified`) or has no draw
+evidence (`no content-verification evidence`).
 A missing PAE gives unavailable ipSAE and PAE statistics while pLDDT is still
 measured. A missing frame mask follows `frame_policy`: `"ignore"` scores every
 row and `"valid_rows"` gives a missing score.
