@@ -1,0 +1,50 @@
+data_boltzgen_native_resolved
+#
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_entity_id
+_atom_site.label_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.auth_seq_id
+_atom_site.auth_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_atom_id
+_atom_site.pdbx_PDB_model_num
+ATOM 1 N N . ALA A 1 1 ? -1.000 0.000 0.000 1.00 20.00 1 ALA A N 1
+ATOM 2 C CA . ALA A 1 1 ? 0.000 0.000 0.000 1.00 20.00 1 ALA A CA 1
+ATOM 3 C C . ALA A 1 1 ? 1.000 0.000 0.000 1.00 20.00 1 ALA A C 1
+ATOM 4 O O . ALA A 1 1 ? 1.000 1.000 0.000 1.00 20.00 1 ALA A O 1
+ATOM 5 C CB . ALA A 1 1 ? 0.000 -1.000 0.000 1.00 20.00 1 ALA A CB 1
+ATOM 6 N N . GLY A 1 2 ? 2.800 0.000 0.000 1.00 20.00 2 GLY A N 1
+ATOM 7 C CA . GLY A 1 2 ? 3.800 0.000 0.000 1.00 20.00 2 GLY A CA 1
+ATOM 8 C C . GLY A 1 2 ? 4.800 0.000 0.000 1.00 20.00 2 GLY A C 1
+ATOM 9 O O . GLY A 1 2 ? 4.800 1.000 0.000 1.00 20.00 2 GLY A O 1
+ATOM 10 C CB . GLY A 1 2 ? 3.800 -1.000 0.000 1.00 20.00 2 GLY A CB 1
+ATOM 11 N N . SER A 1 3 ? 6.600 0.000 0.000 1.00 20.00 3 SER A N 1
+ATOM 12 C CA . SER A 1 3 ? 7.600 0.000 0.000 1.00 20.00 3 SER A CA 1
+ATOM 13 C C . SER A 1 3 ? 8.600 0.000 0.000 1.00 20.00 3 SER A C 1
+ATOM 14 O O . SER A 1 3 ? 8.600 1.000 0.000 1.00 20.00 3 SER A O 1
+ATOM 15 C CB . SER A 1 3 ? 7.600 -1.000 0.000 1.00 20.00 3 SER A CB 1
+ATOM 16 N N . LYS B 2 1 ? -1.000 10.000 0.000 1.00 20.00 1 LYS TT N 1
+ATOM 17 C CA . LYS B 2 1 ? 0.000 10.000 0.000 1.00 20.00 1 LYS TT CA 1
+ATOM 18 C C . LYS B 2 1 ? 1.000 10.000 0.000 1.00 20.00 1 LYS TT C 1
+ATOM 19 O O . LYS B 2 1 ? 1.000 11.000 0.000 1.00 20.00 1 LYS TT O 1
+ATOM 20 C CB . LYS B 2 1 ? 0.000 9.000 0.000 1.00 20.00 1 LYS TT CB 1
+ATOM 21 N N . ASP B 2 2 ? 2.800 10.000 0.000 1.00 20.00 2 ASP TT N 1
+ATOM 22 C CA . ASP B 2 2 ? 3.800 10.000 0.000 1.00 20.00 2 ASP TT CA 1
+ATOM 23 C C . ASP B 2 2 ? 4.800 10.000 0.000 1.00 20.00 2 ASP TT C 1
+ATOM 24 O O . ASP B 2 2 ? 4.800 11.000 0.000 1.00 20.00 2 ASP TT O 1
+ATOM 25 C CB . ASP B 2 2 ? 3.800 9.000 0.000 1.00 20.00 2 ASP TT CB 1
+HETATM 26 MG MG . MG C 3 . ? 8.000 25.000 0.000 1.00 20.00 1 MG M MG 1
+#

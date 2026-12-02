@@ -30,6 +30,23 @@ and MG at (8, 5, 0).
 | design_clean.pdb | PDB pass-through | The identical_chains.cif atoms as PDB ATOM records without REMARK lines: single model, no alternate locations, chains A and B. |
 | fasta/group0.fa, fasta/group1.fa | LigandMPNN FASTA with fixed and designed chains | Written in the layout of the pinned LigandMPNN run.py: a native record, then draws with `id=1..N`. Chains P (designed) and Q (fixed) in sorted order, as for label_auth.cif. Group 0: seed 111, T 0.1, 2 draws. Group 1: seed 112, T 0.5, 3 draws. Q is VL in every record. |
 
+## Producer fixtures
+
+`producers/` holds the native outputs of the four design producers in the same mmCIF
+layout and geometry rule (chain y offsets 0, 10, 20; magnesium at (8, 5 + y offset, 0)).
+They feed `tests/pipeline/conftest.py`, which builds `ToolResult`s from them: BoltzGen and
+PXDesign run their real `prepare` and `collect`, so the placeholder structures and
+`placeholder.json` receipts are produced by the adapters from these native files; RFD4
+and BindCraft2 results carry the declared raw native role.
+
+| File | Producer and case | Content |
+| --- | --- | --- |
+| producers/rfd4_backbone.cif | RFD4 `backbone` (raw native) | Binder A: GLY at 1 to 4. Target B: SER LEU VAL at author numbers -1, 0, 1 and THR at 1A. Acetate ACT 201 (label asym C) and MG 202 (label asym D) in author chain B. |
+| producers/bindcraft2_ranked_structure_1.cif | BindCraft2 `ranked_structure_1` (raw native) | Binder A: TYR LEU GLU at 1 to 3. Target chains B and C, both SER LEU at 10 and 11 (one sequence, two instances). |
+| producers/boltzgen_native_resolved.cif | BoltzGen with no replaced residue (`backbone` and `native_structure` are one file) | Binder A: ALA GLY SER with CB atoms. Target chain TT (two characters): LYS ASP. MG in chain M. |
+| producers/boltzgen_native_unk.cif | BoltzGen with free atom14 UNK residues | Binder A: three UNK residues (N, CA, C, O, CB). Target TT: LYS ASP. MG in chain M. The placeholder renames UNK to ALA. |
+| producers/pxdesign_native_xpb.cif | PXDesign (always a placeholder) | Binder A: three xpb residues (N, CA, C, O). Target B: LYS ASP at 5 and 6, MG 101 in chain B. The placeholder renames xpb to GLY. |
+
 Error cases (duplicate residue identity, numbers outside -999 to 9999, residue
 names of four characters, non-finite or overflowing coordinates, 63 chains, a
 missing author column, FASTA records with duplicate, missing or surplus draw IDs
