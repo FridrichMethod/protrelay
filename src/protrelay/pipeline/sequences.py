@@ -1,0 +1,284 @@
+"""Read the designed sequences of a LigandMPNN result.
+
+`sequence_view` reads the FASTA artifacts of a collected LigandMPNN result: each file is
+selected with `select_artifact` (so its digest is verified), parsed in the chain order
+LigandMPNN wrote it and checked against the conversion record of the backbone, the draw
+plan and the result's own `draws` metadata. The view is a tree of immutable objects keyed by
+group and native draw ID. It is computed on read; nothing is stored into the result.
+
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from protrelay.contracts import ToolResult
+from protrelay.tools.sequence.ligandmpnn import HandoffRecord, read_conversion
+from protrelay.tools.sequence.ligandmpnn._fasta import GroupSequences, read_fasta, read_groups
+
+from .selection import select_artifact, select_artifacts
+
+#: The residues a designed or fixed chain may contain; anything else (X, B, U, ...) is unknown.
+STANDARD_RESIDUES = frozenset("ACDEFGHIKLMNPQRSTVWY")
+_RECORD_ROLE = "structure_conversion"
+
+
+@dataclass(frozen=True)
+class DrawView:
+    """One draw: the sequence of every chain in FASTA order.
+
+    `draw_id` is the native `id=` of the draw inside its group's file and `index` its
+    position over all groups, the position in the result's `draws` metadata. `chains` holds
+    `(chain, sequence)` for every chain of the record; `designed` and `fixed` split it.
+    """
+
+    group: int
+    draw_id: int
+    index: int
+    seed: int
+    temperature: float
+    chains: tuple[tuple[str, str], ...]
+    designed: tuple[tuple[str, str], ...]
+    fixed: tuple[tuple[str, str], ...]
+
+    @property
+    def sequences(self) -> dict[str, str]:
+        """A new mapping of chain to sequence on every call."""
+        return dict(self.chains)
+
+
+@dataclass(frozen=True)
+class GroupView:
+    """One draw group: its FASTA artifact, native record and draws."""
+
+    group: int
+    role: str
+    sha256: str
+    expected_draws: int
+    seed: int
+    temperature: float
+    native: tuple[tuple[str, str], ...]
+    draws: tuple[DrawView, ...]
+
+
+@dataclass(frozen=True)
+class SequenceView:
+    """The designed sequences of one LigandMPNN result.
+
+    `chain_order` is the order of the chains in every FASTA record (the sorted PDB chains
+    of the structure LigandMPNN read), split into `designed_chains` and `fixed_chains`.
+    `source_chains` pairs each chain with the chain name of the structure that was handed
+    over (the author chain of an mmCIF backbone). `seed` is the base seed of the call,
+    `backbone_sha256` the digest of the PDB LigandMPNN read and `record_sha256` the digest
+    of the conversion record (`None` for a PDB backbone).
+    """
+
+    tool: str
+    member_id: str
+    chain_order: tuple[str, ...]
+    designed_chains: tuple[str, ...]
+    fixed_chains: tuple[str, ...]
+    source_chains: tuple[tuple[str, str], ...]
+    seed: int
+    backbone_sha256: str
+    record_sha256: str | None
+    groups: tuple[GroupView, ...]
+
+    @property
+    def draws(self) -> tuple[DrawView, ...]:
+        """Every draw of every group, in group and file order."""
+        return tuple(draw for group in self.groups for draw in group.draws)
+
+    def draw(self, group: int, draw_id: int) -> DrawView:
+        """The draw with native ID `draw_id` of group `group`."""
+        for candidate in self.groups:
+            if candidate.group == group:
+                for draw in candidate.draws:
+                    if draw.draw_id == draw_id:
+                        return draw
+        raise ValueError(f"The view has no draw {draw_id} in group {group}")
+
+    def source_chain(self, chain: str) -> str:
+        """The chain name in the handed-over structure of a FASTA chain."""
+        for pdb, source in self.source_chains:
+            if pdb == chain:
+                return source
+        raise ValueError(
+            f"{chain!r} is not a source chain of this view; chains are {self.chain_order}"
+        )
+
+
+def _plan(result: ToolResult) -> list[dict[str, Any]]:
+    groups = result.metadata.get("groups")
+    if not isinstance(groups, list) or not groups:
+        raise ValueError("The result carries no draw plan (metadata 'groups')")
+    plan = []
+    for entry in groups:
+        try:
+            count, batches = entry["count"], entry.get("batches", 1)
+            offset, temperature = entry["seed_offset"], entry["temperature"]
+        except (KeyError, TypeError):
+            raise ValueError("A draw plan entry lacks count, seed_offset or temperature") from None
+        if any(type(v) is not int or v < 0 for v in (count, batches, offset)) or count < 1:
+            raise ValueError(f"Invalid draw plan entry {entry!r}")
+        plan.append(
+            {"count": count, "batches": batches, "seed_offset": offset, "temperature": temperature}
+        )
+    return plan
+
+
+def _same(name: str, given: Sequence[str] | None, recorded: Sequence[str]) -> tuple[str, ...]:
+    if given is not None and tuple(given) != tuple(recorded):
+        raise ValueError(
+            f"{name} {list(given)} differs from the conversion record {list(recorded)}"
+        )
+    return tuple(recorded)
+
+
+def _record(result: ToolResult, record: HandoffRecord | None) -> HandoffRecord | None:
+    if record is None:
+        if not any(a.role == _RECORD_ROLE for a in result.artifacts):
+            return None
+        record = read_conversion(result)
+    summary = result.metadata.get("structure_conversion")
+    if summary is not None and summary.get("record_sha256") != record.sha256:
+        raise ValueError("The conversion record differs from the one the result names")
+    if result.metadata.get("backbone_sha256") != record.output["sha256"]:
+        raise ValueError(
+            "The conversion record describes another backbone than the PDB LigandMPNN read"
+        )
+    return record
+
+
+def _check_residues(group: GroupSequences) -> None:
+    for draw in group.draws:
+        for chain, sequence in draw.chains:
+            for position, letter in enumerate(sequence, 1):
+                if letter not in STANDARD_RESIDUES:
+                    raise ValueError(
+                        f"Group {group.group} draw {draw.draw_id}: unknown residue {letter!r} "
+                        f"in chain {chain} at position {position}"
+                    )
+
+
+def sequence_view(
+    result: ToolResult,
+    *,
+    chain_order: Sequence[str] | None = None,
+    designed_chains: Sequence[str] | None = None,
+    record: HandoffRecord | None = None,
+    seed: int | None = None,
+) -> SequenceView:
+    """The verified, immutable view of the FASTA artifacts of a LigandMPNN `result`.
+
+    A call with an mmCIF backbone has a conversion record (found in `result`, or passed as
+    `record`): it supplies the chain order, the designed chains and the native sequences, and
+    a stated `chain_order` or `designed_chains` must agree with it. A call with a PDB
+    backbone has none, so both must be stated. `seed` is the base seed of the call; it
+    defaults to the seed the files say and every group must agree with it.
+
+    Raises `ValueError` for a result that is not a complete LigandMPNN result, a changed
+    file, a group or file count that differs from the draw plan, duplicate, missing or
+    surplus draw IDs, a wrong chain count, a changed fixed chain or length, an unknown
+    residue, or draws that differ from the result's `draws` metadata.
+    """
+    if result.tool != "ligandmpnn":
+        raise ValueError(f"A sequence view needs a ligandmpnn result, not {result.tool!r}")
+    if result.state != "complete":
+        raise ValueError(f"The ligandmpnn result is {result.state}, not complete")
+    plan = _plan(result)
+    record = _record(result, record)
+    if record is None:
+        if chain_order is None or designed_chains is None:
+            raise ValueError(
+                "A call without a conversion record (PDB backbone) needs chain_order and "
+                "designed_chains"
+            )
+        order, designed = tuple(chain_order), tuple(designed_chains)
+        native, source_chains = None, tuple((c, c) for c in order)
+        digest = result.metadata.get("backbone_sha256")
+        if not isinstance(digest, str):
+            raise ValueError("The result carries no backbone digest")
+    else:
+        order = _same("chain_order", chain_order, record.conversion.fasta_chain_order)
+        pdb = tuple(item["pdb"] for item in record.selectors["chains_to_design"])
+        designed = _same("designed_chains", designed_chains, pdb)
+        native = dict(record.conversion.chain_sequences)
+        source_chains = tuple((c, record.conversion.source_chain(c)) for c in order)
+        digest = record.output["sha256"]
+    expected = ["sequences"] if len(plan) == 1 else [f"sequences_{i}" for i in range(len(plan))]
+    held = sorted(a.role for a in select_artifacts(result, kind="sequence"))
+    if held != sorted(expected):
+        raise ValueError(
+            f"The result holds FASTA roles {held} but its draw plan has {len(plan)} "
+            f"group{'s' if len(plan) != 1 else ''} ({expected})"
+        )
+    selected = [select_artifact(result, role=role) for role in expected]
+    paths = [item.path for item in selected]
+    kwargs = {
+        "chain_order": order,
+        "designed_chains": designed,
+        "native_sequences": native,
+    }
+    if seed is None:
+        first = read_fasta(paths[0], group=0, **kwargs)
+        if first.draws[0].seed is None:
+            raise ValueError("The FASTA headers carry no seed; state seed explicitly")
+        seed = first.draws[0].seed - plan[0]["seed_offset"]
+    groups = read_groups(paths, plan, seed=seed, **kwargs)
+    views, index = [], 0
+    for item, entry, parsed in zip(selected, plan, groups, strict=True):
+        _check_residues(parsed)
+        draws = []
+        for draw in parsed.draws:
+            draws.append(
+                DrawView(
+                    parsed.group,
+                    draw.draw_id,
+                    index,
+                    draw.seed,
+                    entry["temperature"],
+                    draw.chains,
+                    draw.designed,
+                    draw.fixed,
+                )
+            )
+            index += 1
+        views.append(
+            GroupView(
+                parsed.group,
+                item.role,
+                item.artifact.sha256,
+                entry["count"] * entry["batches"],
+                seed + entry["seed_offset"],
+                entry["temperature"],
+                parsed.native,
+                tuple(draws),
+            )
+        )
+    listed = [":".join(s for _, s in d.chains) for g in views for d in g.draws]
+    if result.metadata.get("draws") != listed:
+        raise ValueError("The draws in the result metadata differ from the FASTA files")
+    return SequenceView(
+        result.tool,
+        result.member_id,
+        order,
+        designed,
+        tuple(c for c in order if c not in designed),
+        source_chains,
+        seed,
+        digest,
+        None if record is None else record.sha256,
+        tuple(views),
+    )
+
+
+__all__ = [
+    "STANDARD_RESIDUES",
+    "DrawView",
+    "GroupView",
+    "SequenceView",
+    "sequence_view",
+]
