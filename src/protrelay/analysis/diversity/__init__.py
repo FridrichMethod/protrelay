@@ -20,7 +20,7 @@ from protrelay.analysis.structure import (
     residue_atoms,
     residue_key,
 )
-from protrelay.contracts import file_digest
+from protrelay.contracts import file_digest, identity
 
 
 def _write_chain(path, chain_id, destination, *, ca_only):
@@ -162,16 +162,29 @@ def single_linkage(member_ids, comparisons, *, minimum_tm, minimum_coverage):
     return assignments
 
 
-def cluster_foldseek(
-    inputs,
-    *,
-    executable="foldseek",
-    minimum_tm,
-    minimum_coverage,
-    threads=1,
-    timeout=3600,
+FOLDSEEK_EVALUATOR = "foldseek-easy-cluster-v1"
+
+
+def _foldseek_version(binary, timeout):
+    """The version line of the executable, or None when it does not report one."""
+    try:
+        run = subprocess.run(
+            [binary, "version"],
+            capture_output=True,
+            text=True,
+            timeout=min(timeout, 60),
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = run.stdout.strip().splitlines()
+    return lines[0].strip() if run.returncode == 0 and lines else None
+
+
+def _cluster_foldseek(
+    inputs, *, executable, minimum_tm, minimum_coverage, threads, timeout, record
 ):
-    """Cluster declared (path, chain) inputs using Foldseek easy-cluster with two-sided coverage."""
+    """Run easy-cluster once; with ``record`` also return the provenance of the run."""
     if not 0 < minimum_tm <= 1 or not 0 < minimum_coverage <= 1:
         raise ValueError("Foldseek thresholds must be in (0, 1]")
     if (
@@ -181,11 +194,30 @@ def cluster_foldseek(
         or timeout <= 0
     ):
         raise ValueError("Invalid Foldseek threads or timeout")
+    provenance = {
+        "evaluator": FOLDSEEK_EVALUATOR,
+        "executed": False,
+        "executable_sha256": None,
+        "software_version": None,
+        "parameters": {
+            "minimum_tm": minimum_tm,
+            "minimum_coverage": minimum_coverage,
+            "alignment_type": 1,
+            "coverage_mode": 0,
+            "threads": threads,
+            "timeout_s": timeout,
+        },
+        "inputs": [],
+        "input_set_digest": identity([]),
+    }
     if not inputs:
-        return {}
+        return {}, provenance
     binary = shutil.which(str(executable))
     if binary is None:
         raise FileNotFoundError(f"Foldseek executable unavailable: {executable}")
+    if record:
+        provenance["executable_sha256"] = file_digest(Path(binary))
+        provenance["software_version"] = _foldseek_version(binary, timeout)
     with tempfile.TemporaryDirectory(prefix="protrelay-foldseek-") as directory:
         root = Path(directory)
         source = root / "structures"
@@ -193,8 +225,17 @@ def cluster_foldseek(
         aliases = {}
         for index, (member, (path, chain_id)) in enumerate(sorted(inputs.items())):
             alias = f"chain{index:09d}"
-            _write_chain(path, chain_id, source / f"{alias}.pdb", ca_only=False)
+            mapping = _write_chain(path, chain_id, source / f"{alias}.pdb", ca_only=False)
             aliases[alias] = member
+            if record:
+                provenance["inputs"].append(
+                    {
+                        "member": member,
+                        "sha256": file_digest(path),
+                        "chain": chain_id,
+                        "author_residues": mapping,
+                    }
+                )
         command = [
             binary,
             "easy-cluster",
@@ -243,4 +284,57 @@ def cluster_foldseek(
             result[aliases[member]] = aliases[representative]
         if result.keys() != inputs.keys():
             raise ValueError("Incomplete Foldseek cluster assignments")
-    return result
+    provenance["executed"] = True
+    provenance["input_set_digest"] = identity(provenance["inputs"]) if record else None
+    return result, provenance
+
+
+def cluster_foldseek(
+    inputs,
+    *,
+    executable="foldseek",
+    minimum_tm,
+    minimum_coverage,
+    threads=1,
+    timeout=3600,
+):
+    """Cluster declared (path, chain) inputs using Foldseek easy-cluster with two-sided coverage."""
+    return _cluster_foldseek(
+        inputs,
+        executable=executable,
+        minimum_tm=minimum_tm,
+        minimum_coverage=minimum_coverage,
+        threads=threads,
+        timeout=timeout,
+        record=False,
+    )[0]
+
+
+def cluster_foldseek_report(
+    inputs,
+    *,
+    executable="foldseek",
+    minimum_tm,
+    minimum_coverage,
+    threads=1,
+    timeout=3600,
+):
+    """Cluster as ``cluster_foldseek`` does and record how, as a JSON-ready mapping.
+
+    ``assignments`` is the map ``cluster_foldseek`` returns. The record holds the evaluator,
+    the executable SHA-256 and the version line it reports (``None`` when it reports none),
+    the thresholds and options of the run, and the selected input set: one row for each member
+    with the structure SHA-256, chain and author residue identifiers, in member order, and the
+    digest of those rows. An empty input set runs nothing and names no executable
+    (``executed`` is false).
+    """
+    assignments, provenance = _cluster_foldseek(
+        inputs,
+        executable=executable,
+        minimum_tm=minimum_tm,
+        minimum_coverage=minimum_coverage,
+        threads=threads,
+        timeout=timeout,
+        record=True,
+    )
+    return {"assignments": assignments, **provenance}
