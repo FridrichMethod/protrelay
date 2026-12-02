@@ -324,17 +324,24 @@ releases the owner.
 
 | Report | Owner afterwards | New attempt for the shard | Return with `reconciled=True` |
 | --- | --- | --- | --- |
-| `unknown` (lost submit, absent or partial scheduler record, transport failure) | kept | refused | refused, the attempt may still run |
+| `unknown` (lost submit, absent or partial scheduler record, transport failure, a launch receipt or worker identity from another host or process) | kept | refused | refused, the attempt may still run |
 | `pending`, `running`, or `terminal` with `restartable=True` | kept | refused | refused |
 | `terminal` with `restartable=False` | kept until a reconciled return | refused | accepted and releases |
 | `not_submitted` (requires `restartable=False` and definitive evidence) | released | allowed within `max_attempts` | refused |
 
 A backend that raises `ValueError`, `OSError`, `RuntimeError` or a subprocess error, and a
-batch reply with the wrong token set, is recorded as `unknown`. A collector that raises
-leaves the owner in place; `advance` returns the token and message in its error mapping and
-the next pass collects again. Returns for a released attempt cannot add members, and an
-identical repeated return is accepted without change. The Local and sherlock-kit backends
-have the same effects for each row; a parity test runs both through the coordinator.
+batch reply with the wrong token set, is recorded as `unknown`. A collector that raises, or
+returns something that is not a return envelope (not a mapping, a missing field, a malformed
+member row), leaves the owner in place; `advance` returns the token and message in its error
+mapping, still dispatches for the other sites, and the next pass collects again. A report
+that arrives after an attempt is terminal and not restartable, or after it was released,
+changes nothing, and `observe` raises `ValueError` for a job id that contradicts the saved
+one. Returns for a released attempt cannot add members, and an identical repeated return is
+accepted without change. The Local and sherlock-kit backends
+have the same effects for each row; a parity test runs both through the coordinator. The one
+difference is recovery of a refusal whose reply was lost: the Local backend reads its durable
+launch receipt by token and releases the attempt, while a Kit status read cannot tell a refused
+submission from an unrecorded one and keeps the owner as `unknown`.
 
 ### Execution profile
 
@@ -346,7 +353,8 @@ whatever object a site maps to, and reads observation attributes by name. Constr
   lacks a callable `submit` or `status`;
 - a value that is not an `Observation` (also inside a `status_many` mapping) is recorded as
   `unknown` with the reason in the provenance;
-- a collector must return a `dict`; anything else is a collector error.
+- a collector must return a `dict` (the default profile accepts any mapping); anything else is
+  a collector error.
 
 The profile is a property of the coordinator process, not of the stored database, so the same
 ledger opens in either profile.

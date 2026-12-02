@@ -10,13 +10,14 @@ requeued and which returns are refused.
 import json
 import os
 import signal
+import socket
 import sqlite3
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import pytest
 
-from protrelay.contracts import ToolResult, identity
+from protrelay.contracts import Observation, ToolResult, identity
 from protrelay.execution import Coordinator, Resource
 from protrelay.execution.local import LocalBackend, process_identity
 from protrelay.integrations.sherlock_kit import (
@@ -79,6 +80,7 @@ class LocalWorld:
     """A state directory the real LocalBackend reads. The worker is stood in for by files."""
 
     name = "local"
+    recovers_refusal = True
 
     def __init__(self, tmp_path):
         self.state = tmp_path / "launches"
@@ -147,6 +149,34 @@ class LocalWorld:
     def settle(self, backend):
         pass
 
+    def crash_after_refusal(self, a):
+        """The launcher recorded the refusal durably, then the coordinator died."""
+        receipt = {"state": "not_submitted", "host": socket.gethostname(), "error": "refused"}
+        (self.state / a.token).mkdir(parents=True, exist_ok=True)
+        (self.state / a.token / "submission.json").write_text(json.dumps(receipt))
+
+    def arrange(self, kind, a):
+        """Leave the launcher with evidence that is partial, foreign or finished."""
+        if kind in ("launching", "exited_before_startup"):
+            # The worker has not published its lifecycle: either it still holds the launch
+            # lock, or it was killed before it ever entered native work.
+            if kind == "exited_before_startup":
+                self._stop(a)
+            return
+        self.start(a)
+        worker_file = self.state / a.token / "worker.json"
+        receipt_file = self.state / a.token / "submission.json"
+        worker = json.loads(worker_file.read_text())
+        if kind == "foreign_host":
+            receipt = json.loads(receipt_file.read_text())
+            receipt_file.write_text(json.dumps(receipt | {"host": "another-host"}))
+        elif kind == "start_ticks_mismatch":
+            worker_file.write_text(json.dumps(worker | {"start_ticks": "1"}))
+        elif kind == "reboot":
+            worker_file.write_text(json.dumps(worker | {"boot": "another-boot"}))
+        else:
+            raise AssertionError(kind)
+
     def close(self):
         for receipt in self.state.glob("*/submission.json"):
             pid = json.loads(receipt.read_text()).get("pid")
@@ -170,6 +200,8 @@ class FakeKit:
         self.submit_refused = False
         self.pull_error = None
         self.payloads = {}
+        self.status_failure = False
+        self.truncated = False
 
     def check_dependencies(self, job):
         pass
@@ -183,6 +215,8 @@ class FakeKit:
 
     def _call(self, command, *argv):
         assert command == "status"
+        if self.status_failure:
+            return 1, {"schema_version": 1, "ok": False, "error": "transport"}
         tokens = [argv[i + 1] for i, word in enumerate(argv) if word == "--task"]
         names, queue = [], []
         for token in tokens:
@@ -197,21 +231,24 @@ class FakeKit:
             }
             if job:
                 live = job["state"] == "live"
+                quirk = job.get("quirk")
                 row["state"] = job["state"]
                 row["current"] = {
                     "job_id": job["id"],
                     "anomalies": [],
-                    "cost": {"final": not live},
+                    "cost": {"final": not live and quirk != "cost_not_final"},
                     "tasks": {
                         "count": 1,
-                        "missing": 0,
+                        "missing": int(quirk == "missing_task"),
                         "pending": int(live and not job["running"]),
                         "running": int(live and bool(job["running"])),
-                        "completed": int(job["state"] == "done"),
+                        "completed": int(job["state"] == "done" and quirk != "task_unfinished"),
                         "failed": 0,
                     },
                 }
-                if live:
+                if quirk == "no_accounting_row":
+                    row["current"] = None
+                if live or quirk == "live_queue_row":
                     queue.append({"name": row["name"], "comment": token})
             names.append(row)
         return 0, {
@@ -219,7 +256,7 @@ class FakeKit:
             "ok": True,
             "site": SITE,
             "executor": "ssh",
-            "truncated": False,
+            "truncated": self.truncated,
             "details": {"queue": queue, "jobs": [], "complete": True},
             "names": names,
         }
@@ -238,6 +275,7 @@ class FakeKit:
 
 class KitWorld:
     name = "kit"
+    recovers_refusal = False
 
     def __init__(self, tmp_path):
         self.tmp = tmp_path
@@ -267,6 +305,20 @@ class KitWorld:
 
     def break_collector(self, a):
         self.client.pull_error = "manifest_unavailable_transfer"
+
+    def crash_after_refusal(self, a):
+        """A refusal reply that was lost leaves no scheduler record to read."""
+
+    def arrange(self, kind, a):
+        """Finish the job, then make the scheduler's evidence partial."""
+        self.start(a)
+        self.finish(a, a.admit)
+        if kind == "transport_failure":
+            self.client.status_failure = True
+        elif kind == "truncated":
+            self.client.truncated = True
+        else:
+            self.client.jobs[a.token]["quirk"] = kind
 
     def repair_collector(self, a, members):
         self.client.pull_error = None
@@ -516,3 +568,111 @@ def test_duplicate_returns(tmp_path, world, clock):
     with pytest.raises(ValueError, match="cannot acquire"):
         other.accept_return(b.token, envelope(b, b.admit))
     assert other.results("T") == []
+
+
+# ---- partial, foreign and finished evidence ----
+
+# Each row arranges one backend-specific piece of external evidence and names the outcome
+# both backends must report for it. Partial evidence is never enough to finish or release.
+PARTIAL = [
+    # Kit: the accounting, the task counts or the queue contradict a finished job.
+    (KitWorld, "cost_not_final", "unknown"),
+    (KitWorld, "missing_task", "unknown"),
+    (KitWorld, "task_unfinished", "unknown"),
+    (KitWorld, "live_queue_row", "unknown"),
+    (KitWorld, "no_accounting_row", "unknown"),
+    (KitWorld, "truncated", "unknown"),
+    (KitWorld, "transport_failure", "unknown"),
+    # Local: the receipt or the process identity belong to another host or process.
+    (LocalWorld, "foreign_host", "unknown"),
+    (LocalWorld, "start_ticks_mismatch", "unknown"),
+    # Local: the worker has not published a lifecycle and still holds the launch lock.
+    (LocalWorld, "launching", "requeueable"),
+    # Local: proof that the worker is gone, which Kit proves with final accounting.
+    (LocalWorld, "reboot", "terminal"),
+    (LocalWorld, "exited_before_startup", "terminal"),
+]
+STATES = {"unknown": "unknown", "requeueable": "pending", "terminal": "terminal"}
+
+
+@pytest.mark.parametrize(
+    ("cls", "kind", "case"), PARTIAL, ids=[f"{c.name}-{k}" for c, k, _ in PARTIAL]
+)
+def test_partial_evidence_keeps_the_owner_and_refuses_a_reconciled_return(
+    tmp_path, clock, cls, kind, case
+):
+    world = cls(tmp_path)
+    try:
+        ledger = start_ledger(tmp_path, world)
+        (a,) = ledger.dispatch([resource()], {SITE: world.backend()})
+        world.arrange(kind, a)
+        clock()
+        ledger.reconcile({SITE: world.backend()})
+        record = ledger.attempt(a.token)
+        assert record.state == STATES[case]
+        assert observe_effects(tmp_path, ledger, a.token) == EXPECTED[case]
+        if case != "terminal":
+            # Unfinished evidence is never collected: nothing is released or started.
+            clock()
+            new, errors = ledger.advance([resource()], {SITE: world.backend()})
+            assert (new, errors) == ([], {})
+            assert ledger.attempt(a.token).active
+    finally:
+        world.close()
+
+
+# ---- late reports cannot move a settled attempt ----
+
+LATE = [
+    Observation("unknown", check_after=5),
+    Observation("pending", check_after=5),
+    Observation("running", check_after=5, provenance={"late": True}),
+    Observation("not_submitted", restartable=False),
+    Observation("terminal", restartable=True),
+]
+
+
+@pytest.mark.parametrize("late", LATE, ids=lambda o: f"{o.state}-{o.restartable}")
+def test_a_late_report_cannot_reopen_a_terminal_attempt(tmp_path, world, clock, late):
+    ledger = start_ledger(tmp_path, world)
+    token = reach("terminal", tmp_path, world, ledger, clock)
+    record, assignment = ledger.attempt(token), ledger.assignment(token)
+    assert (record.state, record.active, record.restartable) == ("terminal", True, False)
+    ledger.observe(token, late)
+    assert ledger.attempt(token) == record
+    assert ledger.assignment(token).provenance == assignment.provenance
+
+
+@pytest.mark.parametrize("late", LATE, ids=lambda o: f"{o.state}-{o.restartable}")
+@pytest.mark.parametrize("how", ["returned", "refused"])
+def test_a_late_report_cannot_reacquire_a_released_attempt(tmp_path, world, clock, how, late):
+    ledger = start_ledger(tmp_path, world)
+    if how == "returned":
+        token = reach("terminal", tmp_path, world, ledger, clock)
+        a = ledger.assignment(token)
+        ledger.accept_return(token, envelope(a, a.admit), reconciled=True)
+    else:
+        token = reach("not_submitted", tmp_path, world, ledger, clock)
+    record = ledger.attempt(token)
+    assert not record.active
+    ledger.observe(token, late)
+    assert ledger.attempt(token) == record
+
+
+# ---- the launcher's durable record is read back by token ----
+
+
+def test_a_durable_refusal_is_recovered_by_token_after_a_crash(tmp_path, world, clock):
+    """Local keeps the launch receipt; a Kit read cannot tell a refusal from a lost reply."""
+    ledger = start_ledger(tmp_path, world)
+    (a,) = ledger.reserve([resource()])
+    world.crash_after_refusal(a)
+    clock()
+    ledger.reconcile({SITE: world.backend()})
+    if world.recovers_refusal:
+        assert ledger.attempt(a.token).state == "not_submitted"
+        assert observe_effects(tmp_path, ledger, a.token) == EXPECTED["not_submitted"]
+    else:
+        # The scheduler holds no record, which is also what a lost submission looks like.
+        assert ledger.attempt(a.token).state == "unknown"
+        assert observe_effects(tmp_path, ledger, a.token) == EXPECTED["unknown"]
