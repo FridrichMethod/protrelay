@@ -247,12 +247,33 @@ def check_bound_spec(tool, spec, roles):
                 raise ValueError(f"Unbound scientific file input {_render(path)}")
 
 
-def input_evidence(shard):
+def recorded_policy(result=None):
+    """The source policy report a validated worker recorded for a member result.
+
+    ``{"state": "recorded", "report": {...}}`` maps each capability to ``verified``,
+    ``declared``, ``unverifiable`` or ``not declared``. Without a result the state is
+    ``unavailable`` with reason ``not_run``; a result that carries no report (a legacy run, a
+    recovered member or a failure before launch) is ``unavailable`` with reason
+    ``not_recorded``. The report is read from ``metadata["execution"]["policy"]``, which no
+    content digest covers.
+    """
+    if result is None:
+        return {"state": "unavailable", "reason": "not_run"}
+    execution = result.metadata.get("execution")
+    report = execution.get("policy") if isinstance(execution, dict) else None
+    if not isinstance(report, dict):
+        return {"state": "unavailable", "reason": "not_recorded"}
+    return {"state": "recorded", "report": report}
+
+
+def input_evidence(shard, result=None):
     """Report how the declared file slots of a shard are bound.
 
     A legacy shard is always labeled ``no content-verification evidence``: its slots are
     listed for inspection, but nothing in its identity requires them to be bound. A validated
     shard that binds every slot carries the content-verification label; binding failures raise.
+    ``policy`` shows the source policy a validated worker recorded in ``result``
+    (see ``recorded_policy``).
     """
     mode = execution_mode(shard)
     if mode == VALIDATED:
@@ -296,6 +317,7 @@ def input_evidence(shard):
         "content_verification": label,
         "slots": evidence,
         "paths_named_inside_bound_documents_not_covered": uncovered,
+        "policy": recorded_policy(result),
     }
 
 

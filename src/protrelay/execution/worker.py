@@ -176,7 +176,7 @@ def _failure(tool, member, exc):
 
 
 def _collected(
-    module, inv, member, run, tool, protocol, *, partial=False, validated_tool=None
+    module, inv, member, run, tool, protocol, *, partial=False, validated_tool=None, policy=None
 ):
     try:
         result = module.collect(inv, member)
@@ -199,12 +199,15 @@ def _collected(
             artifact.verify()
     except (ValueError, TypeError, KeyError, RuntimeError, OSError) as exc:
         result = _failure(tool, member, exc)
+    # The source policy report of a validated run lives in the execution provenance, which no
+    # content digest covers; a legacy run records none.
+    execution = run.provenance if policy is None else {**run.provenance, "policy": policy}
     return ToolResult(
         member,
         tool,
         result.state,
         result.artifacts,
-        result.metadata | {"execution": run.provenance, "returncode": run.returncode},
+        result.metadata | {"execution": execution, "returncode": run.returncode},
     )
 
 
@@ -288,8 +291,7 @@ def _run(shard):
         binding = shard["binding"]
         check_binding(binding, shard["protocol"], deployed=True)
         check_source_revision(shard["tool"], binding, getattr(module, "ADAPTER_API", None))
-        if validated:
-            check_policy(shard["tool"], binding, PROFILE)
+        policy = check_policy(shard["tool"], binding, PROFILE) if validated else None
         journal = directory / "prepared"
 
         def checkpoint():
@@ -356,6 +358,7 @@ def _run(shard):
                             shard["protocol"],
                             partial=True,
                             validated_tool=validated,
+                            policy=policy,
                         )
                     )
             except errors as exc:
@@ -398,6 +401,7 @@ def _run(shard):
                                     shard["tool"],
                                     shard["protocol"],
                                     validated_tool=validated,
+                                    policy=policy,
                                 )
                             )
 

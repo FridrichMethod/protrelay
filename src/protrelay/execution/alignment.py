@@ -30,7 +30,7 @@ from protrelay.contracts.roles import (
     carrier_parts,
 )
 
-from .protocol import _dtype
+from .protocol import _dtype, recorded_policy
 
 ERROR, WARNING, INFO = "error", "warning", "info"
 _MISSING = object()
@@ -513,6 +513,9 @@ def settings_report(tool: str, protocol: dict, inv=None, result=None, run=None) 
       ``not_reported`` or ``not_run``.
     * ``capability`` is the adapter's ``supported``, ``unsupported`` or ``unverifiable``
       result for the requested value.
+
+    ``policy`` is the source policy a validated worker recorded in the result's execution
+    provenance (``recorded_policy``).
     """
     from protrelay.tools import declaration as declared
 
@@ -568,4 +571,4 @@ def settings_report(tool: str, protocol: dict, inv=None, result=None, run=None) 
                 first = first or {k: v for k, v in found.items() if v != ""}
             row["observed"] = first
         rows[name] = row
-    return {"tool": tool, "settings": rows}
+    return {"tool": tool, "settings": rows, "policy": recorded_policy(result)}

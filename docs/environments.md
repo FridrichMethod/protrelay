@@ -209,7 +209,8 @@ network modes (`msa` for ColabFold). A binding states what its installation guar
 `protrelay.runtime.policy.check_policy(tool, binding, profile)` applies them. The legacy
 profile (`None`) checks nothing. A shard with `execution_mode` `validated` selects the
 `validated` profile: the worker verifies `clean` on the host (`verified`, or `unverifiable` for a checkout with hidden tracked files) and rejects contradictions
-before launch, and reports `imports`, `assets` and `offline` as `declared` where the tool's own guard
+before launch, records the report in `metadata["execution"]["policy"]` of each member result it collects (a
+legacy run records none; the field is outside every content digest), and reports `imports`, `assets` and `offline` as `declared` where the tool's own guard
 (or, for `offline`, its checked cache-only option) covers them and `unverifiable` where
 nothing does. A capability the binding does not declare is `not declared` and never fails. A binding without capability declarations keeps its legacy behavior.
 `Binding.check_source` compares HEAD only.

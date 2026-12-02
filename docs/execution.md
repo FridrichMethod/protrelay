@@ -80,7 +80,7 @@ different digests are rejected.
 step each enforce the binding, and the worker prepares the canonical specification.
 Direct calls to an adapter's `prepare` accept local filesystem paths.
 
-`protrelay.execution.protocol.input_evidence(shard)` reports the declared slots of a
+`protrelay.execution.protocol.input_evidence(shard, result=None)` reports the declared slots of a
 shard with their state (`bound`, `inline` or `unbound`), role and digest. A validated
 shard reports `declared file slots bound to input digests`. A legacy shard always
 reports `no content-verification evidence`, because its identity does not require its
@@ -88,6 +88,9 @@ slots to be bound. When a document slot is bound to a file, its digest covers th
 bytes but not the files they name; the report lists those slots under
 `paths_named_inside_bound_documents_not_covered`. Supply such a document inline, with each
 file as an `$artifact` reference, to bind the files it names.
+
+The `policy` entry shows the source policy a validated worker recorded
+([below](#source-policy-record)).
 
 Members are prepared separately and compatible resident requests run together.
 A member whose working path or expected outputs are not writable in an Apptainer
@@ -133,6 +136,23 @@ launch:
 `protrelay.execution.alignment.align(tool, spec, protocol, binding=None, inv=None)` returns
 the `Diagnostic` list (`code`, `severity`, `subject`, `message`) behind these checks.
 Without `inv` it predicts from the specification and the adapter defaults.
+
+## Source policy record
+
+A validated worker applies `check_policy` to the binding's declared capabilities
+([runtime bindings](environments.md)) before preparing any member, and records the report
+in `metadata["execution"]["policy"]` of every member result it collects. The report maps
+`clean`, `imports`, `assets`, `offline` and `network` to `verified`, `declared`,
+`unverifiable` or `not declared`. `clean` is `unverifiable` for a checkout with an
+assume-unchanged or skip-worktree tracked file, which the run still proceeds with; it is
+`not declared` for a binding without a clean-source capability. A legacy run records no
+policy. A member recovered after an interruption, and a member that failed before launch,
+carry none. The record lives in the execution provenance, which no content digest covers.
+
+`input_evidence(shard, result)` and `settings_report(..., result=result)` show it under
+`policy`: `{"state": "recorded", "report": {...}}`, or `{"state": "unavailable", "reason":
+...}` with reason `not_run` (no result given) or `not_recorded` (the result carries no
+report).
 
 ## Preflight
 
