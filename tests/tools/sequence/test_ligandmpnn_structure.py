@@ -545,3 +545,180 @@ def test_readback_comparison_rejects_every_kind_of_loss_or_change(
         convert_to_pdb(FIXTURES / source, destination)
     assert not destination.exists()
     assert not destination.parent.exists() or not list(destination.parent.iterdir())
+
+
+def pdb_atom(serial, atom, resname, chain, number, x, occupancy=1.0, altloc=" ", element="C"):
+    return (
+        f"ATOM  {serial:5d} {atom:<4}{altloc}{resname:>3} {chain}{number:4d}    "
+        f"{x:8.3f}   0.000   0.000{occupancy:6.2f} 20.00          {element:>2}\n"
+    )
+
+
+def models_pdb(*models):
+    """A PDB whose model k holds the atom lines of models[k]; one model is written bare."""
+    if len(models) == 1:
+        return "".join(models[0]) + "END\n"
+    return (
+        "".join(f"MODEL     {k:4d}\n{''.join(lines)}ENDMDL\n" for k, lines in enumerate(models, 1))
+        + "END\n"
+    )
+
+
+def output_lines(result):
+    return Path(result.output_path).read_text().splitlines()
+
+
+def test_a_pdb_with_alternate_locations_only_is_rewritten_never_published(tmp_path):
+    source = tmp_path / "alt.pdb"
+    source.write_text(
+        models_pdb(
+            [
+                pdb_atom(1, "N", "ALA", "A", 1, 0.0),
+                pdb_atom(2, "CA", "ALA", "A", 1, 1.0, 0.4, "A"),
+                pdb_atom(3, "CA", "ALA", "A", 1, 2.0, 0.6, "B"),
+            ]
+        )
+    )
+    result = convert_to_pdb(source, tmp_path / "out.pdb")
+    assert result.converted is True and result.provenance["passthrough"] is False
+    assert result.provenance["conformers_present"] is True
+    assert result.provenance["models_in_input"] == 1
+    assert (result.atoms_in, result.atoms_out, result.atoms_dropped_by_altloc) == (3, 2, 1)
+    assert Path(result.output_path).read_bytes() != source.read_bytes()
+    atom_lines = [line for line in output_lines(result) if line.startswith("ATOM")]
+    assert [line[16] for line in atom_lines] == [" ", " "]  # no alternate location column left
+    assert [float(line[30:38]) for line in atom_lines] == [0.0, 2.0]  # the 0.6 conformer
+    first = convert_to_pdb(source, tmp_path / "first.pdb", altloc="first")
+    first_atoms = [x for x in output_lines(first) if x.startswith("ATOM")]
+    assert [float(line[30:38]) for line in first_atoms] == [0.0, 1.0]
+    assert first.converted is True
+
+
+@pytest.mark.parametrize(("model", "x"), [(1, 1.0), (2, 9.0)])
+def test_a_two_model_pdb_is_rewritten_as_the_requested_model(tmp_path, model, x):
+    source = tmp_path / "models.pdb"
+    source.write_text(
+        models_pdb(
+            [pdb_atom(1, "CA", "ALA", "A", 1, 1.0)],
+            [pdb_atom(1, "CA", "ALA", "A", 1, 9.0)],
+        )
+    )
+    result = convert_to_pdb(source, tmp_path / f"out{model}.pdb", model=model)
+    assert result.converted is True and result.provenance["passthrough"] is False
+    assert result.provenance["models_in_input"] == 2
+    assert result.model_policy == f"model {model} of 2"
+    assert result.provenance["conformers_present"] is False
+    lines = output_lines(result)
+    assert not [line for line in lines if line.startswith(("MODEL", "ENDMDL"))]
+    assert [float(line[30:38]) for line in lines if line.startswith("ATOM")] == [x]
+    assert Path(result.output_path).read_bytes() != source.read_bytes()
+
+
+def test_a_single_model_pdb_without_alternate_locations_is_still_published_unchanged(tmp_path):
+    source = tmp_path / "plain.pdb"
+    source.write_text(models_pdb([pdb_atom(1, "CA", "ALA", "A", 1, 1.0)]))
+    result = convert_to_pdb(source, tmp_path / "out.pdb")
+    assert result.converted is False
+    assert Path(result.output_path).read_bytes() == source.read_bytes()
+
+
+def cif_rows(*atoms):
+    """atoms: (chain, number, residue, atom name, occupancy, element) rows of a one-model CIF."""
+    rows = [
+        f"ATOM {i} {element} {name} . {residue} {chr(65 + i % 26)} 1 {i + 1} ? {i}.000 0.000 "
+        f"0.000 {occupancy} 20.00 {number} {chain} 1\n"
+        for i, (chain, number, residue, name, occupancy, element) in enumerate(atoms)
+    ]
+    return CIF_HEADER + "".join(rows) + "#\n"
+
+
+@pytest.mark.parametrize("element", ["X", "?", ".", "Xx"])
+def test_an_atom_without_a_known_element_is_refused(tmp_path, element):
+    source = write(
+        tmp_path,
+        cif_rows(("A", 1, "ALA", "N", "1.00", "N"), ("A", 1, "ALA", "CA", "1.00", element)),
+    )
+    destination = tmp_path / "out" / "bad.pdb"
+    with pytest.raises(StructureConversionError, match="Atom CA of 'A' 1 ALA has no element"):
+        convert_to_pdb(source, destination)
+    assert not destination.exists()
+    assert convert_to_pdb(
+        write(tmp_path, cif_rows(("A", 1, "ALA", "CA", "1.00", "C")), "ok.cif"), tmp_path / "ok.pdb"
+    ).converted
+
+
+def test_a_residue_whose_ca_has_zero_occupancy_is_left_out_of_the_sequences(tmp_path):
+    source = write(
+        tmp_path,
+        cif_rows(
+            ("A", 1, "ALA", "CA", "1.00", "C"),
+            ("A", 2, "GLY", "CA", "0.00", "C"),
+            ("A", 3, "SER", "CA", "1.00", "C"),
+            ("B", 1, "VAL", "CA", "0.00", "C"),
+            ("B", 2, "LEU", "CA", "1.00", "C"),
+        ),
+    )
+    result = convert_to_pdb(source, tmp_path / "out.pdb")
+    assert dict(result.chain_sequences) == {"A": "AS", "B": "L"}
+    # the residue stays in the PDB and the numbering table; only the sequence leaves it out
+    assert [(r.pdb_chain, r.pdb_number) for r in result.numbering] == [
+        ("A", 1),
+        ("A", 2),
+        ("A", 3),
+        ("B", 1),
+        ("B", 2),
+    ]
+
+
+def test_a_chain_whose_ca_atoms_all_have_zero_occupancy_has_no_sequence(tmp_path):
+    source = write(
+        tmp_path,
+        cif_rows(("A", 1, "ALA", "CA", "1.00", "C"), ("B", 1, "VAL", "CA", "0.00", "C")),
+    )
+    result = convert_to_pdb(source, tmp_path / "out.pdb")
+    assert dict(result.chain_sequences) == {"A": "A"}
+    assert result.fasta_chain_order == ("A",)
+
+
+def test_duplicate_atom_names_in_a_residue_are_refused(tmp_path):
+    source = write(
+        tmp_path,
+        cif_rows(
+            ("A", 1, "ALA", "CA", "1.00", "C"),
+            ("A", 1, "ALA", "CA", "1.00", "C"),
+            ("A", 2, "GLY", "CA", "1.00", "C"),
+        ),
+    )
+    destination = tmp_path / "out" / "bad.pdb"
+    with pytest.raises(StructureConversionError, match="Duplicate atom names in residue 'A' 1"):
+        convert_to_pdb(source, destination)
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize("chain", ["\x01", "\x7f"])
+def test_a_chain_id_that_is_not_printable_ascii_is_refused(tmp_path, chain):
+    # a CIF value is quoted so that gemmi reads the control character as part of the name
+    source = write(tmp_path, cif_rows((f"'{chain}'", 1, "ALA", "CA", "1.00", "C")))
+    destination = tmp_path / "out" / "bad.pdb"
+    with pytest.raises(StructureConversionError, match="is not printable ASCII"):
+        convert_to_pdb(source, destination)
+    assert not destination.exists()
+    plain = write(tmp_path, models_pdb([pdb_atom(1, "CA", "ALA", chain, 1, 0.0)]), "c.pdb")
+    with pytest.raises(StructureConversionError, match="is not printable ASCII"):
+        convert_to_pdb(plain, destination)
+    assert not destination.exists()
+
+
+def test_a_multicharacter_author_chain_is_rendered_as_chain_colon_number(tmp_path):
+    source = write(
+        tmp_path,
+        cif_rows(
+            ("AA", 7, "ALA", "CA", "1.00", "C"),
+            ("B", 7, "GLY", "CA", "1.00", "C"),
+            (":", 3, "SER", "CA", "1.00", "C"),
+        ),
+    )
+    result = convert_to_pdb(source, tmp_path / "out.pdb", chain_map={"AA": "C", ":": "D"})
+    assert result.to_source_selector("C7") == "AA:7"
+    assert result.to_source_selector("B7") == "B7"
+    assert result.to_source_selector("D3") == "::3"
