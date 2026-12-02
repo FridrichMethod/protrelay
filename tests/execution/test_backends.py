@@ -541,7 +541,16 @@ def written_worker_states(tmp_path, *, fail):
     directory = tmp_path / ("failing" if fail else "passing")
     directory.mkdir()
     manifest = directory / "shard.json"
-    manifest.write_text(json.dumps({"local_lifecycle": True, "attempt": "t"}))
+    shard = {
+        "schema_version": 1,
+        "shard_id": "S",
+        "tool": "rfd4",
+        "protocol": {},
+        "members": [{"member_id": "m"}],
+        "local_lifecycle": True,
+        "attempt": "t",
+    }
+    manifest.write_text(json.dumps(shard))
     seen = []
 
     def read():
