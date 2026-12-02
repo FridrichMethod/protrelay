@@ -286,6 +286,58 @@ def test_reservations_cover_every_element_and_restart(monkeypatch, tmp_path):
     assert result.state == "not_submitted" and "bound" in str(result.provenance)
 
 
+def test_an_array_size_other_than_the_frozen_shards_is_refused_before_dispatch(
+    monkeypatch, tmp_path
+):
+    fake = KitReplies(monkeypatch, tmp_path)
+    fake.body = {"action": "submitted", "job_id": "91"}
+    for count, admit in ((2, ("m",)), (1, ("a", "b")), (3, ("a", "b"))):
+        fake.job = replace(fake.job, count=count)
+        assignment = replace(fake.assignment, admit=admit, shard={"slurm_array_count": 2})
+        result = fake.backend.submit(assignment)
+        assert result.state == "not_submitted"
+        assert "Array size differs from the frozen shard" in str(result.provenance)
+    assert all(call[-1] == "--version" for call in fake.calls)
+    fake.job = replace(fake.job, count=2)
+    assignment = replace(fake.assignment, admit=("a", "b"), shard={"slurm_array_count": 2})
+    assert fake.backend.submit(assignment).state == "pending"
+
+
+def test_an_assignment_for_another_site_never_reaches_the_kit(monkeypatch, tmp_path):
+    fake = KitReplies(monkeypatch, tmp_path, "marlowe")
+    fake.body = {"action": "submitted", "job_id": "91", "site": "marlowe"}
+    foreign = replace(fake.assignment, site="sherlock")
+    calls = len(fake.calls)
+    for action in (fake.backend.submit, fake.backend.status, fake.backend.collect):
+        with pytest.raises(ValueError, match="Assignment and Kit sites differ"):
+            action(foreign)
+    assert len(fake.calls) == calls
+    assert fake.backend.submit(replace(foreign, site="marlowe")).state == "pending"
+
+
+@pytest.mark.parametrize(
+    "reserved",
+    [
+        {},
+        {"core_hours": 1000, "gpu_hours": 1000},
+        {"billed": False, "core_hours": 1000, "gpu_hours": 1000},
+    ],
+    ids=["no reservation", "ample hours without the billed flag", "unbilled reservation"],
+)
+def test_a_billed_site_needs_a_billed_coordinator_reservation(monkeypatch, tmp_path, reserved):
+    fake = KitReplies(monkeypatch, tmp_path, "marlowe")
+    fake.backend.client.profile = replace(fake.profile, billed=True)
+    fake.job = replace(fake.job, authorized_core_hours=8, authorized_gpu_hours=2)
+    fake.body = {"action": "submitted", "job_id": "42", "executor": "ssh", "site": "marlowe"}
+    assignment = replace(fake.assignment, provenance={"reserved_cost": reserved})
+    result = fake.backend.submit(assignment)
+    assert result.state == "not_submitted" and "reservation" in str(result.provenance)
+    assert all(call[-1] == "--version" for call in fake.calls)
+    granted = {"billed": True, "core_hours": 8, "gpu_hours": 2}
+    funded = replace(fake.assignment, provenance={"reserved_cost": granted})
+    assert fake.backend.submit(funded).state == "pending"
+
+
 def test_retryable_refusals_preserve_live_ownership(monkeypatch, tmp_path):
     fake = KitReplies(monkeypatch, tmp_path)
     fake.code = 3
