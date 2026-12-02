@@ -103,11 +103,16 @@ def prepare(spec, workdir):
     )
 
 
-def collect(invocation, member_id):
-    return _request.collect_draws(
-        invocation,
-        member_id,
-        lambda p, r: read_esmfold2_confidence(
-            p["structure"], p["confidence_arrays"], p["confidence"], r
-        ),
+# Draw-local artifact roles that read_draw consumes.
+CONFIDENCE_ROLES = ("structure", "confidence", "confidence_arrays")
+
+
+def read_draw(files, roles, components):
+    """Read one draw's native files."""
+    return read_esmfold2_confidence(
+        files["structure"], files["confidence_arrays"], files["confidence"], roles
     )
+
+
+def collect(invocation, member_id):
+    return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))

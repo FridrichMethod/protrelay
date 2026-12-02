@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -123,3 +123,113 @@ def _score(value: Any) -> float:
     if isinstance(value, bool) or not np.isfinite(result) or not 0 <= result <= 1:
         raise ValueError("Native pair ipTM outside 0-1")
     return result
+
+
+PRESENT = "present"
+ABSENT = "absent"
+UNAVAILABLE = "unavailable"
+UNKNOWN = "unknown"
+
+# What each native layout reports as pLDDT per token. A native token value is the
+# representative-atom score the model emits for the token; an atom mean averages the
+# per-atom scores of the atoms in the token. The two are not interchangeable.
+PLDDT_DEFINITIONS = {
+    "boltz-native-v1": "native_token",
+    "esmfold2-native-chaininfo-v1": "native_token",
+    "protenix-full-native-v1": "atom_mean",
+    "opendde-native-atom-plddt-v1": "atom_mean",
+}
+# Layouts whose native files define no PAE (OpenDDE PDE is a different quantity).
+_LAYOUTS_WITHOUT_PAE = frozenset({"opendde-native-atom-plddt-v1"})
+_LAYOUTS_WITH_FRAMES = frozenset({"protenix-full-native-v1"})
+
+
+@dataclass(frozen=True)
+class ConfidenceReading:
+    """Native confidence of one draw together with the evidence that defines it.
+
+    Availability fields take one of three values. present: values were read and
+    validated. absent: the layout defines the quantity but the native files lack it.
+    unavailable: the layout does not define it, or reading it needs an axis map or
+    field that is not supplied. Global ipTM and pTM are present only when the native
+    summary carries a valid score and unavailable otherwise. A field that evidence
+    does not establish is the string "unknown" (or None for optional identifiers).
+    """
+
+    native: NativeConfidence
+    producer: str
+    variant: str
+    model: str | None
+    revision: str | None
+    layout: str
+    plddt_definition: str
+    plddt_scale: str
+    pae_unit: str | None
+    pae_availability: str
+    pair_iptm_availability: str
+    frame_availability: str
+    global_iptm: float | None
+    global_iptm_availability: str
+    global_ptm: float | None
+    global_ptm_availability: str
+    draw: int | None = None
+    native_rank: int | None = None
+    result_state: str | None = None
+    group_digest: str | None = None
+    addressing: str = UNKNOWN
+    instances: Mapping[str, str] = field(default_factory=dict)
+
+
+def _global_score(summary: Mapping[str, Any], key: str) -> float | None:
+    value = summary.get(key)
+    if value is None:
+        return None
+    try:
+        return _score(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"Native global {key} must be a number in 0-1") from None
+
+
+def describe_confidence(
+    native: NativeConfidence,
+    *,
+    producer: str | None = None,
+    variant: str | None = None,
+    model: str | None = None,
+    revision: str | None = None,
+) -> ConfidenceReading:
+    """Describe confidence from a per-format reader without identity or digest evidence.
+
+    The layout, pLDDT definition, PAE availability and global scores follow from the
+    native object itself. The producer, variant, model and revision are never guessed
+    from the layout: OpenDDE and Protenix share one layout, so unless they are given
+    the producer is "unknown". No draw, state or artifact digest is implied.
+    """
+    layout = native.schema
+    iptm, ptm = (_global_score(native.summary, key) for key in ("iptm", "ptm"))
+    if native.pae is not None:
+        pae = PRESENT
+    else:
+        pae = UNAVAILABLE if layout in _LAYOUTS_WITHOUT_PAE else ABSENT
+    if native.has_frame is not None:
+        frame = PRESENT
+    else:
+        frame = ABSENT if layout in _LAYOUTS_WITH_FRAMES else UNAVAILABLE
+    return ConfidenceReading(
+        native=native,
+        producer=producer or UNKNOWN,
+        variant=variant or UNKNOWN,
+        model=model,
+        revision=revision,
+        layout=layout,
+        plddt_definition=PLDDT_DEFINITIONS.get(layout, UNKNOWN),
+        plddt_scale="0-1",
+        pae_unit="angstrom" if native.pae is not None else None,
+        pae_availability=pae,
+        pair_iptm_availability=PRESENT if native.pair_iptm else UNAVAILABLE,
+        frame_availability=frame,
+        global_iptm=iptm,
+        global_iptm_availability=UNAVAILABLE if iptm is None else PRESENT,
+        global_ptm=ptm,
+        global_ptm_availability=UNAVAILABLE if ptm is None else PRESENT,
+    )

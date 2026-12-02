@@ -6,8 +6,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from protrelay.contracts import Component, Molecule
-from protrelay.tools.fold import esmfold2
+from protrelay.contracts import Component, Molecule, ToolResult
+from protrelay.tools.fold import (
+    boltz,
+    describe_confidence,
+    esmfold2,
+    opendde,
+    protenix,
+    read_confidence,
+)
+from protrelay.tools.fold.opendde import read_opendde_native_confidence
+from protrelay.tools.fold.protenix import read_protenix_confidence
 
 
 def two_proteins(binder="binder", target="target"):
@@ -94,3 +103,356 @@ def test_esmfold2_sidecar_with_exchanged_labels_is_not_complete(tmp_path, exchan
     result = esmfold2.collect(inv, "m")
     assert result.state == "failed"
     assert result.metadata["draws"][0]["error"]
+
+
+PAE = np.array([[1.0, 5.0], [6.0, 2.0]])
+
+
+def protenix_group(adapter, tmp_path, molecule, *, frame=True, pae=True, **spec):
+    """Two protein instances A and B, one token each, in the Protenix full-data layout."""
+    inv = adapter.prepare({"molecule": molecule.to_dict(), "name": "fold", **spec}, tmp_path)
+    count = inv.settings["settings"]["samples_per_seed"]
+    for i in range(count):
+        prefix = "" if count == 1 else f"draw_{i}_"
+        write_cif(Path(inv.expected[prefix + "structure"]))
+        full = {"atom_to_token_idx": [0, 1], "token_asym_id": [0, 1], "atom_plddt": [0.8, 0.8]}
+        if pae:
+            full["token_pair_pae"] = (PAE + i).tolist()
+        if frame:
+            full["token_has_frame"] = [True, False]
+        Path(inv.expected[prefix + "full_confidence"]).write_text(json.dumps(full))
+        summary = {"chain_pair_iptm": [[0.9, 0.3], [0.3, 0.8]], "ptm": 0.5, "iptm": 0.4}
+        Path(inv.expected[prefix + "confidence"]).write_text(json.dumps(summary))
+    return inv
+
+
+def rewrite(path, change):
+    document = json.loads(Path(path).read_text())
+    change(document)
+    Path(path).write_text(json.dumps(document))
+
+
+def test_esmfold2_reading_names_producer_definition_and_availability(tmp_path):
+    inv = esmfold2_group(tmp_path, two_proteins())
+    result = esmfold2.collect(inv, "m")
+    reading = read_confidence(result, 0, instances=two_proteins(), model="esmfold2-full")
+    assert (reading.producer, reading.variant, reading.model) == (
+        "esmfold2",
+        "esmfold2-full",
+        "esmfold2-full",
+    )
+    assert reading.revision is None
+    assert reading.layout == "esmfold2-native-chaininfo-v1"
+    assert (reading.plddt_definition, reading.plddt_scale) == ("native_token", "0-1")
+    assert (reading.pae_unit, reading.pae_availability) == ("angstrom", "present")
+    assert reading.pair_iptm_availability == "unavailable"
+    assert reading.frame_availability == "unavailable"
+    assert (reading.global_iptm, reading.global_ptm) == (0.6, 0.7)
+    assert reading.addressing == "role"
+    assert [t["role"] for t in reading.native.tokens] == ["binder", "target"]
+    assert (reading.draw, reading.native_rank, reading.result_state) == (0, None, "complete")
+    assert len(reading.group_digest) == 64
+    np.testing.assert_array_equal(reading.native.pae, PAE)
+
+
+def test_esmfold2_without_pae_reads_as_absent_not_zero(tmp_path):
+    inv = esmfold2_group(tmp_path, two_proteins(), pae=False)
+    reading = read_confidence(esmfold2.collect(inv, "m"), 0, instances=two_proteins())
+    assert reading.native.pae is None
+    assert (reading.pae_availability, reading.pae_unit) == ("absent", None)
+
+
+def test_esmfold2_fast_variant_is_kept_and_checked(tmp_path):
+    inv = esmfold2.prepare({"molecule": two_proteins().to_dict(), "variant": "fast"}, tmp_path)
+    assert inv.tool == "esmfold2-fast"
+    write_cif(Path(inv.expected["structure"]))
+    Path(inv.expected["confidence"]).write_text(json.dumps(esmfold2_sidecar()))
+    np.savez(inv.expected["confidence_arrays"], plddt=np.full(2, 0.8), pae=PAE)
+    result = esmfold2.collect(inv, "m")
+    reading = read_confidence(result, 0, instances=two_proteins(), variant="esmfold2-fast")
+    assert (reading.producer, reading.variant) == ("esmfold2", "esmfold2-fast")
+    with pytest.raises(ValueError, match="variant"):
+        read_confidence(result, 0, instances=two_proteins(), variant="esmfold2-full")
+
+
+def test_exchanged_role_is_rejected_by_read_confidence_even_on_a_forged_result(tmp_path):
+    inv = esmfold2_group(tmp_path, two_proteins())
+    result = esmfold2.collect(inv, "m")
+    swapped = esmfold2_sidecar(roles=("target", "binder"))
+    Path(inv.expected["confidence"]).write_text(json.dumps(swapped))
+    forged = ToolResult(
+        result.member_id,
+        result.tool,
+        "complete",
+        tuple(type(a).from_path(a.role, Path(a.path)) for a in result.artifacts),
+        result.metadata,
+    )
+    with pytest.raises(ValueError, match="role label"):
+        read_confidence(forged, 0, instances=two_proteins())
+    with pytest.raises(ValueError, match="Content changed"):
+        read_confidence(result, 0, instances=two_proteins())
+
+
+def test_missing_role_labels_are_rebuilt_from_the_instance_map(tmp_path):
+    sidecar = esmfold2_sidecar()
+    for token in sidecar["tokens"]:
+        del token["role"]
+    inv = esmfold2_group(tmp_path, two_proteins(), sidecar)
+    reading = read_confidence(esmfold2.collect(inv, "m"), 0, instances=two_proteins())
+    assert [t["role"] for t in reading.native.tokens] == ["binder", "target"]
+
+
+def test_repeated_protein_roles_are_addressed_by_instance(tmp_path):
+    molecule = two_proteins("enzyme", "enzyme")
+    inv = esmfold2_group(tmp_path / "esm", molecule, esmfold2_sidecar(roles=("enzyme", "enzyme")))
+    reading = read_confidence(esmfold2.collect(inv, "m"), 0, instances=molecule)
+    assert reading.addressing == "instance"
+    assert [t["role"] for t in reading.native.tokens] == ["A", "B"]
+    inv = protenix_group(protenix, tmp_path / "ptx", molecule)
+    reading = read_confidence(protenix.collect(inv, "m"), 0, instances=molecule)
+    assert reading.addressing == "instance"
+    assert [t["role"] for t in reading.native.tokens] == ["A", "B"]
+    assert reading.instances == {"A": "enzyme", "B": "enzyme"}
+
+
+def test_opendde_keeps_its_producer_on_the_protenix_layout(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(opendde, tmp_path / "dde", molecule)
+    reading = read_confidence(opendde.collect(inv, "m"), 0, instances=molecule)
+    assert (reading.producer, reading.variant) == ("opendde", "opendde")
+    assert reading.layout == "protenix-full-native-v1"
+    assert (reading.plddt_definition, reading.plddt_scale) == ("atom_mean", "0-1")
+    assert reading.frame_availability == "present"
+    assert reading.pair_iptm_availability == "present"
+    inv = protenix_group(protenix, tmp_path / "ptx", molecule)
+    reading = read_confidence(protenix.collect(inv, "m"), 0, instances=molecule)
+    assert (reading.producer, reading.layout) == ("protenix", "protenix-full-native-v1")
+    assert (reading.global_iptm, reading.global_ptm) == (0.4, 0.5)
+
+
+def test_missing_frame_mask_is_absent_for_the_protenix_layout(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(protenix, tmp_path, molecule, frame=False)
+    reading = read_confidence(protenix.collect(inv, "m"), 0, instances=molecule)
+    assert reading.native.has_frame is None
+    assert reading.frame_availability == "absent"
+
+
+def test_opendde_plddt_only_layout_has_no_pae(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(opendde, tmp_path, molecule, pae=False)
+    rewrite(
+        inv.expected["full_confidence"],
+        lambda d: [d.pop(k) for k in ("atom_to_token_idx", "token_asym_id", "token_has_frame")],
+    )
+    reading = read_confidence(opendde.collect(inv, "m"), 0, instances=molecule)
+    assert reading.layout == "opendde-native-atom-plddt-v1"
+    assert (reading.pae_availability, reading.pae_unit) == ("unavailable", None)
+    assert reading.plddt_definition == "atom_mean"
+    assert (reading.global_iptm, reading.global_iptm_availability) == (0.4, "present")
+    assert reading.pair_iptm_availability == "unavailable"
+
+
+def test_pde_is_never_read_as_pae(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(opendde, tmp_path, molecule)
+    rewrite(inv.expected["full_confidence"], lambda d: d.update(token_pair_pde=d["token_pair_pae"]))
+    result = opendde.collect(inv, "m")
+    assert result.state == "failed"
+    assert "PDE is not PAE" in result.metadata["draws"][0]["error"]
+    with pytest.raises(ValueError, match="failed"):
+        read_confidence(result, 0, instances=molecule)
+
+
+def test_global_scores_are_unavailable_when_not_carried_and_checked_when_carried(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(protenix, tmp_path, molecule)
+    rewrite(inv.expected["confidence"], lambda d: (d.pop("ptm"), d.pop("iptm")))
+    reading = read_confidence(protenix.collect(inv, "m"), 0, instances=molecule)
+    assert (reading.global_ptm, reading.global_ptm_availability) == (None, "unavailable")
+    assert (reading.global_iptm, reading.global_iptm_availability) == (None, "unavailable")
+    rewrite(inv.expected["confidence"], lambda d: d.update(iptm=1.5))
+    with pytest.raises(ValueError, match="global iptm"):
+        read_confidence(protenix.collect(inv, "m"), 0, instances=molecule)
+
+
+def boltz_group(tmp_path, ranks):
+    molecule = two_proteins()
+    inv = boltz.prepare(
+        {
+            "molecule": molecule.to_dict(),
+            "name": "ens",
+            "seed": 7,
+            "settings": {"samples_per_seed": len(ranks)},
+        },
+        tmp_path,
+    )
+    summary = {
+        "iptm": 0.45,
+        "ptm": 0.55,
+        "pair_chains_iptm": {"0": {"0": 0.9, "1": 0.2}, "1": {"0": 0.2, "1": 0.8}},
+    }
+    for rank in range(len(ranks)):
+        prefix = "" if len(ranks) == 1 else f"draw_{rank}_"
+        value = 0.6 + 0.1 * rank
+        write_cif(Path(inv.expected[prefix + "structure"]), plddt=value)
+        Path(inv.expected[prefix + "confidence"]).write_text(json.dumps(summary))
+        np.savez(inv.expected[prefix + "plddt"], plddt=np.full(2, value))
+        np.savez(inv.expected[prefix + "pae"], pae=PAE + rank)
+    (tmp_path / "native" / "draw-ranks.json").write_text(
+        json.dumps(
+            {
+                "record_id": "ens",
+                "seed": 7,
+                "samples_per_seed": len(ranks),
+                "draw_to_rank": ranks,
+            }
+        )
+    )
+    return molecule, inv
+
+
+def test_boltz_reads_the_draw_ordinal_not_the_native_rank(tmp_path):
+    molecule, inv = boltz_group(tmp_path, [1, 0])
+    result = boltz.collect(inv, "m")
+    assert result.state == "complete"
+    first = read_confidence(result, 0, instances=molecule)
+    second = read_confidence(result, 1, instances=molecule)
+    assert (first.native_rank, second.native_rank) == (1, 0)
+    np.testing.assert_allclose(first.native.plddt, 0.7)
+    np.testing.assert_allclose(second.native.plddt, 0.6)
+    np.testing.assert_array_equal(first.native.pae, PAE + 1)
+    assert first.group_digest != second.group_digest
+    assert (first.producer, first.plddt_definition) == ("boltz", "native_token")
+    assert first.pair_iptm_availability == "present"
+    assert first.native.pair_iptm["A"]["B"] == 0.2
+    assert (first.global_iptm, first.global_ptm) == (0.45, 0.55)
+    assert first.frame_availability == "unavailable"
+
+
+def test_boltz_rank_metadata_must_match_the_files_and_form_a_permutation(tmp_path):
+    molecule, inv = boltz_group(tmp_path, [1, 0])
+    result = boltz.collect(inv, "m")
+    forged = copy_result(result)
+    forged.metadata["draws"][0]["native_rank"] = 0
+    with pytest.raises(ValueError, match="permutation"):
+        read_confidence(forged, 0, instances=molecule)
+    forged = copy_result(result)
+    forged.metadata["draws"][0]["native_rank"] = 0
+    forged.metadata["draws"][1]["native_rank"] = 1
+    with pytest.raises(ValueError, match="native rank"):
+        read_confidence(forged, 0, instances=molecule)
+
+
+def copy_result(result):
+    return ToolResult(
+        result.member_id,
+        result.tool,
+        result.state,
+        result.artifacts,
+        json.loads(json.dumps(result.metadata)),
+    )
+
+
+def test_pair_iptm_without_an_axis_map_is_unavailable_not_empty_zero(tmp_path):
+    from protrelay.tools.fold.boltz import read_boltz_confidence
+
+    _, inv = boltz_group(tmp_path, [0])
+    roles = {"binder": "A", "target": "B"}
+    args = [Path(inv.expected[k]) for k in ("structure", "plddt", "pae", "confidence")]
+    mapped = read_boltz_confidence(*args, roles, confidence_chain_map={"0": "A", "1": "B"})
+    bare = read_boltz_confidence(*args, roles)
+    assert describe_confidence(mapped).pair_iptm_availability == "present"
+    reading = describe_confidence(bare)
+    assert bare.pair_iptm == {}
+    assert reading.pair_iptm_availability == "unavailable"
+    assert reading.pae_availability == "present"
+
+
+def test_single_and_multiple_draws_select_their_own_files(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(protenix, tmp_path / "one", molecule)
+    result = protenix.collect(inv, "m")
+    assert {a.role for a in result.artifacts} == {"structure", "full_confidence", "confidence"}
+    np.testing.assert_array_equal(read_confidence(result, 0, instances=molecule).native.pae, PAE)
+    inv = protenix_group(protenix, tmp_path / "two", molecule, settings={"samples_per_seed": 2})
+    result = protenix.collect(inv, "m")
+    for ordinal in (0, 1):
+        reading = read_confidence(result, ordinal, instances=molecule)
+        np.testing.assert_array_equal(reading.native.pae, PAE + ordinal)
+        assert reading.draw == ordinal
+    for bad in (2, -1, True, "0"):
+        with pytest.raises(ValueError):
+            read_confidence(result, bad, instances=molecule)
+
+
+def test_changed_or_missing_file_anywhere_in_the_draw_group_is_rejected(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(protenix, tmp_path, molecule, settings={"samples_per_seed": 2})
+    result = protenix.collect(inv, "m")
+    rewrite(inv.expected["draw_1_confidence"], lambda d: d.update(ptm=0.1))
+    with pytest.raises(ValueError, match="Content changed for draw_1_confidence"):
+        read_confidence(result, 1, instances=molecule)
+    assert read_confidence(result, 0, instances=molecule).global_ptm == 0.5
+    Path(inv.expected["draw_0_full_confidence"]).unlink()
+    with pytest.raises(ValueError, match="cannot be read"):
+        read_confidence(result, 0, instances=molecule)
+
+
+def test_state_and_instance_map_are_checked_first(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(protenix, tmp_path, molecule)
+    result = protenix.collect(inv, "m")
+    for wrong in (
+        {"A": "binder", "B": "binder"},
+        {"A": "target", "B": "binder"},
+        {"A": "binder"},
+        {},
+    ):
+        with pytest.raises(ValueError):
+            read_confidence(result, 0, instances=wrong)
+    assert read_confidence(result, 0, instances={"A": "binder", "B": "target"}).draw == 0
+    rejected = ToolResult("m", result.tool, "rejected", result.artifacts, result.metadata)
+    with pytest.raises(ValueError, match="rejected"):
+        read_confidence(rejected, 0, instances=molecule)
+    missing = protenix.collect(
+        protenix.prepare({"molecule": molecule.to_dict()}, tmp_path / "empty"), "m"
+    )
+    with pytest.raises(ValueError, match="missing"):
+        read_confidence(missing, 0, instances=molecule)
+    with pytest.raises(ValueError, match="Unknown tool"):
+        read_confidence(ToolResult("m", "colabfold-x", "complete"), 0, instances=molecule)
+
+
+def test_old_readers_keep_their_signatures_and_return_types(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(opendde, tmp_path, molecule)
+    args = [Path(inv.expected[k]) for k in ("structure", "full_confidence", "confidence")]
+    roles = {"binder": "A", "target": "B"}
+    native = read_opendde_native_confidence(*args, roles)
+    same = read_protenix_confidence(*args, roles)
+    assert type(native) is type(same)
+    assert native.schema == "protenix-full-native-v1"
+    assert [t["role"] for t in native.tokens] == ["binder", "target"]
+
+
+def test_a_legacy_native_object_describes_itself_without_guessing_its_producer(tmp_path):
+    molecule = two_proteins()
+    inv = protenix_group(opendde, tmp_path, molecule)
+    args = [Path(inv.expected[k]) for k in ("structure", "full_confidence", "confidence")]
+    reading = describe_confidence(read_protenix_confidence(*args, {"binder": "A", "target": "B"}))
+    assert (reading.producer, reading.variant) == ("unknown", "unknown")
+    assert reading.plddt_definition == "atom_mean"
+    assert (reading.draw, reading.group_digest, reading.result_state) == (None, None, None)
+    assert (reading.model, reading.revision, reading.addressing) == (None, None, "unknown")
+    legacy = type(reading.native)(
+        reading.native.tokens,
+        None,
+        reading.native.plddt,
+        {},
+        {},
+        "unrecorded-layout",
+    )
+    unknown = describe_confidence(legacy)
+    assert unknown.plddt_definition == "unknown"
+    assert unknown.layout == "unrecorded-layout"

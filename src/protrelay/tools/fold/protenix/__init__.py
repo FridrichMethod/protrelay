@@ -42,11 +42,16 @@ def prepare(spec, workdir):
     )
 
 
-def collect(invocation, member_id):
-    return _request.collect_draws(
-        invocation,
-        member_id,
-        lambda p, r: read_protenix_confidence(
-            p["structure"], p["full_confidence"], p["confidence"], r
-        ),
+# Draw-local artifact roles that read_draw consumes.
+CONFIDENCE_ROLES = ("structure", "full_confidence", "confidence")
+
+
+def read_draw(files, roles, components):
+    """Read one draw's native files."""
+    return read_protenix_confidence(
+        files["structure"], files["full_confidence"], files["confidence"], roles
     )
+
+
+def collect(invocation, member_id):
+    return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))

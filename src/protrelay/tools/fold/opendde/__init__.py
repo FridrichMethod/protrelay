@@ -53,11 +53,16 @@ def prepare(spec, workdir):
     return _request.build("opendde", __file__, spec, workdir, native, paths, settings, model=model)
 
 
-def collect(invocation, member_id):
-    return _request.collect_draws(
-        invocation,
-        member_id,
-        lambda p, r: read_opendde_native_confidence(
-            p["structure"], p["full_confidence"], p["confidence"], r
-        ),
+# Draw-local artifact roles that read_draw consumes.
+CONFIDENCE_ROLES = ("structure", "full_confidence", "confidence")
+
+
+def read_draw(files, roles, components):
+    """Read one draw's native files by the layout its full data carries."""
+    return read_opendde_native_confidence(
+        files["structure"], files["full_confidence"], files["confidence"], roles
     )
+
+
+def collect(invocation, member_id):
+    return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))

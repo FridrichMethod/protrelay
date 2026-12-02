@@ -245,6 +245,58 @@ def collect_draws(inv, member_id, reader, ordered=None):
     )
 
 
+def draw_group(result, ordinal):
+    """Validate one collected draw and return its record and draw-local artifacts.
+
+    Output artifacts are keyed by draw ordinal. Native rank (Boltz) is metadata only.
+    Every file of the draw is re-hashed, so a changed, missing or substituted member
+    of the group is an error rather than a partial reading.
+    """
+    if type(ordinal) is not int:
+        raise ValueError("Draw ordinal must be an integer")
+    if result.state == "rejected":
+        raise ValueError(f"Cannot read confidence from a rejected {result.tool} result")
+    draws = result.metadata.get("draws")
+    if not isinstance(draws, list) or not draws:
+        reason = result.metadata.get("reason", "no draw records")
+        raise ValueError(f"{result.tool} result is {result.state}: {reason}")
+    if not 0 <= ordinal < len(draws):
+        raise ValueError(f"Draw ordinal {ordinal} is outside the {len(draws)} collected draws")
+    declared = result.metadata.get("settings", {}).get("samples_per_seed", len(draws))
+    if declared != len(draws):
+        raise ValueError("Collected draws differ from the declared draw count")
+    row = draws[ordinal]
+    if row.get("ordinal") != ordinal:
+        raise ValueError(f"Draw record {ordinal} carries ordinal {row.get('ordinal')!r}")
+    if row.get("state") != "complete":
+        detail = row.get("error") or ", ".join(row.get("missing", ())) or "no detail"
+        raise ValueError(f"Draw {ordinal} is {row.get('state')}: {detail}")
+    ranks = [d.get("native_rank") for d in draws]
+    if any(rank is not None for rank in ranks) and (
+        any(type(rank) is not int for rank in ranks) or sorted(ranks) != list(range(len(draws)))
+    ):
+        raise ValueError("Native draw ranks are not a permutation of the draw ordinals")
+    prefix = "" if len(draws) == 1 else f"draw_{ordinal}_"
+    group, digests = {}, {}
+    for artifact in result.artifacts:
+        if not artifact.role.startswith(prefix):
+            continue
+        role = artifact.role.removeprefix(prefix)
+        if role in group:
+            raise ValueError(f"Draw {ordinal} lists artifact role {role} twice")
+        try:
+            group[role] = artifact.verify()
+        except OSError as exc:
+            raise ValueError(f"Draw {ordinal} artifact {role} cannot be read: {exc}") from exc
+        digests[role] = artifact.sha256
+    rank = row.get("native_rank")
+    if rank is not None and result.tool == "boltz":
+        structure = group.get("structure")
+        if structure is None or not structure.stem.endswith(f"_model_{rank}"):
+            raise ValueError(f"Draw {ordinal} files do not belong to native rank {rank}")
+    return row, group, digests
+
+
 def prediction_paths(name, seed, count, workdir):
     root = Path(workdir).resolve() / "native" / name / f"seed_{seed}" / "predictions"
     results = {}

@@ -140,6 +140,22 @@ def _native_chain_map(components):
     return {str(i): chain for i, chain in enumerate(ordered)}
 
 
+# Draw-local artifact roles that read_draw consumes.
+CONFIDENCE_ROLES = ("structure", "plddt", "pae", "confidence")
+
+
+def read_draw(files, roles, components):
+    """Read one draw's native files with the chain map derived from the molecule."""
+    return read_boltz_confidence(
+        files["structure"],
+        files["plddt"],
+        files["pae"],
+        files["confidence"],
+        roles,
+        confidence_chain_map=_native_chain_map(components),
+    )
+
+
 def collect(invocation, member_id):
     settings = invocation.settings
     count = settings["settings"]["samples_per_seed"]
@@ -166,13 +182,6 @@ def collect(invocation, member_id):
     return _request.collect_draws(
         invocation,
         member_id,
-        lambda p, r: read_boltz_confidence(
-            p["structure"],
-            p["plddt"],
-            p["pae"],
-            p["confidence"],
-            r,
-            confidence_chain_map=_native_chain_map(settings["molecule"]["components"]),
-        ),
+        lambda p, r: read_draw(p, r, settings["molecule"]["components"]),
         ranks,
     )

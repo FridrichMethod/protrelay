@@ -72,3 +72,54 @@ PAE in angstrom when supplied, optional token frame validity and native
 chain-pair ipTM. A pLDDT-only layout yields missing PAE. PDE has a separate
 meaning. Selection, metric definitions, cutoffs and nomination belong to
 analysis and campaign code.
+
+## Reading confidence of a collected draw
+
+`read_confidence(result, ordinal, *, instances, variant=None, model=None,
+revision=None)` in `protrelay.tools.fold` reads one draw of a `ToolResult`
+returned by a fold `collect`. `ordinal` is the draw ordinal in
+`result.metadata["draws"]`; it keys the draw's artifact roles (`structure`
+without a prefix for one draw, `draw_<ordinal>_structure` for several). Boltz's
+native confidence rank is only reported as `native_rank`: file selection never
+uses it, and the recorded ranks must form a permutation of the ordinals and
+agree with the draw's file names. `instances` is the trusted molecular instance
+map, either the `Molecule` or `{instance_id: role}`, and must equal the
+molecule the result was prepared for. `variant`, when given, must equal
+`result.tool`, for example `esmfold2-full`. `model` and `revision` are recorded
+as supplied, because the result does not carry them.
+
+The read validates, in order: the result is not rejected and the chosen draw is
+`complete`; the SHA-256 of every file of the draw; the native decoder with its
+token, chain and axis maps; each token role label against the instance map. A
+failure raises `ValueError` and nothing is partly read. Another draw of the
+same result can be changed without affecting this read.
+
+The returned `ConfidenceReading` holds the decoded `NativeConfidence` as
+`native` and the evidence that defines it:
+
+| Field | Meaning |
+| --- | --- |
+| `producer`, `variant` | Tool family (`boltz`, `esmfold2`, `opendde`, `protenix`) and adapter label. OpenDDE keeps its own producer when it writes the Protenix layout. |
+| `layout` | Schema of the native layout, for example `protenix-full-native-v1`. |
+| `plddt_definition`, `plddt_scale` | `native_token` (Boltz, ESMFold2: the value the model reports per token) or `atom_mean` (Protenix and OpenDDE: the mean of the atom scores in a token), and the scale of `native.plddt`, always `0-1`. Values from the two definitions are not interchangeable. |
+| `pae_unit`, `pae_availability` | `angstrom` when present, else `None`. |
+| `pair_iptm_availability`, `frame_availability` | Native chain-pair ipTM and the per-token frame mask. Frames exist only in the Protenix layout. |
+| `global_iptm`, `global_ptm` and their availability | Copied from the native summary only when it carries a valid score. |
+| `draw`, `native_rank`, `result_state`, `group_digest` | Draw identity, the result state, and a digest of the draw's role-to-SHA-256 map. |
+| `addressing`, `instances` | `role` when roles are unique; `instance` when a role repeats. `native.tokens[i]["role"]` then holds the instance ID. |
+| `model`, `revision` | As supplied, else `None`. |
+
+Availability takes three values. `present`: values were read and validated.
+`absent`: the layout defines the quantity but the native files lack it, such as
+an ESMFold2 array file without PAE. `unavailable`: the layout does not define
+it, or reading it needs an axis map that is not supplied. The OpenDDE pLDDT-only
+layout has no PAE. Boltz pair ipTM is `unavailable` without a native-to-author
+chain map. ESMFold2 pair ipTM is `unavailable`. Missing PAE is never replaced by
+zero.
+
+A sidecar that carries role labels must agree with the instance map. When an
+ESMFold2 sidecar has no role labels, the labels come from the instance map.
+`describe_confidence(native)` applies the same definitions to the object of a
+per-format reader. It reports producer, variant and anything else the object does not
+establish as `unknown` or `None` and never infers the producer from a layout
+shared by two tools.
