@@ -171,6 +171,62 @@ def fold_sidecars(expected: dict, prefix: str = "") -> None:
     )
 
 
+def boltz_files(expected: dict, prefix: str = "") -> None:
+    """Native structure, summary and array files of one Boltz draw."""
+    import numpy as np
+
+    fold_cif(Path(expected[prefix + "structure"]))
+    summary = {"pair_chains_iptm": {str(i): {str(j): 0.2 for j in range(4)} for i in range(4)}}
+    write(Path(expected[prefix + "confidence"]), json.dumps(summary))
+    np.savez(expected[prefix + "plddt"], plddt=np.full(4, 0.8))
+    np.savez(expected[prefix + "pae"], pae=np.full((4, 4), 2.5))
+
+
+def esmfold2_files(expected: dict, prefix: str = "") -> None:
+    """Native structure, chain-info sidecar and arrays of one ESMFold2 draw."""
+    import numpy as np
+
+    fold_cif(Path(expected[prefix + "structure"]))
+    layout = (
+        ("A", "enzyme", "ALA"),
+        ("B", "enzyme", "ALA"),
+        ("C", "substrate", "ATP"),
+        ("D", "substrate", "ATP"),
+    )
+    tokens = [
+        {
+            "chain": chain,
+            "role": role,
+            "polymer": "protein" if ccd == "ALA" else "ligand",
+            "residue": 1,
+            "ccd": ccd,
+            "native_token_index": index,
+            "native_asym_id": index,
+            "atom_start": index,
+            "atom_count": 1,
+        }
+        for index, (chain, role, ccd) in enumerate(layout)
+    ]
+    write(
+        Path(expected[prefix + "confidence"]),
+        json.dumps(
+            {
+                "schema_version": 2,
+                "token_schema": "esmfold2-native-chaininfo-v1",
+                "plddt_scale": "0-1",
+                "pae_units": "angstrom",
+                "tokens": tokens,
+                "ptm": 0.7,
+                "iptm": 0.6,
+                "pair_chains_iptm": None,
+            }
+        ),
+    )
+    np.savez(
+        expected[prefix + "confidence_arrays"], plddt=np.full(4, 0.8), pae=np.full((4, 4), 2.0)
+    )
+
+
 def result_record(result) -> dict:
     """The role vocabulary of a collected result."""
     return {
@@ -178,6 +234,47 @@ def result_record(result) -> dict:
         "roles": [a.role for a in result.artifacts],
         "metadata_keys": sorted(result.metadata),
     }
+
+
+def design_cif(path: Path, *, annotations: bool = False, binder: str | None = None) -> Path:
+    """Write a one-chain, one-residue native design structure.
+
+    The chain is ``X`` with one ALA residue. ``annotations`` adds the RFD4 component column and
+    ``binder`` the BindCraft2 binder-chain item.
+    """
+    import gemmi
+
+    residue = gemmi.Residue()
+    residue.name = "ALA"
+    residue.seqid = gemmi.SeqId(1, " ")
+    for i, label in enumerate(("N", "CA", "C", "O")):
+        atom = gemmi.Atom()
+        atom.name = label
+        atom.element = gemmi.Element(label[0])
+        atom.pos = gemmi.Position(i, i * 0.5, 0)
+        residue.add_atom(atom)
+    chain = gemmi.Chain("X")
+    chain.add_residue(residue)
+    model = gemmi.Model(1)
+    model.add_chain(chain)
+    structure = gemmi.Structure()
+    structure.name = "synthetic"
+    structure.add_model(model)
+    document = structure.make_mmcif_document()
+    block = document.sole_block()
+    if annotations:
+        category = block.get_mmcif_category("_atom_site.")
+        category["annotation_src-component_1_atom"] = [False] * len(category["id"])
+        block.set_mmcif_category("_atom_site.", category)
+    if binder:
+        block.set_pair("_bindcraft.binder_chains", binder)
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    document.write_file(str(path))
+    return Path(path)
+
+
+def write_json(path: Path, value) -> Path:
+    return write(Path(path), json.dumps(value))
 
 
 # --------------------------------------------------------------------------------------------
@@ -240,11 +337,13 @@ def fold(root: Path, logical: Logical) -> dict:
         work = root / f"{tool}-complex"
         inv = module.prepare({"molecule": molecule(), "seed": 23}, work)
         bytes_[f"{tool}-complex"] = observed(logical, work, inv)
-        if tool != "boltz" and not tool.startswith("esmfold2"):
-            fold_sidecars(inv.expected)
-            roles[f"{tool}-complex"] = result_record(module.collect(inv, "m"))
+        if tool == "boltz":
+            boltz_files(inv.expected)
+        elif tool.startswith("esmfold2"):
+            esmfold2_files(inv.expected)
         else:
-            roles[f"{tool}-complex"] = result_record(module.collect(inv, "m"))
+            fold_sidecars(inv.expected)
+        roles[f"{tool}-complex"] = result_record(module.collect(inv, "m"))
         if tool != "esmfold2-fast":
             work = root / f"{tool}-msa"
             inv = module.prepare(
@@ -284,6 +383,13 @@ def fold(root: Path, logical: Logical) -> dict:
             {"record_id": "ensemble", "seed": 7, "samples_per_seed": 2, "draw_to_rank": [1, 0]}
         ),
     )
+    esm_draws = esm.prepare(
+        {"molecule": molecule(), "seed": 3, "settings": {"samples_per_seed": 2}},
+        root / "esmfold2-draws",
+    )
+    for i in range(2):
+        esmfold2_files(esm_draws.expected, f"draw_{i}_")
+    roles["esmfold2-full-draws"] = result_record(esm.collect(esm_draws, "m"))
     roles["boltz-draws"] = result_record(boltz.collect(inv, "m"))
     roles["boltz-draws"]["draws"] = [
         sorted(draw) for draw in [r for r in boltz.collect(inv, "m").metadata["draws"]]
@@ -381,13 +487,79 @@ def rfd4(root: Path, logical: Logical) -> dict:
     work = root / "rfd4-run"
     inv = module.prepare(spec, work)
     bytes_ = {"rfd4-ordered-batch": observed(logical, work, inv)}
-    return {"bytes": bytes_, "roles": {"rfd4-missing": result_record(module.collect(inv, "first"))}}
+    roles = {"rfd4-missing": result_record(module.collect(inv, "first"))}
+    # The same batch after the native run: one generated structure per member, the resolved
+    # native configuration and the batch observation.
+    names = [m["example"] for m in inv.settings["members"]]
+    write_json(work / "hydra" / ".hydra" / "config.yaml", {"seed": 34, "batch_size": 2})
+    batch = {
+        "example_ids": names,
+        "batch_index": 0,
+        "tokens_per_member": [12, 9],
+        "padded_tokens": 12,
+        "precision": "bf16",
+    }
+    write_json(
+        Path(inv.expected["batch_observation"]),
+        {"checkpoint_loads": 1, "events": [], "native_batches": [batch]},
+    )
+    for name in names:
+        stem = name + "_job0"
+        design_cif(work / "native" / stem / (stem + "_generated.cif"), annotations=True)
+    roles["rfd4-complete-first"] = result_record(module.collect(inv, "first"))
+    roles["rfd4-complete-second"] = result_record(module.collect(inv, "second"))
+    roles["rfd4-contract-complete"] = rfd4_contract(root, module, template)
+    return {"bytes": bytes_, "roles": roles}
 
 
-def bindcraft2(root: Path, logical: Logical) -> dict:
-    from protrelay.tools import adapter
+def rfd4_contract(root: Path, module, template: Path) -> dict:
+    """One member prepared from a native condition, with its materialization evidence."""
+    work = root / "rfd4-contract-run"
+    example = {
+        "input": str(template),
+        "input_as_annotated_cif": True,
+        "contig": "X1-1",
+        "conditions": {"unindex": "X1"},
+    }
+    inv = module.prepare(
+        {
+            "seed": 34,
+            "model_snapshot": str(root / "rfd4-model"),
+            "members": [{"member_id": "c", "requested_seed": 34, "source_spec": {"ex": example}}],
+        },
+        work,
+    )
+    (member,) = inv.settings["members"]
+    write_json(work / "hydra" / ".hydra" / "config.yaml", {"seed": 34, "batch_size": 1})
+    batch = {
+        "example_ids": [member["example"]],
+        "batch_index": 0,
+        "tokens_per_member": [12],
+        "padded_tokens": 12,
+        "precision": "bf16",
+    }
+    write_json(
+        Path(inv.expected["batch_observation"]),
+        {"checkpoint_loads": 1, "events": [], "native_batches": [batch]},
+    )
+    stem = member["example"] + "_job0"
+    generated = design_cif(work / "native" / stem / (stem + "_generated.cif"), annotations=True)
+    directory = Path(member["contract"]).parent
+    materialization = write_json(
+        directory / "materialization.json", {"roundtrip_verified": True, "params": {}}
+    )
+    write_json(
+        directory / "chemistry.json",
+        {
+            "input_receipt_sha256": sha256(materialization.read_bytes()),
+            "native_sha256": sha256(generated.read_bytes()),
+            "snapshot": {},
+        },
+    )
+    return result_record(module.collect(inv, "c"))
 
-    module = adapter("bindcraft2")
+
+def bindcraft2_spec(root: Path, endpoint: str | None = None) -> dict:
     spec = {
         "seed": 13,
         "member_id": "m",
@@ -403,12 +575,73 @@ def bindcraft2(root: Path, logical: Logical) -> dict:
             "asset_inventory": {"af": {"path": "/af/example.npz", "sha256": "a" * 64, "size": 5}},
         },
     }
+    if endpoint:
+        spec["endpoint"] = endpoint
+    return spec
+
+
+def bindcraft2_campaign(root: Path, module, name: str, endpoint: str, *, terminated="", ranked=0):
+    """Native campaign files of one bounded trajectory, collected as member ``m``."""
+    import csv
+
+    inv = module.prepare(bindcraft2_spec(root, endpoint), root / name)
+    native = Path(inv.expected["native"])
+    table = native / "1_Trajectories" / "!_Trajectories.csv"
+    table.parent.mkdir(parents=True)
+    with table.open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, ["design", "hash", "terminated"])
+        writer.writeheader()
+        writer.writerow({"design": "try1", "hash": "abc", "terminated": terminated})
+    write_json(native / ".campaign_state.json", {"trajectories": 1, "accepted": ranked})
+    write_json(native / "campaign_metadata.json", {"revision": "revision"})
+    design_cif(table.parent / "try1" / "try1_trajectory.cif", binder="X")
+    if ranked:
+        folder = native / "3_Ranked"
+        folder.mkdir()
+        with (folder / "!_Ranked.csv").open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, ["design", "hash", "Binder_Sequence"])
+            writer.writeheader()
+            for i in range(ranked):
+                writer.writerow({"design": f"try1_seq{i}", "hash": "abc", "Binder_Sequence": "A"})
+                path = design_cif(folder / f"try1_seq{i}.cif", binder="X")
+                path.write_text(path.read_text() + f"_bindcraft.design try1_seq{i}\n")
+    write_json(
+        inv.expected["receipt"],
+        {
+            "native_exit_code": 0,
+            "seed": 13,
+            "source_sha": "revision",
+            "trajectory_calls": [{"terminated": terminated}],
+            "validation_calls": [],
+            "retention_calls": [],
+            "generation_redesign": [{"design": "try1", "hash": "abc", "sequences": ["A"]}],
+            "decode_calls": [{"sequences": ["A"]}],
+        },
+    )
+    return result_record(module.collect(inv, "m"))
+
+
+def bindcraft2(root: Path, logical: Logical) -> dict:
+    from protrelay.tools import adapter
+
+    module = adapter("bindcraft2")
     work = root / "bindcraft2-run"
-    inv = module.prepare(spec, work)
-    return {
-        "bytes": {"bindcraft2-run": observed(logical, work, inv)},
-        "roles": {"bindcraft2-missing": result_record(module.collect(inv, "m"))},
-    }
+    inv = module.prepare(bindcraft2_spec(root), work)
+    bytes_ = {"bindcraft2-run": observed(logical, work, inv)}
+    roles = {"bindcraft2-missing": result_record(module.collect(inv, "m"))}
+    roles["bindcraft2-generation-complete"] = bindcraft2_campaign(
+        root, module, "bindcraft2-generation", "generation"
+    )
+    roles["bindcraft2-ranked-complete"] = bindcraft2_campaign(
+        root, module, "bindcraft2-ranked", "ranked", ranked=2
+    )
+    roles["bindcraft2-rejected"] = bindcraft2_campaign(
+        root, module, "bindcraft2-rejected", "generation", terminated="clash"
+    )
+    failed = module.prepare(bindcraft2_spec(root), root / "bindcraft2-failed")
+    write_json(failed.expected["receipt"], {"native_exit_code": 1, "error": "native failure"})
+    roles["bindcraft2-failed"] = result_record(module.collect(failed, "m"))
+    return {"bytes": bytes_, "roles": roles}
 
 
 def pxdesign(root: Path, logical: Logical) -> dict:

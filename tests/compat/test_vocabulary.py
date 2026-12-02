@@ -42,6 +42,45 @@ def test_roles_are_the_ordered_lists_that_identity_hashes(vocabulary):
     assert roles["esm3dg-stability"]["roles"] == roles["saprotdg-stability"]["roles"] == ["score"]
 
 
+def test_design_and_fold_collects_freeze_their_ordered_roles(vocabulary):
+    """Complete-state fixtures of the labels whose probe collect starts as ``missing``.
+
+    The lists were observed with the 75cc0f72 wheel and the 20672cd candidate, which agree.
+    The ``missing`` fixtures stay as the empty-emission baseline.
+    """
+    roles = vocabulary["roles"]
+    for missing in ("rfd4-missing", "bindcraft2-missing"):
+        assert roles[missing]["state"] == "missing" and roles[missing]["roles"] == []
+    rfd4 = ["backbone", "native_config", "batch_observation"]
+    for member in ("rfd4-complete-first", "rfd4-complete-second"):
+        assert roles[member]["state"] == "complete" and roles[member]["roles"] == rfd4
+    assert roles["rfd4-contract-complete"]["roles"] == [
+        *rfd4,
+        "materialization",
+        "chemistry",
+    ]
+    campaign = ["receipt", "trajectories", "state", "campaign_metadata", "backbone"]
+    assert roles["bindcraft2-generation-complete"]["roles"] == campaign
+    assert roles["bindcraft2-ranked-complete"]["roles"] == [
+        *campaign,
+        "ranking",
+        "ranked_structure_0",
+        "ranked_structure_1",
+    ]
+    assert roles["bindcraft2-rejected"]["state"] == "rejected"
+    assert roles["bindcraft2-rejected"]["roles"] == campaign
+    assert roles["bindcraft2-failed"]["state"] == "failed"
+    assert roles["bindcraft2-failed"]["roles"] == ["receipt"]
+    assert roles["boltz-complex"]["state"] == "complete"
+    assert roles["boltz-complex"]["roles"] == ["structure", "confidence", "plddt", "pae"]
+    arrays = ["structure", "confidence", "confidence_arrays"]
+    for label in ("esmfold2-fast-complex", "esmfold2-full-complex"):
+        assert roles[label]["state"] == "complete" and roles[label]["roles"] == arrays
+    assert roles["esmfold2-full-draws"]["roles"] == [
+        f"draw_{i}_{role}" for i in range(2) for role in arrays
+    ]
+
+
 def test_receipt_roles_differ_from_emitted_roles_as_a_frozen_fact(vocabulary, observation):
     """F-04: placeholder receipts declare roles that no adapter emits.
 

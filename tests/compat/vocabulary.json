@@ -300,12 +300,82 @@
   "vocabulary": {}
  },
  "roles": {
+  "bindcraft2-failed": {
+   "metadata_keys": [
+    "error",
+    "exit_code"
+   ],
+   "roles": [
+    "receipt"
+   ],
+   "state": "failed"
+  },
+  "bindcraft2-generation-complete": {
+   "metadata_keys": [
+    "binder_chain",
+    "design",
+    "endpoint",
+    "native_hash",
+    "seed",
+    "sequences",
+    "termination",
+    "trajectory_sequence"
+   ],
+   "roles": [
+    "receipt",
+    "trajectories",
+    "state",
+    "campaign_metadata",
+    "backbone"
+   ],
+   "state": "complete"
+  },
   "bindcraft2-missing": {
    "metadata_keys": [
     "reason"
    ],
    "roles": [],
    "state": "missing"
+  },
+  "bindcraft2-ranked-complete": {
+   "metadata_keys": [
+    "binder_chain",
+    "design",
+    "endpoint",
+    "native_hash",
+    "seed",
+    "sequences",
+    "termination",
+    "trajectory_sequence"
+   ],
+   "roles": [
+    "receipt",
+    "trajectories",
+    "state",
+    "campaign_metadata",
+    "backbone",
+    "ranking",
+    "ranked_structure_0",
+    "ranked_structure_1"
+   ],
+   "state": "complete"
+  },
+  "bindcraft2-rejected": {
+   "metadata_keys": [
+    "design",
+    "endpoint",
+    "native_hash",
+    "seed",
+    "termination"
+   ],
+   "roles": [
+    "receipt",
+    "trajectories",
+    "state",
+    "campaign_metadata",
+    "backbone"
+   ],
+   "state": "rejected"
   },
   "bioemu2-complete": {
    "metadata_keys": [
@@ -339,8 +409,13 @@
     "seed",
     "settings"
    ],
-   "roles": [],
-   "state": "missing"
+   "roles": [
+    "structure",
+    "confidence",
+    "plddt",
+    "pae"
+   ],
+   "state": "complete"
   },
   "boltz-draws": {
    "draws": [
@@ -464,8 +539,12 @@
     "seed",
     "settings"
    ],
-   "roles": [],
-   "state": "missing"
+   "roles": [
+    "structure",
+    "confidence",
+    "confidence_arrays"
+   ],
+   "state": "complete"
   },
   "esmfold2-full-complex": {
    "metadata_keys": [
@@ -474,8 +553,29 @@
     "seed",
     "settings"
    ],
-   "roles": [],
-   "state": "missing"
+   "roles": [
+    "structure",
+    "confidence",
+    "confidence_arrays"
+   ],
+   "state": "complete"
+  },
+  "esmfold2-full-draws": {
+   "metadata_keys": [
+    "draws",
+    "molecule",
+    "seed",
+    "settings"
+   ],
+   "roles": [
+    "draw_0_structure",
+    "draw_0_confidence",
+    "draw_0_confidence_arrays",
+    "draw_1_structure",
+    "draw_1_confidence",
+    "draw_1_confidence_arrays"
+   ],
+   "state": "complete"
   },
   "esmfold2-invalid": {
    "metadata_keys": [
@@ -553,6 +653,68 @@
     "native_structure",
     "backbone",
     "placeholder"
+   ],
+   "state": "complete"
+  },
+  "rfd4-complete-first": {
+   "metadata_keys": [
+    "batch_index",
+    "binder_chain",
+    "chain_sequences",
+    "position",
+    "precision",
+    "replay_id",
+    "requested_seed",
+    "seed",
+    "sequence",
+    "tokens"
+   ],
+   "roles": [
+    "backbone",
+    "native_config",
+    "batch_observation"
+   ],
+   "state": "complete"
+  },
+  "rfd4-complete-second": {
+   "metadata_keys": [
+    "batch_index",
+    "binder_chain",
+    "chain_sequences",
+    "position",
+    "precision",
+    "replay_id",
+    "requested_seed",
+    "seed",
+    "sequence",
+    "tokens"
+   ],
+   "roles": [
+    "backbone",
+    "native_config",
+    "batch_observation"
+   ],
+   "state": "complete"
+  },
+  "rfd4-contract-complete": {
+   "metadata_keys": [
+    "batch_index",
+    "binder_chain",
+    "chain_sequences",
+    "position",
+    "precision",
+    "replay_id",
+    "requested_seed",
+    "seed",
+    "sequence",
+    "tokens"
+   ],
+   "roles": [
+    "backbone",
+    "native_config",
+    "batch_observation",
+    "materialization",
+    "chemistry"
    ],
    "state": "complete"
   },
