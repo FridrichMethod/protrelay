@@ -11,6 +11,8 @@ from protrelay.analysis.confidence import confidence_metrics, confidence_metrics
 from protrelay.contracts import Component, Molecule
 from protrelay.tools.fold import NativeConfidence, describe_confidence, esmfold2, read_confidence
 
+# Outputs of the array entry captured before the reading entry existed.
+GOLDEN = json.loads((Path(__file__).parent / "golden_array_entry.json").read_text())
 ENVELOPE = {
     "evaluator",
     "producer",
@@ -88,13 +90,42 @@ CASES = {
     "no_plddt": dict(cutoff=10.0, plddt=False),
     "neither": dict(cutoff=10.0, pae=False, plddt=False),
     "wide_cutoff": dict(cutoff=100.0),
+    "large": dict(cutoff=10.0, layout="large", interface=[3, 4, 5]),
+    "large_inclusive": dict(cutoff=12.0, comparison="<=", layout="large"),
+    "large_valid_rows": dict(
+        cutoff=12.0,
+        layout="large",
+        frame_policy="valid_rows",
+        frames=[bool((i * 5) % 3) for i in range(70)],
+    ),
     "scale100": dict(cutoff=10.0, scale="0-100", interface=[2]),
 }
 
 
+def large_tokens():
+    rows = [("B", "b", i) for i in range(1, 31)] + [("T", "t", i) for i in range(1, 41)]
+    return [
+        {"chain": chain, "role": role, "polymer": "protein", "residue": i}
+        for chain, role, i in rows
+    ]
+
+
+LARGE_PAE = np.array([[((7 * i + 11 * j + i * j) % 41) / 2 for j in range(70)] for i in range(70)])
+LARGE_PLDDT = [((13 * i) % 97 + 3) / 100 for i in range(70)]
+
+
+def layout_of(spec):
+    """Tokens, PAE, 0-1 pLDDT and instance map of a case."""
+    if spec.get("layout") == "large":
+        return large_tokens(), LARGE_PAE, LARGE_PLDDT, {"B": "b", "T": "t"}
+    return tokens(), PAE, PLDDT, INSTANCES
+
+
 def values_of(spec):
-    plddt = PLDDT100 if spec.get("scale") == "0-100" else PLDDT
-    return (PAE if spec.get("pae", True) else None), (plddt if spec.get("plddt", True) else None)
+    _, pae, plddt, _ = layout_of(spec)
+    if spec.get("scale") == "0-100":
+        plddt = PLDDT100
+    return (pae if spec.get("pae", True) else None), (plddt if spec.get("plddt", True) else None)
 
 
 def old_entry(spec):
@@ -102,7 +133,7 @@ def old_entry(spec):
     return confidence_metrics(
         pae,
         plddt,
-        tokens(),
+        layout_of(spec)[0],
         binder_role="b",
         target_role="t",
         plddt_scale=spec.get("scale", "0-1"),
@@ -121,8 +152,14 @@ STRICT10 = old_entry(CASES["strict10"])
 def new_entry(spec):
     pae, plddt = values_of(spec)
     # A reading always holds a pLDDT vector; a missing one is exercised on the array entry.
+    token_list, _, default_plddt, instances = layout_of(spec)
     reading = reading_of(
-        pae, PLDDT if plddt is None else plddt, spec.get("frames"), scale=spec.get("scale", "0-1")
+        pae,
+        default_plddt if plddt is None else plddt,
+        spec.get("frames"),
+        token_list=token_list,
+        instances=instances,
+        scale=spec.get("scale", "0-1"),
     )
     return confidence_metrics_from_reading(
         reading,
@@ -145,6 +182,22 @@ def same(left, right):
         assert right == pytest.approx(left, rel=1e-12, abs=0)
     else:
         assert left == right and type(left) is type(right)
+
+
+def test_golden_table_covers_every_case():
+    assert GOLDEN.keys() == CASES.keys()
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_array_entry_reproduces_the_golden_values(name):
+    same(GOLDEN[name], old_entry(CASES[name]))
+
+
+@pytest.mark.parametrize("name", [n for n, spec in CASES.items() if spec.get("plddt", True)])
+def test_reading_entry_reproduces_the_golden_values(name):
+    result = new_entry(CASES[name])
+    assert ENVELOPE <= result.keys()
+    same(GOLDEN[name], {k: v for k, v in result.items() if k not in ENVELOPE})
 
 
 def test_reading_entry_equals_the_array_entry_on_a_grid_of_inputs():
