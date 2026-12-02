@@ -78,6 +78,33 @@ def _decoder(compression: str) -> Callable[[BinaryIO], BinaryIO]:
     raise ValueError(f"Unsupported compression {compression!r}")
 
 
+class _Decoded:
+    """A decoder stream whose failures are a ``ValueError`` that names the stored object."""
+
+    def __init__(self, stream: BinaryIO, compression: str, sha256: str):
+        self._stream = stream
+        self._what = f"Object {sha256} is not a valid {compression} stream"
+
+    def read(self, size: int = -1) -> bytes:
+        try:
+            return self._stream.read(size)
+        except Exception as exc:  # decoders raise EOFError, OSError, LZMAError, zlib.error, ...
+            if isinstance(exc, OSError) and exc.errno is not None:
+                raise  # an input error of the file system, not a corrupt stream
+            raise ValueError(f"{self._what}: {exc}") from exc
+
+    def __enter__(self) -> Self:
+        self._stream.__enter__()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._stream.__exit__(*exc)
+
+
+def _decoded(raw: BinaryIO, compression: str, sha256: str) -> _Decoded:
+    return _Decoded(_decoder(compression)(raw), compression, sha256)
+
+
 _MAGIC = (
     (b"\x1f\x8b", "gz"),
     (b"BZh", "bz2"),
@@ -180,9 +207,9 @@ class _Discard:
         pass
 
 
-def _decompressed_digest(source: Path, compression: str, limit: int | None) -> str:
+def _decompressed_digest(source: Path, compression: str, sha256: str, limit: int | None) -> str:
     """The SHA-256 of the decompressed bytes of ``source``, read without storing them."""
-    with source.open("rb") as raw, _decoder(compression)(raw) as plain:
+    with source.open("rb") as raw, _decoded(raw, compression, sha256) as plain:
         return _copy_digest(plain, _Discard(), limit)[0]
 
 
@@ -246,7 +273,8 @@ def object_view(
     inner format. `expected_view_sha256` pins the decompressed digest when the caller
     knows it. gzip, bzip2 and xz are always readable; zstd needs a decoder. The view
     is read only and lives in `directory` (created and removed with the view when
-    omitted).
+    omitted). A truncated or corrupt compressed object raises a ``ValueError`` that names
+    its digest, also while the inner format is being sniffed.
 
     `formats` are the suffixes a declaration accepts for the role. Content that sniffs
     to one of them keeps it, content that cannot be sniffed (or sequence text) takes the
@@ -270,7 +298,7 @@ def object_view(
     else:
         inner = declared
         if inner is None:
-            with source.open("rb") as raw, _decoder(compression)(raw) as plain:
+            with source.open("rb") as raw, _decoded(raw, compression, artifact.sha256) as plain:
                 inner = _choose(_sniff(plain.read(512)), formats, artifact.role)
                 inner = inner or _role_suffix(artifact.role)
         suffix = inner
@@ -303,7 +331,9 @@ def object_view(
             elif expected_view_sha256 is not None:
                 known = expected_view_sha256
             else:
-                known = _decompressed_digest(source, compression, max_decompressed_bytes)
+                known = _decompressed_digest(
+                    source, compression, artifact.sha256, max_decompressed_bytes
+                )
             if file_digest(target) != known:
                 raise FileExistsError(target)
             return ObjectView(
@@ -320,7 +350,7 @@ def object_view(
         with _create(target) as out:
             created.insert(0, target)
             if converted:
-                with source.open("rb") as raw, _decoder(compression)(raw) as plain:
+                with source.open("rb") as raw, _decoded(raw, compression, artifact.sha256) as plain:
                     view_digest, _ = _copy_digest(plain, out, max_decompressed_bytes)
                 if expected_view_sha256 is not None and view_digest != expected_view_sha256:
                     raise ValueError(

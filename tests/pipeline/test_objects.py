@@ -271,3 +271,70 @@ def test_a_view_that_fails_never_removes_a_link_it_did_not_create(tmp_path):
     with pytest.raises(FileExistsError):
         object_view(artifact, directory=folder)
     assert (folder / (artifact.sha256 + ".cif")).is_symlink() and keep.read_bytes() == b"mine"
+
+
+def _damaged(compress, how):
+    if how == "truncated":  # short enough to be read completely while sniffing the format
+        return compress(b"data_x\n" + b"#" * 40)[:-9]
+    data = compress(CIF * 40)
+    return data[:20] + b"\xff" * 40 + data[60:]
+
+
+@pytest.mark.parametrize("how", ["truncated", "corrupt"])
+@pytest.mark.parametrize("compress", [gzip.compress, bz2.compress, lzma.compress])
+def test_a_damaged_compressed_object_is_a_value_error_naming_its_digest(tmp_path, compress, how):
+    artifact = stored(tmp_path, _damaged(compress, how))
+    folder = tmp_path / "views"
+    # Sniffing the inner format reads the stream, with or without decompression.
+    for options in ({}, {"decompress": True}):
+        with pytest.raises(ValueError, match=artifact.sha256):
+            object_view(artifact, directory=folder, **options)
+    # An explicit format skips the sniffing, so the copy itself reads the damaged stream.
+    with pytest.raises(ValueError, match=artifact.sha256):
+        object_view(artifact, directory=folder, decompress=True, format=".cif")
+    assert not folder.exists() or list(folder.iterdir()) == []
+    # A long stream cut short passes the sniffing and fails when the copy reaches the end.
+    long = stored(tmp_path, compress(CIF * 40)[:-9], "long")
+    object_view(long, directory=folder).close()
+    with pytest.raises(ValueError, match=long.sha256):
+        object_view(long, directory=folder, decompress=True)
+    # A view that is only to be reused reads the stream to learn the digest it must have.
+    folder.mkdir(exist_ok=True)
+    (folder / (artifact.sha256 + ".cif")).write_bytes(b"foreign")
+    with pytest.raises(ValueError, match=artifact.sha256):
+        object_view(artifact, directory=folder, decompress=True, format=".cif", reuse=True)
+
+
+def test_a_damaged_zstd_object_is_a_value_error_and_a_disk_error_is_not(tmp_path, monkeypatch):
+    class Broken(Exception):  # stands for zstandard.ZstdError
+        pass
+
+    class Reader:
+        def __init__(self, stream, error):
+            self.error = error
+
+        def read(self, size=-1):
+            raise self.error
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+    data = b"\x28\xb5\x2f\xfd" + b"not zstd"
+    artifact = stored(tmp_path, data)
+    for error, expected in ((Broken("bad frame"), ValueError), (OSError(5, "I/O error"), OSError)):
+        decompressor = type(
+            "D", (), {"stream_reader": lambda self, stream, error=error: Reader(stream, error)}
+        )
+        monkeypatch.setitem(
+            __import__("sys").modules,
+            "zstandard",
+            type("M", (), {"ZstdDecompressor": decompressor})(),
+        )
+        monkeypatch.setitem(__import__("sys").modules, "compression", None)
+        with pytest.raises(expected) as raised:
+            object_view(artifact, format=".cif", decompress=True)
+        if expected is ValueError:
+            assert artifact.sha256 in str(raised.value) and "zst" in str(raised.value)
