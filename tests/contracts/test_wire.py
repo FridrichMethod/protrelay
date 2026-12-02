@@ -1,0 +1,301 @@
+import json
+
+import pytest
+
+from protrelay.contracts import wire
+from protrelay.contracts.wire import WireError
+
+DIGEST = "a" * 64
+
+
+def artifact():
+    return {"role": "structure", "path": "x.cif", "sha256": DIGEST}
+
+
+def score_row(score_id="s1"):
+    return {
+        "score_id": score_id,
+        "parent_id": "p",
+        "prediction_id": "f",
+        "disposition": "pass",
+        "evaluator": "e",
+        "measurements": {"rmsd": 1.0, "missing": None},
+        "parameters": {},
+        "inputs": {"prediction": DIGEST},
+        "evidence": {},
+    }
+
+
+def scores():
+    return {"schema_version": 1, "outcomes": [score_row()]}
+
+
+def envelope():
+    return {
+        "schema_version": 1,
+        "shard_id": "s",
+        "attempt": "a1",
+        "protocol_id": "p",
+        "task_id": "t",
+        "results": [
+            {
+                "member_id": "m",
+                "tool": "x",
+                "state": "complete",
+                "artifacts": [artifact()],
+                "metadata": {},
+            }
+        ],
+    }
+
+
+def staged():
+    return {"schema_version": 1, "members": {"p": artifact()}}
+
+
+def shard():
+    return {
+        "schema_version": 1,
+        "shard_id": "s",
+        "tool": "x",
+        "protocol": {"dtype": "fp32"},
+        "members": [{"member_id": "m", "spec": {}}],
+    }
+
+
+def summary():
+    return {
+        "schema_version": 1,
+        "molecule": {"components": []},
+        "observations": [{"role": "r", "instances": ["A"], "value": None}],
+        "total": 1,
+        "observed": 0,
+    }
+
+
+def manifest():
+    return {
+        "schema_version": 1,
+        "member_id": "m",
+        "tool": "x",
+        "protocol": {},
+        "sequence_id": None,
+        "prediction_id": "f",
+        "state": "complete",
+        "artifacts": [artifact()],
+        "metadata": {},
+        "attempt_id": "a",
+    }
+
+
+SAMPLES = {
+    "score_batch": scores,
+    "worker_result": envelope,
+    "staged_parents": staged,
+    "shard": shard,
+    "observation_summary": summary,
+    "result_manifest": manifest,
+}
+
+
+def test_every_document_kind_has_a_sample():
+    assert set(SAMPLES) == set(wire.DOCUMENTS)
+
+
+@pytest.mark.parametrize("kind", sorted(SAMPLES))
+def test_valid_untagged_v1_and_valid_tagged_document(kind):
+    legacy = SAMPLES[kind]()
+    assert wire.check(legacy, kind) == wire.Wire(kind, 1, False)
+    explicit = wire.tag(legacy, kind)
+    assert explicit["kind"] == kind and explicit["schema_version"] == 1
+    assert wire.check(explicit, kind) == wire.Wire(kind, 1, True)
+    assert wire.loads(json.dumps(legacy), kind) == legacy
+    assert wire.loads(json.dumps(explicit), kind) == explicit
+
+
+@pytest.mark.parametrize("kind", sorted(SAMPLES))
+def test_explicit_wrong_or_unknown_tag(kind):
+    other = next(k for k in sorted(SAMPLES) if k != kind)
+    document = SAMPLES[kind]() | {"kind": other}
+    with pytest.raises(WireError) as raised:
+        wire.check(document, kind)
+    assert (raised.value.kind, raised.value.field) == (kind, "kind")
+    assert other in str(raised.value)
+    with pytest.raises(WireError, match="unknown kind 'protrelay.nothing'"):
+        wire.check(SAMPLES[kind]() | {"kind": "protrelay.nothing"}, kind)
+    with pytest.raises(WireError, match="field kind: expected str"):
+        wire.check(SAMPLES[kind]() | {"kind": 7}, kind)
+
+
+@pytest.mark.parametrize("kind", sorted(SAMPLES))
+@pytest.mark.parametrize("version", [True, False, "1", 1.0, None, [1]])
+def test_version_must_be_an_integer_and_not_a_bool(kind, version):
+    for tagged in (False, True):
+        document = SAMPLES[kind]() | {"schema_version": version}
+        if tagged:
+            document["kind"] = kind
+        with pytest.raises(WireError) as raised:
+            wire.check(document, kind)
+        assert raised.value.field == "schema_version" and raised.value.kind == kind
+
+
+@pytest.mark.parametrize("kind", sorted(SAMPLES))
+@pytest.mark.parametrize("version", [0, 2, -1, 10**9])
+def test_unknown_version_is_refused_tagged_and_untagged(kind, version):
+    for tagged in (False, True):
+        document = SAMPLES[kind]() | {"schema_version": version}
+        if tagged:
+            document["kind"] = kind
+        with pytest.raises(WireError, match=f"unsupported version {version}") as raised:
+            wire.check(document, kind)
+        assert raised.value.version == version
+
+
+@pytest.mark.parametrize("kind", sorted(SAMPLES))
+def test_missing_version_is_refused(kind):
+    document = SAMPLES[kind]()
+    del document["schema_version"]
+    with pytest.raises(WireError, match="field schema_version: required"):
+        wire.check(document, kind)
+
+
+def test_required_member_and_member_type_errors_name_the_field():
+    document = scores()
+    document["outcomes"][0]["measurements"] = []
+    with pytest.raises(
+        WireError,
+        match=r"score_batch \(version 1\): field "
+        r"outcomes\[0\]\.measurements: expected dict, found list",
+    ):
+        wire.check(document, "score_batch")
+    document = scores()
+    del document["outcomes"][0]["parent_id"]
+    with pytest.raises(WireError, match=r"outcomes\[0\]\.parent_id: required member"):
+        wire.check(document, "score_batch")
+    document = envelope()
+    document["results"][0]["artifacts"][0]["sha256"] = 5
+    with pytest.raises(WireError, match=r"results\[0\]\.artifacts\[0\]\.sha256: expected str"):
+        wire.check(document, "worker_result")
+    document = envelope()
+    document["results"][0]["state"] = ["complete"]
+    with pytest.raises(WireError, match=r"results\[0\]\.state: expected str, found list"):
+        wire.check(document, "worker_result")
+    document = staged()
+    document["members"]["p"]["role"] = None
+    with pytest.raises(WireError, match=r"members\.p\.role: expected str, found null"):
+        wire.check(document, "staged_parents")
+    document = summary()
+    document["total"] = True
+    with pytest.raises(WireError, match="field total: expected int, found bool"):
+        wire.check(document, "observation_summary")
+    document = summary()
+    document["observations"][0]["value"] = True
+    with pytest.raises(WireError, match=r"observations\[0\]\.value: expected number"):
+        wire.check(document, "observation_summary")
+    document = summary()
+    document["observations"][0]["value"] = float("nan")
+    with pytest.raises(WireError, match=r"observations\[0\]\.value"):
+        wire.check(document, "observation_summary")
+    with pytest.raises(WireError, match="expected an object, found list"):
+        wire.check([], "score_batch")
+
+
+def test_nested_rows_refuse_unexpected_members():
+    document = envelope()
+    document["results"][0]["artifacts"][0]["extra"] = 1
+    with pytest.raises(WireError, match=r"results\[0\]\.artifacts\[0\]\.extra: unexpected"):
+        wire.check(document, "worker_result")
+
+
+MIXED = {
+    # the tag and version of one kind with the members of another
+    "score_batch": [("members", {"p": artifact()}), ("results", [])],
+    "staged_parents": [("outcomes", []), ("results", [])],
+    "worker_result": [("members", []), ("outcomes", [])],
+    "shard": [("results", []), ("outcomes", [])],
+    "observation_summary": [("outcomes", []), ("results", [])],
+    "result_manifest": [("results", []), ("outcomes", [])],
+}
+
+
+@pytest.mark.parametrize("kind", sorted(MIXED))
+def test_members_of_another_kind_are_refused_whatever_the_tag(kind):
+    for name, value in MIXED[kind]:
+        for tagged in (False, True):
+            document = SAMPLES[kind]() | {name: value}
+            if tagged:
+                document["kind"] = kind
+            with pytest.raises(WireError, match=f"field {name}: member of") as raised:
+                wire.check(document, kind)
+            assert raised.value.kind == kind
+
+
+def test_a_document_of_one_kind_read_as_another_names_the_missing_field():
+    with pytest.raises(WireError, match="field members: member of shard, staged_parents"):
+        wire.check(staged(), "score_batch")
+    with pytest.raises(WireError, match="field outcomes: member of score_batch"):
+        wire.check(scores(), "staged_parents")
+    only_version = {"schema_version": 1}
+    with pytest.raises(WireError, match="field outcomes: required member is missing"):
+        wire.check(only_version, "score_batch")
+    with pytest.raises(WireError, match="field shard_id: member of shard, worker_result"):
+        wire.check(shard(), "staged_parents")
+    with pytest.raises(WireError, match="field members: expected dict, found list"):
+        wire.check({"schema_version": 1, "members": []}, "staged_parents")
+    with pytest.raises(WireError):
+        wire.check(wire.tag(scores(), "score_batch"), "staged_parents")
+
+
+def test_duplicate_members_are_refused():
+    text = json.dumps(envelope())
+    duplicated = text.replace('"attempt": "a1"', '"attempt": "a1", "attempt": "a2"')
+    assert duplicated != text
+    with pytest.raises(WireError, match="field attempt: duplicate member"):
+        wire.loads(duplicated, "worker_result")
+    document = envelope()
+    document["results"].append(dict(document["results"][0]))
+    with pytest.raises(WireError, match=r"results\[1\]\.member_id: duplicate 'm'"):
+        wire.check(document, "worker_result")
+    document = scores()
+    document["outcomes"].append(score_row())
+    with pytest.raises(WireError, match=r"outcomes\[1\]\.score_id: duplicate"):
+        wire.check(document, "score_batch")
+    document = shard()
+    document["members"].append({"member_id": "m"})
+    with pytest.raises(WireError, match=r"members\[1\]\.member_id: duplicate"):
+        wire.check(document, "shard")
+    nested = '{"schema_version": 1, "members": {"p": {"role": "r", "path": "x", "sha256": "d"}, "p": {}}}'
+    with pytest.raises(WireError, match="field p: duplicate member"):
+        wire.loads(nested, "staged_parents")
+
+
+def test_unparseable_text_is_a_wire_error():
+    with pytest.raises(WireError, match="not JSON"):
+        wire.loads("{", "score_batch")
+
+
+def test_tag_and_follow_keep_members_and_only_follow_a_tagged_source():
+    legacy = scores()
+    explicit = wire.tag(legacy, "score_batch")
+    assert {k: v for k, v in explicit.items() if k != "kind"} == legacy
+    assert wire.tag(explicit, "score_batch") == explicit
+    assert wire.follow(shard(), envelope(), "worker_result") == envelope()
+    tagged_shard = wire.tag(shard(), "shard")
+    assert wire.follow(tagged_shard, envelope(), "worker_result")["kind"] == "worker_result"
+    with pytest.raises(ValueError):
+        wire.tag(legacy, "artifact")
+
+
+def test_module_needs_only_the_standard_library():
+    import sys
+
+    source = sys.modules[wire.__name__].__file__
+    with open(source) as stream:
+        text = stream.read()
+    imports = {
+        line.split()[1].split(".")[0] for line in text.splitlines() if line.startswith("import ")
+    }
+    imports |= {
+        line.split()[1].split(".")[0] for line in text.splitlines() if line.startswith("from ")
+    }
+    assert imports <= {"__future__", "json", "math", "collections", "dataclasses", "typing"}

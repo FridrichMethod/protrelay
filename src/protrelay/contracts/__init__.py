@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .attempts import Assignment as Assignment, Observation as Observation
+from .wire import Wire as Wire, WireError as WireError
 
 
 def identity(value: Any) -> str:
