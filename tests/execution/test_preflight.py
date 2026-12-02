@@ -1,0 +1,201 @@
+"""Preflight finds diagnosable errors from declarations, with or without a binding.
+
+Fixture evidence only: nothing here opens an input file or starts a native process.
+"""
+
+import json
+import subprocess
+import sys
+
+import pytest
+
+from protrelay import revisions
+from protrelay.execution import preflight
+
+SHA = "a" * 64
+MOLECULE = {"components": [{"instance_id": "A", "kind": "protein", "value": "A", "role": "e"}]}
+OTHER = "protenix_base_default_v1.0.0"
+FOLD = {"molecule": MOLECULE, "seed": 1, "settings": {"dtype": "fp32"}}
+
+
+def shard(tool="protenix", spec=None, protocol=None, **extra):
+    base = {
+        "schema_version": 1,
+        "shard_id": "pre",
+        "tool": tool,
+        "protocol": protocol or {"dtype": "fp32"},
+        "members": [{"member_id": "m", "spec": spec or FOLD}],
+        "requirements": {"size": 1, "stageable_sites": ["local"]},
+        "output_dir": "/scratch/out",
+        "timeout": 60,
+    }
+    return base | extra
+
+
+def codes(found, severity=None):
+    return {d.code for d in found if severity is None or d.severity == severity}
+
+
+def errors(found):
+    return [d for d in found if d.severity == "error"]
+
+
+def test_a_clean_shard_reports_only_what_it_did_not_check():
+    found = preflight(shard())
+    assert errors(found) == []
+    assert [d.subject for d in found if d.code == "not_checked"] == [
+        "input_files",
+        "mounts",
+        "assets",
+        "checkout",
+        "prepare",
+        "launch",
+    ]
+    assert {d.severity for d in found if d.code == "not_checked"} == {"info"}
+    assert "binding_absent" in codes(found)
+
+
+def test_preflight_needs_no_server_side_file():
+    document = shard(
+        "ligandmpnn",
+        {"backbone": {"$artifact": "a"}, "seed": 4, "chains_to_design": ["A"]},
+        inputs=[{"role": "a", "path": "/does/not/exist/a.pdb", "sha256": SHA}],
+        execution_mode="validated",
+    )
+    binding = {
+        "source": {"asset_receipt": "/does/not/exist/receipt.json", "checkout": "/nope"},
+        "assets": {"checkpoint": "/does/not/exist.pt"},
+    }
+    protocol = document["protocol"] | {"model_assets": "0" * 64}
+    found = preflight(document | {"protocol": protocol}, binding)
+    assert errors(found) == []
+    assert any(d.code == "not_checked" and "asset inventory" in d.message for d in found)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda s: s.pop("protocol"),
+        lambda s: s["protocol"].pop("dtype"),
+        lambda s: s.update(schema_version=2),
+        lambda s: s.update(tool="nope"),
+        lambda s: s.update(execution_mode="strict"),
+        lambda s: s.update(timeout=-1),
+        lambda s: s.update(output_dir="relative"),
+        lambda s: s["members"].append(dict(s["members"][0])),
+    ],
+)
+def test_schema_errors(mutate):
+    document = shard()
+    mutate(document)
+    found = preflight(document)
+    assert codes(errors(found)) == {"schema"}
+    assert [d.code for d in found].count("not_checked") == 6
+
+
+def test_validated_rejects_an_unbound_locator_and_legacy_only_warns():
+    spec = {"backbone": "bare.pdb", "seed": 4, "chains_to_design": ["A"]}
+    inputs = [{"role": "a", "path": "/staged/a.pdb", "sha256": SHA}]
+    legacy = preflight(shard("ligandmpnn", spec, inputs=inputs))
+    assert errors(legacy) == [] and "file_slot" in codes(legacy, "warning")
+    assert any(d.code == "evidence" and "no content-verification" in d.message for d in legacy)
+    strict = preflight(shard("ligandmpnn", spec, inputs=inputs, execution_mode="validated"))
+    assert "file_slot" in codes(errors(strict))
+
+
+def test_an_input_digest_error_is_reported():
+    spec = {"backbone": {"$artifact": "a"}, "seed": 4, "chains_to_design": ["A"]}
+    bad = [{"role": "a", "path": "/staged/a.pdb", "sha256": "short"}]
+    found = preflight(shard("ligandmpnn", spec, inputs=bad, execution_mode="validated"))
+    assert "file_slot" in codes(errors(found))
+
+
+def test_an_input_with_a_suffix_the_slot_does_not_read_is_a_warning():
+    spec = {"backbone": {"$artifact": "a"}, "seed": 4, "chains_to_design": ["A"]}
+    inputs = [{"role": "a", "path": "/staged/a.cif", "sha256": SHA}]
+    found = preflight(shard("ligandmpnn", spec, inputs=inputs, execution_mode="validated"))
+    assert errors(found) == [] and "format" in codes(found, "warning")
+
+
+def test_a_model_the_specification_cannot_select_is_found_without_prepare():
+    found = preflight(shard(protocol={"dtype": "fp32", "model": OTHER}))
+    assert any(d.code == "model_conflict" for d in errors(found))
+    selected = FOLD | {"model": OTHER}
+    assert errors(preflight(shard(spec=selected, protocol={"dtype": "fp32", "model": OTHER}))) == []
+
+
+def test_a_binding_that_conflicts_with_the_protocol_is_found():
+    binding = {"source": {"model_name": "protenix-v2"}}
+    found = preflight(shard(protocol={"dtype": "fp32", "model": OTHER}), binding)
+    assert "binding" in codes(errors(found))
+    named = preflight(shard(), {"source": {"model_name": OTHER}})
+    assert "model_conflict" in codes(errors(named))
+
+
+def test_a_binding_at_an_unregistered_revision_is_found():
+    registered = revisions.lock("opendde").sole().sha
+    good = {"source": {"checkout": "/v", "revision": registered}}
+    assert "binding" not in codes(preflight(shard("opendde"), good))
+    bad = {"source": {"checkout": "/v", "revision": "0" * 40}}
+    assert "binding" in codes(errors(preflight(shard("opendde"), bad)))
+
+
+def test_an_unbound_planning_protocol_is_found():
+    found = preflight(shard(protocol={"dtype": "fp32", "binding_state": "unbound"}), {})
+    assert "binding" in codes(errors(found))
+
+
+def boltzgen(protocol_dtype, **spec):
+    base = {"seed": 1, "member_id": "d", "binder_length": 2, "native": {"entities": [1]}}
+    return shard("boltzgen", base | spec, protocol={"dtype": protocol_dtype})
+
+
+def test_boltzgen_precision_combinations_carry_an_explicit_capability_result():
+    unsupported = preflight(boltzgen("fp32", dtype="fp32"))
+    assert "capability_unsupported" in codes(errors(unsupported))
+    supported = preflight(boltzgen("fp32", dtype="fp32", use_kernels="auto"))
+    assert not {c for c in codes(supported) if c.startswith("capability_")}
+    unverifiable = preflight(boltzgen("bf16"))
+    assert errors(unverifiable) == []
+    assert "capability_unverifiable" in codes(unverifiable, "warning")
+    assert "capability_unverifiable" in codes(preflight(boltzgen("bf16", use_kernels="auto")))
+
+
+def test_a_setting_the_adapter_does_not_declare_is_reported_as_unsupported():
+    found = preflight(
+        shard("ligandmpnn", {"backbone": "x.pdb", "seed": 4, "chains_to_design": ["A"]})
+    )
+    assert {d.subject.split()[-1] for d in found if d.code == "setting_unsupported"} == {"dtype"}
+    nested = preflight(shard(protocol={"dtype": "fp32", "settings": {"num_recycles": 3}}))
+    assert any(d.code == "setting_unsupported" for d in errors(nested))
+
+
+def test_a_setting_that_the_specification_would_not_apply_is_found():
+    spec = {"molecule": MOLECULE, "seed": 1, "settings": {"dtype": "bf16"}}
+    found = preflight(shard(spec=spec, protocol={"dtype": "fp32"}))
+    assert any(d.code == "setting_conflict" and "selects" in d.message for d in errors(found))
+    bare = {"molecule": MOLECULE, "seed": 1}
+    default = preflight(shard(spec=bare, protocol={"dtype": "fp32"}))
+    assert any(d.code == "setting_conflict" and "defaults" in d.message for d in errors(default))
+
+
+def test_a_unit_shard_checks_its_unit_specification():
+    unit = {"seed": 3, "batch_size": 1, "members": [{"member_id": "m"}]}
+    document = shard(
+        "rfd4", {"members": []}, protocol={"dtype": "fp32"}, unit_spec=unit | {"dtype": "bf16"}
+    )
+    found = preflight(document)
+    assert any(d.subject.startswith("unit_spec") for d in errors(found))
+
+
+def test_the_command_line_prints_diagnostics_and_fails_on_errors(tmp_path):
+    good, bad = tmp_path / "good.json", tmp_path / "bad.json"
+    good.write_text(json.dumps(shard()))
+    bad.write_text(json.dumps(shard(protocol={"dtype": "fp32", "model": OTHER})))
+    run = [sys.executable, "-m", "protrelay.cli", "preflight"]
+    ok = subprocess.run([*run, str(good)], capture_output=True, text=True, check=False)
+    assert ok.returncode == 0, ok.stderr
+    assert {row["severity"] for row in json.loads(ok.stdout)} == {"info"}
+    failed = subprocess.run([*run, str(bad)], capture_output=True, text=True, check=False)
+    assert failed.returncode == 1
+    assert any(row["code"] == "model_conflict" for row in json.loads(failed.stdout))

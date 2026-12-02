@@ -30,6 +30,12 @@ def main(argv=None):
     )
     worker = commands.add_parser("worker", help="Run a finite shard on this host")
     worker.add_argument("shard", type=Path)
+    preflight = commands.add_parser(
+        "preflight",
+        help="Report diagnosable shard errors before submission without reading input files",
+    )
+    preflight.add_argument("shard", type=Path)
+    preflight.add_argument("--binding", type=Path, help="Optional binding document (JSON)")
     prepare = commands.add_parser("prepare", help="Materialize one native request from JSON")
     prepare.add_argument("tool", choices=TOOLS)
     prepare.add_argument("spec", type=Path)
@@ -61,6 +67,13 @@ def main(argv=None):
         from .execution import run_worker
 
         result = run_worker(args.shard)
+    elif args.command == "preflight":
+        from .execution import preflight as run_preflight
+
+        binding = json.loads(args.binding.read_text()) if args.binding else None
+        found = run_preflight(json.loads(args.shard.read_text()), binding)
+        print(json.dumps([asdict(d) for d in found], indent=2, allow_nan=False))
+        return 1 if any(d.severity == "error" for d in found) else 0
     elif args.command == "prepare":
         result = asdict(
             adapter(args.tool).prepare(json.loads(args.spec.read_text()), args.workdir.resolve())
