@@ -7,6 +7,8 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 
 PLDDT_SCALES = ("0-1", "0-100", "unknown")
+# An undeclared vector whose largest protein value does not exceed this fits both scales.
+_FRACTION_CEILING = 1.0 + 1e-6
 
 
 def _selection(cutoff, comparison, frame_policy):
@@ -113,9 +115,12 @@ def confidence_metrics(
     frames. Both directed PAE means, quantiles and coverage use the selected rows.
     pLDDT and PAE can be supplied independently. `plddt_scale` declares the units
     of `plddt`: "0-1", "0-100", or "unknown", which reports no pLDDT measurement.
-    Left undeclared, a vector with a value above 1 or with only zeros is read as
-    "0-100", and a vector whose largest value lies in (0, 1] is refused because it
-    fits both scales.
+    Left undeclared, a vector with a protein value above 1 + 1e-6 or with only zeros
+    is read as "0-100", and a vector whose largest protein value lies in (0, 1 + 1e-6]
+    is refused because it fits both scales; the tolerance keeps fractions whose
+    arithmetic overshoots 1 by rounding from being read as percent. The test is on
+    the largest value alone, so a caller holding fractions that may exceed the
+    tolerance must declare "0-1".
     """
     _selection(pae_cutoff, comparison, frame_policy)
     if (
@@ -165,12 +170,13 @@ def confidence_metrics(
         values = np.asarray(plddt, dtype=float)
         if values.shape != (size,) or not np.isfinite(values[proteins]).all():
             raise ValueError("Invalid protein confidence or confidence axes")
-        if declared is None and 0 < values[proteins].max() <= 1.0:
+        if declared is None and 0 < values[proteins].max() <= _FRACTION_CEILING:
             raise ValueError(
                 "Protein confidence lies in (0, 1] and fits both scales; declare "
                 "plddt_scale='0-1' (fractions) or plddt_scale='0-100' (percent)"
             )
-        # An undeclared scale is never guessed: no pLDDT measurement is reported.
+        # An undeclared vector that passed the check above was read as 0-100: it has a
+        # protein value clearly above 1 or holds only zeros. "unknown" reports no pLDDT.
         if plddt_scale != "unknown":
             maximum = 1.0 if plddt_scale == "0-1" else 100.0
             if np.any((values[proteins] < 0) | (values[proteins] > maximum)):
