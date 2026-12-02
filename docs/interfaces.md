@@ -189,3 +189,19 @@ raw = select_artifact(design, kind="structure", mode="raw_native")        # nati
 ready = select_artifact(design, kind="structure", mode="placeholder")     # for sequence design
 folded = select_artifact(fold, kind="structure", mode="folded", draw=1)
 ```
+
+## Sequence view and instance replacement
+
+`protrelay.pipeline.sequences` (not exported from `protrelay.pipeline`) turns the FASTA
+artifacts of a LigandMPNN result into designed sequences on molecular instances. Both
+functions are read-time: they store nothing into a result and keep every identity.
+
+| Function | Meaning |
+| --- | --- |
+| `sequence_view(result, *, chain_order=None, designed_chains=None, record=None, seed=None) -> SequenceView` | Selects each FASTA with `select_artifact` (digest verified), parses it in the chain order of the records and returns frozen `SequenceView`, `GroupView` and `DrawView` objects keyed by group and native draw ID. Duplicate, missing or surplus draws, a wrong file, group or chain count, a changed fixed chain, unknown residues and draws that differ from the result metadata raise `ValueError`. `chain_order` and `designed_chains` are required for a PDB call and checked against the conversion record for an mmCIF call. |
+| `apply_draw(molecule, draw, instances) -> Molecule` | Returns a new `Molecule` whose designed protein instances carry the sequences of `draw`. `instances` maps every FASTA chain of the draw to a distinct protein instance ID; chains are never matched by sequence or name. Fixed chains must equal their instance, designed chains keep its length, other components are untouched. |
+
+See [pipeline](pipeline.md#sequence-view-of-the-designed-draws) for the checks and the
+object fields. The consuming repository chooses binary or ternary systems, nucleotides,
+ligands, MSAs and templates; neither function branches on them.
+

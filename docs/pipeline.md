@@ -277,6 +277,86 @@ redesigned selectors, a ligand and magnesium, and BoltzGen with and without repl
 residues. They show that the stages connect and that the digests agree; no native tool ran
 and they say nothing about model behavior.
 
+### Sequence view of the designed draws
+
+`protrelay.pipeline.sequences.sequence_view(result, *, chain_order=None, designed_chains=None,
+record=None, seed=None)` reads the FASTA artifacts of a collected LigandMPNN result and
+returns an immutable `SequenceView`. It is computed when called: nothing is stored into the
+result, its files or its metadata, and results written earlier read the same way. The module
+is not exported from `protrelay.pipeline`.
+
+Each file is selected with `select_artifact`, so a file that changed since collection
+raises. The files are parsed in the order the chains are written in the FASTA records, with
+the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
+
+- The conversion record of an mmCIF call (found in the result, or passed as `record`)
+  supplies the chain order (`fasta_chain_order`, the sorted PDB chains), the designed
+  chains (`chains_to_design` as applied) and the native sequences each record must start
+  with. A stated `chain_order` or `designed_chains` must agree with it. A PDB call has no
+  record, so both must be stated.
+- The draw plan of the result (`metadata["groups"]`) decides the files and draws. The
+  result must hold exactly the FASTA roles of that plan (`sequences` for one group,
+  `sequences_0` ... for several) and each group must hold the draw IDs `1` to
+  `count * batches` once. A wrong number of files, a duplicate, missing or surplus draw ID,
+  a record with a different number of chains or a different chain length, a fixed chain
+  that differs from the native record, a seed that differs between groups, a residue
+  outside the 20 standard letters in any chain and a list of draws that differs from
+  `metadata["draws"]` raise `ValueError`.
+- The record's output digest must be the `backbone_sha256` of the result.
+
+| Object | Content |
+| --- | --- |
+| `SequenceView` | `tool`, `member_id`, `chain_order`, `designed_chains`, `fixed_chains`, `source_chains` (FASTA chain and the chain name of the handed-over structure), `seed` (base seed), `backbone_sha256`, `record_sha256` (`None` for a PDB call) and `groups`. `draws` lists every draw in group and file order; `draw(group, draw_id)` returns one; `source_chain(chain)` the structure's chain name. |
+| `GroupView` | `group` (position in the draw plan), `role`, `sha256` of the FASTA, `expected_draws`, `seed`, `temperature`, `native` and `draws`. |
+| `DrawView` | `group`, `draw_id` (the native `id=` of the record), `index` (position over all groups, the position in `metadata["draws"]`), `seed`, `temperature` and `chains`, `designed` and `fixed` as `(chain, sequence)` tuples in FASTA order. `sequences` returns a new mapping. |
+
+A converted structure renames chains that are not one letter or digit: author chain `TT`
+mapped to PDB chain `T` is chain `T` in the FASTA, and `source_chain("T")` returns `TT`.
+
+### Applying a draw to a molecule
+
+`protrelay.pipeline.sequences.apply_draw(molecule, draw, instances)` takes the caller's
+`Molecule`, one `DrawView` and an explicit map from FASTA chain to instance ID, and returns
+a new `Molecule`. The designed protein instances carry the designed sequences; every other
+component, including ligands, ions and proteins the design does not cover, is returned as
+supplied, and the caller's object is not changed.
+
+```python
+from protrelay.pipeline.sequences import apply_draw, sequence_view
+
+view = sequence_view(sequence_result)
+draw = view.draw(group=1, draw_id=3)
+molecule = apply_draw(base_molecule, draw, {"A": "binder", "T": "TT"})
+prepared = fold_adapter.prepare({"molecule": molecule, "seed": 0}, workdir)
+```
+
+The map is the only link between chains and instances. Two chains with one sequence are
+told apart by the map and by nothing else: no chain is matched by sequence value or by
+name, so an instance whose ID equals a chain is still mapped explicitly. The map must name
+every chain of the draw, designed and fixed, and nothing else; each target must be a distinct
+protein instance of the molecule. A fixed chain must equal the sequence of its instance, and
+a designed chain must keep the length of its instance. An unmapped chain, an extra key, an
+unknown, non-protein or doubly claimed instance, a differing fixed sequence and a length
+change raise `ValueError`.
+
+The consuming repository decides whether the system is binary or ternary, which nucleotide,
+ligand or ion it holds, and which MSA and template each instance uses. ProtRelay does not
+branch on them. An alignment or template keyed to an instance describes the sequence it was
+built for, so a consumer supplies the one that matches the designed sequence.
+
+### Chain evidence
+
+The offline tests run one chain end to end: a design result, LigandMPNN with the mmCIF
+conversion, the sequence view, instance replacement, a Boltz, OpenDDE, Protenix or ESMFold2
+fold through the public adapter API, and the ESM3dG and SaProtdG score of the folded
+structure. Each stage runs the real `prepare` and `collect` and the native tools are
+replaced by files they would leave. The chain runs three ways: direct adapter calls, the
+shard worker with a CPU stand-in for the native launch, and a worker return checkpoint that is
+moved and read through the transport views, including the stored `objects/<sha256>` files
+without a suffix. The structure digest is the same at every hop, the same designed sequence
+reaches the fold request in all three, and the sequence view, molecule and score are equal
+across them. This is fixture evidence for the connections between stages; no model ran.
+
 ## Collect and resume
 
 `read_worker_results(path, relocated=...)` reads the shared worker's version 1
