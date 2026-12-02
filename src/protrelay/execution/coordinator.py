@@ -507,7 +507,7 @@ class Coordinator:
                     envelope = collect(a)
                     if not isinstance(envelope, dict if self.profile == VALIDATED else Mapping):
                         raise ValueError("A collector must return a return envelope")
-                    self.accept_return(a.token, envelope, reconciled=True)
+                    self.accept_return(a.token, dict(envelope), reconciled=True)
                 except (KeyError, TypeError) as exc:
                     # A return envelope or member row missing a field or carrying an unknown one.
                     transfer_errors[a.token] = f"Malformed return envelope: {exc!r}"
