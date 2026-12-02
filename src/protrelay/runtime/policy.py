@@ -220,8 +220,10 @@ def source_state(checkout: str | Path) -> SourceState:
     disabled, and every configured filter driver (``filter.<name>.clean``, ``smudge``,
     ``process``, and ``required``, which would turn the missing command into an error) is
     overridden, because ``git status`` applies a clean filter to a file whose stat data are
-    stale. Other settings are read as configured. Paths are decoded with the file system
-    encoding, so a name that is not valid UTF-8 survives as surrogate escapes.
+    stale. Other settings are read as configured. The ``hidden`` paths come from NUL-separated
+    output and are decoded with the file system encoding, so a name that is not valid UTF-8
+    survives as surrogate escapes; the ``modified`` and ``untracked`` entries keep the
+    spelling git prints, in which such a name is quoted.
     """
     root = str(checkout)
 
