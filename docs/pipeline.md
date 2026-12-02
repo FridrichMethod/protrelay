@@ -185,6 +185,12 @@ BoltzGen `backbone` that no residue replaced is `raw_native`; its declared mode 
 result's `native_structure`, so editing the metadata flag cannot turn a placeholder into a raw
 native structure (a PXDesign `backbone` never is one).
 
+`Selected.native_sha256` is the one digest recorded for the raw native structures of the same
+result, and `None` when the result records none or several; the effective-mode comparison
+uses these recorded digests and does not hash the native file again, so a transported result
+is protected by its `SHA256SUMS` and an in-process edit of both the flag and the recorded
+digest is outside the threat model.
+
 ```python
 from protrelay.pipeline import backbone_input, select_artifact
 from protrelay.tools.sequence import ligandmpnn
