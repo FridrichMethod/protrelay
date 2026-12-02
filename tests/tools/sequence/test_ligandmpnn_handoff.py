@@ -187,6 +187,23 @@ def test_other_formats_are_refused(tmp_path, name):
         ligandmpnn.prepare(spec(tmp_path, path), tmp_path / "run")
 
 
+def test_a_stored_checkpoint_object_is_refused_with_the_way_to_get_a_view(tmp_path):
+    digest = file_digest(FIXTURES / "identical_chains.cif")
+    stored = tmp_path / "objects" / digest
+    stored.parent.mkdir()
+    stored.write_bytes((FIXTURES / "identical_chains.cif").read_bytes())
+    with pytest.raises(ValueError, match="PDB or mmCIF") as error:
+        ligandmpnn.prepare(spec(tmp_path, stored), tmp_path / "run")
+    message = str(error.value)
+    assert digest in message and "objects/<sha256>" in message
+    assert "read_checkpoint(directory, views=...)" in message and "view_result(" in message
+    # a name that is not a stored object gets the plain statement without that advice
+    plain = tmp_path / "backbone.txt"
+    plain.write_text("data_x\n")
+    with pytest.raises(ValueError, match=r"\.pdb, \.cif, \.mmcif\), not 'backbone.txt'$"):
+        ligandmpnn.prepare(spec(tmp_path, plain), tmp_path / "run2")
+
+
 def test_conversion_parameters_need_a_cif(tmp_path):
     for extra in (
         {"structure": {"altloc": "first"}},

@@ -203,7 +203,7 @@ Specification entries of `ligandmpnn.prepare`:
 
 | Key | Meaning |
 | --- | --- |
-| `backbone` | A `.pdb`, `.cif` or `.mmcif` file. A PDB file is used as supplied: it is neither parsed nor rewritten, and the request, settings and artifacts of the call stay as they are for PDB input. An mmCIF file is converted into `<workdir>/backbone/<stem>.pdb`, and the native FASTA is named after that stem. A compressed object needs a decompressed view first (`view_result(..., decompress=...)`) |
+| `backbone` | A `.pdb`, `.cif` or `.mmcif` file. A PDB file is used as supplied: it is neither parsed nor rewritten, and the request, settings and artifacts of the call stay as they are for PDB input. An mmCIF file is converted into `<workdir>/backbone/<stem>.pdb`, and the native FASTA is named after that stem. A compressed object needs a decompressed view first (`view_result(..., decompress=...)`), and a stored checkpoint object (`objects/<sha256>`, no suffix) needs a suffixed view from `read_checkpoint(directory, views=...)` or `view_result`; the error for a file without a structure suffix names both. |
 | `backbone_origin` | Optional mapping `role`, `tool`, `kind`, `declared_mode`, `mode` and `sha256` that states what the file is. `mode` and `declared_mode` are one of the output modes or `unknown` (the default). A stated `sha256` must equal the file's digest. |
 | `backbone_modes` | Optional list of modes this call accepts; the effective mode of the backbone must be in it. |
 | `structure` | Conversion parameters of an mmCIF backbone (an error for a PDB backbone): `model`, `altloc`, `chain_map` and `selectors`. |

@@ -88,8 +88,19 @@ def _is_cif(path: Path) -> bool:
 
 
 def check_suffix(path: Path) -> None:
-    if path.suffix.lower() not in STRUCTURE_SUFFIXES:
-        raise ValueError("LigandMPNN requires a supplied PDB or mmCIF backbone")
+    if path.suffix.lower() in STRUCTURE_SUFFIXES:
+        return
+    message = (
+        f"LigandMPNN requires a supplied PDB or mmCIF backbone ({', '.join(STRUCTURE_SUFFIXES)}), "
+        f"not {path.name!r}"
+    )
+    if re.fullmatch(r"[0-9a-f]{64}", path.name):
+        message += (
+            "; a stored checkpoint object (objects/<sha256>) has no suffix. Obtain a suffixed "
+            "view of it with read_checkpoint(directory, views=...) or view_result(...) from "
+            "protrelay.pipeline and hand over the view"
+        )
+    raise ValueError(message)
 
 
 # -- the caller's statements about the structure ------------------------------------------
