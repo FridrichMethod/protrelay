@@ -7,8 +7,6 @@ import re
 from collections import Counter
 from pathlib import Path
 
-import gemmi
-
 from protrelay.contracts import Artifact, Molecule, NativeInvocation, ToolResult, file_digest
 
 from . import _smiles
@@ -140,6 +138,8 @@ def reader_roles(molecule):
 
 
 def validate_instances(tokens, molecule):
+    import gemmi
+
     by_chain = {}
     for token in tokens:
         by_chain.setdefault(token["chain"], []).append(token)

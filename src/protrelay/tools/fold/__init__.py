@@ -4,18 +4,29 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 from protrelay.contracts import Molecule, ToolResult, identity
 from protrelay.tools import adapter
 
 from . import _request
-from ._confidence import (
-    ConfidenceReading,
-    NativeConfidence,
-    describe_confidence,
-)
+
+if TYPE_CHECKING:
+    from ._confidence import ConfidenceReading, NativeConfidence, describe_confidence
 
 __all__ = ["ConfidenceReading", "NativeConfidence", "describe_confidence", "read_confidence"]
+
+_CONFIDENCE_NAMES = frozenset({"ConfidenceReading", "NativeConfidence", "describe_confidence"})
+
+
+def __getattr__(name):
+    # The confidence types need numpy and gemmi; importing an adapter or a declaration
+    # must not load them.
+    if name in _CONFIDENCE_NAMES:
+        from . import _confidence
+
+        return getattr(_confidence, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _declared_instances(instances: Molecule | Mapping[str, str]) -> dict[str, str]:
@@ -52,6 +63,8 @@ def read_confidence(
     Tokens are labeled with the role of their instance when roles are unique and
     with the instance ID when a role repeats (`addressing`).
     """
+    from ._confidence import describe_confidence
+
     adapter_module = adapter(result.tool)
     if variant is not None and variant != result.tool:
         raise ValueError(

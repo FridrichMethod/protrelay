@@ -1,7 +1,6 @@
 """Protenix offline prediction on local MSAs and native template features."""
 
 from .. import _request
-from .confidence import read_protenix_confidence
 from .input import native_job
 
 # adapter_api levels of the lock.json revisions that this adapter serves.
@@ -48,6 +47,8 @@ CONFIDENCE_ROLES = ("structure", "full_confidence", "confidence")
 
 def read_draw(files, roles, components):
     """Read one draw's native files."""
+    from .confidence import read_protenix_confidence
+
     return read_protenix_confidence(
         files["structure"], files["full_confidence"], files["confidence"], roles
     )
@@ -55,3 +56,12 @@ def read_draw(files, roles, components):
 
 def collect(invocation, member_id):
     return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))
+
+
+def __getattr__(name):
+    # The native readers need numpy and gemmi; importing the adapter must not.
+    if name == "read_protenix_confidence":
+        from .confidence import read_protenix_confidence
+
+        return read_protenix_confidence
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

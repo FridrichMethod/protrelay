@@ -20,9 +20,13 @@ digests and protocol inputs in identity keys; physical paths are locators.
 Each tool package keeps its scientific file inputs and its emitted artifact roles in a
 sibling module `_declaration.py` as a `protrelay.contracts.roles.Declaration`. Obtain it with
 `protrelay.tools.declaration(label)` for any execution label (`esmfold2-fast` and
-`esmfold2-full` share one declaration, as do `esm3dg` and `saprotdg`). The call imports
-only that module and its standard-library descriptor types, so it works without any
-native environment. A declaration is data; it does not change what `prepare` reads or
+`esmfold2-full` share one declaration, as do `esm3dg` and `saprotdg`). The call
+imports the tool's package chain (`protrelay.tools.<family>.<tool>` and its parents) and
+the declaration module, which uses only standard-library descriptor types. No native
+environment is needed. The fold packages (`boltz`, `protenix`, `opendde`, `esmfold2`)
+load numpy and gemmi only when a confidence reader or `read_confidence` is used; the
+other tool packages may import their declared CPU libraries (gemmi, numpy, PyYAML) when
+their package is imported. A declaration is data; it does not change what `prepare` reads or
 what `collect` emits.
 
 | Descriptor | Meaning |

@@ -10,7 +10,6 @@ from protrelay.contracts import ToolResult
 
 from .. import _request
 from .._pairing import boltz_msa_file, paired_rows
-from .confidence import read_boltz_confidence
 
 
 # adapter_api levels of the lock.json revisions that this adapter serves.
@@ -146,6 +145,8 @@ CONFIDENCE_ROLES = ("structure", "plddt", "pae", "confidence")
 
 def read_draw(files, roles, components):
     """Read one draw's native files with the chain map derived from the molecule."""
+    from .confidence import read_boltz_confidence
+
     return read_boltz_confidence(
         files["structure"],
         files["plddt"],
@@ -185,3 +186,12 @@ def collect(invocation, member_id):
         lambda p, r: read_draw(p, r, settings["molecule"]["components"]),
         ranks,
     )
+
+
+def __getattr__(name):
+    # The native readers need numpy and gemmi; importing the adapter must not.
+    if name == "read_boltz_confidence":
+        from .confidence import read_boltz_confidence
+
+        return read_boltz_confidence
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

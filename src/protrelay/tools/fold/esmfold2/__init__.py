@@ -4,7 +4,6 @@ from pathlib import Path
 
 from .. import _request
 from . import _esmfold2_msa as msa_codec
-from .confidence import read_esmfold2_confidence
 
 # adapter_api levels of the lock.json revisions that this adapter serves.
 ADAPTER_API = frozenset({1})
@@ -109,6 +108,8 @@ CONFIDENCE_ROLES = ("structure", "confidence", "confidence_arrays")
 
 def read_draw(files, roles, components):
     """Read one draw's native files."""
+    from .confidence import read_esmfold2_confidence
+
     return read_esmfold2_confidence(
         files["structure"], files["confidence_arrays"], files["confidence"], roles
     )
@@ -116,3 +117,12 @@ def read_draw(files, roles, components):
 
 def collect(invocation, member_id):
     return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))
+
+
+def __getattr__(name):
+    # The native readers need numpy and gemmi; importing the adapter must not.
+    if name == "read_esmfold2_confidence":
+        from .confidence import read_esmfold2_confidence
+
+        return read_esmfold2_confidence
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

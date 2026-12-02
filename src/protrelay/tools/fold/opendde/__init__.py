@@ -5,7 +5,6 @@ from protrelay import revisions
 from .. import _request
 from ..protenix.input import native_job
 from ._opendde_driver import ADAPTER_API
-from .confidence import read_opendde_native_confidence
 
 
 def _model_name(spec):
@@ -59,6 +58,8 @@ CONFIDENCE_ROLES = ("structure", "full_confidence", "confidence")
 
 def read_draw(files, roles, components):
     """Read one draw's native files by the layout its full data carries."""
+    from .confidence import read_opendde_native_confidence
+
     return read_opendde_native_confidence(
         files["structure"], files["full_confidence"], files["confidence"], roles
     )
@@ -66,3 +67,12 @@ def read_draw(files, roles, components):
 
 def collect(invocation, member_id):
     return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))
+
+
+def __getattr__(name):
+    # The native readers need numpy and gemmi; importing the adapter must not.
+    if name == "read_opendde_native_confidence":
+        from .confidence import read_opendde_native_confidence
+
+        return read_opendde_native_confidence
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
