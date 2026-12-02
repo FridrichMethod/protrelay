@@ -3,13 +3,13 @@
 import subprocess
 import sys
 import textwrap
-from dataclasses import fields
+from dataclasses import asdict, fields
 from types import SimpleNamespace
 from typing import get_args, get_type_hints
 
 import pytest
 
-from protrelay.contracts import attempts, identity
+from protrelay.contracts import ToolResult, attempts, identity
 from protrelay.execution import Coordinator, Resource, backends
 
 
@@ -182,16 +182,17 @@ def test_python_m_slurm_entry_point_still_runs():
 # ---- legacy duck typing and the explicit validated profile ----
 
 
-def one_shard(name="S", *, mode=None):
+def one_shard(name="S", *, mode=None, site="here"):
+    member = "m1" if name == "S" else f"m-{name}"  # distinct members give distinct tasks
     shard = {
         "schema_version": 1,
         "shard_id": name,
         "tool": "rfd4",
         "protocol": {"dtype": "bf16"},
-        "requirements": {"stageable_sites": ["here"], "size": 3},
-        "members": [{"member_id": "m1", "spec": {}}],
+        "requirements": {"stageable_sites": [site], "size": 3},
+        "members": [{"member_id": member, "spec": {}}],
         "unit_spec": {
-            "members": [{"member_id": "m1", "requested_seed": 4}],
+            "members": [{"member_id": member, "requested_seed": 4}],
             "seed": 4,
             "batch_size": 1,
         },
@@ -201,9 +202,9 @@ def one_shard(name="S", *, mode=None):
     return shard
 
 
-def here():
+def here(site="here"):
     return Resource(
-        "here",
+        site,
         {"rfd4": {"kind": "executable", "entrypoint": "rfd4"}},
         frozenset([identity({"dtype": "bf16"})]),
         2,
@@ -259,16 +260,13 @@ def test_validated_profile_treats_a_foreign_observation_as_unknown(tmp_path):
     assert "Observation" in c.assignment(a.token).provenance["error"]
 
 
-def test_validated_profile_checks_batch_and_collector_shapes(tmp_path, monkeypatch):
+def test_validated_profile_checks_the_batch_shape(tmp_path, monkeypatch):
     clock = [100]
     monkeypatch.setattr("protrelay.execution.coordinator.time.time", lambda: clock[0])
 
     class Batch(Minimal):
         def status_many(self, assignments):
             return {a.token: duck("terminal") for a in assignments}
-
-        def collect(self, assignment):
-            return ["not", "an", "envelope"]
 
     c = Coordinator(tmp_path / "db", profile="validated")
     c.register(one_shard())
@@ -283,6 +281,232 @@ def test_validated_profile_checks_batch_and_collector_shapes(tmp_path, monkeypat
     clock[0] += 61
     legacy.reconcile({"here": Batch()})
     assert legacy.attempt(b.token).state == "terminal"
+
+
+def good_envelope(a):
+    return {
+        "schema_version": 1,
+        "attempt": a.token,
+        "shard_id": a.shard_id,
+        "task_id": a.task_id,
+        "protocol_id": identity(a.shard["protocol"]),
+        "results": [asdict(ToolResult(m, "rfd4", "rejected")) for m in a.admit],
+    }
+
+
+class Finishing:
+    """A backend whose attempt is terminal and whose collect returns what it is given."""
+
+    def __init__(self, collected=None, *, collects=True):
+        self.collected = collected
+        self.calls = []
+        if collects:
+            self.collect = self._collect
+
+    def submit(self, assignment):
+        return attempts.Observation("pending", "7")
+
+    def status(self, assignment):
+        return attempts.Observation("terminal", "7", restartable=False)
+
+    def _collect(self, assignment):
+        self.calls.append(assignment.token)
+        return self.collected(assignment) if callable(self.collected) else self.collected
+
+
+class Clocked:
+    """A coordinator on a movable clock with one shard already dispatched to ``here``."""
+
+    def __init__(self, tmp_path, monkeypatch, backend, *, profile="legacy"):
+        self.now = [100]
+        monkeypatch.setattr("protrelay.execution.coordinator.time.time", lambda: self.now[0])
+        self.backend = backend
+        self.c = Coordinator(tmp_path / "db", profile=profile)
+        self.c.register(one_shard())
+        (self.a,) = self.c.dispatch([here()], {"here": backend})
+
+    def advance(self, **kwargs):
+        self.now[0] += 61
+        return self.c.advance([here()], {"here": self.backend}, **kwargs)
+
+
+MALFORMED = {
+    "list": ["not", "an", "envelope"],
+    "none": None,
+    "missing keys": {"schema_version": 1},
+    "no results": {
+        "schema_version": 1,
+        "attempt": "x",
+        "shard_id": "S",
+        "task_id": "t",
+        "protocol_id": "p",
+    },
+    "bad member row": lambda a: good_envelope(a) | {"results": [{"unexpected": 1}]},
+}
+
+
+@pytest.mark.parametrize("profile", ["legacy", "validated"])
+@pytest.mark.parametrize("name", list(MALFORMED))
+def test_a_malformed_collector_return_is_a_collector_error(tmp_path, monkeypatch, profile, name):
+    """The owner is kept, the error is reported and the other sites still get work."""
+    backend = Finishing(MALFORMED[name])
+    run = Clocked(tmp_path, monkeypatch, backend, profile=profile)
+    run.c.register(one_shard("T", site="there"))
+    run.now[0] += 61
+    new, errors = run.c.advance([here(), here("there")], {"here": backend, "there": Minimal()})
+    assert backend.calls == [run.a.token]
+    assert set(errors) == {run.a.token} and errors[run.a.token]
+    record = run.c.attempt(run.a.token)
+    assert (record.active, record.state) == (True, "terminal")
+    assert run.c.population("S")["accepted"] == []
+    # The error did not abort the pass: dispatch still ran for the other site.
+    assert [a.shard_id for a in new] == ["T"]
+
+
+def test_validated_profile_requires_a_dict_envelope(tmp_path, monkeypatch):
+    class Mapped(dict):
+        pass
+
+    # Real observations, so the collector is reached. A dict subclass is still a dict.
+    backend = Finishing(lambda a: Mapped(good_envelope(a)))
+    run = Clocked(tmp_path, monkeypatch, backend, profile="validated")
+    _, errors = run.advance()
+    assert errors == {} and not run.c.attempt(run.a.token).active
+
+    from collections import UserDict
+
+    backend = Finishing(lambda a: UserDict(good_envelope(a)))
+    strict = Clocked(tmp_path / "s", monkeypatch, backend, profile="validated")
+    _, errors = strict.advance()
+    assert "return envelope" in errors[strict.a.token]
+    assert strict.c.attempt(strict.a.token).active
+    lenient = Clocked(tmp_path / "l", monkeypatch, backend)
+    _, errors = lenient.advance()
+    assert errors == {} and not lenient.c.attempt(lenient.a.token).active
+
+
+# ---- collectors= and backend.collect ----
+
+
+def test_a_collectors_callable_serves_a_backend_without_collect(tmp_path, monkeypatch):
+    run = Clocked(tmp_path, monkeypatch, Finishing(collects=False))
+    calls = []
+
+    def fn(a):
+        calls.append(a.token)
+        return good_envelope(a)
+
+    _, errors = run.advance(collectors={"here": fn})
+    assert calls == [run.a.token] and errors == {}
+    assert not run.c.attempt(run.a.token).active
+    assert run.c.population("S")["outstanding"] == []
+
+
+def test_a_collectors_callable_takes_precedence_over_backend_collect(tmp_path, monkeypatch):
+    def wrong(a):
+        raise AssertionError("backend.collect must not run")
+
+    backend = Finishing(wrong)
+    run = Clocked(tmp_path, monkeypatch, backend)
+    _, errors = run.advance(collectors={"here": good_envelope})
+    assert backend.calls == [] and errors == {}
+    assert not run.c.attempt(run.a.token).active
+    # Another site's callable does not apply, and without one the backend's collect is used.
+    other = Clocked(tmp_path / "o", monkeypatch, Finishing(good_envelope))
+    _, errors = other.advance(collectors={"elsewhere": wrong})
+    assert errors == {} and not other.c.attempt(other.a.token).active
+
+
+def test_without_any_collector_a_terminal_attempt_keeps_its_owner(tmp_path, monkeypatch):
+    run = Clocked(tmp_path, monkeypatch, Finishing(collects=False))
+    new, errors = run.advance()
+    assert (new, errors) == ([], {})
+    record = run.c.attempt(run.a.token)
+    assert (record.active, record.state) == (True, "terminal")
+
+
+# ---- batch status identity and submission identity ----
+
+
+def two_attempts(tmp_path, monkeypatch, backend, *, profile="legacy"):
+    now = [100]
+    monkeypatch.setattr("protrelay.execution.coordinator.time.time", lambda: now[0])
+    c = Coordinator(tmp_path / "db", profile=profile)
+    c.register(one_shard("A"))
+    c.register(one_shard("B"))
+    first = c.dispatch([here()], {"here": backend})
+    assert len(first) == 2
+    now[0] += 61
+    return c, first
+
+
+@pytest.mark.parametrize("profile", ["legacy", "validated"])
+@pytest.mark.parametrize("fault", ["missing", "extra", "foreign", "empty"])
+def test_a_batch_reply_with_the_wrong_token_set_is_unknown_for_every_attempt(
+    tmp_path, monkeypatch, profile, fault
+):
+    class Batch(Minimal):
+        def status_many(self, assignments):
+            replies = {a.token: attempts.Observation("running", "7") for a in assignments}
+            tokens = [a.token for a in assignments]
+            if fault == "missing":
+                del replies[tokens[0]]
+            elif fault == "extra":
+                replies["not-a-token"] = attempts.Observation("running")
+            elif fault == "foreign":
+                replies = {"x": replies[tokens[0]], tokens[1]: replies[tokens[1]]}
+            else:
+                replies = {}
+            return replies
+
+    c, (a, b) = two_attempts(tmp_path, monkeypatch, Batch(), profile=profile)
+    c.reconcile({"here": Batch()})
+    for token in (a.token, b.token):
+        record = c.attempt(token)
+        assert (record.state, record.active) == ("unknown", True)
+        assert "Incomplete batch status identity" in c.assignment(token).provenance["error"]
+
+
+def test_a_complete_batch_reply_is_applied_to_each_attempt(tmp_path, monkeypatch):
+    class Batch(Minimal):
+        def status_many(self, assignments):
+            return {a.token: attempts.Observation("running", "7") for a in assignments}
+
+    c, (a, b) = two_attempts(tmp_path, monkeypatch, Batch())
+    c.reconcile({"here": Batch()})
+    assert [c.attempt(t.token).state for t in (a, b)] == ["running", "running"]
+
+
+def test_an_observation_cannot_contradict_the_saved_submission(tmp_path):
+    c = Coordinator(tmp_path / "db")
+    c.register(one_shard())
+    (a,) = c.reserve([here()])
+    c.observe(a.token, attempts.Observation("pending", "7"))
+    saved = c.attempt(a.token)
+    for report in (
+        attempts.Observation("running", "8"),
+        attempts.Observation("not_submitted", restartable=False),
+        attempts.Observation("not_submitted", "7", restartable=False),
+    ):
+        with pytest.raises(ValueError, match="Contradictory submission identity"):
+            c.observe(a.token, report)
+        assert c.attempt(a.token) == saved
+    # The same id, or none, is consistent and keeps the saved id.
+    c.observe(a.token, attempts.Observation("running", "7"))
+    c.observe(a.token, attempts.Observation("running"))
+    record = c.attempt(a.token)
+    assert (record.state, record.job_id) == ("running", "7")
+
+
+def test_a_negative_disposition_needs_definitive_evidence(tmp_path):
+    c = Coordinator(tmp_path / "db")
+    c.register(one_shard())
+    (a,) = c.reserve([here()])
+    with pytest.raises(ValueError, match="definitive evidence"):
+        c.observe(a.token, attempts.Observation("not_submitted", restartable=True))
+    assert c.attempt(a.token).state == "intent" and c.attempt(a.token).active
+    c.observe(a.token, attempts.Observation("not_submitted", restartable=False))
+    assert not c.attempt(a.token).active
 
 
 def test_unknown_profile_is_refused(tmp_path):
@@ -308,6 +532,41 @@ def test_attempt_records_keep_stored_strings(tmp_path):
         c.attempt("missing")
 
 
+def written_worker_states(tmp_path, *, fail):
+    """The lifecycle states the real worker writes around one run of native work."""
+    import json
+
+    from protrelay.execution import worker
+
+    directory = tmp_path / ("failing" if fail else "passing")
+    directory.mkdir()
+    manifest = directory / "shard.json"
+    manifest.write_text(json.dumps({"local_lifecycle": True, "attempt": "t"}))
+    seen = []
+
+    def read():
+        return json.loads((directory / "worker.json").read_text())["state"]
+
+    def run(shard):
+        seen.append(read())  # published before any native work starts
+        if fail:
+            raise RuntimeError("native failure")
+        return {}
+
+    original = worker._run
+    worker._run = run
+    try:
+        if fail:
+            with pytest.raises(RuntimeError):
+                worker.run_worker(manifest)
+        else:
+            worker.run_worker(manifest)
+    finally:
+        worker._run = original
+    seen.append(read())
+    return seen
+
+
 def test_local_receipt_and_worker_states_are_declared(tmp_path):
     import json
     import shutil
@@ -316,6 +575,8 @@ def test_local_receipt_and_worker_states_are_declared(tmp_path):
 
     assert set(get_args(local.LaunchState)) == {"intent", "submitted", "not_submitted"}
     assert set(get_args(local.WorkerState)) == {"running", "terminal"}
+    assert written_worker_states(tmp_path, fail=False) == ["running", "terminal"]
+    assert written_worker_states(tmp_path, fail=True) == ["running", "terminal"]
     stored = []
     for executable in (shutil.which("true"), "/nonexistent/protrelay"):
         backend = local.LocalBackend(tmp_path / f"launch-{len(stored)}", executable)

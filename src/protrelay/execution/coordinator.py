@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import time
 import uuid
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -504,9 +505,12 @@ class Coordinator:
             if collect is not None:
                 try:
                     envelope = collect(a)
-                    if self.profile == VALIDATED and not isinstance(envelope, dict):
+                    if not isinstance(envelope, dict if self.profile == VALIDATED else Mapping):
                         raise ValueError("A collector must return a return envelope")
                     self.accept_return(a.token, envelope, reconciled=True)
+                except (KeyError, TypeError) as exc:
+                    # A return envelope or member row missing a field or carrying an unknown one.
+                    transfer_errors[a.token] = f"Malformed return envelope: {exc!r}"
                 except (
                     ValueError,
                     OSError,
