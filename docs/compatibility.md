@@ -1,0 +1,148 @@
+# Compatibility gate
+
+`tests/compat` compares the installed distribution with the bytes and documents
+written by an earlier build. It runs inside `make check` on CPU fixtures. It
+shows that identities, frozen files and archived documents have not moved. It
+does not qualify native or GPU execution.
+
+## What is frozen
+
+| Contract | Frozen value |
+| --- | --- |
+| Identity | `task_id`, `prediction_id`, `score_id`, `result_id`, the score receipt digest, the hash algorithm behind them and the order and spelling of artifact roles |
+| Lock files | `resolution.json`, `requirements.txt` and `conda-explicit.txt` of every existing `locks/<environment>` directory |
+| Driver sources | `_boltzgen_driver.py`, `_boltzgen_hard.py` and `_boltzgen_protocol.py`, whose digests BoltzGen controls embed |
+| Adapter bytes | Request, native input, controls and placeholder files and the prepared invocation of each adapter fixture |
+| Vocabulary | Roles emitted per adapter, document keys with `schema_version`, SQLite columns and accepted states |
+| Archived data | Documents written by the baseline wheel read back, re-accept and re-emit under the installed build |
+
+An artifact role is part of identity: the same bytes under another role are
+another result. A new lock directory, revision or role alias is additive; the
+tests pin the entries that exist and tolerate others.
+
+## Baselines
+
+Both wheels carry distribution version 0.1.1. Identify them by source SHA and
+wheel digest, which the tests record as data.
+
+| Baseline | Source SHA | Wheel SHA-256 |
+| --- | --- | --- |
+| Legacy writer | `75cc0f72264754cf9bb6e29a8a85395b436c04ee` | `e9875fdb22598c0b0a6445b199d060e8f7236d3adea266047d822fee713dae00` |
+| Frozen candidate | `20672cdde065247f1a33a29699b84bb12786649d` | `360c4f88d63cf4b57cf7bd691fd9c5738526bb2598418631a17afeae573f3399` |
+
+`frozen_bytes.json` and `vocabulary.json` hold the value observed with each
+wheel. The two builds agree on every entry; `legacy_differences` in both files
+lists any entry on which they do not, and the tests require it to be empty.
+
+## Legacy samples
+
+`tests/compat/legacy` holds the output of one run of
+`tests/compat/legacy_writer.py` with the legacy wheel imported first:
+
+| Path | Content |
+| --- | --- |
+| `shard.json` | The registered shard |
+| `worker/<attempt>/` | Request, member and prepared records, `results.json` and the native member files of two attempts |
+| `checkpoint/` | A checkpoint bundle: `objects/<sha256>` without suffix, `return.json` and `SHA256SUMS` |
+| `scores/` | A score receipt with a pass, a negative and a missing outcome, and an observation summary with a missing value |
+| `staged/` | A staged-parent bundle with two parents |
+| `store.sqlite` | A `ResultStore` with a complete, a twice failed, a repeated and a missing member |
+| `coordinator.sqlite` | A `Coordinator` with a registered shard, two attempts and their returns |
+| `manifest.json` | Writer source SHA and wheel digest, logical root, the digest of every file and the identities the writer computed |
+
+The writer unpacks the pinned wheel below a scratch root and records every path
+below one logical root, so no host path enters a sample. Fixed attempt tokens,
+a fixed clock and fixed native scratch names make a rerun repeat every
+document. Regenerate with:
+
+```bash
+python tests/compat/legacy_writer.py \
+    --wheel protrelay-0.1.1-py3-none-any.whl --out tests/compat/legacy
+```
+
+The wheel digest is checked before the wheel is imported. `--site DIR` writes
+with an existing old install, and without either option the installed package
+writes, which the vocabulary snapshot and the candidate comparison use.
+
+## Replay
+
+`tests/compat/replay.py` holds the checks. They read only a scratch copy of the
+samples and assert that the installed build:
+
+- reads the worker envelope and recomputes the same `task_id`, `prediction_id`,
+  `score_id`, `result_id` and score receipt digest;
+- accepts the same attempt again without changing members or counts, and rejects
+  a contradictory return, another attempt's return and a changed registration;
+- re-emits a score receipt at the same path and at a new path with identical
+  bytes, and refuses a different receipt at an existing path;
+- stages the same parents into an existing bundle and refuses another manifest;
+- consumes checkpoint objects named `objects/<sha256>` through
+  `collect_returns`;
+- keeps negative and missing outcomes and the observation denominators;
+- keeps result identity when artifacts move to new names, and raises the
+  original conflict when content, a role or scientific metadata changes;
+- changes `score_id` with the evaluator, its parameters, its inputs or the
+  parent, and rejects a receipt edited behind its `score_id`.
+
+The installed build also writes the same identities itself, and the same checks
+run over its own samples.
+
+### Live replay
+
+Set `PROTRELAY_LEGACY_SITE` to a directory that holds an old `protrelay`
+package. `tests/compat/test_live_replay.py` then rewrites the samples with that
+install in a subprocess and runs every check over the result. Without the
+variable the run reports a skip that names the variable.
+
+## Frozen bytes
+
+`tests/compat/probes.py` runs the adapters on the inputs in
+`tests/compat/fixtures` below one root. It hashes every file the adapters write
+and the prepared invocation after replacing the root and the installed package
+directory by fixed logical paths, and expresses a recorded digest of a written
+file as the digest of the normalized bytes. A digest is therefore the SHA-256 of
+the bytes the adapter writes at the logical path, and an observation does not
+depend on the root. A refresh runs both builds at the same real path in turn:
+
+```bash
+python tests/compat/probes.py freeze \
+    --legacy-wheel PATH/legacy.whl --candidate-wheel PATH/candidate.whl
+```
+
+The scenarios cover ColabFold, OpenDDE, Protenix, Boltz, ESMFold2, LigandMPNN,
+the stability scorers, RFD4, BindCraft2, PXDesign, BoltzGen and BioEmu2.
+BoltzGen `features.json` is written by the native driver, so the contract pins
+the controls that name the driver digests and the driver sources instead.
+
+Placeholder structures come from the mmCIF writer of gemmi. The exact digests of
+the structure files are asserted only when the installed gemmi version equals
+the recorded one; the placeholder receipt without the structure digest is
+asserted for every version.
+
+## Vocabulary
+
+`vocabulary.json` records:
+
+- the roles each adapter emits on its collect fixture, in emission order;
+- the key set and `schema_version` of the shard request, worker results,
+  checkpoint return, score receipt, staged manifest, observation summary and
+  stored manifest, the member and prepared records, and the tables and columns
+  of both SQLite files;
+- the result states `complete`, `rejected`, `failed` and `missing`, and the
+  attempt observation states `pending`, `running`, `terminal`, `unknown` and
+  `not_submitted`.
+
+The placeholder receipts of BoltzGen and PXDesign declare
+`output_artifact_roles` `placeholder_structure` and, for BoltzGen,
+`boltzgen_native_metadata`. The adapters emit `placeholder` and
+`native_metadata`. The snapshot freezes this difference as a fact. Changing
+either side changes artifact digests, so the choice belongs to a deliberate
+change that updates the snapshot with it.
+
+## Changing a frozen value
+
+A change to a frozen value is deliberate. Keep the old resource byte for byte
+and add a new explicitly selected one. When a value must change, refresh the
+affected file with the commands above in the same commit and state the reason in
+its message. Never rewrite `tests/compat/legacy`: it is evidence of the baseline
+build.

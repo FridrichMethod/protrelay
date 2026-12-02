@@ -13,6 +13,7 @@
 | [Experiment directory layout](experiment-layout.md) | Study plans, handoffs, reports and payload locators |
 | [Archive readback](archive.md) | File and Git identities, indexed byte ranges, directory verification and isolated recovery |
 | [Analysis](analysis.md) | Explicit selections, confidence, geometry and diversity |
+| [Compatibility gate](compatibility.md) | Frozen identities and bytes, the legacy baseline, archived samples, replay and vocabulary snapshots |
 
 Consult each upstream's source/model lock with `protrelay install TOOL`.
 The [third-party notices](../THIRD_PARTY_NOTICES.md) describe the applicable software.
