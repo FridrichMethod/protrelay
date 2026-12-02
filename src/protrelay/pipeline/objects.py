@@ -13,6 +13,7 @@ from __future__ import annotations
 import bz2
 import gzip
 import hashlib
+import io
 import lzma
 import os
 import re
@@ -202,6 +203,31 @@ def _is_regular(path: Path) -> bool:
     return path.is_file() and not path.is_symlink()
 
 
+class _Hashed(io.RawIOBase):
+    """A forward-only reader that hashes the bytes that pass through it."""
+
+    def __init__(self, stream: BinaryIO):
+        self._stream = stream
+        self._digest = hashlib.sha256()
+
+    def readable(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        """A decoder that closes its source must not stop the final read of the digest."""
+
+    def readinto(self, buffer) -> int:
+        count = self._stream.readinto(buffer)
+        self._digest.update(memoryview(buffer)[:count])
+        return count
+
+    def hexdigest(self) -> str:
+        """The digest of everything the stream held; reads what a decoder left unread."""
+        while self.read(_CHUNK):
+            pass
+        return self._digest.hexdigest()
+
+
 class _Discard:
     def write(self, chunk: bytes) -> None:
         pass
@@ -350,8 +376,13 @@ def object_view(
         with _create(target) as out:
             created.insert(0, target)
             if converted:
-                with source.open("rb") as raw, _decoded(raw, compression, artifact.sha256) as plain:
-                    view_digest, _ = _copy_digest(plain, out, max_decompressed_bytes)
+                with source.open("rb") as raw:
+                    seen = _Hashed(raw)
+                    with _decoded(seen, compression, artifact.sha256) as plain:
+                        view_digest, _ = _copy_digest(plain, out, max_decompressed_bytes)
+                    # The bytes that were decoded are the bytes that were verified.
+                    if seen.hexdigest() != artifact.sha256:
+                        raise ValueError(f"Object {artifact.role} changed while materializing")
                 if expected_view_sha256 is not None and view_digest != expected_view_sha256:
                     raise ValueError(
                         f"Decompressed {artifact.role} differs from the expected digest"
@@ -369,8 +400,6 @@ def object_view(
             out.seek(0)
             if hashlib.file_digest(out, "sha256").hexdigest() != view_digest:
                 raise ValueError(f"View of {artifact.role} changed while materializing")
-            if file_digest(source) != artifact.sha256:
-                raise ValueError(f"Object of {artifact.role} changed while materializing")
             os.fchmod(out.fileno(), 0o444)
     except BaseException:
         for path in created:

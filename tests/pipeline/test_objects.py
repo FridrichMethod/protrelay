@@ -338,3 +338,41 @@ def test_a_damaged_zstd_object_is_a_value_error_and_a_disk_error_is_not(tmp_path
             object_view(artifact, format=".cif", decompress=True)
         if expected is ValueError:
             assert artifact.sha256 in str(raised.value) and "zst" in str(raised.value)
+
+
+def swap_during(monkeypatch, path, during, after):
+    """Replace the object's bytes in place while they are copied and restore them afterwards."""
+    from protrelay.pipeline import objects
+
+    original = objects._copy_digest
+
+    def wrapped(*args, **kwargs):
+        path.write_bytes(during)
+        try:
+            return original(*args, **kwargs)
+        finally:
+            path.write_bytes(after)
+
+    monkeypatch.setattr(objects, "_copy_digest", wrapped)
+
+
+def test_the_bytes_that_are_materialized_are_the_bytes_that_were_verified(tmp_path, monkeypatch):
+    packed = gzip.compress(CIF)
+    artifact = stored(tmp_path, packed, "model")
+    folder = tmp_path / "views"
+    # Another valid stream is read in place of the verified one, which is restored afterwards:
+    # the object looks right again at the end, but the view would hold other bytes.
+    with monkeypatch.context() as patch:
+        swap_during(patch, Path(artifact.path), gzip.compress(PDB), packed)
+        with pytest.raises(ValueError, match="changed while materializing"):
+            object_view(artifact, decompress=True, format=".cif", directory=folder)
+    assert list(folder.iterdir()) == []
+    # A plain object is copied and hashed in one pass.
+    plain = stored(tmp_path, CIF, "plain")
+    with monkeypatch.context() as patch:
+        swap_during(patch, Path(plain.path), PDB, CIF)
+        with pytest.raises(ValueError, match="changed while materializing"):
+            object_view(plain, directory=folder)
+    assert list(folder.iterdir()) == []
+    with object_view(artifact, decompress=True, format=".cif", directory=folder) as view:
+        assert view.path.read_bytes() == CIF
