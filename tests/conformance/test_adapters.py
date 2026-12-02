@@ -65,14 +65,25 @@ def test_prepare_and_collect_run_on_cpu_fixtures(label, recorded):
 
 
 @pytest.mark.parametrize("label", LABELS)
+def test_every_label_completes_a_collect_with_artifacts(label, recorded):
+    """The role checks below are vacuous for a label whose fixtures never emit artifacts."""
+    complete = [r for _, r in recorded[label]["collected"] if r.state == "complete"]
+    assert complete, f"no fixture collect completes for {label}"
+    assert all(r.artifacts for r in complete), label
+
+
+@pytest.mark.parametrize("label", LABELS)
 def test_collected_roles_are_declared_roles(label, recorded):
     declaration = tools.declaration(label)
+    emitted = set()
     for _, result in recorded[label]["collected"]:
         for artifact in result.artifacts:
+            emitted.add(artifact.role)
             try:
                 declaration.output(artifact.role)
             except KeyError:
                 pytest.fail(f"{label} emitted the undeclared role {artifact.role!r}")
+    assert emitted, f"{label} emitted no artifact on any fixture collect"
 
 
 @pytest.mark.parametrize("label", LABELS)

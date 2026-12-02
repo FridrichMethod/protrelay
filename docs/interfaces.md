@@ -222,17 +222,22 @@ package that a table does not name fails the admission test.
 4. Serve `ADAPTER_API` from the package for every `adapter_api` its registered revisions
    state; a tool without a vendor source states none and has no registry.
 5. Add CPU fixture scenarios (prepare, and collect on synthetic native files) to the probes
-   in `tests/compat/probes.py`; the conformance suite records them through the adapter.
+   in `tests/compat/probes.py`; the conformance suite records them through the adapter. Every
+   label must also have a fixture `collect` that completes with artifacts: add it to
+   `completing_scenarios` in `tests/conformance/conftest.py` when the probes only reach a
+   missing or failed state.
 6. Package the driver files beside the adapter and keep a resident module's helper imports
    relative (it is loaded as `_protrelay_native.<module>`).
 
 The suite checks, per execution label (fourteen labels of twelve packages): `prepare` and
-fixture `collect`, the declared roles, the cold argv, resident request and replay facts, the
+fixture `collect` (at least one completing collect with artifacts per label), the declared
+roles of every collected artifact, the cold argv, resident request and replay facts, the
 load-time `ADAPTER_API` against the registry, the capability tables, and the declared
-variants. It checks, from the installed distribution: that the declarations, locks,
-environment resolutions, drivers, control drivers and runtime helper files are readable
-resources, that the `protrelay` CLI lists and accepts every label for `prepare`, `collect`
-and `install`, the kernel policy script's argument checks, translation of every prepared
+variants. It checks, from the installed distribution: that every non-Python file under
+the source package (declarations, locks, environment resolutions, installation guides,
+patches) and every driver, control driver and runtime helper file is a readable resource,
+that the `protrelay` CLI lists and accepts every label for `prepare`, `collect` and
+`install`, the kernel policy script's argument checks, translation of every prepared
 invocation into an Apptainer namespace, the legacy resident file names, and the old import
 and `-m` entry points. Unit tests under `tests/runtime` cover the loader, the facts, the
 policy and the replay unit with CPU stand-ins.
