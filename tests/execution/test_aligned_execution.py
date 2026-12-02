@@ -208,7 +208,7 @@ def test_the_validated_check_rejects_an_unsupported_boltzgen_precision(tmp_path)
 
 
 def run_shard(tmp_path, monkeypatch, *, validated, provenance, protocol_dtype="fp32"):
-    import protrelay.runtime as runtime
+    from protrelay import runtime
 
     real = tools.adapter("protenix")
     module = SimpleNamespace(
