@@ -1,0 +1,264 @@
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from protrelay.contracts import NativeInvocation, identity
+from protrelay.execution import Coordinator, run_worker, task_identity
+from protrelay.execution.protocol import input_evidence
+from protrelay.execution.worker import _prepare, write_json
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def shard(inputs=(), backbone="/staged/a.pdb", **extra):
+    return {
+        "schema_version": 1,
+        "shard_id": "design",
+        "tool": "ligandmpnn",
+        "protocol": {"dtype": "fp32"},
+        "members": [
+            {
+                "member_id": "m",
+                "spec": {"backbone": backbone, "seed": 5, "chains_to_design": ["A"]},
+            }
+        ],
+        "inputs": [dict(i) for i in inputs],
+        "requirements": {"size": 1, "stageable_sites": ["local"]},
+        "timeout": 20,
+        **extra,
+    }
+
+
+def item(role, path, data=b"ATOM\n"):
+    return {"role": role, "path": str(path), "sha256": sha(data)}
+
+
+def validated(*args, **kwargs):
+    return shard(*args, **kwargs) | {"execution_mode": "validated"}
+
+
+# The hole: a relative or bare locator is neither rejected nor tied to task identity.
+
+
+@pytest.mark.parametrize("locator", ["model.pdb", "sub/model.pdb", "~/model.pdb"])
+def test_legacy_bare_locators_leave_content_outside_task_identity(tmp_path, locator):
+    path = tmp_path / "model.pdb"
+    path.write_bytes(b"one")
+    legacy = shard(backbone=locator)
+    before = task_identity(legacy)
+    path.write_bytes(b"two")
+    assert task_identity(legacy) == before
+
+
+@pytest.mark.parametrize("locator", ["model.pdb", "sub/model.pdb", "~/model.pdb", "./a.pdb"])
+def test_validated_rejects_a_locator_that_is_not_a_declared_input(locator):
+    declared = [item("backbone", "/staged/a.pdb")]
+    with pytest.raises(ValueError, match="backbone"):
+        task_identity(validated(declared, backbone=locator))
+
+
+def test_validated_rejects_a_basename_of_a_declared_input():
+    with pytest.raises(ValueError, match="Unbound"):
+        task_identity(validated([item("backbone", "/staged/a.pdb")], backbone="a.pdb"))
+
+
+def test_unknown_execution_mode_is_rejected():
+    with pytest.raises(ValueError, match="execution mode"):
+        task_identity(shard() | {"execution_mode": "strict"})
+    declared = [item("backbone", "/staged/a.pdb")]
+    assert task_identity(shard(declared) | {"execution_mode": "legacy"}) == task_identity(
+        shard(declared)
+    )
+
+
+def test_locator_and_artifact_reference_share_identity_and_content_changes_it():
+    declared = [item("backbone", "/staged/a.pdb")]
+    by_locator = task_identity(validated(declared))
+    by_reference = task_identity(validated(declared, backbone={"$artifact": "backbone"}))
+    assert by_locator == by_reference
+    moved = [item("backbone", "/elsewhere/b.pdb")]
+    assert task_identity(validated(moved, backbone={"$artifact": "backbone"})) == by_reference
+    changed = [item("backbone", "/staged/a.pdb", b"other")]
+    assert task_identity(validated(changed)) != by_reference
+    assert by_reference != task_identity(shard(declared, backbone={"$artifact": "backbone"}))
+
+
+def test_artifact_reference_must_name_a_declared_role():
+    with pytest.raises(ValueError, match="Undeclared artifact role"):
+        task_identity(validated([], backbone={"$artifact": "backbone"}))
+
+
+def test_inputs_need_a_content_digest_and_a_consistent_path():
+    bad = [{"role": "backbone", "path": "/staged/a.pdb"}]
+    with pytest.raises(ValueError, match="sha256"):
+        task_identity(validated(bad, backbone={"$artifact": "backbone"}))
+    short = [{"role": "backbone", "path": "/staged/a.pdb", "sha256": "abc"}]
+    with pytest.raises(ValueError, match="sha256"):
+        task_identity(validated(short, backbone={"$artifact": "backbone"}))
+    clash = [item("one", "/staged/a.pdb"), item("two", "/staged/a.pdb", b"other")]
+    with pytest.raises(ValueError, match="different content"):
+        task_identity(validated(clash, backbone={"$artifact": "one"}))
+
+
+def test_one_file_under_two_roles_needs_an_explicit_reference_in_any_order():
+    first, second = item("backbone", "/staged/a.pdb"), item("other", "/staged/a.pdb")
+    for declared in ([first, second], [second, first]):
+        with pytest.raises(ValueError, match="ambiguous"):
+            task_identity(validated(declared))
+    keys = {
+        task_identity(validated(declared, backbone={"$artifact": "backbone"}))
+        for declared in ([first, second], [second, first])
+    }
+    assert len(keys) == 1
+    elsewhere = shard([first, second], backbone="/staged/a.pdb")
+    elsewhere["members"][0]["spec"]["note"] = "/staged/a.pdb"
+    with pytest.raises(ValueError, match="ambiguous"):
+        task_identity(elsewhere | {"execution_mode": "validated"})
+
+
+def test_wildcard_and_nested_slots_are_bound():
+    spec = {
+        "molecule": {"components": []},
+        "msa": {"A": {"unpaired": "/staged/a.a3m"}, "B": {"unpaired": "b.a3m"}},
+    }
+    document = shard([item("a3m", "/staged/a.a3m")]) | {"tool": "protenix"}
+    document["members"][0]["spec"] = spec
+    document["execution_mode"] = "validated"
+    with pytest.raises(ValueError, match=r"msa\.B\.unpaired"):
+        task_identity(document)
+    spec["msa"]["B"]["unpaired"] = {"$artifact": "a3m"}
+    key = task_identity(document)
+    spec["msa"]["B"]["unpaired"] = "/staged/a.a3m"
+    assert task_identity(document) == key
+
+
+def test_inline_documents_are_allowed_only_where_declared():
+    inline = {"max_trajectories": 1, "targets": []}
+    document = shard() | {"tool": "bindcraft2", "execution_mode": "validated"}
+    document["members"][0]["spec"] = {"native": inline}
+    assert task_identity(document)
+    document["tool"] = "ligandmpnn"
+    document["members"][0]["spec"] = {"backbone": {"role": "x", "path": "/s/a.pdb"}}
+    with pytest.raises(ValueError, match="reference"):
+        task_identity(document)
+
+
+def test_required_slot_must_be_present():
+    document = validated()
+    del document["members"][0]["spec"]["backbone"]
+    with pytest.raises(ValueError, match="Missing declared file input"):
+        task_identity(document)
+
+
+def test_unit_spec_slots_are_bound():
+    document = validated([item("cif", "/staged/a.cif")]) | {"tool": "rfd4"}
+    document["members"][0]["spec"] = {"annotated_cif": {"$artifact": "cif"}}
+    document["unit_spec"] = {
+        "seed": 5,
+        "batch_size": 1,
+        "members": [{"member_id": "m", "annotated_cif": "rel/a.cif"}],
+    }
+    with pytest.raises(ValueError, match=r"unit_spec.*members\[0\]\.annotated_cif"):
+        task_identity(document)
+    document["unit_spec"]["members"][0]["annotated_cif"] = "/staged/a.cif"
+    assert task_identity(document)
+
+
+def test_register_rejects_an_unbound_validated_shard(tmp_path):
+    campaign = Coordinator(tmp_path / "campaign.sqlite")
+    with pytest.raises(ValueError, match="Unbound"):
+        campaign.register(validated([item("backbone", "/staged/a.pdb")], backbone="a.pdb"))
+    declared = [item("backbone", "/staged/a.pdb")]
+    campaign.register(validated(declared, backbone={"$artifact": "backbone"}))
+
+
+def test_worker_entry_rejects_an_unbound_validated_shard(tmp_path):
+    document = validated(
+        [item("backbone", "/staged/a.pdb")],
+        backbone="a.pdb",
+        attempt="a1",
+        binding={"kind": "executable", "entrypoint": "python3"},
+        output_dir=str(tmp_path / "out"),
+    )
+    path = tmp_path / "shard.json"
+    write_json(path, document)
+    with pytest.raises(ValueError, match="Unbound"):
+        run_worker(path)
+    assert not (tmp_path / "out").exists()
+
+
+def test_prepare_refuses_unbound_specs_in_validated_mode(tmp_path):
+    seen = []
+
+    class Module:
+        @staticmethod
+        def prepare(spec, workdir):
+            seen.append(spec)
+            return NativeInvocation("ligandmpnn", (), str(workdir))
+
+    spec = {"backbone": "a.pdb"}
+    with pytest.raises(ValueError, match="Unbound"):
+        _prepare(Module, spec, {}, {}, tmp_path, {}, validated_tool="ligandmpnn")
+    assert not seen
+    bound = {"backbone": {"$artifact": "backbone"}, "seed": 1}
+    _prepare(Module, bound, {"backbone": "/x/a.pdb"}, {}, tmp_path, {}, validated_tool="ligandmpnn")
+    assert seen[0]["backbone"] == "/x/a.pdb"
+    _prepare(Module, spec, {}, {}, tmp_path, {})
+    assert seen[1]["backbone"] == "a.pdb"
+
+
+def test_worker_prepares_the_bound_specification(tmp_path, monkeypatch):
+    import protrelay.runtime as runtime
+    import protrelay.tools as tools
+    from types import SimpleNamespace
+
+    path = tmp_path / "a.pdb"
+    path.write_bytes(b"ATOM\n")
+    seen = []
+
+    def prepare(spec, cwd):
+        seen.append(spec["backbone"])
+        return NativeInvocation("ligandmpnn", (), str(cwd))
+
+    monkeypatch.setattr(tools, "adapter", lambda _: SimpleNamespace(prepare=prepare))
+    monkeypatch.setattr(runtime, "run_resident", lambda *a, **k: [])
+    document = validated(
+        [item("backbone", path)],
+        backbone=str(path),
+        attempt="a1",
+        binding={},
+        output_dir=str(tmp_path / "out"),
+    )
+    manifest = tmp_path / "shard.json"
+    write_json(manifest, document)
+    run_worker(manifest)
+    assert seen == [str(path.resolve())]
+
+
+def test_evidence_report_labels_legacy_and_lists_validated_bindings():
+    declared = [item("backbone", "/staged/a.pdb")]
+    legacy = input_evidence(shard(declared))
+    assert legacy["mode"] == "legacy"
+    assert legacy["content_verification"] == "no content-verification evidence"
+    assert [s["state"] for s in legacy["slots"]] == ["bound"]
+    unbound = input_evidence(shard(declared, backbone="a.pdb"))
+    assert unbound["slots"][0]["state"] == "unbound"
+    assert unbound["content_verification"] == "no content-verification evidence"
+    report = input_evidence(validated(declared))
+    assert report["mode"] == "validated"
+    assert report["content_verification"] == "declared file slots bound to input digests"
+    assert report["slots"] == [
+        {
+            "scope": "members[0]",
+            "field": "backbone",
+            "state": "bound",
+            "role": "backbone",
+            "sha256": declared[0]["sha256"],
+        }
+    ]
+    json.dumps(report)
+    assert identity(report)

@@ -15,11 +15,16 @@ from pathlib import Path
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, identity
 from .checkpoints import checkpoint_return
 from .protocol import (
+    VALIDATED,
+    bind_shard,
     check_binding,
+    check_bound_spec,
     check_invocation,
     check_observed,
     check_source_revision,
+    execution_mode,
     portable,
+    validated_identity,
 )
 
 
@@ -83,6 +88,8 @@ def members_of(shard: dict) -> list[str]:
 
 def task_identity(shard: dict) -> str:
     members_of(shard)
+    if execution_mode(shard) == VALIDATED:
+        return validated_identity(shard)
     inputs = [
         {"role": item["role"], "sha256": item["sha256"]}
         for item in shard.get("inputs", [])
@@ -125,7 +132,9 @@ def _resolve(value, inputs):
     return value
 
 
-def _prepare(module, spec, inputs, binding, workdir, protocol):
+def _prepare(module, spec, inputs, binding, workdir, protocol, *, validated_tool=None):
+    if validated_tool is not None:
+        check_bound_spec(validated_tool, spec, inputs)
     spec = _resolve(spec, inputs)
     native = dict(binding.get("native", {}))
     if binding.get("assets"):
@@ -206,6 +215,9 @@ def _run(shard):
 
     task_id = task_identity(shard)
     members = members_of(shard)
+    # A validated shard prepares the canonical, bound specifications its identity covers.
+    bound = bind_shard(shard)[:2] if execution_mode(shard) == VALIDATED else None
+    validated = shard["tool"] if bound else None
     attempt = identifier(shard["attempt"])
     admit = shard.get("admit", members)
     if not admit or len(set(admit)) != len(admit) or not set(admit) <= set(members):
@@ -293,11 +305,12 @@ def _run(shard):
             try:
                 inv = _prepare(
                     module,
-                    shard["unit_spec"],
+                    bound[1] if bound else shard["unit_spec"],
                     inputs,
                     binding,
                     native,
                     shard["protocol"],
+                    validated_tool=validated,
                 )
                 for member in missing:
                     remember(member, inv)
@@ -320,7 +333,7 @@ def _run(shard):
                         publish(_failure(shard["tool"], member, exc))
         elif missing:
             prepared = []
-            for entry in shard["members"]:
+            for index, entry in enumerate(shard["members"]):
                 member = entry["member_id"]
                 if member in missing:
                     try:
@@ -328,11 +341,12 @@ def _run(shard):
                         workdir.mkdir()
                         inv = _prepare(
                             module,
-                            entry["spec"],
+                            bound[0][index] if bound else entry["spec"],
                             inputs,
                             binding,
                             workdir,
                             shard["protocol"],
+                            validated_tool=validated,
                         )
                         remember(member, inv)
                         prepared.append((member, inv))

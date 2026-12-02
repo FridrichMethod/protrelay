@@ -26,6 +26,223 @@ def portable(value, locators, roles):
     return value
 
 
+LEGACY = "legacy"
+VALIDATED = "validated"
+NO_EVIDENCE = "no content-verification evidence"
+VERIFIED = "declared file slots bound to input digests"
+
+
+def execution_mode(shard):
+    """Return the shard's execution mode: ``legacy`` unless ``execution_mode`` says otherwise."""
+    mode = shard.get("execution_mode", LEGACY)
+    if mode not in (LEGACY, VALIDATED):
+        raise ValueError(f"Unknown execution mode {mode!r}")
+    return mode
+
+
+def _render(path):
+    text = ""
+    for part in path:
+        text += f"[{part}]" if isinstance(part, int) else (f".{part}" if text else part)
+    return text
+
+
+def _input_table(shard):
+    """Validate the digest-bearing inputs and map each locator to the roles that declare it."""
+    inputs = shard.get("inputs", [])
+    roles, by_path = {}, {}
+    for item in inputs:
+        role, digest = item.get("role"), item.get("sha256")
+        if not isinstance(role, str) or not role:
+            raise ValueError("Every input needs a role")
+        if not isinstance(digest, str) or not re.fullmatch("[a-f0-9]{64}", digest):
+            raise ValueError(f"Input {role} needs a sha256 digest")
+        if role in roles:
+            raise ValueError("Duplicate input artifact roles")
+        roles[role] = digest
+        by_path.setdefault(str(item["path"]), []).append(role)
+    for path, owners in by_path.items():
+        if len({roles[r] for r in owners}) > 1:
+            raise ValueError(f"Locator {path} names different content under roles {owners}")
+    return roles, by_path
+
+
+def _is_reference(value):
+    return isinstance(value, dict) and value.keys() == {"$artifact"}
+
+
+def _slots(tool):
+    from protrelay.tools import declaration
+
+    try:
+        return declaration(tool).inputs
+    except ValueError:
+        return ()
+
+
+def _bind_spec(tool, spec, table, scope, evidence):
+    """Replace every declared file locator of ``spec`` with an ``$artifact`` reference."""
+    roles, by_path = table
+    for slot in _slots(tool):
+        if not slot.optional and not slot.locate(spec):
+            raise ValueError(f"Missing declared file input {slot.field} of {scope}")
+
+        def bind(path, value, slot=slot):
+            where = f"{scope} {_render(path)}"
+            if _is_reference(value):
+                role = value["$artifact"]
+                if role not in roles:
+                    raise ValueError("Undeclared artifact role")
+            elif isinstance(value, str):
+                owners = by_path.get(value, [])
+                if not owners:
+                    raise ValueError(
+                        f"Unbound scientific file input {where}: {value!r} is not a declared "
+                        "input locator; supply {'$artifact': role}"
+                    )
+                if len(owners) > 1:
+                    raise ValueError(
+                        f"Locator {value!r} at {where} is ambiguous across roles {sorted(owners)}; "
+                        "supply {'$artifact': role}"
+                    )
+                role = owners[0]
+            elif slot.inline and isinstance(value, (dict, list)):
+                evidence.append({"scope": scope, "field": _render(path), "state": "inline"})
+                return value
+            else:
+                raise ValueError(
+                    f"Scientific file input {where} must be an $artifact reference or a "
+                    "declared input locator"
+                )
+            evidence.append(
+                {
+                    "scope": scope,
+                    "field": _render(path),
+                    "state": "bound",
+                    "role": role,
+                    "sha256": roles[role],
+                }
+            )
+            return {"$artifact": role}
+
+        spec = slot.rewrite(spec, bind)
+    return spec
+
+
+def _reject_ambiguous(value, ambiguous):
+    if isinstance(value, list):
+        for v in value:
+            _reject_ambiguous(v, ambiguous)
+    elif isinstance(value, dict):
+        for v in value.values():
+            _reject_ambiguous(v, ambiguous)
+    elif isinstance(value, str) and value in ambiguous:
+        raise ValueError(f"Locator {value!r} is ambiguous; supply {{'$artifact': role}}")
+
+
+def bind_shard(shard):
+    """Bind every declared file slot of a validated shard to a digest-bearing input role.
+
+    Returns the canonical member specifications (in order), the canonical unit specification
+    and the binding evidence. Each declared slot value must already be an ``$artifact``
+    reference or a locator that exactly one declared input carries. Other strings that name
+    a declared locator become references too, and an undeclared absolute or dot-relative
+    path anywhere in a specification is rejected.
+    """
+    table = _input_table(shard)
+    roles, by_path = table
+    ambiguous = {p for p, owners in by_path.items() if len(owners) > 1}
+    locators = {p: owners[0] for p, owners in by_path.items() if p not in ambiguous}
+    evidence = []
+
+    def canonical(spec, scope):
+        bound = _bind_spec(shard["tool"], spec, table, scope, evidence)
+        _reject_ambiguous(bound, ambiguous)
+        return portable(bound, locators, list(roles))
+
+    members = [
+        canonical(entry["spec"], f"members[{i}]") for i, entry in enumerate(shard["members"])
+    ]
+    unit = shard.get("unit_spec")
+    if unit is not None:
+        unit = canonical(unit, "unit_spec")
+    return members, unit, evidence
+
+
+def validated_identity(shard):
+    """Hash a validated shard so that file content, never a locator, identifies its inputs."""
+    members, unit, _ = bind_shard(shard)
+    inputs = sorted(
+        ({"role": i["role"], "sha256": i["sha256"]} for i in shard.get("inputs", [])),
+        key=lambda x: x["role"],
+    )
+    return identity(
+        {
+            "tool": shard["tool"],
+            "protocol": shard["protocol"],
+            "members": [{**entry, "spec": spec} for entry, spec in zip(shard["members"], members)],
+            "unit": unit,
+            "inputs": inputs,
+            "execution_mode": VALIDATED,
+        }
+    )
+
+
+def check_bound_spec(tool, spec, roles):
+    """Require every declared file slot of a validated specification to be bound."""
+    for slot in _slots(tool):
+        found = slot.locate(spec)
+        if not slot.optional and not found:
+            raise ValueError(f"Missing declared file input {slot.field}")
+        for path, value in found:
+            if _is_reference(value):
+                if value["$artifact"] not in roles:
+                    raise ValueError("Undeclared artifact role")
+            elif not (slot.inline and isinstance(value, (dict, list))):
+                raise ValueError(f"Unbound scientific file input {_render(path)}")
+
+
+def input_evidence(shard):
+    """Report how the declared file slots of a shard are bound.
+
+    A legacy shard is always labeled ``no content-verification evidence``: its slots are
+    listed for inspection, but nothing in its identity requires them to be bound. A validated
+    shard that binds every slot carries the content-verification label; binding failures raise.
+    """
+    mode = execution_mode(shard)
+    if mode == VALIDATED:
+        evidence = bind_shard(shard)[2]
+        label = VERIFIED
+    else:
+        roles = {i["role"]: i.get("sha256") for i in shard.get("inputs", [])}
+        owners = {}
+        for item in shard.get("inputs", []):
+            owners.setdefault(str(item["path"]), []).append(item["role"])
+        evidence = []
+        entries = [(f"members[{i}]", e["spec"]) for i, e in enumerate(shard["members"])]
+        if shard.get("unit_spec") is not None:
+            entries.append(("unit_spec", shard["unit_spec"]))
+        for scope, spec in entries:
+            for slot in _slots(shard["tool"]):
+                for path, value in slot.locate(spec):
+                    role = None
+                    if _is_reference(value) and value["$artifact"] in roles:
+                        role = value["$artifact"]
+                    elif isinstance(value, str) and len(owners.get(value, [])) == 1:
+                        role = owners[value][0]
+                    row = {"scope": scope, "field": _render(path)}
+                    if role is None and slot.inline and isinstance(value, (dict, list)):
+                        evidence.append({**row, "state": "inline"})
+                    elif role is None:
+                        evidence.append({**row, "state": "unbound"})
+                    else:
+                        evidence.append(
+                            {**row, "state": "bound", "role": role, "sha256": roles[role]}
+                        )
+        label = NO_EVIDENCE
+    return {"mode": mode, "content_verification": label, "slots": evidence}
+
+
 def _dtype(v):
     text = str(v).lower().removeprefix("torch.")
     return {

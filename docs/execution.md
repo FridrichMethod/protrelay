@@ -43,6 +43,37 @@ preparation. Site binding options are merged into the adapter's runtime map.
 Put protocol-sensitive parameters and source/model identities in the protocol.
 Bindings eligible for a protocol must implement its effective settings.
 
+## Validated execution mode
+
+Set `"execution_mode": "validated"` on a shard to bind its scientific files to content.
+The marker is additive: a shard without it, or with `"legacy"`, keeps the original
+identity algorithm, roles and ordering. Any other value is rejected. The marker is
+part of a validated shard's identity, so a validated registration never reuses a
+legacy task ID; enter the mode with a new `shard_id` and register it beside the
+legacy plan, which keeps its IDs and evidence.
+
+In validated mode every file slot declared by the tool (`protrelay.tools.declaration`,
+see [interfaces](interfaces.md#declared-inputs)) of every member `spec` and of
+`unit_spec` is either `{"$artifact": role}` or a string equal to the `path` of exactly one
+declared input. A slot value that is anything else is rejected, including bare file
+names, relative paths and `~` paths. Each input carries a 64-digit `sha256`. A required
+slot must be present, and an inline mapping or list is accepted only for slots that
+declare `inline`. A locator is canonicalized to its `$artifact` reference, so the task ID
+depends on role, digest and the canonical specification, not on where the file lives.
+One physical path declared under two roles is ambiguous: write explicit `$artifact`
+references, which give the same ID for any input order. Two roles at one path with
+different digests are rejected.
+
+`Coordinator.register`, `task_identity`, `protrelay worker` and the worker's preparation
+step each enforce the binding, and the worker prepares the canonical specification.
+Direct calls to an adapter's `prepare` still accept local filesystem paths.
+
+`protrelay.execution.protocol.input_evidence(shard)` reports the declared slots of a
+shard with their state (`bound`, `inline` or `unbound`), role and digest. A validated
+shard reports `declared file slots bound to input digests`. A legacy shard always
+reports `no content-verification evidence`, because its identity does not require its
+slots to be bound.
+
 Members are prepared separately and compatible resident requests run together.
 Set `unit_spec` to an RFD4 native request to execute a frozen multi-member RNG
 unit. Its ordered `members`, `batch_size` and `seed` are retained even when
