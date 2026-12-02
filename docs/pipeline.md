@@ -229,3 +229,81 @@ relocated artifacts, repeated delivery, concurrent SQLite imports, and one
 structure passed through the direct call, a local checkpoint and a Kit return
 into LigandMPNN preparation, the fold confidence reader and stability
 preparation with identical digests.
+
+## Wire documents
+
+Every persisted or transported document has a kind. `protrelay.contracts.wire` (standard
+library only; `WireError` and `Wire` are also exported by `protrelay.contracts`) holds the
+reader of each kind. `wire.check(document, kind)` and `wire.loads(text, kind)` validate a
+document and return the accepted form (`Wire(kind, version, tagged)`); `wire.tag(document,
+kind)` returns the explicit form.
+
+### Inventory
+
+| Kind | Document | Written by | Read by | Tag today |
+| --- | --- | --- | --- | --- |
+| `shard` | Registered shard, worker `request.json`, `Coordinator` shard row | the consumer, `Coordinator.register` | `members_of`, `run_worker`, `Coordinator` | `schema_version` 1; `kind` only in the explicit form |
+| `worker_result` | Worker `results.json`, `partial_return`, checkpoint `return.json`, Kit return, local failure envelope | worker, `checkpoint_return`, `collect_returns`, local backend | `read_worker_results`, `read_checkpoint`, `Coordinator.accept_return` | `schema_version` 1; `kind` when the worker's request is explicit (Kit and local failure envelopes are untagged) |
+| `tool_result` (row) | Member record `members/<member>.json`, rows of every envelope, `Coordinator` return record | worker, `checkpoint_return` | `read_result`, readers of `worker_result` | none; a row inside a document |
+| `score_batch` | Score receipt | `write_scores` | `read_scores` | `schema_version` 1; `kind` with `tagged=True` |
+| `staged_parents` | Staged bundle `manifest.json` | `stage_parents`, `export_backbones` | `read_staged_parents` | `schema_version` 1; `kind` with `tagged=True` |
+| `observation_summary` | Observation denominators | `observation_summary` | `read_observation_summary` | `schema_version` 1; `kind` with `tagged=True` |
+| `result_manifest` | `ResultStore` result and attempt manifest | `ResultStore.ingest` | `ResultStore.manifest`, `view` | `schema_version` 1; `kind` only in `view` |
+
+Documents outside these kinds keep their own readers. Prepared records
+(`prepared/<member>.json`), the worker lifecycle file, `SHA256SUMS` and the `Coordinator`
+attempt columns carry no version. The binding profile, the provisioning record, the MSA
+provenance, the structure conversion record, the BoltzGen and PXDesign placeholder receipts
+and the native driver requests carry `schema_version` and are read by their own family.
+`prediction_id` and `score_id` hash a preimage with an embedded `schema_version` 1; the preimage
+is an identity input, not a document, and does not change.
+
+### Reading
+
+A reader accepts exactly two forms of its kind:
+
+- An untagged document whose `schema_version` is the integer 1 and whose members have the
+  declared types. Such a document is read by the context of the reader and by its shape.
+  Archived data stays readable in this form.
+- A document with `kind` equal to the kind of the reader and an integer `schema_version` that
+  the kind supports (1).
+
+Everything else is a `WireError`, a `ValueError` whose message names the kind, the version and the
+field. The refused cases are:
+
+- a `kind` that is not a string, names no kind, or names another kind;
+- a `schema_version` that is missing, not an integer (a bool, string, float or null), or not
+  supported, tagged or not;
+- a required member that is missing, or a member of the wrong type;
+- a member that belongs to another kind (a tagged score receipt that carries `members`, or
+  a staged manifest handed to `read_scores`);
+- a duplicate member in the JSON text, or a repeated `member_id` or `score_id` in a list of rows;
+- an unexpected member in a closed row (an artifact, a tool result, a score outcome).
+
+A reader may lead the tag and version errors with its own sentence (`refusal`), which the
+readers above use for their existing messages (`Unsupported score manifest schema`,
+`Unsupported staged parent schema`, `Unsupported worker result schema`, `Unsupported shard
+schema`, `Unknown result manifest schema`). `read_observation_summary` also checks that the
+total and the observed count agree with the rows and that every row names known instances once.
+Documents built in memory may hold tuples where parsed JSON holds lists.
+
+### Writing
+
+A frozen path keeps writing untagged version 1 bytes. The explicit form is written only to a path
+the caller chooses for it:
+
+- `write_scores`, `stage_parents`, `export_backbones` and `observation_summary` take
+  `tagged=True`. A bundle or receipt that exists at a path is compared byte for byte, so an
+  explicit document at the path of an untagged one is a conflict, as any changed receipt is.
+- A worker writes `results.json`, the partial return and the checkpoint envelope in the form of
+  its request: a shard with `kind: "shard"` returns `kind: "worker_result"`; an untagged shard
+  returns untagged bytes. `task_id`, `protocol_id` and the return digest that `Coordinator` keeps
+  do not depend on the tag.
+- `ResultStore` never writes a tag into a row. `ResultStore.view(result_id)` returns the manifest
+  in the explicit form with a `wire` member that reports the stored form; the rows, the content
+  digests and the conflict rules are the same for a database written in either form.
+
+New provenance belongs in such a view or in an independent file next to the document, never in a
+terminal row that was already published. A repeated ingest of the same evidence leaves the stored
+bytes alone, and different artifact bytes, roles or scientific metadata for the same member and
+protocol still raise `Conflicting terminal results`.
