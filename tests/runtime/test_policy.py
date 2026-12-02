@@ -324,12 +324,22 @@ def test_offline_caches_must_be_provided_by_the_binding():
     spec = {"source": {"capabilities": {"offline": True, "caches": ["ccd", "mols"]}}}
     with pytest.raises(ValueError, match=r"\['mols'\]"):
         policy.check_policy("boltz", spec | {"assets": {"ccd": "/c"}}, "validated")
-    assert (
-        policy.check_policy(
-            "boltz", spec | {"assets": {"ccd": "/c"}, "native": {"mols": 1}}, "validated"
-        )["offline"]
-        == "declared"
-    )
+    provided = spec | {"assets": {"ccd": "/c"}, "native": {"mols": 1}}
+    assert policy.check_policy("protenix", provided, "validated")["offline"] == "declared"
+
+
+@pytest.mark.parametrize("package", sorted(LABELS))
+def test_offline_is_declared_only_where_the_tool_guards_downloads(package):
+    # Evidence honesty: the binding's word alone is "unverifiable" when the tool leaves
+    # download prevention to the environment, as for imports and assets.
+    label = LABELS[package]
+    guards = capability.GUARDS[package]
+    offline = {"source": {"capabilities": {"offline": True}}}
+    if guards.network:
+        offline = offline | {"native": {"offline": True}}
+    report = policy.check_policy(label, offline, "validated")
+    expected = "declared" if guards.download != "none" or guards.network else "unverifiable"
+    assert report["offline"] == expected, package
 
 
 # Profile selection through the worker

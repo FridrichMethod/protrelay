@@ -250,7 +250,10 @@ def check_policy(tool: str, binding: dict, profile: str | None = None) -> dict[s
         missing = sorted(set(wanted.caches) - known)
         if missing:
             raise ValueError(f"Offline caches {missing} are neither assets nor native options")
-        report["offline"] = "declared"
+        # The host cannot see a download. Only a tool that guards downloads, or whose
+        # cache-only option was checked above, turns the binding's word into a guarantee.
+        guarded = guards.download != "none" or bool(guards.network)
+        report["offline"] = "declared" if guarded else "unverifiable"
     else:
         report["offline"] = "not declared"
     report["network"] = "declared" if wanted.network else "not declared"
