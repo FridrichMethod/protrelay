@@ -291,6 +291,22 @@ def test_validated_rejects_a_path_nested_in_an_inline_document(tool, locator):
         task_identity(design(tool, NESTED[tool](locator)))
 
 
+# The tools whose slot is an inline document: a string there is a path only by its form.
+INLINE = ("boltzgen", "pxdesign")
+
+
+@pytest.mark.parametrize("tool", INLINE)
+@pytest.mark.parametrize("locator", ["~", "~/work/target", "~someone/target"])
+def test_a_home_relative_string_is_a_path_whatever_its_suffix(tool, locator):
+    with pytest.raises(ValueError, match="Unbound scientific file input"):
+        task_identity(design(tool, NESTED[tool](locator)))
+
+
+@pytest.mark.parametrize("tool", INLINE)
+def test_a_tilde_that_does_not_lead_is_not_a_path(tool):
+    assert task_identity(design(tool, NESTED[tool]("target~2")))
+
+
 UNDECLARED_NAMES = (
     "t.sdf t.mol2 w.npy w.npz w.pth w.pt w.pkl w.pickle m.a2m m.a3m s.faa s.fa s.fasta "
     "x.tsv x.csv x.txt x.json x.yaml x.yml w.ckpt w.safetensors T.PDB"
