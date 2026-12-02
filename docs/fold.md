@@ -81,8 +81,11 @@ returned by a fold `collect`. `ordinal` is the draw ordinal in
 `result.metadata["draws"]`; it keys the draw's artifact roles (`structure`
 without a prefix for one draw, `draw_<ordinal>_structure` for several). Boltz's
 native confidence rank is only reported as `native_rank`: file selection never
-uses it, and the recorded ranks must form a permutation of the ordinals and
-agree with the draw's file names. `instances` is the trusted molecular instance
+uses it, and the recorded ranks must form a permutation of the ordinals. The
+draw record and the artifact roles identify a draw and its rank, so a file that
+transport renamed to `<sha256><suffix>` reads like the native one. A file name
+that still carries a rank (`<name>_model_<rank>`) must agree with the recorded
+rank. `instances` is the trusted molecular instance
 map, either the `Molecule` or `{instance_id: role}`, and must equal the
 molecule the result was prepared for. `variant`, when given, must equal
 `result.tool`, for example `esmfold2-full`. `model` and `revision` are recorded

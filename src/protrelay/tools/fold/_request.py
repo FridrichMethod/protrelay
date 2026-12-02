@@ -13,6 +13,8 @@ from protrelay.contracts import Artifact, Molecule, NativeInvocation, ToolResult
 
 from . import _smiles
 
+_NATIVE_RANK_STEM = re.compile(r"_model_(\d+)$")
+
 
 def system(spec):
     value = spec["molecule"]
@@ -248,7 +250,8 @@ def collect_draws(inv, member_id, reader, ordered=None):
 def draw_group(result, ordinal):
     """Validate one collected draw and return its record and draw-local artifacts.
 
-    Output artifacts are keyed by draw ordinal. Native rank (Boltz) is metadata only.
+    Output artifacts are keyed by draw ordinal. Native rank (Boltz) is metadata only; a file
+    name that carries a rank (`<name>_model_<rank>`) must agree with it.
     Every file of the draw is re-hashed, so a changed, missing or substituted member
     of the group is an error rather than a partial reading.
     """
@@ -291,9 +294,14 @@ def draw_group(result, ordinal):
         digests[role] = artifact.sha256
     rank = row.get("native_rank")
     if rank is not None and result.tool == "boltz":
-        structure = group.get("structure")
-        if structure is None or not structure.stem.endswith(f"_model_{rank}"):
+        if "structure" not in group:
             raise ValueError(f"Draw {ordinal} files do not belong to native rank {rank}")
+        # The draw record and the artifact roles identify the draw and its rank. Transport
+        # renames files to <sha256><suffix>; a name that still carries a rank must agree.
+        for path in group.values():
+            carried = _NATIVE_RANK_STEM.search(path.stem)
+            if carried is not None and int(carried.group(1)) != rank:
+                raise ValueError(f"Draw {ordinal} files do not belong to native rank {rank}")
     return row, group, digests
 
 

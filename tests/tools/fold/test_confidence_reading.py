@@ -1,12 +1,16 @@
 """Draw-level confidence reading: identity, evidence and definitions on fixture files."""
 
 import json
+import shutil
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from protrelay.contracts import Component, Molecule, ToolResult
+from protrelay.execution.checkpoints import checkpoint_return
+from protrelay.pipeline import read_checkpoint, read_staged_parents, stage_parents
 from protrelay.tools.fold import (
     boltz,
     describe_confidence,
@@ -367,6 +371,112 @@ def test_boltz_rank_metadata_must_match_the_files_and_form_a_permutation(tmp_pat
     forged.metadata["draws"][1]["native_rank"] = 1
     with pytest.raises(ValueError, match="native rank"):
         read_confidence(forged, 0, instances=molecule)
+
+
+def renamed(result, directory):
+    """The result with each file copied to <sha256><suffix>, as transport names verified files."""
+    directory.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for artifact in result.artifacts:
+        target = directory / f"{artifact.sha256}{Path(artifact.path).suffix}"
+        shutil.copy2(artifact.path, target)
+        moved.append(replace(artifact, path=str(target)))
+    return replace(result, artifacts=tuple(moved))
+
+
+def same_reading(first, second):
+    assert (first.draw, first.native_rank, first.group_digest) == (
+        second.draw,
+        second.native_rank,
+        second.group_digest,
+    )
+    np.testing.assert_array_equal(first.native.plddt, second.native.plddt)
+    np.testing.assert_array_equal(first.native.pae, second.native.pae)
+    assert first.native.pair_iptm == second.native.pair_iptm
+
+
+def transported(tmp_path, result):
+    """A return checkpoint of the result, relocated, read back through suffixed views."""
+    envelope = {
+        "schema_version": 1,
+        "shard_id": "s",
+        "attempt": "a",
+        "task_id": "t",
+        "protocol_id": "p",
+        "results": [asdict(result)],
+    }
+    roles = [a.role for a in result.artifacts]
+    checkpoint_return(envelope, {"directory": str(tmp_path / "ck"), "roles": roles})
+    shutil.copytree(tmp_path / "ck", tmp_path / "moved")
+    _, (viewed,) = read_checkpoint(tmp_path / "moved", views=tmp_path / "views")
+    return viewed
+
+
+@pytest.mark.parametrize("ranks", [[0], [0, 1], [1, 0], [2, 0, 1]])
+def test_boltz_reads_files_renamed_by_transport(tmp_path, ranks):
+    molecule, inv = boltz_group(tmp_path / "native", ranks)
+    result = boltz.collect(inv, "m")
+    assert result.state == "complete"
+    assert [d["native_rank"] for d in result.metadata["draws"]] == ranks
+    views = {
+        "renamed": renamed(result, tmp_path / "renamed"),
+        "checkpoint": transported(tmp_path / "ckpt", result),
+    }
+    for name, viewed in views.items():
+        assert {Path(a.path).stem for a in viewed.artifacts} == {a.sha256 for a in viewed.artifacts}
+        for ordinal, rank in enumerate(ranks):
+            reading = read_confidence(viewed, ordinal, instances=molecule)
+            assert reading.native_rank == rank, name
+            np.testing.assert_allclose(reading.native.plddt, 0.6 + 0.1 * rank)
+            same_reading(reading, read_confidence(result, ordinal, instances=molecule))
+
+
+def test_boltz_staged_draw_files_read_back(tmp_path):
+    molecule, inv = boltz_group(tmp_path / "native", [1, 0])
+    result = boltz.collect(inv, "m")
+    staged = stage_parents({a.role: a for a in result.artifacts}, tmp_path / "bundle")
+    again = read_staged_parents(tmp_path / "bundle", views=tmp_path / "views")
+    assert {k: a.sha256 for k, a in again.items()} == {k: a.sha256 for k, a in staged.items()}
+    moved = replace(result, artifacts=tuple(again[a.role] for a in result.artifacts))
+    for ordinal in (0, 1):
+        same_reading(
+            read_confidence(moved, ordinal, instances=molecule),
+            read_confidence(result, ordinal, instances=molecule),
+        )
+
+
+def test_boltz_wrong_rank_is_refused_for_renamed_files_too(tmp_path):
+    molecule, inv = boltz_group(tmp_path / "native", [1, 0])
+    result = boltz.collect(inv, "m")
+    viewed = renamed(result, tmp_path / "renamed")
+    for ranks in ([0, 0], [2, 0], [1, 1], [-1, 0], [True, 0]):
+        forged = copy_result(viewed)
+        for row, rank in zip(forged.metadata["draws"], ranks, strict=True):
+            row["native_rank"] = rank
+        with pytest.raises(ValueError, match="permutation"):
+            read_confidence(forged, 0, instances=molecule)
+    # A file that still names its rank must name the recorded one, role by role.
+    structure = next(a for a in result.artifacts if a.role == "draw_0_structure")
+    (one,) = renamed(replace(result, artifacts=(structure,)), tmp_path / "one").artifacts
+    partial = replace(
+        result, artifacts=tuple(one if a is structure else a for a in result.artifacts)
+    )
+    assert read_confidence(partial, 0, instances=molecule).native_rank == 1
+    forged = copy_result(partial)
+    forged.metadata["draws"][0]["native_rank"] = 0
+    forged.metadata["draws"][1]["native_rank"] = 1
+    with pytest.raises(ValueError, match="native rank"):
+        read_confidence(forged, 0, instances=molecule)
+
+
+def test_boltz_draw_without_a_structure_role_is_not_a_rank_match(tmp_path):
+    molecule, inv = boltz_group(tmp_path / "native", [1, 0])
+    result = boltz.collect(inv, "m")
+    trimmed = replace(
+        result, artifacts=tuple(a for a in result.artifacts if a.role != "draw_0_structure")
+    )
+    with pytest.raises(ValueError, match="native rank"):
+        read_confidence(trimmed, 0, instances=molecule)
 
 
 def copy_result(result):
