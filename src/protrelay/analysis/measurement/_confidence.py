@@ -86,6 +86,12 @@ def _gap(kind: str, result: Mapping) -> tuple[str, str]:
     if kind in ("ipsae", "n0", "pae", "coverage", "min"):
         if state["pae"] == "unavailable":
             return "unavailable", "pae_unavailable"
+        source = result["confidence_source"]
+        if result["ipsae_frame_policy"] == "valid_rows" and source.get("frame_availability") in (
+            "absent",
+            "unavailable",
+        ):
+            return "unavailable", "frame_mask_unavailable"
         if (
             kind == "min"
             and None in (result["ipsae_forward"], result["ipsae_reverse"])

@@ -279,7 +279,7 @@ def test_a_missing_frame_mask_under_valid_rows_is_unavailable_not_zero():
     rows = by_name(project_confidence(measure(frame_policy="valid_rows")))
     for name in ("ipsae_forward", "ipsae_reverse", "ipsae_min", "pair_pae_forward_A"):
         assert rows[name].availability == "unavailable", name
-        assert rows[name].reason == "no_eligible_frame_rows"
+        assert rows[name].reason == "frame_mask_unavailable"
     assert rows["binder_plddt"].availability == "measured"
     partial = by_name(
         project_confidence(
@@ -292,6 +292,26 @@ def test_a_missing_frame_mask_under_valid_rows_is_unavailable_not_zero():
     assert partial["ipsae_forward"].availability == "unavailable"
     assert partial["ipsae_reverse"].availability == "measured"
     assert partial["ipsae_min"].reason == "one_direction_unavailable"
+
+
+def test_a_frame_mask_that_selects_no_rows_is_distinct_from_a_producer_without_a_mask():
+    pae_kinds = [n for n in SLOTS if n.startswith(("ipsae", "pair_pae"))]
+    empty = by_name(
+        project_confidence(measure(reading_of(frames=[False] * N), frame_policy="valid_rows"))
+    )
+    assert {empty[n].reason for n in pae_kinds} == {"no_eligible_frame_rows"}
+    for absent in ("unavailable", "absent"):
+        reading = reading_of(frame_availability=absent)
+        rows = by_name(project_confidence(measure(reading, frame_policy="valid_rows")))
+        assert {rows[n].reason for n in pae_kinds} == {"frame_mask_unavailable"}, absent
+        assert {rows[n].availability for n in pae_kinds} == {"unavailable"}
+        assert len(rows) == len(SLOTS)
+    # Without the policy the mask is not needed and the scores are measured.
+    ignored = by_name(project_confidence(measure(frame_policy="ignore")))
+    assert {ignored[n].availability for n in ("ipsae_forward", "pair_pae_forward_A")} == {"measured"}
+    # A missing PAE is reported as such, whatever the frame policy.
+    no_pae = by_name(project_confidence(measure(reading_of(pae=None), frame_policy="valid_rows")))
+    assert {no_pae[n].reason for n in pae_kinds} == {"pae_unavailable"}
 
 
 def test_a_zero_score_is_a_measured_zero():

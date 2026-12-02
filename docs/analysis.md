@@ -159,9 +159,13 @@ of three states:
 | `unavailable` | An input needed for the quantity is missing | `None` |
 
 `reason` says why a value is absent (`pae_unavailable`, `plddt_unknown_scale`,
-`plddt_unavailable`, `no_eligible_frame_rows`, `one_direction_unavailable`,
-`no_interface_selection`, `empty_interface_selection`, `missing_in_outcome`,
-`not_measured`). A record built from six fields reads as `measured` for a value and as
+`plddt_unavailable`, `frame_mask_unavailable`, `no_eligible_frame_rows`,
+`one_direction_unavailable`, `no_interface_selection`, `empty_interface_selection`,
+`missing_in_outcome`, `not_measured`). Under the `valid_rows` frame policy,
+`frame_mask_unavailable` marks a reading whose producer defines no frame mask (frame
+availability `unavailable` or `absent`), and `no_eligible_frame_rows` a mask that exists but
+selects no row for the direction; both leave the record in the denominator as `unavailable`.
+A record built from six fields reads as `measured` for a value and as
 `unavailable` for `None`.
 
 Units are `dimensionless`, `fraction` (0 to 1), `plddt_0_100`, `angstrom` and `count`.
