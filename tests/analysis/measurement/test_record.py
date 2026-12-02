@@ -127,9 +127,9 @@ def test_numpy_booleans_nan_and_infinity_are_not_values(bad):
     [
         np.timedelta64(1, "s"),
         np.timedelta64(5, "ns"),
-        np.timedelta64("NaT"),
+        np.timedelta64("NaT", "s"),
         np.datetime64("2020-01-01"),
-        np.datetime64("NaT"),
+        np.datetime64("NaT", "s"),
         1 + 2j,
         np.complex128(1.0),
         np.complex64(2.0),
