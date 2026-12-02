@@ -1,0 +1,8 @@
+>design, T=0.5, seed=112, num_res=5, num_ligand_res=1, use_ligand_context=True, ligand_cutoff_distance=8.0, batch_size=3, number_of_batches=1, model_path=ligandmpnn.pt
+AGS:VL
+>design, id=1, T=0.5, seed=112, overall_confidence=0.3000, ligand_confidence=0.2000, seq_rec=0.3000
+SGK:VL
+>design, id=2, T=0.5, seed=112, overall_confidence=0.3100, ligand_confidence=0.2100, seq_rec=0.3100
+AGA:VL
+>design, id=3, T=0.5, seed=112, overall_confidence=0.3200, ligand_confidence=0.2200, seq_rec=0.3200
+AGD:VL

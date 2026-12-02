@@ -1,0 +1,45 @@
+data_labelauth
+#
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_entity_id
+_atom_site.label_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.auth_seq_id
+_atom_site.auth_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_atom_id
+_atom_site.pdbx_PDB_model_num
+ATOM 1 N N . ALA A 1 1 ? -1.000 0.000 0.000 1.00 20.00 10 ALA P N 1
+ATOM 2 C CA . ALA A 1 1 ? 0.000 0.000 0.000 1.00 20.00 10 ALA P CA 1
+ATOM 3 C C . ALA A 1 1 ? 1.000 0.000 0.000 1.00 20.00 10 ALA P C 1
+ATOM 4 O O . ALA A 1 1 ? 1.000 1.000 0.000 1.00 20.00 10 ALA P O 1
+ATOM 5 N N . GLY A 1 2 ? 2.800 0.000 0.000 1.00 20.00 11 GLY P N 1
+ATOM 6 C CA . GLY A 1 2 ? 3.800 0.000 0.000 1.00 20.00 11 GLY P CA 1
+ATOM 7 C C . GLY A 1 2 ? 4.800 0.000 0.000 1.00 20.00 11 GLY P C 1
+ATOM 8 O O . GLY A 1 2 ? 4.800 1.000 0.000 1.00 20.00 11 GLY P O 1
+ATOM 9 N N . SER A 1 3 ? 6.600 0.000 0.000 1.00 20.00 12 SER P N 1
+ATOM 10 C CA . SER A 1 3 ? 7.600 0.000 0.000 1.00 20.00 12 SER P CA 1
+ATOM 11 C C . SER A 1 3 ? 8.600 0.000 0.000 1.00 20.00 12 SER P C 1
+ATOM 12 O O . SER A 1 3 ? 8.600 1.000 0.000 1.00 20.00 12 SER P O 1
+ATOM 13 N N . VAL B 2 1 ? -1.000 10.000 0.000 1.00 20.00 20 VAL Q N 1
+ATOM 14 C CA . VAL B 2 1 ? 0.000 10.000 0.000 1.00 20.00 20 VAL Q CA 1
+ATOM 15 C C . VAL B 2 1 ? 1.000 10.000 0.000 1.00 20.00 20 VAL Q C 1
+ATOM 16 O O . VAL B 2 1 ? 1.000 11.000 0.000 1.00 20.00 20 VAL Q O 1
+ATOM 17 N N . LEU B 2 2 ? 2.800 10.000 0.000 1.00 20.00 21 LEU Q N 1
+ATOM 18 C CA . LEU B 2 2 ? 3.800 10.000 0.000 1.00 20.00 21 LEU Q CA 1
+ATOM 19 C C . LEU B 2 2 ? 4.800 10.000 0.000 1.00 20.00 21 LEU Q C 1
+ATOM 20 O O . LEU B 2 2 ? 4.800 11.000 0.000 1.00 20.00 21 LEU Q O 1
+HETATM 21 MG MG . MG C 3 . ? 8.000 5.000 0.000 1.00 20.00 300 MG P MG 1
+#

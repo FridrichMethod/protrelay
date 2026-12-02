@@ -1,0 +1,37 @@
+data_ligandmg
+#
+loop_
+_atom_site.group_PDB
+_atom_site.id
+_atom_site.type_symbol
+_atom_site.label_atom_id
+_atom_site.label_alt_id
+_atom_site.label_comp_id
+_atom_site.label_asym_id
+_atom_site.label_entity_id
+_atom_site.label_seq_id
+_atom_site.pdbx_PDB_ins_code
+_atom_site.Cartn_x
+_atom_site.Cartn_y
+_atom_site.Cartn_z
+_atom_site.occupancy
+_atom_site.B_iso_or_equiv
+_atom_site.auth_seq_id
+_atom_site.auth_comp_id
+_atom_site.auth_asym_id
+_atom_site.auth_atom_id
+_atom_site.pdbx_PDB_model_num
+ATOM 1 N N . ALA A 1 1 ? -1.000 0.000 0.000 1.00 20.00 1 ALA A N 1
+ATOM 2 C CA . ALA A 1 1 ? 0.000 0.000 0.000 1.00 20.00 1 ALA A CA 1
+ATOM 3 C C . ALA A 1 1 ? 1.000 0.000 0.000 1.00 20.00 1 ALA A C 1
+ATOM 4 O O . ALA A 1 1 ? 1.000 1.000 0.000 1.00 20.00 1 ALA A O 1
+ATOM 5 N N . GLY A 1 2 ? 2.800 0.000 0.000 1.00 20.00 2 GLY A N 1
+ATOM 6 C CA . GLY A 1 2 ? 3.800 0.000 0.000 1.00 20.00 2 GLY A CA 1
+ATOM 7 C C . GLY A 1 2 ? 4.800 0.000 0.000 1.00 20.00 2 GLY A C 1
+ATOM 8 O O . GLY A 1 2 ? 4.800 1.000 0.000 1.00 20.00 2 GLY A O 1
+HETATM 9 C C . ACT B 2 . ? 5.000 5.000 0.000 1.00 20.00 101 ACT A C 1
+HETATM 10 C CH3 . ACT B 2 . ? 6.000 5.000 0.000 1.00 20.00 101 ACT A CH3 1
+HETATM 11 O O . ACT B 2 . ? 4.500 6.000 0.000 1.00 20.00 101 ACT A O 1
+HETATM 12 O OXT . ACT B 2 . ? 4.500 4.000 0.000 1.00 20.00 101 ACT A OXT 1
+HETATM 13 MG MG . MG C 3 . ? 8.000 5.000 0.000 1.00 20.00 102 MG A MG 1
+#
