@@ -89,3 +89,21 @@ def test_a_pdb_backbone_takes_native_selectors_unchanged(tmp_path, pdb_spec, sel
     invocation = ligandmpnn.prepare({**pdb_spec, "fixed_residues": [selector]}, tmp_path / "run")
     assert invocation.argv[invocation.argv.index("--fixed_residues") + 1] == selector
     assert "structure_conversion" not in invocation.settings
+
+
+def test_dir_and_star_import_list_the_declared_names_including_the_lazy_one():
+    assert set(ligandmpnn.__all__) == {
+        "ADAPTER_API",
+        "HandoffRecord",
+        "collect",
+        "prepare",
+        "read_conversion",
+    }
+    assert set(ligandmpnn.__all__) <= set(dir(ligandmpnn))
+    assert dir(ligandmpnn) == sorted(dir(ligandmpnn))
+    namespace: dict = {}
+    exec("from protrelay.tools.sequence.ligandmpnn import *", namespace)  # noqa: S102
+    assert {k for k in namespace if k != "__builtins__"} == set(ligandmpnn.__all__)
+    assert namespace["ADAPTER_API"] is ligandmpnn.ADAPTER_API
+    with pytest.raises(AttributeError, match="no attribute 'NOT_THERE'"):
+        ligandmpnn.NOT_THERE  # noqa: B018

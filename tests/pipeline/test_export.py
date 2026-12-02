@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -114,3 +115,20 @@ def test_the_old_call_shape_still_requires_the_backbone_role(tmp_path):
     backbone = next(a for a in made.artifacts if a.role == "backbone")
     shipped = export_backbones([passing("p")], {"p": backbone}, tmp_path / "y")
     assert Path(shipped["p"].path).read_text() == "placeholder coordinates with ALA"
+
+
+def test_dir_and_star_import_list_exactly_the_declared_names():
+    from protrelay import pipeline
+
+    assert set(pipeline.__all__) <= set(dir(pipeline))
+    assert len(pipeline.__all__) == len(set(pipeline.__all__))
+    public = {
+        name
+        for name in dir(pipeline)
+        if not name.startswith("_") and not isinstance(getattr(pipeline, name), ModuleType)
+    }
+    assert public == set(pipeline.__all__)
+    namespace: dict = {}
+    exec("from protrelay.pipeline import *", namespace)  # noqa: S102
+    assert {k for k in namespace if k != "__builtins__"} == set(pipeline.__all__)
+    assert all(getattr(pipeline, name) is namespace[name] for name in pipeline.__all__)

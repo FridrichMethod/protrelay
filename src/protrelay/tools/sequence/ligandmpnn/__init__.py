@@ -11,6 +11,8 @@ from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_dig
 from ._handoff import HandoffRecord as HandoffRecord
 from ._handoff import check_suffix, prepare_backbone, read_conversion, recorded_artifact
 
+__all__ = ["ADAPTER_API", "HandoffRecord", "collect", "prepare", "read_conversion"]
+
 
 def __getattr__(name: str):
     """`ADAPTER_API` is read from the vendor-side resident module on first use.
@@ -23,6 +25,11 @@ def __getattr__(name: str):
 
         return ADAPTER_API
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """The module's names, including the lazily read `ADAPTER_API`."""
+    return sorted({*globals(), *__all__})
 
 
 def _check_pdb_names(chains, fixed, designed):
