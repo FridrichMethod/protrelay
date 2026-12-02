@@ -13,6 +13,10 @@ from .._pairing import boltz_msa_file, paired_rows
 from .confidence import read_boltz_confidence
 
 
+# adapter_api levels of the lock.json revisions that this adapter serves.
+ADAPTER_API = frozenset({1})
+
+
 def _alignment(source, query):
     path = Path(source).resolve(strict=True)
     if path.suffix.lower() == ".csv":

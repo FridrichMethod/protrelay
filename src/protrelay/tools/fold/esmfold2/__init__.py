@@ -6,6 +6,9 @@ from .. import _request
 from . import _esmfold2_msa as msa_codec
 from .confidence import read_esmfold2_confidence
 
+# adapter_api levels of the lock.json revisions that this adapter serves.
+ADAPTER_API = frozenset({1})
+
 
 def prepare(spec, workdir):
     mol = _request.system(spec)

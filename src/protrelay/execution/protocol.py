@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 
+from protrelay import revisions
 from protrelay.contracts import identity
 
 
@@ -142,6 +143,34 @@ def check_binding(binding, protocol, *, deployed=False):
     ):
         if key in protocol and protocol[key] != source.get(actual):
             raise ValueError(f"Binding conflicts with protocol {key}")
+
+
+def check_source_revision(tool, binding, served=None):
+    """Tie the binding's declared vendor revision to its checkout and to the tool's registry.
+
+    ``source.revision`` is what launch compares with the checkout HEAD; ``native.source_sha``
+    and ``native.model_name`` are what an adapter selects from the registry. Both declarations
+    must agree, and a declared checkout revision must be registered at an adapter_api level the
+    adapter serves. Returns the registered revision, or None when nothing is declared.
+    """
+    source = binding.get("source", {})
+    native = binding.get("native", {})
+    bound, declared = source.get("revision"), native.get("source_sha")
+    if bound is not None and declared is not None and bound != declared:
+        raise ValueError(
+            f"{tool} binding native.source_sha {declared} differs from source.revision {bound}"
+        )
+    named, selected = source.get("model_name"), native.get("model_name")
+    if named is not None and selected is not None and named != selected:
+        raise ValueError(
+            f"{tool} binding native.model_name {selected!r} differs from source.model_name "
+            f"{named!r}"
+        )
+    registry = revisions.lock(tool)
+    if registry is None or not source.get("checkout") or bound is None:
+        return None
+    revision = registry.select(bound)
+    return revision if served is None else revision.require_api(served)
 
 
 def check_invocation(inv, protocol, binding):

@@ -4,23 +4,29 @@ from protrelay import revisions
 
 from .. import _request
 from ..protenix.input import native_job
+from ._opendde_driver import ADAPTER_API
 from .confidence import read_opendde_native_confidence
 
 
 def _model_name(spec):
-    """Name the native model: the bound runtime's declaration, else the registered revision's."""
+    """Name a model of the selected revision: the runtime's declaration, else its only model."""
     runtime = spec.get("runtime") or {}
-    if name := runtime.get("model_name"):
-        if not isinstance(name, str):
-            raise ValueError("runtime.model_name must be a string")
-        return name
     revision = revisions.lock("opendde").resolve(runtime.get("source_sha"))
-    if len(revision.model_ids) != 1:
+    revision.require_api(ADAPTER_API)
+    models = list(revision.model_ids)
+    if (name := runtime.get("model_name")) is not None:
+        if not isinstance(name, str) or name not in models:
+            raise ValueError(
+                f"opendde model {name!r} is not registered for revision {revision.id} "
+                f"({revision.sha}); registered models: {models}"
+            )
+        return name
+    if len(models) != 1:
         raise ValueError(
-            f"opendde revision {revision.id} registers models {list(revision.model_ids)}; "
+            f"opendde revision {revision.id} registers models {models}; "
             "declare runtime.model_name"
         )
-    return revision.model_ids[0]
+    return models[0]
 
 
 def prepare(spec, workdir):

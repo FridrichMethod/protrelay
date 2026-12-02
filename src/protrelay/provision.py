@@ -7,6 +7,7 @@ import fcntl
 import json
 import re
 import subprocess
+from importlib import import_module
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -227,6 +228,7 @@ def install_runtime(tool: str, profile: str, source: Path, destination: Path) ->
         )
     source = source.resolve(strict=True)
     revision = registry.select(source_identity(source)["source_sha"])
+    revision.require_api(import_module(TOOLS[tool]).ADAPTER_API)
     environments = revision.environments
     if profile not in environments:
         raise ValueError(
@@ -235,6 +237,12 @@ def install_runtime(tool: str, profile: str, source: Path, destination: Path) ->
         )
     resolution = revisions.lock_path(tool).parent / environments[profile] / "resolution.json"
     record, requirements, explicit = _validated_resolution(resolution, source)
+    if record.get("profile") != profile or record.get("source_sha") != revision.sha:
+        raise ValueError(
+            f"{tool} revision {revision.id} ({revision.sha}) profile {profile!r} names "
+            f"{resolution}, which records profile {record.get('profile')!r} and source_sha "
+            f"{record.get('source_sha')!r}"
+        )
     destination = destination.absolute()
     destination.parent.mkdir(parents=True, exist_ok=True)
     lock = destination.parent / (destination.name + ".install.lock")

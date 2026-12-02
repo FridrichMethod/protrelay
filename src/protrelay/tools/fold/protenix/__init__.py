@@ -4,6 +4,9 @@ from .. import _request
 from .confidence import read_protenix_confidence
 from .input import native_job
 
+# adapter_api levels of the lock.json revisions that this adapter serves.
+ADAPTER_API = frozenset({1})
+
 
 def prepare(spec, workdir):
     name, seed = _request.name_and_seed(spec)

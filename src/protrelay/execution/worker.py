@@ -14,7 +14,13 @@ from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, identity
 from .checkpoints import checkpoint_return
-from .protocol import check_binding, check_invocation, check_observed, portable
+from .protocol import (
+    check_binding,
+    check_invocation,
+    check_observed,
+    check_source_revision,
+    portable,
+)
 
 
 class PublicationError(Exception):
@@ -241,6 +247,7 @@ def _run(shard):
         module = adapter(shard["tool"])
         binding = shard["binding"]
         check_binding(binding, shard["protocol"], deployed=True)
+        check_source_revision(shard["tool"], binding, getattr(module, "ADAPTER_API", None))
         journal = directory / "prepared"
 
         def checkpoint():

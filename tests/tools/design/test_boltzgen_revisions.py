@@ -152,12 +152,20 @@ def test_controls_json_bytes_equal_the_frozen_table(tmp_path, source_sha):
     assert list(json.loads(written)["vendor_sha256"]) == list(FROZEN_VENDOR_HASHES)
 
 
-def test_unregistered_sha_is_refused_only_when_controls_need_the_table(tmp_path):
+@pytest.mark.parametrize("controls", [True, False])
+def test_unregistered_sha_is_refused_with_or_without_controls(tmp_path, controls):
+    spec = _spec(tmp_path, source_sha=OTHER_SHA, controls=controls)
     with pytest.raises(UnregisteredRevision, match=REGISTERED_SHA):
-        boltzgen.prepare(_spec(tmp_path, source_sha=OTHER_SHA), tmp_path / "refused")
-    plain = _spec(tmp_path, source_sha=OTHER_SHA, controls=False)
+        boltzgen.prepare(spec, tmp_path / "refused")
+    plain = _spec(tmp_path, source_sha=REGISTERED_SHA, controls=False)
     invocation = boltzgen.prepare(plain, tmp_path / "plain")
     assert not _controls_file(invocation).exists()
+
+
+def test_prepare_without_controls_refuses_to_choose_between_revisions(tmp_path, boltzgen_lock):
+    boltzgen_lock(_second_revision)
+    with pytest.raises(ValueError, match="declare runtime.source_sha"):
+        boltzgen.prepare(_spec(tmp_path, controls=False), tmp_path / "none")
 
 
 def test_second_revision_is_selected_by_its_own_sha(tmp_path, boltzgen_lock):
@@ -183,7 +191,7 @@ def test_unsupported_adapter_api_is_refused(boltzgen_lock):
         document["revisions"][0]["adapter_api"] = 2
 
     boltzgen_lock(bump)
-    with pytest.raises(ValueError, match=r"adapter_api 2.*supports \[1\]"):
+    with pytest.raises(ValueError, match=r"needs adapter_api 2; this adapter serves \[1\]"):
         boltzgen_controls.vendor_hashes(REGISTERED_SHA)
 
 

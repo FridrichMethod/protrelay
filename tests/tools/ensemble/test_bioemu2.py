@@ -44,7 +44,8 @@ def test_ensemble_preparation_and_complete_raw_collection(tmp_path):
     from protrelay.contracts import file_digest
     from protrelay.tools.ensemble import bioemu2
 
-    source_sha = revisions.lock("bioemu2").revisions[0].sha
+    revision = revisions.lock("bioemu2").revisions[0]
+    source_sha = revision.sha
     source = tmp_path / "reference.cif"
     source.write_text("data_model\n")
     atoms = [["A", 1, "ALA", "CA", "C"]]
@@ -64,7 +65,13 @@ def test_ensemble_preparation_and_complete_raw_collection(tmp_path):
         "runtime": {
             k: str(tmp_path / k) for k in ("source_dir", "checkpoint_path", "ccd_cache")
         },
-        "model_identity": {"source_sha": source_sha, "assets": {}},
+        "model_identity": {
+            "source_sha": source_sha,
+            "assets": {
+                role: {"sha256": revision.artifact(name)["sha256"], "size": 1}
+                for role, name in (("checkpoint", "checkpoint.ckpt"), ("config", "config.yaml"))
+            },
+        },
         "profile": {
             "seeds": [123],
             "mode": "propagation",

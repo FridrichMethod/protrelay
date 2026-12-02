@@ -21,6 +21,29 @@ from protrelay.tools.msa.colabfold import validate_a3m
 
 from ._bioemu2_driver import ADAPTER_API
 
+# Model identity asset roles whose digests the lock registers, by artifact id.
+REGISTERED_WEIGHTS = {"checkpoint": "checkpoint.ckpt", "config": "config.yaml"}
+
+
+def registered_model(model: dict) -> revisions.Revision:
+    """Select the revision a model identity declares and require its registered weights."""
+    revision = revisions.lock("bioemu2").select(model.get("source_sha")).require_api(ADAPTER_API)
+    if "name" in model and model["name"] not in revision.model_ids:
+        raise ValueError(
+            f"BioEmu2 model {model['name']!r} is not registered for revision {revision.id}; "
+            f"registered models: {list(revision.model_ids)}"
+        )
+    assets = model.get("assets", {})
+    for role, artifact in REGISTERED_WEIGHTS.items():
+        expected = revision.artifact(artifact)["sha256"]
+        observed = assets.get(role, {}).get("sha256")
+        if expected is not None and observed != expected:
+            raise ValueError(
+                f"BioEmu2 {role} sha256 {observed!r} differs from {artifact} {expected} "
+                f"of revision {revision.id}"
+            )
+    return revision
+
 
 def native_system(components: list[dict]) -> dict:
     molecule = Molecule.from_dict({"components": components})
@@ -113,12 +136,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     model = spec.get("model_identity")
     if model is None:
         model = json.loads(Path(runtime["asset_identity"]).read_text())
-    registered = revisions.lock("bioemu2").select(model["source_sha"])
-    if registered.adapter_api not in ADAPTER_API:
-        raise ValueError(
-            f"BioEmu2 revision {registered.id} declares adapter_api {registered.adapter_api}; "
-            f"this adapter supports {sorted(ADAPTER_API)}"
-        )
+    registered_model(model)
     request = {
         "system": system,
         "profile": profile,
@@ -194,19 +212,27 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
     try:
         receipt = json.loads(Path(invocation.expected["receipt"]).read_text())
         request_path = Path(settings["request"])
-        if file_digest(request_path) != settings["request_sha256"]:
+        try:
+            stored = file_digest(request_path)
+        except FileNotFoundError as error:
+            raise ValueError(f"Stored BioEmu2 request {request_path} is missing") from error
+        if stored != settings["request_sha256"]:
             raise ValueError("Stored BioEmu2 request bytes changed")
         request = json.loads(request_path.read_text())
         # Readback follows the revision the stored request declares, never a current one.
         declared = request["model_identity"]["source_sha"]
+        if receipt["source_sha"] != declared:
+            raise ValueError(
+                f"BioEmu2 receipt source_sha {receipt['source_sha']!r} differs from the "
+                f"stored request's {declared!r}"
+            )
         if (
-            receipt["source_sha"] != declared
-            or receipt["request_sha256"] != settings["request_sha256"]
+            receipt["request_sha256"] != settings["request_sha256"]
             or receipt["resolved_profile"] != profile
             or [r["seed"] for r in receipt["runs"]] != profile["seeds"]
         ):
             raise ValueError(
-                "BioEmu2 native receipt source, request, profile or seed differs"
+                "BioEmu2 native receipt request, profile or seed differs"
             )
         revisions.lock("bioemu2").select(declared)
         if (

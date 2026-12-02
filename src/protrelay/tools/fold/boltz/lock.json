@@ -9,7 +9,7 @@
   "entrypoint": "python",
   "revisions": [
     {
-      "id": "gb1ebfc4",
+      "id": "v2.2.1-6-gb1ebfc4",
       "adapter_api": 1,
       "source": {
         "url": "https://github.com/jwohlwend/boltz.git",

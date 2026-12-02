@@ -17,7 +17,8 @@ from .._products import (
 )
 from ._boltzgen_protocol import validate_receipt
 from .backbone import prepare_boltzgen_backbone
-from .controls import validate_output, vendor_hashes
+from .controls import ADAPTER_API as ADAPTER_API
+from .controls import registered_revision, validate_output
 
 HERE = Path(__file__).resolve().parent
 
@@ -29,6 +30,8 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     if not isinstance(native, dict) or not native.get("entities"):
         raise ValueError("Expected native BoltzGen entities")
     seed, rt = seed_for(spec), spec["runtime"]
+    # Every preparation names a registered revision, with or without controls.
+    revision = registered_revision(rt.get("source_sha"))
     consumed = {
         role: rt[role] for role in ("checkpoint", "folding_checkpoint", "moldir")
     }
@@ -76,7 +79,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         controls = {
             **controls,
             "schema": "protrelay-boltzgen-controls-v1",
-            "vendor_sha256": vendor_hashes(rt.get("source_sha")),
+            "vendor_sha256": revision.guarded[1],
             "adapter_sha256": {
                 name: file_digest(HERE / name)
                 for name in (

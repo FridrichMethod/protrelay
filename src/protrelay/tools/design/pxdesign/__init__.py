@@ -17,6 +17,9 @@ from .._products import (
 from ._paths import native_assets
 from .backbone import prepare_px_backbone
 
+# adapter_api levels of the lock.json revisions that this adapter serves.
+ADAPTER_API = frozenset({1})
+
 HERE = Path(__file__).resolve().parent
 
 

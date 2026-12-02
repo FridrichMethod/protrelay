@@ -11,26 +11,29 @@ from protrelay import revisions
 ADAPTER_API = frozenset({1})
 
 
-def vendor_hashes(source_sha: str | None = None) -> dict[str, str]:
-    """Return the registered hashes of the BoltzGen files the controls depend on.
+def registered_revision(source_sha: str | None = None) -> revisions.Revision:
+    """Select the registered BoltzGen revision this adapter can serve.
 
     The revision is selected by its full source sha, or is the only registered revision when
-    none is declared. Keys are relative to the imported ``boltzgen`` package directory, in the
-    order recorded in the registry, because the native process compares them against
-    ``Path(boltzgen.__file__).parent``.
+    none is declared. Its guarded files must lie in the imported ``boltzgen`` package.
     """
-    revision = revisions.lock("boltzgen").resolve(source_sha)
-    if revision.adapter_api not in ADAPTER_API:
-        raise ValueError(
-            f"BoltzGen revision {revision.id} needs adapter_api {revision.adapter_api}; "
-            f"this adapter supports {sorted(ADAPTER_API)}"
-        )
+    revision = revisions.lock("boltzgen").resolve(source_sha).require_api(ADAPTER_API)
     guarded = revision.guarded
     if guarded is None or PurePosixPath(guarded[0]).name != "boltzgen":
         raise ValueError(
             f"BoltzGen revision {revision.id} must guard files of the imported boltzgen package"
         )
-    return guarded[1]
+    return revision
+
+
+def vendor_hashes(source_sha: str | None = None) -> dict[str, str]:
+    """Return the registered hashes of the BoltzGen files the controls depend on.
+
+    Keys are relative to the imported ``boltzgen`` package directory, in the order recorded in
+    the registry, because the native process compares them against
+    ``Path(boltzgen.__file__).parent``.
+    """
+    return registered_revision(source_sha).guarded[1]
 
 
 def validate_output(structure: Path, receipt: Path) -> dict[str, Any]:

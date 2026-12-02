@@ -9,6 +9,9 @@ from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
 
+# adapter_api levels of the lock.json revisions that this adapter serves.
+ADAPTER_API = frozenset({1})
+
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     backend = spec["variant"]

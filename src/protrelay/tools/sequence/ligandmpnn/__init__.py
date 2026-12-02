@@ -8,6 +8,8 @@ from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
 
+from ._resident_ligandmpnn import ADAPTER_API as ADAPTER_API
+
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     directory = workdir.resolve()

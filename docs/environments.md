@@ -11,7 +11,7 @@ Load a binding with `load_binding(profile, tool)`. The
 interpreter for the query-only ColabFold adapter. A model binding records the
 paths to that tool's installation and its assets on the execution host.
 The source object records the model revision and checksum of the existing asset
-receipt; the assets map gives the physical files. Each worker verifies the bound Git revision and hashes declared asset files. Where a tool registers its supported source revisions, the bound revision must be one of them ([native revisions](revisions.md)).
+receipt; the assets map gives the physical files. Each worker verifies the bound Git revision and hashes declared asset files. Where a tool registers its supported source revisions, the worker requires a bound checkout's revision to be one of them, at an adapter_api the adapter serves ([native revisions](revisions.md)).
 When a receipt is present, its asset names and digests must match. The worker
 can reuse an observed digest while file identity, size and timestamps agree. Input file verification
 belongs to the workflow consuming or staging the files. The optional native

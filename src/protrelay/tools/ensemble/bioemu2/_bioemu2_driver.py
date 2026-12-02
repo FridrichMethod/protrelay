@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -19,7 +21,11 @@ ADAPTER_API = frozenset({1})
 _LOCK = Path(__file__).absolute().with_name("lock.json")
 
 
-def _pairs(items):
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _strict_pairs(items):
+    """Refuse a JSON object that repeats a key, as protrelay.revisions does."""
     result = {}
     for key, value in items:
         if key in result:
@@ -28,22 +34,63 @@ def _pairs(items):
     return result
 
 
+def _strict_constant(name):
+    raise ValueError(f"Non-finite JSON constant {name}")
+
+
+def _strict_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite JSON number {text}")
+    return value
+
+
+def read_lock_revisions(path):
+    """Return the revisions of a schema 2 lock after checking the fields native code reads.
+
+    Native drivers cannot import protrelay, so each carries this reader verbatim; the test
+    suite requires the copies to stay identical and to refuse what protrelay.revisions refuses
+    in those fields.
+    """
+    try:
+        document = json.loads(
+            Path(path).read_text(encoding="utf-8"),
+            object_pairs_hook=_strict_pairs,
+            parse_constant=_strict_constant,
+            parse_float=_strict_float,
+        )
+        version = document["schema_version"]
+        if type(version) is not int or version != 2:
+            raise ValueError("schema_version must be the integer 2")
+        entries = document["revisions"]
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("revisions must be a non-empty list")
+        ids, shas = set(), set()
+        for entry in entries:
+            identifier, api, sha = entry["id"], entry["adapter_api"], entry["source"]["sha"]
+            if not isinstance(identifier, str) or not identifier or identifier in ids:
+                raise ValueError(f"revision id {identifier!r} is missing or repeated")
+            if type(api) is not int or api < 1:
+                raise ValueError(f"revision {identifier} adapter_api must be an integer >= 1")
+            if not isinstance(sha, str) or _SHA.fullmatch(sha) is None or sha in shas:
+                raise ValueError(f"revision {identifier} source.sha {sha!r} is invalid or repeated")
+            for key in ("models", "artifacts"):
+                items = entry.get(key, [])
+                if not isinstance(items, list) or not all(
+                    isinstance(item, dict) and isinstance(item.get("id"), str) for item in items
+                ):
+                    raise ValueError(f"revision {identifier} {key} must be a list of ids")
+            ids.add(identifier)
+            shas.add(sha)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+        raise ValueError(f"Invalid revision lock {path}: {error}") from error
+    return entries
+
+
 def registered_revisions(lock_file=None):
     """Return (id, source sha, adapter_api) of every revision in the sibling lock.json."""
-    path = Path(_LOCK if lock_file is None else lock_file)
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_pairs)
-        if document["schema_version"] != 2:
-            raise ValueError("schema_version must be 2")
-        rows = [
-            (entry["id"], entry["source"]["sha"], entry["adapter_api"])
-            for entry in document["revisions"]
-        ]
-        if not rows:
-            raise ValueError("no revisions are registered")
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        raise ValueError(f"Invalid BioEmu2 lock {path}: {error!r}") from error
-    return rows
+    entries = read_lock_revisions(_LOCK if lock_file is None else lock_file)
+    return [(entry["id"], entry["source"]["sha"], entry["adapter_api"]) for entry in entries]
 
 
 def select_revision(sha, lock_file=None):
@@ -51,7 +98,7 @@ def select_revision(sha, lock_file=None):
     rows = registered_revisions(lock_file)
     for identifier, registered, api in rows:
         if registered == sha:
-            if type(api) is not int or api not in ADAPTER_API:
+            if api not in ADAPTER_API:
                 raise ValueError(
                     f"BioEmu2 revision {identifier} declares adapter_api {api!r}; "
                     f"this driver supports {sorted(ADAPTER_API)}"
@@ -129,10 +176,13 @@ class Runtime:
             capture_output=True,
             text=True,
         ).stdout.strip()
-        select_revision(revision)
         declared = request["model_identity"].get("source_sha")
-        if declared is not None and declared != revision:
-            raise ValueError("BioEmu2 source revision differs from the requested model identity")
+        if declared != revision:
+            raise ValueError(
+                f"BioEmu2 checkout {source} is at {revision}, not the requested source_sha "
+                f"{declared!r}"
+            )
+        select_revision(revision)
         if subprocess.run(
             ["git", "-C", str(source), "diff", "--quiet", "HEAD"], check=False
         ).returncode:

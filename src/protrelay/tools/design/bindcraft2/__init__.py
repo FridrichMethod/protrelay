@@ -18,6 +18,9 @@ from .._products import (
     write_json,
 )
 
+# adapter_api levels of the lock.json revisions that this adapter serves.
+ADAPTER_API = frozenset({1})
+
 HERE = Path(__file__).resolve().parent
 
 

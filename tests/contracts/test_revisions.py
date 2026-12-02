@@ -535,8 +535,66 @@ print(json.dumps({
     assert set(record["loaded"]) <= {"protrelay", "protrelay.revisions", "protrelay.tools"}
 
 
-# Frozen at introduction. Entries are append-only: a lock may gain revisions but never lose,
-# relabel or alter these (id, source sha) pairs, checkpoint digests or guarded digests.
+# Every registered revision, by (tool label, source sha): its id and the sha256 of its
+# canonical entry, json.dumps(entry, sort_keys=True, separators=(",", ":")). The table is
+# append-only and complete: registering a revision adds one row per tool label that reads the
+# lock, and no row is ever changed or removed.
+FROZEN_REVISIONS = {
+    ("rfd4", "834392d06fd78883edb2b4ef358abdbbc39f3dd6"): (
+        "v0.0.3-22-g834392d",
+        "dd6f3822f075f1d48b847c892409a27f91902b1a877f30f258f422fa4f205bd3",
+    ),
+    ("bindcraft2", "8c1a858fdc1bfc94c60846ff11a0d01c9aa44136"): (
+        "v1.0.4-4-g8c1a858",
+        "eb91882c89f8a512cf95516539a4e8b49e86a5676e928675c15737a6f38fbd3e",
+    ),
+    ("boltzgen", "bbf7e8ff0011620d8d3529f3b931af2d7d7fc8ce"): (
+        "v0.3.2-150-gbbf7e8f",
+        "96ad2061a91e599addfe7a0f3ca602a89328ceb4edfe604ff5127c641c13d334",
+    ),
+    ("pxdesign", "f788441313c84c3074fe9596ac2433f96b15c763"): (
+        "gf788441",
+        "44997b27a51e2475900190e66f935eec128474e39f64f1f9d9c80f5b6f4fdbb9",
+    ),
+    ("ligandmpnn", "26ec57ac976ade5379920dbd43c7f97a91cf82de"): (
+        "g26ec57a",
+        "ef872a6c3d799adb6b91596236891a1ff29e41e81b39bf11562af6aba5ebd84a",
+    ),
+    ("esmfold2-fast", "8f0834cbc350aeaf507f755475873f7c61fa44a1"): (
+        "v3.4.2",
+        "cf0cb0cc6b12841692b93ea3924a47a6b74bf20597d3f9977e9609a09c1b2d5e",
+    ),
+    ("esmfold2-full", "8f0834cbc350aeaf507f755475873f7c61fa44a1"): (
+        "v3.4.2",
+        "cf0cb0cc6b12841692b93ea3924a47a6b74bf20597d3f9977e9609a09c1b2d5e",
+    ),
+    ("boltz", "b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc"): (
+        "v2.2.1-6-gb1ebfc4",
+        "4dcfcd1472d6347e4f3c91f59a820ae4adf7bd1b34e4a50f6e671c5f294f44d5",
+    ),
+    ("protenix", "85767b811c40ed46e73a9b39519cf6bfca8701ba"): (
+        "v2.0.0-14-g85767b8",
+        "a0fa005f69fe051cce2faef89007066bca7562a26aa68129161cf885906dfa61",
+    ),
+    ("opendde", "9d0d9c975178074c1ce722d2d6eefac8b7057062"): (
+        "v1.2.0",
+        "31cd83000cad911407b41ad18abb7d531dad30377be738aae0d3c8e219afd30a",
+    ),
+    ("bioemu2", "8d4a2b7238716a94543ceaf411dfe32f99c1ae7c"): (
+        "v0.1.0rc0-14-g8d4a2b7",
+        "bfcd7163f2fb654afb7db070ce732835cb7166d788bc87450e7e7e130b156576",
+    ),
+    ("esm3dg", "c55db530f67dcaefb083954750af66212e4da76b"): (
+        "gc55db53",
+        "2ed4e9429ce8d71f9fffe5ebee69cca439260e988a4c372f502e8e21d161a580",
+    ),
+    ("saprotdg", "c55db530f67dcaefb083954750af66212e4da76b"): (
+        "gc55db53",
+        "2ed4e9429ce8d71f9fffe5ebee69cca439260e988a4c372f502e8e21d161a580",
+    ),
+}
+
+# The first registered revision of each tool label. The tables below freeze its values.
 HISTORY = {
     "rfd4": ("v0.0.3-22-g834392d", "834392d06fd78883edb2b4ef358abdbbc39f3dd6"),
     "bindcraft2": ("v1.0.4-4-g8c1a858", "8c1a858fdc1bfc94c60846ff11a0d01c9aa44136"),
@@ -545,8 +603,8 @@ HISTORY = {
     "ligandmpnn": ("g26ec57a", "26ec57ac976ade5379920dbd43c7f97a91cf82de"),
     "esmfold2-fast": ("v3.4.2", "8f0834cbc350aeaf507f755475873f7c61fa44a1"),
     "esmfold2-full": ("v3.4.2", "8f0834cbc350aeaf507f755475873f7c61fa44a1"),
-    "boltz": ("gb1ebfc4", "b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc"),
-    "protenix": ("g85767b8", "85767b811c40ed46e73a9b39519cf6bfca8701ba"),
+    "boltz": ("v2.2.1-6-gb1ebfc4", "b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc"),
+    "protenix": ("v2.0.0-14-g85767b8", "85767b811c40ed46e73a9b39519cf6bfca8701ba"),
     "opendde": ("v1.2.0", "9d0d9c975178074c1ce722d2d6eefac8b7057062"),
     "bioemu2": ("v0.1.0rc0-14-g8d4a2b7", "8d4a2b7238716a94543ceaf411dfe32f99c1ae7c"),
     "esm3dg": ("gc55db53", "c55db530f67dcaefb083954750af66212e4da76b"),
@@ -650,10 +708,34 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def canonical_digest(value) -> str:
+    return digest(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
+
+
+def registered_revisions():
+    return {
+        (tool, revision.sha): (revision.id, canonical_digest(revision.raw))
+        for tool in TOOLS
+        if (registry := lock(tool)) is not None
+        for revision in registry.revisions
+    }
+
+
+def test_every_registered_revision_is_frozen():
+    """A new revision fails here until its row is appended; an edited one fails for good."""
+    registered = registered_revisions()
+    changed = {key for key in FROZEN_REVISIONS.keys() & registered.keys()
+               if FROZEN_REVISIONS[key] != registered[key]}
+    assert changed == set()
+    assert FROZEN_REVISIONS.keys() - registered.keys() == set(), "a revision was removed"
+    assert registered.keys() - FROZEN_REVISIONS.keys() == set(), "append a FROZEN_REVISIONS row"
+
+
 @pytest.mark.parametrize("tool", HISTORY)
 def test_registered_history_is_append_only(tool):
     identifier, sha = HISTORY[tool]
     registered = lock(tool)
+    assert registered.revisions[0].sha == sha
     assert registered.select(sha).id == identifier
     assert registered.by_id(identifier).sha == sha
     assert registered.select(sha).adapter_api == 1

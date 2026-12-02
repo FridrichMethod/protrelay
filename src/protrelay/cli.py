@@ -10,6 +10,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from .contracts import NativeInvocation
+from .revisions import UnregisteredRevision
 from .tools import TOOLS, adapter
 
 
@@ -75,7 +76,18 @@ def main(argv=None):
         if args.apply:
             if not args.source or not args.destination:
                 parser.error("--apply requires --source and --destination")
-            result = install_runtime(args.tool, args.profile, args.source, args.destination)
+            profiles = install_plan(args.tool)["locked_profiles"]
+            if not profiles:
+                parser.error(f"Use the upstream installation recipe for {args.tool}")
+            if args.profile not in profiles:
+                parser.error(
+                    f"{args.tool} has no locked profile {args.profile!r}; "
+                    f"locked profiles: {', '.join(profiles)}"
+                )
+            try:
+                result = install_runtime(args.tool, args.profile, args.source, args.destination)
+            except UnregisteredRevision as error:
+                parser.error(str(error))
         else:
             result = install_plan(args.tool)
     print(json.dumps(result, indent=2, allow_nan=False))

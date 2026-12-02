@@ -45,6 +45,17 @@ PROFILE = {
 
 # Read before any test redirects the registry, so helpers keep returning the shipped lock.
 SHIPPED = json.loads(revisions.lock_path("bioemu2").read_text())
+# The model identity carries the registered weights of the shipped revision.
+WEIGHTS = {
+    role: {"sha256": artifact["sha256"], "size": 1}
+    for role, artifact in zip(
+        ("checkpoint", "config"),
+        (
+            next(a for a in SHIPPED["revisions"][0]["artifacts"] if a["id"] == name)
+            for name in ("checkpoint.ckpt", "config.yaml")
+        ),
+    )
+}
 
 
 def _real_document():
@@ -102,7 +113,7 @@ def _spec(root, sha, *, identity_file=False):
         "runtime": runtime,
         "profile": dict(PROFILE),
     }
-    identity = {"source_sha": sha, "assets": {}}
+    identity = {"source_sha": sha, "assets": copy.deepcopy(WEIGHTS)}
     if identity_file:
         runtime["asset_identity"] = str(root / "identity.json")
         Path(runtime["asset_identity"]).write_text(json.dumps(identity))
@@ -165,7 +176,7 @@ def test_prepare_accepts_registered_revision_and_keeps_the_request_shape(tmp_pat
     path = Path(inv.settings["request"])
     request = json.loads(path.read_bytes())
     assert set(request) == REQUEST_KEYS
-    assert request["model_identity"] == {"source_sha": _first_sha(), "assets": {}}
+    assert request["model_identity"] == {"source_sha": _first_sha(), "assets": WEIGHTS}
     assert path.read_bytes() == json.dumps(request, sort_keys=True, allow_nan=False).encode()
     assert inv.settings["request_sha256"] == file_digest(path)
 
@@ -173,7 +184,7 @@ def test_prepare_accepts_registered_revision_and_keeps_the_request_shape(tmp_pat
 def test_prepare_refuses_an_adapter_api_the_adapter_does_not_serve(tmp_path, use_lock):
     use_lock(_two_revisions(second_api=2))
     spec, _ = _spec(tmp_path / "second", SECOND)
-    with pytest.raises(ValueError, match=r"adapter_api 2.*supports \[1\]"):
+    with pytest.raises(ValueError, match=r"needs adapter_api 2; this adapter serves \[1\]"):
         bioemu2.prepare(spec, tmp_path / "second" / "run")
     assert not (tmp_path / "second" / "run" / "request.json").exists()
     # The earlier revision of the same lock is unaffected.
@@ -218,7 +229,9 @@ def test_receipt_must_name_the_revision_the_stored_request_declares(tmp_path, us
     _finish(inv, atoms, SECOND)  # registered, but not the revision this request declares
     result = bioemu2.collect(inv, "m")
     assert result.state == "failed"
-    assert "receipt source, request, profile or seed differs" in result.metadata["reason"]
+    reason = result.metadata["reason"]
+    assert f"receipt source_sha '{SECOND}' differs from the stored request's" in reason
+    assert _first_sha() in reason
 
 
 def test_receipt_of_an_unknown_revision_is_refused(tmp_path):
@@ -227,7 +240,7 @@ def test_receipt_of_an_unknown_revision_is_refused(tmp_path):
     _finish(inv, atoms, "d" * 40)
     result = bioemu2.collect(inv, "m")
     assert result.state == "failed"
-    assert "receipt source, request, profile or seed differs" in result.metadata["reason"]
+    assert f"receipt source_sha '{'d' * 40}' differs" in result.metadata["reason"]
 
 
 def test_receipt_revision_must_still_be_registered(tmp_path, use_lock):
@@ -324,7 +337,7 @@ def test_driver_refuses_duplicate_keys_and_an_absent_lock(tmp_path):
     duplicate.write_text('{"schema_version": 2, "schema_version": 2, "revisions": []}')
     with pytest.raises(ValueError, match="Duplicate JSON key"):
         driver.registered_revisions(duplicate)
-    with pytest.raises(ValueError, match="Invalid BioEmu2 lock"):
+    with pytest.raises(ValueError, match="Invalid revision lock"):
         driver.registered_revisions(tmp_path / "absent.json")
 
 
@@ -384,8 +397,12 @@ def test_runtime_refuses_an_adapter_api_it_cannot_serve(tmp_path, checkout, use_
 def test_runtime_refuses_a_request_that_declares_another_revision(tmp_path, checkout, use_lock):
     source, head = checkout
     use_lock(_lock_for(head))
-    with pytest.raises(ValueError, match="requested model identity"):
+    with pytest.raises(ValueError, match=f"is at {head}, not the requested source_sha"):
         driver.Runtime(_runtime_request(tmp_path, source, _first_sha()))
+    request = _runtime_request(tmp_path, source, head)
+    del request["model_identity"]["source_sha"]
+    with pytest.raises(ValueError, match="not the requested source_sha None"):
+        driver.Runtime(request)
 
 
 def test_runtime_refuses_uncommitted_changes_of_a_registered_checkout(tmp_path, checkout, use_lock):
@@ -468,3 +485,43 @@ def test_driver_script_starts_without_protrelay():
         driver.__file__,
     )
     assert "--request" in out
+
+
+@pytest.mark.parametrize("identity", [{}, {"source_sha": None}, {"source_sha": 7}])
+def test_prepare_refuses_an_identity_without_a_registered_source_sha(tmp_path, identity):
+    spec, _ = _spec(tmp_path, _first_sha())
+    spec["model_identity"] = {**identity, "assets": copy.deepcopy(WEIGHTS)}
+    with pytest.raises(revisions.UnregisteredRevision, match="not registered") as caught:
+        bioemu2.prepare(spec, tmp_path / "run")
+    assert _first_sha() in str(caught.value)
+    assert not (tmp_path / "run" / "request.json").exists()
+
+
+@pytest.mark.parametrize("role", ["checkpoint", "config"])
+def test_prepare_refuses_weights_the_revision_does_not_register(tmp_path, role):
+    spec, _ = _spec(tmp_path, _first_sha())
+    spec["model_identity"]["assets"][role]["sha256"] = "0" * 64
+    with pytest.raises(ValueError, match=f"{role} sha256 '0+' differs from"):
+        bioemu2.prepare(spec, tmp_path / "run")
+    del spec["model_identity"]["assets"][role]
+    with pytest.raises(ValueError, match=f"{role} sha256 None differs from"):
+        bioemu2.prepare(spec, tmp_path / "missing")
+
+
+def test_prepare_refuses_an_unregistered_model_name(tmp_path):
+    spec, _ = _spec(tmp_path, _first_sha())
+    spec["model_identity"]["name"] = "bioemu2-other"
+    with pytest.raises(ValueError, match="'bioemu2-other' is not registered"):
+        bioemu2.prepare(spec, tmp_path / "run")
+    spec["model_identity"]["name"] = "bioemu2-preview"
+    bioemu2.prepare(spec, tmp_path / "named")
+
+
+def test_missing_stored_request_of_an_invalid_receipt_is_a_failure(tmp_path):
+    spec, atoms = _spec(tmp_path, _first_sha())
+    inv = bioemu2.prepare(spec, tmp_path / "run")
+    _finish(inv, atoms, SECOND)
+    Path(inv.settings["request"]).unlink()
+    result = bioemu2.collect(inv, "member")
+    assert result.state == "failed"
+    assert "Stored BioEmu2 request" in result.metadata["reason"]

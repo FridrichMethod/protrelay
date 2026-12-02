@@ -1,7 +1,8 @@
 # BioEmu2
 
-The adapter uses the source revision, checkpoint and config in lock.json. Check
-out that revision into a clean location, create a Python >=3.12 venv, and use
+The adapter uses the source revisions, checkpoints and configs registered in
+lock.json. Check out the source.sha of the revision you intend to run into a
+clean location, create a Python >=3.12 venv, and use
 its Python to install the checkout with the appropriate CUDA extra, for example
 `python -m pip install -e ".[cuda]"` from the source root. Editable source is
 required for the driver's source identity check. For CUDA 12, follow the

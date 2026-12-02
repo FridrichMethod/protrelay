@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import math
+import re
 import runpy
 import subprocess
 import sys
@@ -17,53 +19,137 @@ RNG_POLICY = "ligandmpnn-native-draw-seed-after-model-init-v1"
 # This module runs inside the vendor process and cannot import protrelay, so it reads the
 # schema 2 lock.json beside it with the standard library instead of protrelay.revisions.
 ADAPTER_API = frozenset({1})
-SCHEMA_VERSION = 2
+_SHA = re.compile(r"[0-9a-f]{40}")
 
 
-def _registered_drivers(lock_path: Path) -> list[tuple[str, object, str]]:
-    """Return (id, adapter_api, sha256 of upstream run.py) for each registered revision."""
+def _strict_pairs(items):
+    """Refuse a JSON object that repeats a key, as protrelay.revisions does."""
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def _strict_constant(name):
+    raise ValueError(f"Non-finite JSON constant {name}")
+
+
+def _strict_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite JSON number {text}")
+    return value
+
+
+def read_lock_revisions(path):
+    """Return the revisions of a schema 2 lock after checking the fields native code reads.
+
+    Native drivers cannot import protrelay, so each carries this reader verbatim; the test
+    suite requires the copies to stay identical and to refuse what protrelay.revisions refuses
+    in those fields.
+    """
     try:
-        document = json.loads(lock_path.read_text(encoding="utf-8"))
-        if document["schema_version"] != SCHEMA_VERSION:
-            raise ValueError(f"schema_version must be {SCHEMA_VERSION}")
-        drivers = []
-        for revision in document["revisions"]:
-            guarded = revision.get("guarded_files")
-            if (
-                guarded is not None
-                and guarded["root"] == "."
-                and "run.py" in guarded["files"]
-            ):
-                drivers.append(
-                    (
-                        revision["id"],
-                        revision["adapter_api"],
-                        guarded["files"]["run.py"],
-                    )
-                )
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        raise ValueError(
-            f"Cannot use the LigandMPNN revision lock {lock_path}: {error}"
-        ) from error
+        document = json.loads(
+            Path(path).read_text(encoding="utf-8"),
+            object_pairs_hook=_strict_pairs,
+            parse_constant=_strict_constant,
+            parse_float=_strict_float,
+        )
+        version = document["schema_version"]
+        if type(version) is not int or version != 2:
+            raise ValueError("schema_version must be the integer 2")
+        entries = document["revisions"]
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("revisions must be a non-empty list")
+        ids, shas = set(), set()
+        for entry in entries:
+            identifier, api, sha = entry["id"], entry["adapter_api"], entry["source"]["sha"]
+            if not isinstance(identifier, str) or not identifier or identifier in ids:
+                raise ValueError(f"revision id {identifier!r} is missing or repeated")
+            if type(api) is not int or api < 1:
+                raise ValueError(f"revision {identifier} adapter_api must be an integer >= 1")
+            if not isinstance(sha, str) or _SHA.fullmatch(sha) is None or sha in shas:
+                raise ValueError(f"revision {identifier} source.sha {sha!r} is invalid or repeated")
+            for key in ("models", "artifacts"):
+                items = entry.get(key, [])
+                if not isinstance(items, list) or not all(
+                    isinstance(item, dict) and isinstance(item.get("id"), str) for item in items
+                ):
+                    raise ValueError(f"revision {identifier} {key} must be a list of ids")
+            ids.add(identifier)
+            shas.add(sha)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+        raise ValueError(f"Invalid revision lock {path}: {error}") from error
+    return entries
+
+
+def _registered_drivers(lock_path: Path) -> list[tuple[str, str, int, dict[str, str]]]:
+    """Return (id, source sha, adapter_api, guarded files) of every registered revision.
+
+    Every revision must guard ``run.py`` under the checkout root ``.``; the resident refuses a
+    lock whose guard it cannot verify instead of skipping that revision.
+    """
+    drivers = []
+    for revision in read_lock_revisions(lock_path):
+        guarded = revision.get("guarded_files")
+        files = guarded.get("files") if isinstance(guarded, dict) else None
+        if (
+            not isinstance(files, dict)
+            or guarded.get("root") != "."
+            or not isinstance(files.get("run.py"), str)
+            or any(
+                not isinstance(name, str) or name.startswith("/") or ".." in name.split("/")
+                for name in files
+            )
+        ):
+            raise ValueError(
+                f"LigandMPNN revision {revision['id']} must guard run.py and other files "
+                "relative to the checkout root '.'"
+            )
+        drivers.append(
+            (revision["id"], revision["source"]["sha"], revision["adapter_api"], dict(files))
+        )
     return drivers
 
 
-def _require_registered(digest: str, lock_path: Path) -> None:
-    """Refuse a run.py whose digest no supported registered revision declares."""
+def _sha256(path: Path) -> str | None:
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+
+def _require_registered(source: Path, digest: str, lock_path: Path) -> tuple[str, str]:
+    """Return (id, sha) of the registered revision whose guarded files the checkout reproduces."""
     drivers = _registered_drivers(lock_path)
-    matching = [(name, api) for name, api, known in drivers if known == digest]
+    listing = ", ".join(f"{name}={sha} (run.py {files['run.py']})" for name, sha, _, files in drivers)
+    matching = [driver for driver in drivers if driver[3]["run.py"] == digest]
     if not matching:
-        registered = ", ".join(f"{name}={known}" for name, _, known in drivers)
         raise ValueError(
             "Unsupported LigandMPNN run.py for resident execution: "
-            f"sha256 {digest} is not registered; registered: {registered}"
+            f"sha256 {digest} is not registered; registered: {listing}"
         )
-    if not any(type(api) is int and api in ADAPTER_API for _, api in matching):
-        name, api = matching[0]
+    verified = [
+        (name, sha, api)
+        for name, sha, api, files in matching
+        if all(
+            _sha256(source / relative) == expected
+            for relative, expected in files.items()
+            if relative != "run.py"
+        )
+    ]
+    if not verified:
         raise ValueError(
-            f"LigandMPNN revision {name} needs adapter_api {api!r}; "
-            f"this adapter supports {sorted(ADAPTER_API)}"
+            f"LigandMPNN checkout {source} matches run.py of {[m[0] for m in matching]} but "
+            f"not their other guarded files; registered: {listing}"
         )
+    unserved = [(name, api) for name, _, api in verified if api not in ADAPTER_API]
+    if unserved:
+        raise ValueError(
+            f"LigandMPNN revisions {unserved} match the checkout but this adapter supports "
+            f"adapter_api {sorted(ADAPTER_API)}; registered: {listing}"
+        )
+    name, sha, _ = verified[0]
+    return name, sha
 
 
 def _load_driver(source: Path, lock_path: Path | None = None) -> dict:
@@ -71,6 +157,7 @@ def _load_driver(source: Path, lock_path: Path | None = None) -> dict:
     driver = source / "run.py"
     original = driver.read_bytes()
     _require_registered(
+        source,
         hashlib.sha256(original).hexdigest(),
         lock_path or Path(__file__).with_name("lock.json"),
     )

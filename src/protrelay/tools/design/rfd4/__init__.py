@@ -27,6 +27,9 @@ from . import _rfd4_driver
 from .chemistry import verify_target_chemistry
 from .inventory import cif_block, source_inventory
 
+# adapter_api levels of the lock.json revisions that this adapter serves.
+ADAPTER_API = frozenset({1})
+
 HERE = Path(__file__).resolve().parent
 CHARGE_POLICY = "locked-CCD-canonical-protomer/raw-unknown-only-v1"
 

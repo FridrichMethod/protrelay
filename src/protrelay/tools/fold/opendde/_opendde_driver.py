@@ -9,46 +9,91 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import math
+import re
 import subprocess
 from pathlib import Path
 
 ADAPTER_API = frozenset({1})
 CHECKPOINT_ARTIFACT = "opendde.pt"
-_LOCK_SCHEMA = 2
+ASSET_ROLES = frozenset({"checkpoint", "ccd_components_file", "ccd_components_rdkit_mol_file"})
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _strict_pairs(items):
+    """Refuse a JSON object that repeats a key, as protrelay.revisions does."""
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError(f"Duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def _strict_constant(name):
+    raise ValueError(f"Non-finite JSON constant {name}")
+
+
+def _strict_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"Non-finite JSON number {text}")
+    return value
+
+
+def read_lock_revisions(path):
+    """Return the revisions of a schema 2 lock after checking the fields native code reads.
+
+    Native drivers cannot import protrelay, so each carries this reader verbatim; the test
+    suite requires the copies to stay identical and to refuse what protrelay.revisions refuses
+    in those fields.
+    """
+    try:
+        document = json.loads(
+            Path(path).read_text(encoding="utf-8"),
+            object_pairs_hook=_strict_pairs,
+            parse_constant=_strict_constant,
+            parse_float=_strict_float,
+        )
+        version = document["schema_version"]
+        if type(version) is not int or version != 2:
+            raise ValueError("schema_version must be the integer 2")
+        entries = document["revisions"]
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("revisions must be a non-empty list")
+        ids, shas = set(), set()
+        for entry in entries:
+            identifier, api, sha = entry["id"], entry["adapter_api"], entry["source"]["sha"]
+            if not isinstance(identifier, str) or not identifier or identifier in ids:
+                raise ValueError(f"revision id {identifier!r} is missing or repeated")
+            if type(api) is not int or api < 1:
+                raise ValueError(f"revision {identifier} adapter_api must be an integer >= 1")
+            if not isinstance(sha, str) or _SHA.fullmatch(sha) is None or sha in shas:
+                raise ValueError(f"revision {identifier} source.sha {sha!r} is invalid or repeated")
+            for key in ("models", "artifacts"):
+                items = entry.get(key, [])
+                if not isinstance(items, list) or not all(
+                    isinstance(item, dict) and isinstance(item.get("id"), str) for item in items
+                ):
+                    raise ValueError(f"revision {identifier} {key} must be a list of ids")
+            ids.add(identifier)
+            shas.add(sha)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
+        raise ValueError(f"Invalid revision lock {path}: {error}") from error
+    return entries
 
 
 def _revisions(lock_path=None):
     """Read the registered revisions of the sibling lock with the standard library."""
     path = Path(lock_path) if lock_path is not None else Path(__file__).with_name("lock.json")
-    try:
-        document = json.loads(path.read_text(encoding="utf-8"))
-        version = document["schema_version"]
-        if type(version) is not int or version != _LOCK_SCHEMA:
-            raise ValueError(f"schema_version must be {_LOCK_SCHEMA}")
-        revisions = document["revisions"]
-        if not isinstance(revisions, list) or not revisions:
-            raise ValueError("revisions must be a non-empty list")
-        for entry in revisions:
-            if (
-                not isinstance(entry["id"], str)
-                or type(entry["adapter_api"]) is not int
-                or not isinstance(entry["source"]["sha"], str)
-                or not all(isinstance(model["id"], str) for model in entry["models"])
-                or not all(isinstance(item["id"], str) for item in entry["artifacts"])
-            ):
-                raise ValueError(f"malformed revision {entry['id']!r}")
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        raise ValueError(f"Invalid OpenDDE lock {path}: {error!r}") from error
-    return revisions
+    return read_lock_revisions(path)
 
 
 def _listing(revisions):
     return ", ".join(f"{entry['id']}={entry['source']['sha']}" for entry in revisions)
 
 
-def registered_revision(source_sha, lock_path=None):
-    """Return the lock entry whose source.sha is exactly this 40-hex string."""
-    revisions = _revisions(lock_path)
+def _select(revisions, source_sha):
     for entry in revisions:
         if isinstance(source_sha, str) and entry["source"]["sha"] == source_sha:
             return entry
@@ -58,9 +103,14 @@ def registered_revision(source_sha, lock_path=None):
     )
 
 
+def registered_revision(source_sha, lock_path=None):
+    """Return the lock entry whose source.sha is exactly this 40-hex string."""
+    return _select(_revisions(lock_path), source_sha)
+
+
 def checkpoint_sha256(entry):
     """Return the registered sha256 of the revision's checkpoint artifact."""
-    for artifact in entry["artifacts"]:
+    for artifact in entry.get("artifacts", []):
         if artifact["id"] == CHECKPOINT_ARTIFACT:
             digest = artifact.get("sha256")
             if isinstance(digest, str):
@@ -71,7 +121,7 @@ def checkpoint_sha256(entry):
 
 def default_model(entry):
     """Return the revision's model id when it registers exactly one, else require a declaration."""
-    models = [model["id"] for model in entry["models"]]
+    models = [model["id"] for model in entry.get("models", [])]
     if len(models) != 1:
         raise ValueError(
             f"OpenDDE revision {entry['id']} registers models {models}; declare model_name"
@@ -96,44 +146,54 @@ def __getattr__(name):
 def verify_binding(binding, *, model_name=None, lock_path=None):
     """Check the registered source, model and all asset bytes before importing the vendor."""
     source = Path(binding["source_dir"]).resolve(strict=True)
-    entry = registered_revision(binding["source_sha"], lock_path)
-    if model_name is None:
-        model_name = default_model(entry)
-    revision = subprocess.check_output(
-        ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
-    ).strip()
-    if revision != binding["source_sha"]:
-        raise ValueError("OpenDDE source is not the pinned revision")
+    revisions = _revisions(lock_path)
+    declared = binding["source_sha"]
+    entry = _select(revisions, declared)
     if entry["adapter_api"] not in ADAPTER_API:
         raise ValueError(
             f"OpenDDE revision {entry['id']} needs adapter_api {entry['adapter_api']}; "
             f"this adapter supports {sorted(ADAPTER_API)}"
         )
-    models = [model["id"] for model in entry["models"]]
+    if model_name is None:
+        model_name = default_model(entry)
+    models = [model["id"] for model in entry.get("models", [])]
     if model_name not in models:
         raise ValueError(
             f"OpenDDE model {model_name!r} is not registered for revision {entry['id']}; "
             f"registered models: {models}"
         )
+    revision = subprocess.check_output(
+        ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
+    ).strip()
+    if revision != declared:
+        raise ValueError(
+            f"OpenDDE checkout {source} is at {revision}, not the declared source_sha "
+            f"{declared}; registered: {_listing(revisions)}"
+        )
     if subprocess.run(
         ["git", "-C", str(source), "diff", "--quiet", "HEAD"], check=False
     ).returncode:
-        raise ValueError("OpenDDE source has unbound modifications")
+        raise ValueError(f"OpenDDE checkout {source} has unbound modifications")
     assets = binding["assets"]
-    if (
-        set(assets)
-        != {"checkpoint", "ccd_components_file", "ccd_components_rdkit_mol_file"}
-        or assets["checkpoint"]["sha256"] != checkpoint_sha256(entry)
-    ):
-        raise ValueError("OpenDDE checkpoint/common assets must be explicitly bound")
-    for item in assets.values():
+    if set(assets) != ASSET_ROLES:
+        raise ValueError(
+            f"OpenDDE binds asset roles {sorted(assets)}; expected {sorted(ASSET_ROLES)}"
+        )
+    expected = checkpoint_sha256(entry)
+    if assets["checkpoint"]["sha256"] != expected:
+        raise ValueError(
+            f"OpenDDE checkpoint sha256 {assets['checkpoint']['sha256']} differs from "
+            f"{CHECKPOINT_ARTIFACT} {expected} of revision {entry['id']}"
+        )
+    for role, item in assets.items():
         with Path(item["path"]).open("rb") as handle:
             digest = hashlib.file_digest(handle, "sha256").hexdigest()
-        if (
-            digest != item["sha256"]
-            or Path(item["path"]).stat().st_size != item["size"]
-        ):
-            raise ValueError("OpenDDE asset digest mismatch")
+        size = Path(item["path"]).stat().st_size
+        if digest != item["sha256"] or size != item["size"]:
+            raise ValueError(
+                f"OpenDDE {role} {item['path']} has sha256 {digest} and size {size}; "
+                f"bound {item['sha256']} and {item['size']}"
+            )
     return source
 
 

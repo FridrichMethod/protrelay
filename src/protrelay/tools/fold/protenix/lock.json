@@ -9,7 +9,7 @@
   "entrypoint": "python",
   "revisions": [
     {
-      "id": "g85767b8",
+      "id": "v2.0.0-14-g85767b8",
       "adapter_api": 1,
       "source": {
         "url": "https://github.com/bytedance/Protenix.git",

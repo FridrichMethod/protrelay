@@ -1,7 +1,8 @@
 # Absolute stability predictor
 
-Both variants use a Python interpreter binding and the same upstream source
-revision in lock.json. Provision a separate Python 3.12 Conda prefix and a
+Both variants use a Python interpreter binding and the same registered upstream
+source revisions in lock.json; check out the source.sha of the one you intend to
+run. Provision a separate Python 3.12 Conda prefix and a
 PyTorch build for the site GPU. Install the upstream project there and install
 the Git revision of the esm dependency declared under transitive_sources. The
 recorded installation uses the biotite override in metadata_overrides.

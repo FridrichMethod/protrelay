@@ -13,6 +13,7 @@ entries are append-only: a new revision is added next to the old ones.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import posixpath
@@ -210,23 +211,34 @@ def _validate(document: Any) -> None:
 
 @dataclass(frozen=True, eq=False)
 class Revision:
-    """One registered source revision. Treat every mapping it exposes as read-only."""
+    """One registered source revision.
+
+    The registry is cached per process, so ``source``, ``models``, ``artifact()``,
+    ``guarded`` and ``environments`` return copies. ``raw`` is the parsed entry itself:
+    read it, never modify it.
+    """
 
     tool: str
     id: str
     adapter_api: int
     code_license: str | None
-    source: dict
-    models: tuple[dict, ...]
     raw: dict
 
     @property
     def sha(self) -> str:
-        return self.source["sha"]
+        return self.raw["source"]["sha"]
+
+    @property
+    def source(self) -> dict:
+        return copy.deepcopy(self.raw["source"])
+
+    @property
+    def models(self) -> tuple[dict, ...]:
+        return tuple(copy.deepcopy(model) for model in self.raw.get("models", ()))
 
     @property
     def model_ids(self) -> tuple[str, ...]:
-        return tuple(model["id"] for model in self.models)
+        return tuple(model["id"] for model in self.raw.get("models", ()))
 
     @property
     def environments(self) -> dict[str, str]:
@@ -239,14 +251,23 @@ class Revision:
         return None if guarded is None else (guarded["root"], dict(guarded["files"]))
 
     def artifact(self, id: str) -> dict:
-        """Return the declared artifact, or fail with the list of artifact ids."""
+        """Return a copy of the declared artifact, or fail with the list of artifact ids."""
         for artifact in self.raw.get("artifacts", ()):
             if artifact["id"] == id:
-                return artifact
+                return copy.deepcopy(artifact)
         known = [artifact["id"] for artifact in self.raw.get("artifacts", ())]
         raise ValueError(
             f"{self.tool} revision {self.id} has no artifact {id!r}; artifacts: {known}"
         )
+
+    def require_api(self, served: frozenset[int] | set[int]) -> Revision:
+        """Return self when the adapter serves this revision's adapter_api level, else refuse."""
+        if self.adapter_api not in served:
+            raise ValueError(
+                f"{self.tool} revision {self.id} ({self.sha}) needs adapter_api "
+                f"{self.adapter_api}; this adapter serves {sorted(served)}"
+            )
+        return self
 
 
 @dataclass(frozen=True, eq=False)
@@ -308,8 +329,6 @@ def parse_lock(text: str, tool: str) -> Lock:
             id=entry["id"],
             adapter_api=entry["adapter_api"],
             code_license=entry.get("code_license"),
-            source=entry["source"],
-            models=tuple(entry.get("models", ())),
             raw=entry,
         )
         for entry in document["revisions"]

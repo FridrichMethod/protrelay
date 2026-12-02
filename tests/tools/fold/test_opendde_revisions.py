@@ -172,9 +172,10 @@ print(json.dumps([driver.SOURCE_SHA, driver.CHECKPOINT_SHA, resident.RNG_POLICY]
     [
         (lambda d: d.update(schema_version=1), "schema_version"),
         (lambda d: d.update(revisions=[]), "non-empty"),
-        (lambda d: d["revisions"][0].pop("models"), "models"),
-        (lambda d: d["revisions"][0].update(adapter_api="1"), "malformed"),
-        (lambda d: d["revisions"][0].update(adapter_api=True), "malformed"),
+        (lambda d: d["revisions"][0]["models"].append({"name": "x"}), "models"),
+        (lambda d: d["revisions"][0].update(adapter_api="1"), "adapter_api"),
+        (lambda d: d["revisions"][0].update(adapter_api=True), "adapter_api"),
+        (lambda d: d["revisions"].append(d["revisions"][0]), "repeated"),
     ],
 )
 def test_malformed_lock_is_refused(tmp_path, mutate, message):
@@ -184,7 +185,7 @@ def test_malformed_lock_is_refused(tmp_path, mutate, message):
     path.write_text(json.dumps(document))
     with pytest.raises(ValueError, match=message):
         driver.registered_revision(SHA_A, path)
-    with pytest.raises(ValueError, match="Invalid OpenDDE lock"):
+    with pytest.raises(ValueError, match="Invalid revision lock"):
         driver.registered_revision(SHA_A, tmp_path / "missing.json")
 
 
@@ -217,7 +218,7 @@ def test_checkout_head_must_equal_the_declared_revision(tmp_path, source):
     root, sha = source
     binding, digest = bind_checkpoint(tmp_path, root, sha)
     lock = write_lock(tmp_path / "lock.json", revision(SHA_A, checkpoint=digest))
-    with pytest.raises(ValueError, match="not the pinned revision"):
+    with pytest.raises(ValueError, match=f"is at {sha}, not the declared source_sha {SHA_A}"):
         verify({**binding, "source_sha": SHA_A}, lock)
 
 
@@ -235,7 +236,7 @@ def test_wrong_checkpoint_digest_is_refused(tmp_path, source):
     binding, digest = bind_checkpoint(tmp_path, root, sha)
     lock = write_lock(tmp_path / "lock.json", revision(sha, checkpoint=CHECKPOINT_B))
     assert digest != CHECKPOINT_B
-    with pytest.raises(ValueError, match="explicitly bound"):
+    with pytest.raises(ValueError, match=f"sha256 {digest} differs from opendde.pt {CHECKPOINT_B}"):
         verify(binding, lock)
 
 
@@ -248,15 +249,15 @@ def test_asset_role_set_and_bytes_are_checked(tmp_path, source):
     extra = copy.deepcopy(binding)
     extra["assets"]["extra"] = extra["assets"]["checkpoint"]
     for changed in (missing, extra):
-        with pytest.raises(ValueError, match="explicitly bound"):
+        with pytest.raises(ValueError, match="binds asset roles"):
             verify(changed, lock)
     stale = copy.deepcopy(binding)
     stale["assets"]["ccd_components_file"]["sha256"] = "0" * 64
-    with pytest.raises(ValueError, match="asset digest mismatch"):
+    with pytest.raises(ValueError, match="ccd_components_file .* has sha256"):
         verify(stale, lock)
     resized = copy.deepcopy(binding)
     resized["assets"]["ccd_components_file"]["size"] += 1
-    with pytest.raises(ValueError, match="asset digest mismatch"):
+    with pytest.raises(ValueError, match="ccd_components_file .* has sha256"):
         verify(resized, lock)
 
 
@@ -276,6 +277,20 @@ def test_adapter_api_mismatch_is_refused(tmp_path, source):
     lock = write_lock(tmp_path / "lock.json", revision(sha, checkpoint=digest, api=2))
     with pytest.raises(ValueError, match=r"needs adapter_api 2.*supports \[1\]"):
         verify(binding, lock)
+
+
+def test_launch_without_a_model_name_needs_a_single_registered_model(tmp_path, source):
+    root, sha = source
+    binding, digest = bind_checkpoint(tmp_path, root, sha)
+    single = write_lock(tmp_path / "single.json", revision(sha, checkpoint=digest))
+    assert driver.verify_binding(binding, lock_path=single) == root.resolve()
+    several = write_lock(
+        tmp_path / "several.json",
+        revision(sha, checkpoint=digest, models=("opendde_v1", "opendde_large")),
+    )
+    with pytest.raises(ValueError, match="declare model_name"):
+        driver.verify_binding(binding, lock_path=several)
+    assert verify(binding, several, "opendde_large") == root.resolve()
 
 
 def test_checkpoint_digest_is_looked_up_by_artifact_id():
@@ -322,7 +337,7 @@ def test_revision_is_selected_by_sha_not_by_position(tmp_path, source):
         revision(SHA_A, id="rA", checkpoint=digest),
         revision(sha, id="rB", checkpoint=CHECKPOINT_A),
     )
-    with pytest.raises(ValueError, match="explicitly bound"):
+    with pytest.raises(ValueError, match="differs from opendde.pt"):
         verify(binding, swapped)
 
 
@@ -388,12 +403,40 @@ def test_prepare_resolves_the_model_from_the_declared_revision(tmp_path):
         assert resident["request"]["model"] == {"name": "opendde_v1"}
 
 
-def test_prepare_prefers_the_runtime_model_name(tmp_path):
-    resident = request_model({"runtime": {"model_name": "opendde_other"}}, tmp_path)
-    assert resident["request"]["model"] == {"name": "opendde_other"}
-    assert resident["compatibility"]["model"] == {"name": "opendde_other"}
-    with pytest.raises(ValueError, match="model_name must be a string"):
-        opendde.prepare({"molecule": molecule(), "runtime": {"model_name": 3}}, tmp_path / "bad")
+def test_prepare_takes_a_registered_runtime_model_name(tmp_path):
+    resident = request_model({"runtime": {"model_name": "opendde_v1"}}, tmp_path / "named")
+    assert resident["request"]["model"] == {"name": "opendde_v1"}
+    assert resident["compatibility"]["model"] == {"name": "opendde_v1"}
+    unset = request_model({"runtime": {"model_name": None}}, tmp_path / "unset")
+    assert unset["request"]["model"] == {"name": "opendde_v1"}
+    for index, name in enumerate(("opendde_other", "", 3)):
+        with pytest.raises(ValueError, match="is not registered for revision v1.2.0") as caught:
+            opendde.prepare(
+                {"molecule": molecule(), "runtime": {"model_name": name}}, tmp_path / str(index)
+            )
+        assert "registered models: ['opendde_v1']" in str(caught.value)
+
+
+def test_a_runtime_model_name_does_not_bypass_the_revision_registry(tmp_path, patched_registry):
+    patched_registry(
+        revision(SHA_A, id="rA", models=("opendde_v1",)),
+        revision(SHA_B, id="rB", models=("opendde_v2",)),
+    )
+    named = {"model_name": "opendde_v1"}
+    with pytest.raises(ValueError, match="declare runtime.source_sha"):
+        opendde.prepare({"molecule": molecule(), "runtime": named}, tmp_path / "none")
+    with pytest.raises(revisions.UnregisteredRevision, match="not registered"):
+        opendde.prepare(
+            {"molecule": molecule(), "runtime": {**named, "source_sha": "c" * 40}},
+            tmp_path / "unregistered",
+        )
+    with pytest.raises(ValueError, match="'opendde_v1' is not registered for revision rB"):
+        opendde.prepare(
+            {"molecule": molecule(), "runtime": {**named, "source_sha": SHA_B}},
+            tmp_path / "other",
+        )
+    resident = request_model({"runtime": {**named, "source_sha": SHA_A}}, tmp_path / "ok")
+    assert resident["request"]["model"] == {"name": "opendde_v1"}
 
 
 def test_prepare_refuses_an_unregistered_runtime_revision(tmp_path):
@@ -459,8 +502,9 @@ def native_package(monkeypatch):
 
 @pytest.mark.parametrize("name", ["opendde_v1", "opendde_other"])
 def test_resident_verifies_and_launches_the_requested_model(
-    name, tmp_path, native_package, monkeypatch
+    name, tmp_path, native_package, monkeypatch, patched_registry
 ):
+    patched_registry(revision(SHA_A, models=("opendde_v1", "opendde_other")))
     resident = importlib.import_module("_protrelay_native.resident")
     seen = {}
 
@@ -501,7 +545,7 @@ def test_resident_verifies_and_launches_the_requested_model(
         "molecule": molecule(),
         "runtime": {
             "source_dir": str(tmp_path),
-            "source_sha": revisions.lock("opendde").sole().sha,
+            "source_sha": SHA_A,
             "model_name": name,
             "assets": assets,
         },

@@ -3,8 +3,9 @@
 Every tool with a vendor source declares the source revisions its adapter supports in
 one place: the `revisions` list of the `lock.json` beside the adapter. A revision is
 selected by the full 40-hex `source.sha` of the vendor checkout. The `id` is only a
-label. No revision-bound value (source sha, checkpoint digest, guarded file digest,
-model name) is written in Python.
+label. Source shas, checkpoint digests, guarded file digests and registered model ids
+live in the lock, not in Python; the remaining revision-bound literals are listed under
+[Limits](#limits).
 
 `colabfold` is a search service with no vendor source and has no registry. Its
 `lock.json` keeps the pre-registry layout.
@@ -19,7 +20,7 @@ model name) is written in Python.
 | `id` | Label matching `[A-Za-z0-9._+-]+`, never a hex digest, unique in the lock. The upstream tag when the sha is exactly a tag (`v1.2.0`), else `git describe --tags --long` (`v0.3.2-150-gbbf7e8f`), else `g` plus the 7-hex abbreviation when the upstream has no tags. |
 | `adapter_api` | Positive integer naming the native interface the adapter code must serve. An adapter refuses a revision whose level is not in its `ADAPTER_API` set. |
 | `source` | `url`, `branch`, `sha` (40 lowercase hex, unique in the lock) and `provenance_url`. |
-| `code_license`, `python` | Licence of the source and the interpreter the revision targets. |
+| `code_license`, `python` | License of the source and the interpreter the revision targets. |
 | `models` | Registered model ids. |
 | `artifacts` | Weights and data with `id`, `kind` and `sha256` (64 hex or null). |
 | `guarded_files` | `root` (relative to the checkout) and `files` (relative path to sha256). Used where an adapter must prove source bytes. |
@@ -31,9 +32,12 @@ an integer is required, unknown keys, absolute or non-normalized paths, duplicat
 duplicate source shas. Every malformed lock raises `ValueError`.
 
 Registered revisions are append-only. A released revision is never edited or removed,
-because requests and receipts name it. The frozen-history table in
-`tests/contracts/test_revisions.py` fails when a registered sha, checkpoint digest or
-guard digest disappears or changes.
+because requests and receipts name it. Two complete tables freeze the registry:
+`FROZEN_REVISIONS` in `tests/contracts/test_revisions.py` holds the id and the digest of
+the canonical JSON of every registered revision, and `FROZEN_RESOLUTION_SHA256` in
+`tests/contracts/test_public.py` holds the digest of every packaged `resolution.json`.
+A new revision fails both until its rows are appended; an edited or removed one fails
+for good.
 
 ## Selecting a revision
 
@@ -62,28 +66,40 @@ the observed value and every registered `id=sha` pair.
 A vendor process loads the adapter modules as the synthetic package `_protrelay_native`
 and cannot import `protrelay`. The drivers that need a revision fact read the sibling
 `lock.json` with the standard library: `_opendde_driver.py`, `_bioemu2_driver.py` and
-`_resident_ligandmpnn.py`. These readers parse only the fields they use and fail closed.
-A driver copied out of the package must be copied with its `lock.json`. The shipped
-locks are validated in full by `protrelay.revisions` in the test suite.
+`_resident_ligandmpnn.py`. Each carries the same `read_lock_revisions` function with its
+strict JSON hooks. It refuses duplicate keys and non-finite numbers, and requires
+`schema_version` to be the integer 2, a non-empty `revisions` list, unique non-empty
+ids, an integer `adapter_api` of at least 1, unique 40-hex source shas, and `models`
+and `artifacts` lists of objects with string ids. Every failure is a `ValueError`
+naming the lock. `tests/contracts/test_native_readers.py` requires the three copies to
+be identical, to refuse every document of a malformed-lock corpus that
+`protrelay.revisions` refuses, and to read every shipped lock as `protrelay.revisions`
+reads it. A driver copied out of the package must be copied with its `lock.json`.
 
-`_opendde_driver.SOURCE_SHA` and `.CHECKPOINT_SHA`, and `_bioemu2_driver.SOURCE_SHA`,
-are read-only module attributes computed on access from the only registered revision.
-They raise `AttributeError` naming `registered_revision(source_sha)` when several
-revisions are registered.
+The only module-level shims are `_opendde_driver.SOURCE_SHA`,
+`_opendde_driver.CHECKPOINT_SHA` and `_bioemu2_driver.SOURCE_SHA`. They are read-only
+attributes computed on access from the only registered revision, and raise
+`AttributeError` naming `registered_revision(source_sha)` when several revisions are
+registered.
 
 ## What each tool checks
 
+Before preparing a shard, the worker calls `check_source_revision` for every tool. When
+the binding declares a checkout and a `source.revision`, that revision must be
+registered for the tool at an `adapter_api` the adapter serves, and `native.source_sha`
+and `native.model_name`, when present, must equal `source.revision` and
+`source.model_name`. At launch `Binding.check_source` requires the checkout HEAD to
+equal `source.revision`. A bound checkout of any registry tool therefore runs only at a
+registered revision. The adapters add these checks:
+
 | Tool | Checked at preparation or launch |
 | --- | --- |
-| OpenDDE | `runtime.source_sha` is registered. The bound checkout HEAD equals it, the revision's `adapter_api` is served, the model id is one of the revision's `models`, the tree is clean, the asset roles are exactly the three expected ones, the checkpoint digest equals artifact `opendde.pt`, and every asset is re-hashed. `runtime.model_name` overrides the model name; otherwise it is the revision's only model. |
-| BioEmu2 | The model `source_sha` is registered and its `adapter_api` is served. The driver also requires the checkout HEAD to equal the sha the request declares, a clean tree and a registered revision. |
-| BoltzGen | With `controls`, the request embeds the `guarded_files` table of the selected revision as `vendor_sha256`, and the native process compares it with the imported `boltzgen` package. The guard root must name `boltzgen`. |
-| LigandMPNN | The upstream `run.py` digest must equal the `guarded_files` entry (`root` `.`, file `run.py`) of a revision whose `adapter_api` is served, before the resident patch is applied. |
-| RFD4, BindCraft2 | `protrelay install --apply` selects the revision from the checkout HEAD and validates its frozen resolution. At launch the BindCraft2 driver requires the checkout HEAD to equal the declared `--source_sha` and the tracked tree to be clean; RFD4 records the declared revision as `source_revision`. Neither matches the declared sha against the registry. |
-| Boltz, ESMFold2, Protenix, PXDesign, absolute stability | The revision is declared in the lock and reported by `protrelay install`. Launch does not match the bound checkout against it. |
-
-For every tool whose binding declares a checkout, `Binding.check_source` also requires the
-checkout HEAD to equal the binding's `source.revision` before launch.
+| OpenDDE | Preparation resolves `runtime.source_sha` to a registered revision with a served `adapter_api`. `runtime.model_name`, when set, must be one of that revision's `models`; otherwise the revision's only model is used. At launch the driver also requires the checkout HEAD to equal the declared sha, a clean tree, exactly the three expected asset roles, the checkpoint digest of artifact `opendde.pt`, and every asset re-hashed. |
+| BioEmu2 | Preparation requires the model `source_sha` to be registered with a served `adapter_api`, the model `name`, when given, to be one of the revision's models, and the `checkpoint` and `config` asset digests to equal the revision's `checkpoint.ckpt` and `config.yaml` artifacts. The driver requires the checkout HEAD to equal the sha the request declares, a clean tree and a registered revision with a served `adapter_api`. |
+| BoltzGen | Every preparation, with or without `controls`, selects a registered revision with a served `adapter_api` whose guard root names `boltzgen`. With `controls`, the request embeds that revision's `guarded_files` table as `vendor_sha256`, and the native process compares it with the imported `boltzgen` package. |
+| LigandMPNN | The upstream `run.py` digest selects the revisions that guard it (`root` `.`). Every other file those revisions guard must have its registered digest, and every matching revision's `adapter_api` must be served, before the resident patch is applied. |
+| RFD4, BindCraft2 | `protrelay install --apply` selects the revision from the checkout HEAD, requires a served `adapter_api`, and validates the frozen resolution of the profile. At launch the BindCraft2 driver requires the checkout HEAD to equal the declared `--source_sha` and the tracked tree to be clean; RFD4 records the declared revision as `source_revision`. |
+| Boltz, ESMFold2, Protenix, PXDesign, absolute stability | The worker check above. |
 
 Readback verifies a receipt against the revision recorded in the stored request, never
 against the current registry head. BioEmu2 `collect` requires that recorded sha to be
@@ -97,8 +113,10 @@ revision provides), `revisions` (one row per revision with `id`, `source_sha`,
 `adapter_api` and `profiles`) and the full `lock`.
 
 With `--apply`, the revision is the registered one whose `source.sha` equals the clean
-source checkout's HEAD, and `--profile` must be a profile that revision declares in
-`environments`. The frozen files of a profile (`resolution.json`, `requirements.txt`,
+source checkout's HEAD, the adapter must serve its `adapter_api`, and `--profile` must be
+a profile that revision declares in `environments`. That profile's `resolution.json` must
+record the same profile and source sha. An unknown profile or an unregistered checkout
+is a usage error (exit status 2). The frozen files of a profile (`resolution.json`, `requirements.txt`,
 `conda-explicit.txt`) are byte-stable: their digests are recorded in the
 `installation.json` marker of every prefix built from them.
 
@@ -107,17 +125,28 @@ source checkout's HEAD, and `--profile` must be a profile that revision declares
 1. Append a revision entry to the tool's `lock.json`. Keep `adapter_api` equal to a level
    the adapter already serves. Add `guarded_files` or artifacts with their digests as the
    adapter requires, and `environments` plus the frozen resolution directories for
-   RFD4 and BindCraft2 (the `source_sha` in each `resolution.json` equals the revision's).
-2. Extend the frozen-history table in `tests/contracts/test_revisions.py`.
-3. Declare `runtime.source_sha` in every binding and request of the tool. A caller that
-   omits it is refused once two revisions are registered.
-4. Run `make check`, then qualify the native run on the target hardware.
+   RFD4 and BindCraft2 (each `resolution.json` records its profile and the revision's
+   `source_sha`).
+2. Append the revision's rows to `FROZEN_REVISIONS` in `tests/contracts/test_revisions.py`,
+   one per tool label that reads the lock, and one row per environment to
+   `FROZEN_RESOLUTION_SHA256` in `tests/contracts/test_public.py`.
+3. Add a `THIRD_PARTY_NOTICES.md` row for the new source sha with the revision's
+   `code_license`; a contract test compares that table with the registry.
+4. Update the adapter's installation guide where it names a revision or asset.
+5. Declare the revision in every binding and request of the tool: `source.revision` and
+   `native.source_sha` (or `runtime.source_sha`) equal to its sha. A caller that omits
+   it is refused once two revisions are registered.
+6. Run `make check`, then qualify the native run on the target hardware.
 
 A revision whose native interface differs from every served `adapter_api` first needs
 adapter code and a new level in that adapter's `ADAPTER_API`.
 
 ## Limits
 
+- Some revision-bound literals remain in Python: the Boltz adapter names the
+  `boltz2_conf` model and its `boltz2_conf.ckpt` cache file, and the Protenix adapter
+  and resident accept a fixed set of model names. A revision that changes those names
+  needs adapter code.
 - The identity of a revision is its source sha. A weights-only update of a fixed source
   revision is not expressible as a second revision.
 - The registry does not record the LigandMPNN resident patch. A revision with an

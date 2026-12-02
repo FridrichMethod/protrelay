@@ -57,16 +57,26 @@ def test_packaged_resolution_and_instructions(capsys):
     for tool in TOOLS:
         plan = install_plan(tool)
         assert plan["instructions"].strip()
-    for tool in ("bindcraft2", "rfd4"):
+    locked = {tool for tool, _, _ in FROZEN_RESOLUTION_SHA256}
+    assert locked == {"bindcraft2", "rfd4"}
+    for tool in sorted(locked):
         plan = install_plan(tool)
-        record = json.loads(
-            files(TOOLS[tool]).joinpath("locks/local-blackwell/resolution.json").read_text()
+        registry = revisions.lock(tool)
+        assert [row["source_sha"] for row in plan["revisions"]] == [
+            revision.sha for revision in registry.revisions
+        ]
+        assert plan["locked_profiles"] == sorted(
+            {profile for revision in registry.revisions for profile in revision.environments}
         )
-        assert [row["source_sha"] for row in plan["revisions"]] == [record["source_sha"]]
-        assert plan["locked_profiles"] == ["local-blackwell", "sherlock-h100"]
-        for profile in plan["locked_profiles"]:
-            directory = files(TOOLS[tool]).joinpath("locks", profile)
+        environments = [
+            (entry.sha, profile, relative)
+            for entry in registry.revisions
+            for profile, relative in entry.environments.items()
+        ]
+        for sha, profile, relative in environments:
+            directory = files(TOOLS[tool]).joinpath(relative)
             resolution = json.loads(directory.joinpath("resolution.json").read_text())
+            assert (resolution["source_sha"], resolution["profile"]) == (sha, profile)
             assert (
                 file_digest(directory.joinpath("requirements.txt"))
                 == resolution["requirements_sha256"]
@@ -91,28 +101,42 @@ def test_collect_checks_exact_model_variant(tmp_path):
     assert error.value.code == 2
 
 
-# sha256 of the packaged resolution.json files. installation.json markers of built prefixes
-# store these digests, so the bytes (and thus the digests) must never change.
+# sha256 of every packaged resolution.json, by (tool, source sha, profile). installation.json
+# markers of built prefixes store these digests, so the bytes must never change. The table is
+# complete: each environment a newly registered revision declares appends one row.
 FROZEN_RESOLUTION_SHA256 = {
-    "rfd4": {
-        "local-blackwell": "2e7a691372e5a952342476fe5ad73a2e2204f20d36b23b58bc6bb8effed2aba9",
-        "sherlock-h100": "dc1aab8d7c5b50cf8ceadee809572efff90bee99e5bba123ecdfa2f4fbeddabe",
-    },
-    "bindcraft2": {
-        "local-blackwell": "5cb51f1d213459bba4deec07807a90110d669dd919f5a595c77cf0d01a5566dd",
-        "sherlock-h100": "107305b6bb120fbe2d041f05db23a45bb25f14672f25c0d35ab8994a2eaaece0",
-    },
+    ("rfd4", "834392d06fd78883edb2b4ef358abdbbc39f3dd6", "local-blackwell"): (
+        "2e7a691372e5a952342476fe5ad73a2e2204f20d36b23b58bc6bb8effed2aba9"
+    ),
+    ("rfd4", "834392d06fd78883edb2b4ef358abdbbc39f3dd6", "sherlock-h100"): (
+        "dc1aab8d7c5b50cf8ceadee809572efff90bee99e5bba123ecdfa2f4fbeddabe"
+    ),
+    ("bindcraft2", "8c1a858fdc1bfc94c60846ff11a0d01c9aa44136", "local-blackwell"): (
+        "5cb51f1d213459bba4deec07807a90110d669dd919f5a595c77cf0d01a5566dd"
+    ),
+    ("bindcraft2", "8c1a858fdc1bfc94c60846ff11a0d01c9aa44136", "sherlock-h100"): (
+        "107305b6bb120fbe2d041f05db23a45bb25f14672f25c0d35ab8994a2eaaece0"
+    ),
 }
-LOCKED_ENVIRONMENTS = [
-    (tool, profile) for tool, profiles in FROZEN_RESOLUTION_SHA256.items() for profile in profiles
-]
+LOCKED_ENVIRONMENTS = sorted(FROZEN_RESOLUTION_SHA256)
 SHA_ONE, SHA_TWO = "1" * 40, "2" * 40
 
 
-def packaged_resolution(tool, profile):
-    """The resolution.json of the first registered revision (the frozen digests describe it)."""
-    revision = revisions.lock(tool).revisions[0]
+def packaged_resolution(tool, sha, profile):
+    """The resolution.json that registered revision `sha` of `tool` names for `profile`."""
+    revision = revisions.lock(tool).select(sha)
     return revisions.lock_path(tool).parent / revision.environments[profile] / "resolution.json"
+
+
+def test_every_packaged_environment_is_frozen():
+    registered = {
+        (tool, revision.sha, profile)
+        for tool in TOOLS
+        if (registry := revisions.lock(tool)) is not None
+        for revision in registry.revisions
+        for profile in revision.environments
+    }
+    assert registered == set(FROZEN_RESOLUTION_SHA256)
 
 
 @pytest.fixture
@@ -248,10 +272,10 @@ def test_package_data_ships_nested_environment_locks(tmp_path):
     assert len(expected) == 9 and expected <= shipped
 
 
-@pytest.mark.parametrize(("tool", "profile"), LOCKED_ENVIRONMENTS)
-def test_install_runtime_marker_is_unchanged(tool, profile, tmp_path, monkeypatch):
-    resolution = packaged_resolution(tool, profile)
-    digest = FROZEN_RESOLUTION_SHA256[tool][profile]
+@pytest.mark.parametrize(("tool", "sha", "profile"), LOCKED_ENVIRONMENTS)
+def test_install_runtime_marker_is_unchanged(tool, sha, profile, tmp_path, monkeypatch):
+    resolution = packaged_resolution(tool, sha, profile)
+    digest = FROZEN_RESOLUTION_SHA256[tool, sha, profile]
     assert file_digest(resolution) == digest
     record = json.loads(resolution.read_text())
     source = tmp_path / "source"
@@ -324,11 +348,63 @@ def test_install_profile_is_free_form_and_checked_against_the_registry(tmp_path,
     main(["install", "rfd4", "--profile", "future-site"])
     assert json.loads(capsys.readouterr().out)["tool"] == "rfd4"
     arguments = ["--source", str(tmp_path), "--destination", str(tmp_path / "environment")]
-    with pytest.raises(ValueError, match="locked profiles: local-blackwell, sherlock-h100"):
+    with pytest.raises(SystemExit) as refused:
         main(["install", "rfd4", "--profile", "future-site", *arguments, "--apply"])
+    assert refused.value.code == 2
+    assert "locked profiles: local-blackwell, sherlock-h100" in capsys.readouterr().err
+    assert not (tmp_path / "environment").exists()
+    with pytest.raises(SystemExit) as refused:
+        main(["install", "boltzgen", "--profile", "local-blackwell", *arguments, "--apply"])
+    assert refused.value.code == 2
+    assert "Use the upstream installation recipe for boltzgen" in capsys.readouterr().err
     with pytest.raises(SystemExit) as error:
         main(["install", "--help"])
     assert error.value.code == 0
     help_text = capsys.readouterr().out
     assert "--profile PROFILE" in help_text and "registered revision" in help_text
     assert "{local-blackwell" not in help_text
+
+
+def test_install_cli_reports_an_unregistered_checkout_as_a_usage_error(
+    tmp_path, capsys, monkeypatch
+):
+    stub_identity(monkeypatch, "0" * 40)
+    arguments = ["--source", str(tmp_path), "--destination", str(tmp_path / "environment")]
+    with pytest.raises(SystemExit) as refused:
+        main(["install", "rfd4", "--profile", "local-blackwell", *arguments, "--apply"])
+    assert refused.value.code == 2
+    assert "is not registered" in capsys.readouterr().err
+    assert not (tmp_path / "environment").exists()
+
+
+@pytest.mark.parametrize("change", [{"profile": "sherlock-h100"}, {"source_sha": "0" * 40}])
+def test_install_runtime_refuses_a_resolution_recorded_for_another_target(
+    change, tmp_path, monkeypatch
+):
+    sha = revisions.lock("rfd4").revisions[0].sha
+    record = json.loads(packaged_resolution("rfd4", sha, "local-blackwell").read_text())
+    stub_identity(monkeypatch, sha, record["source_tree"], record["pyproject_sha256"])
+    monkeypatch.setattr(
+        provision, "_validated_resolution", lambda path, source: ({**record, **change}, [], [])
+    )
+    source = tmp_path / "source"
+    source.mkdir()
+    with pytest.raises(ValueError, match="records profile .* and source_sha") as refused:
+        provision.install_runtime("rfd4", "local-blackwell", source, tmp_path / "environment")
+    assert "local-blackwell" in str(refused.value) and sha in str(refused.value)
+    assert not (tmp_path / "environment").exists()
+
+
+def test_install_runtime_requires_an_adapter_api_the_adapter_serves(
+    two_revision_registry, tmp_path, monkeypatch
+):
+    two_revision_registry.document["revisions"][0]["adapter_api"] = 2
+    two_revision_registry.path.write_text(json.dumps(two_revision_registry.document))
+    revisions._lock.cache_clear()
+    reached = stop_at_resolution(monkeypatch)
+    stub_identity(monkeypatch, SHA_ONE)
+    source = tmp_path / "source"
+    source.mkdir()
+    with pytest.raises(ValueError, match=r"needs adapter_api 2; this adapter serves \[1\]"):
+        provision.install_runtime("rfd4", "alpha", source, tmp_path / "environment")
+    assert reached == [] and not (tmp_path / "environment").exists()

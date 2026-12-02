@@ -74,9 +74,9 @@ def test_native_reader_agrees_with_the_registry():
     for revision in lock.revisions:
         root, files = revision.guarded
         assert root == "."
-        expected.append((revision.id, revision.adapter_api, files["run.py"]))
+        expected.append((revision.id, revision.sha, revision.adapter_api, files))
     assert resident._registered_drivers(path) == expected
-    assert expected[0][2] == REGISTERED_RUN_PY
+    assert expected[0][3]["run.py"] == REGISTERED_RUN_PY
     assert lock.select(REGISTERED_SHA).guarded == (".", {"run.py": REGISTERED_RUN_PY})
 
 
@@ -102,7 +102,7 @@ def test_unregistered_digest_is_refused_and_registered_ones_are_listed(tmp_path,
     with pytest.raises(ValueError, match="Unsupported LigandMPNN run.py") as refused:
         resident._load_driver(_source(tmp_path, DRIVER_TWO), lock)
     message = str(refused.value)
-    assert f"r1={_digest(DRIVER_ONE)}" in message
+    assert f"r1={'1' * 40} (run.py {_digest(DRIVER_ONE)})" in message
     assert _digest(DRIVER_TWO) in message
     assert staged == {"applied": [], "executed": []}
 
@@ -110,7 +110,7 @@ def test_unregistered_digest_is_refused_and_registered_ones_are_listed(tmp_path,
 def test_default_lock_is_the_shipped_registry(tmp_path, staged):
     with pytest.raises(ValueError, match="Unsupported LigandMPNN run.py") as refused:
         resident._load_driver(_source(tmp_path, DRIVER_ONE))
-    assert f"g26ec57a={REGISTERED_RUN_PY}" in str(refused.value)
+    assert f"g26ec57a={REGISTERED_SHA} (run.py {REGISTERED_RUN_PY})" in str(refused.value)
     assert staged == {"applied": [], "executed": []}
 
 
@@ -128,21 +128,45 @@ def test_second_registered_revision_is_accepted_with_its_own_digest(tmp_path, st
     assert len(staged["executed"]) == 2
 
 
-@pytest.mark.parametrize("adapter_api", [2, 0, True, "1", [1], None])
-def test_unsupported_adapter_api_is_refused(tmp_path, staged, adapter_api):
-    lock = _lock(tmp_path, _revision("r1", "1" * 40, DRIVER_ONE, adapter_api=adapter_api))
-    with pytest.raises(ValueError, match=r"needs adapter_api.*supports \[1\]"):
+def test_unserved_adapter_api_is_refused(tmp_path, staged):
+    lock = _lock(tmp_path, _revision("r1", "1" * 40, DRIVER_ONE, adapter_api=2))
+    with pytest.raises(ValueError, match=r"\[\('r1', 2\)\].*supports adapter_api \[1\]"):
         resident._load_driver(_source(tmp_path, DRIVER_ONE), lock)
     assert staged == {"applied": [], "executed": []}
 
 
-def test_a_supported_revision_declaring_the_same_digest_wins(tmp_path, staged):
+@pytest.mark.parametrize("adapter_api", [0, True, "1", [1], None, 1.0])
+def test_malformed_adapter_api_is_refused(tmp_path, staged, adapter_api):
+    lock = _lock(tmp_path, _revision("r1", "1" * 40, DRIVER_ONE, adapter_api=adapter_api))
+    with pytest.raises(ValueError, match="Invalid revision lock.*adapter_api"):
+        resident._load_driver(_source(tmp_path, DRIVER_ONE), lock)
+    assert staged == {"applied": [], "executed": []}
+
+
+def test_revisions_sharing_a_run_py_digest_must_all_be_served(tmp_path, staged):
     lock = _lock(
         tmp_path,
         _revision("future", "2" * 40, DRIVER_ONE, adapter_api=2),
         _revision("current", "1" * 40, DRIVER_ONE),
     )
-    resident._load_driver(_source(tmp_path, DRIVER_ONE), lock)
+    with pytest.raises(ValueError, match=r"\[\('future', 2\)\] match the checkout"):
+        resident._load_driver(_source(tmp_path, DRIVER_ONE), lock)
+    assert staged == {"applied": [], "executed": []}
+
+
+def test_every_guarded_file_of_the_matching_revision_is_verified(tmp_path, staged):
+    entry = _revision("r1", "1" * 40, DRIVER_ONE)
+    entry["guarded_files"]["files"]["model_utils.py"] = _digest(b"utils\n")
+    lock = _lock(tmp_path, entry)
+    source = _source(tmp_path, DRIVER_ONE)
+    with pytest.raises(ValueError, match="not their other guarded files"):
+        resident._load_driver(source, lock)
+    (source / "model_utils.py").write_bytes(b"tampered\n")
+    with pytest.raises(ValueError, match="not their other guarded files"):
+        resident._load_driver(source, lock)
+    assert staged == {"applied": [], "executed": []}
+    (source / "model_utils.py").write_bytes(b"utils\n")
+    resident._load_driver(source, lock)
     assert staged["executed"] == [DRIVER_ONE]
 
 
@@ -168,22 +192,32 @@ def test_a_supported_revision_declaring_the_same_digest_wins(tmp_path, staged):
 def test_unreadable_lock_is_refused(tmp_path, staged, text):
     path = tmp_path / "lock.json"
     path.write_text(text, encoding="utf-8")
-    with pytest.raises(ValueError, match="Cannot use the LigandMPNN revision lock"):
+    with pytest.raises(ValueError, match="Invalid revision lock"):
         resident._load_driver(_source(tmp_path, DRIVER_ONE), path)
     assert staged == {"applied": [], "executed": []}
 
 
 def test_missing_lock_is_refused(tmp_path, staged):
-    with pytest.raises(ValueError, match="Cannot use the LigandMPNN revision lock"):
+    with pytest.raises(ValueError, match="Invalid revision lock"):
         resident._load_driver(_source(tmp_path, DRIVER_ONE), tmp_path / "absent.json")
 
 
-def test_revision_that_guards_other_files_never_matches(tmp_path, staged):
+@pytest.mark.parametrize(
+    "guarded",
+    [
+        {"root": "src", "files": {"run.py": _digest(DRIVER_ONE)}},
+        {"root": ".", "files": {"model_utils.py": "0" * 64}},
+        {"root": ".", "files": {"run.py": _digest(DRIVER_ONE), "../escape.py": "0" * 64}},
+        None,
+    ],
+)
+def test_a_guard_the_resident_cannot_verify_is_refused(tmp_path, staged, guarded):
     other = _revision("r1", "1" * 40, DRIVER_ONE)
-    other["guarded_files"] = {"root": "src", "files": {"run.py": _digest(DRIVER_ONE)}}
+    other["guarded_files"] = guarded
     lock = _lock(tmp_path, other)
-    with pytest.raises(ValueError, match="Unsupported LigandMPNN run.py"):
+    with pytest.raises(ValueError, match="must guard run.py"):
         resident._load_driver(_source(tmp_path, DRIVER_ONE), lock)
+    assert staged == {"applied": [], "executed": []}
 
 
 def _vendor_checkout():
