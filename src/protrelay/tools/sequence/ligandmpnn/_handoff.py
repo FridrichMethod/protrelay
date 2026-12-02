@@ -33,7 +33,6 @@ from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_dig
 from protrelay.contracts.roles import OUTPUT_MODES
 
 from ._structure import (
-    _WATER,
     ALTLOC_POLICIES,
     CHAIN_CHARACTERS,
     COORDINATE_TOLERANCE,
@@ -44,6 +43,7 @@ from ._structure import (
     choose_altloc,
     convert_to_pdb,
     inspect_structure,
+    residue_kind,
 )
 
 RECORD_KIND = "protrelay.structure-handoff"
@@ -281,13 +281,12 @@ def read_conversion(source: Any) -> HandoffRecord:
 
 def _category(name: str, hetero: bool, atoms: list[tuple[str, str]]) -> str:
     heavy = [a for a in atoms if a[1] not in ("H", "D")]
-    info = gemmi.find_tabulated_residue(name)
-    known = info is not None and info.found()
-    if name in _WATER:
+    kind = residue_kind(name, hetero, (a[0] for a in atoms))
+    if kind == "water":
         return "water"
-    if not hetero and known and info.is_amino_acid():
+    if kind == "protein":
         return "protein_heavy"
-    if not hetero and known and info.is_nucleic_acid():
+    if kind == "nucleic":
         return "nucleic_heavy"
     if len(heavy) == 1 and gemmi.Element(heavy[0][1]).is_metal:
         return "metal"

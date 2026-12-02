@@ -91,8 +91,15 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   shared with the read-back verification) and `first` the first one listed.
   `model_policy`, `altloc_policy`, atoms read, atoms written and atoms dropped by
   conformer selection are recorded.
-- HETATM residues, ligands and metals are kept. Within a chain, ATOM residues
-  precede a TER record and HETATM residues. A single-model PDB without conformers
+- HETATM residues, ligands and metals are kept. Within a chain, the polymer residues come
+  first in file order, then a TER record, then the other HETATM residues. The polymer
+  residues are the ATOM residues and every HETATM residue that LigandMPNN reads as protein:
+  one with a CA atom that is a standard amino acid or one of ProDy's modified amino acids
+  (`ASX GLX CSO HIP HSD HSE HSP MSE SEC SEP TPO PTR XLE XAA`). Such a residue (for example
+  MSE) has kind `protein`, keeps its HETATM record type and its place, and is `X` in
+  `chain_sequences`; a HETATM residue ProDy does not select (for example HYP, a ligand, an
+  ion) has kind `hetero`, goes after the TER and is not part of any sequence. No residue is
+  moved across the order the sequence readers see. A single-model PDB without conformers
   whose chains are letters or digits is published unchanged (`converted` is False).
 - The rendered text is read back and compared residue by residue and atom by atom
   (names, elements, charges, coordinates within 0.0005 A) before the file is

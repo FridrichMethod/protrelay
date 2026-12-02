@@ -205,6 +205,39 @@ def test_the_conformer_rule_is_one_function_with_stated_ties():
         choose_altloc(ranked, "last")
 
 
+def test_a_modified_residue_written_as_hetatm_stays_in_the_polymer_in_place(tmp_path):
+    # ProDy's `protein` selection (what LigandMPNN reads) takes any residue with a CA atom whose
+    # name is a standard or listed modified amino acid, HETATM or not. MSE is listed, HYP is not.
+    result = convert(tmp_path, "modified_residue.cif")
+    assert [(r.residue_name, r.kind) for r in result.numbering] == [
+        ("ALA", "protein"),
+        ("MSE", "protein"),
+        ("HYP", "hetero"),
+        ("GLY", "protein"),
+        ("MG", "hetero"),
+    ]
+    assert result.chain_sequences == (("A", "AXG"),)
+    lines = Path(result.output_path).read_text().splitlines()
+    rows = [(line[:6].strip(), line[17:20].strip()) for line in lines if line[:6] != "REMARK"]
+    order = [item for index, item in enumerate(rows) if item != rows[index - 1]]
+    assert order == [
+        ("ATOM", "ALA"),
+        ("HETATM", "MSE"),
+        ("ATOM", "GLY"),
+        ("TER", "GLY"),
+        ("HETATM", "HYP"),
+        ("HETATM", "MG"),
+        ("END", ""),
+    ]
+    assert_same_atoms("modified_residue.cif", result)
+    # the PDB it wrote is itself a valid input that is published unchanged and reads the same
+    again = convert_to_pdb(result.output_path, tmp_path / "again.pdb")
+    assert again.converted is False and again.chain_sequences == result.chain_sequences
+    assert {(r.auth_number, r.residue_name, r.kind) for r in again.numbering} == {
+        (r.auth_number, r.residue_name, r.kind) for r in result.numbering
+    }
+
+
 def test_coordinates_round_trip_within_pdb_precision(tmp_path):
     result = convert(tmp_path, "precision.cif")
     want = {a[:5]: a[5:] for a in atoms(FIXTURES / "precision.cif")}

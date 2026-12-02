@@ -16,6 +16,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import io
+import itertools
 import json
 import math
 import os
@@ -51,6 +52,12 @@ _ONE_LETTER = {
     "GLY": "G", "HIS": "H", "ILE": "I", "LEU": "L", "LYS": "K", "MET": "M", "PHE": "F",
     "PRO": "P", "SER": "S", "THR": "T", "TRP": "W", "TYR": "Y", "VAL": "V",
 }  # fmt: skip
+#: Modified amino acids that ProDy's `protein` selection, which LigandMPNN reads, takes in
+#: addition to the twenty standard ones when the residue has a CA atom (ProDy 2.6 `nonstdaa`).
+_PRODY_MODIFIED = frozenset(
+    ("ASX", "GLX", "CSO", "HIP", "HSD", "HSE", "HSP", "MSE", "SEC", "SEP", "TPO", "PTR")
+    + ("XLE", "XAA")
+)
 _PLAIN = re.compile(r"-?[0-9]+[A-Za-z]?")
 _NUMBERED = re.compile(r"(-?[0-9]+)([A-Za-z]?)")
 
@@ -281,15 +288,35 @@ class _Residue:
 
     @property
     def kind(self) -> str:
-        if self.name in _WATER:
-            return "water"
-        info = gemmi.find_tabulated_residue(self.name)
-        if not self.hetero and info is not None and info.found():
-            if info.is_amino_acid():
-                return "protein"
-            if info.is_nucleic_acid():
-                return "nucleic"
-        return "hetero"
+        return residue_kind(self.name, self.hetero, (atom.name for atom in self.atoms))
+
+    @property
+    def in_polymer(self) -> bool:
+        """ATOM records and the amino acids LigandMPNN reads as protein despite HETATM."""
+        return not self.hetero or self.kind == "protein"
+
+
+def residue_kind(name: str, hetero: bool, atom_names: Iterable[str]) -> str:
+    """`protein`, `nucleic`, `water` or `hetero`: how a residue is read and written.
+
+    A residue on ATOM records is protein or nucleic when gemmi knows it as an amino acid or a
+    nucleotide. A residue on HETATM records is protein when it has a CA atom and ProDy, which
+    LigandMPNN reads the PDB with, selects it as protein (a standard amino acid or one of
+    `_PRODY_MODIFIED`, such as MSE); any other HETATM residue is `hetero`. The converter, the
+    read-back and the atom counts all call this one function.
+    """
+    if name in _WATER:
+        return "water"
+    if hetero:
+        listed = name in _ONE_LETTER or name in _PRODY_MODIFIED
+        return "protein" if listed and "CA" in set(atom_names) else "hetero"
+    info = gemmi.find_tabulated_residue(name)
+    if info is not None and info.found():
+        if info.is_amino_acid():
+            return "protein"
+        if info.is_nucleic_acid():
+            return "nucleic"
+    return "hetero"
 
 
 def _drain(stream: Any, limit: int | None, what: str) -> bytes:
@@ -570,10 +597,20 @@ def _check_representable(residues: list[_Residue]) -> None:
                 raise StructureConversionError(f"Charge of atom {atom.name} of {where} overflows")
 
 
+def _chain_members(residues: list[_Residue], source_chain: str) -> tuple[list, list]:
+    """The residues of a chain that precede its TER record, in file order, and those after it."""
+    members = [r for r in residues if r.chain == source_chain]
+    return [r for r in members if r.in_polymer], [r for r in members if not r.in_polymer]
+
+
 def _pdb_text(
     residues: list[_Residue], chain_map: Mapping[str, str], remarks: list[str]
 ) -> tuple[str, int]:
-    """Render ATOM records, then TER, then HETATM records, chain by chain."""
+    """Render each chain's polymer residues in file order, then TER, then its other residues.
+
+    A residue keeps its own record type; a modified amino acid on HETATM records stays among
+    the polymer residues, where LigandMPNN reads it.
+    """
     lines = [f"REMARK 999 {remark}"[:80] for remark in remarks]
     serial = 0
     atoms_written = 0
@@ -592,12 +629,10 @@ def _pdb_text(
 
     for source_chain in _chains_in_order(residues):
         chain = chain_map[source_chain]
-        members = [r for r in residues if r.chain == source_chain]
-        polymer = [r for r in members if not r.hetero]
-        hetero = [r for r in members if r.hetero]
+        polymer, hetero = _chain_members(residues, source_chain)
         for residue in polymer:
             for atom in residue.atoms:
-                put("ATOM", residue, atom, chain)
+                put("HETATM" if residue.hetero else "ATOM", residue, atom, chain)
         if polymer:
             serial += 1
             last = polymer[-1]
@@ -619,8 +654,7 @@ def _verify_roundtrip(text: str, residues: list[_Residue], chain_map: Mapping[st
     """Read the rendered PDB back and require the same residues, atoms and coordinates."""
     expected = []
     for source_chain in _chains_in_order(residues):
-        members = [r for r in residues if r.chain == source_chain]
-        for residue in [r for r in members if not r.hetero] + [r for r in members if r.hetero]:
+        for residue in itertools.chain.from_iterable(_chain_members(residues, source_chain)):
             expected.append((chain_map[source_chain], residue))
     try:
         structure = gemmi.read_pdb_string(text)

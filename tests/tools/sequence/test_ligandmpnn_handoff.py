@@ -485,6 +485,20 @@ def test_a_larger_conformer_with_lower_occupancy_loses_under_highest_occupancy(
     assert record.verification["residues"] == 3
 
 
+def test_a_modified_residue_in_the_chain_is_a_polymer_residue_with_a_flag(tmp_path):
+    invocation = prepare(tmp_path, "modified_residue.cif", fixed_residues=["A-5", "A-4"])
+    record = ligandmpnn.read_conversion(invocation)
+    assert record.conversion.chain_sequences == (("A", "AXG"),)
+    assert record.flags == ("unknown_mode", "nonstandard_protein_residue:MSE=1")
+    assert request(invocation)["fixed_residues"] == "A-5 A-4"
+    atoms = record.verification["atoms"]
+    assert atoms["source"] == atoms["pdb"]
+    assert atoms["pdb"]["protein_heavy"] == 15 and atoms["pdb"]["ligand_heavy"] == 5
+    assert [h["name"] for h in record.verification["hetero"]] == ["HYP", "MG"]
+    with pytest.raises(ValueError, match="not a protein residue"):
+        prepare(tmp_path, "modified_residue.cif", workdir="two", fixed_residues=["A-3"])
+
+
 def test_microheterogeneity_needs_a_conformer_policy_and_cannot_be_selected(tmp_path):
     with pytest.raises(ValueError, match="alternate locations"):
         prepare(tmp_path, "microheterogeneity.cif")
