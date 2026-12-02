@@ -10,7 +10,8 @@ verifying a transport.
 ## Enter an existing stage
 
 Use `stage_inputs(artifacts, required_roles)` to resolve exactly one verified
-file per named input. For sequence design, supply a native backbone to
+file per named input, or `select_artifact` (see [interfaces](interfaces.md#selecting-an-artifact))
+to pick one by declared content kind, mode or dimension. For sequence design, supply a native backbone to
 LigandMPNN's `backbone` argument. For folding, supply the exact sequence and
 component instances. For analysis, supply the structure and native confidence
 roles consumed by that model's reader. The stages have ordinary Python
@@ -117,8 +118,13 @@ raises `ValueError`. gzip, bzip2 and xz objects keep their bytes and a
 compression suffix (`.cif.gz`), or with `decompress=True` become a decompressed
 view with a bounded size, a new `sha256` and `converted` set; `source_sha256`
 always names the stored object. zstd needs a decoder in the environment.
-`ObjectView.artifact()` wraps the view for `stage_inputs`, and `close()` (or the
-context manager) removes the view and any directory the function created.
+`formats` (the suffixes a declaration accepts) keeps sniffed content that agrees with
+them, gives content that cannot be sniffed the first one and rejects content that
+contradicts them; `reuse=True` accepts an existing view of the right digest in
+`directory`. `ObjectView.artifact()` wraps the view for `stage_inputs`, and `close()` (or
+the context manager) removes the view and any directory the function created. The
+readers of [Read transported artifacts](#read-transported-artifacts) apply it to whole
+checkpoints and returns.
 
 ## Collect and resume
 
@@ -172,13 +178,54 @@ locator. Keep the original evidence for each execution attempt in the database.
    Changing any effective evaluator parameters or inputs produces a different
    score identity. A changed batch requires a fresh path.
 4. At the generation site, call `export_backbones(outcomes, backbones, directory)`
-   with the generation owner's parent-to-native-binder-backbone map. Include
-   each known binder backbone digest under `inputs["parent_backbone"]` to bind
-   a score directly to that native file. The export contains a manifest and
-   the native files for parents whose disposition is `pass`. Pass that bundle
-   to the downstream structural comparison. Raw confidence arrays stay at the
-   folding site under the consuming campaign's retention policy.
+   with the generation owner's parent-to-native-binder-backbone map. A map value is
+   an `Artifact` of role `backbone`, or a `Selected` raw artifact from
+   `select_artifact(result, kind="structure", mode="raw_native")`. Include each
+   known binder backbone digest under `inputs["parent_backbone"]` to bind a score
+   directly to that native file: the export refuses a file whose digest differs, and
+   an explicit selection requires the score to record the digest. A selection must be
+   native coordinates; a sequence-ready placeholder (the BoltzGen or PXDesign
+   `backbone` role when residues were replaced), a folded structure, a receipt or an
+   undeclared role raises. An `Artifact` carries no mode, so only a selection can
+   tell a placeholder from a native file. The export contains a manifest and the
+   native files for parents whose disposition is `pass`. Pass that bundle to the
+   downstream structural comparison. Raw confidence arrays stay at the folding site
+   under the consuming campaign's retention policy.
+
+## Read transported artifacts
+
+A return checkpoint stores each artifact as `objects/<sha256>` with no suffix, and
+`collect_returns` pulls those files. Tool readers and native loaders dispatch on the
+suffix, so LigandMPNN, stability preparation and the fold confidence readers refuse the
+stored path. Three readers return artifacts a consumer can use directly when given a
+`views` directory:
+
+- `read_checkpoint(directory, views=None)` verifies `SHA256SUMS`, checks that every
+  artifact is a stored object of the bundle and returns `(provenance, results)` like
+  `read_worker_results`.
+- `collect_returns(client, assignment, location, views=None)` of
+  `protrelay.integrations.sherlock_kit` returns rows whose artifacts are views.
+- `read_staged_parents(directory, views=None)` replaces a staged member that has no
+  suffix by a view; members that already carry one are used in place.
+
+A view is a verified copy named `<sha256><suffix>` with the same role and the same
+digest as the stored object, so identities, lineage and digest checks agree on the
+direct path, from a checkpoint and from a Kit return. The suffix comes from the
+artifact's declared `formats`, else from its content, else from its role; content that
+contradicts the declaration raises. gzip, bzip2 and xz objects keep their bytes and a
+compression suffix (`.cif.gz`). Roles that share one object share one view.
+
+`view_result(result, directory=None, decompress=False)` applies the same views to any
+`ToolResult` and returns a `ConsumableResult`. Decompression is a conversion:
+`decompress` is true or a collection of roles or role templates, and each decompressed
+artifact has the digest of the decompressed bytes and a `Conversion(role,
+source_sha256, sha256, path, operation, compression)` record that names the stored
+object. `view_artifact(artifact, tool=None, decompress=False, directory=None)` does it
+for one artifact.
 
 The offline tests use a supplied apo backbone with native-format sequence and
 fold fixtures, repeated protein and ligand instances, independent parent poses,
-relocated artifacts, repeated delivery, and concurrent SQLite imports.
+relocated artifacts, repeated delivery, concurrent SQLite imports, and one
+structure passed through the direct call, a local checkpoint and a Kit return
+into LigandMPNN preparation, the fold confidence reader and stability
+preparation with identical digests.

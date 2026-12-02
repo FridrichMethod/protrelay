@@ -251,7 +251,10 @@ collector against journaled, unacknowledged native outputs. A recovered result
 identifies the interruption and leaves its native exit code unknown.
 
 For selective returns on any worker, set `return_checkpoint` in the shard,
-for example `{"directory": "/scratch/project/export", "roles": ["a3m_A"]}`.
+for example `{"directory": "/scratch/project/export", "roles": ["a3m_A"]}`. An entry of
+`roles` is an exact role name or a dimension template such as `draw_{draw}_structure`,
+which names that role of every draw; `protrelay.pipeline.declared_roles` lists the declared
+entries of a content class.
 Give each worker, including each array element, its own absolute export
 directory. Each admitted member refreshes the checksummed snapshot. When
 on-site campaign scoring owns the compact return, the scorer publishes it

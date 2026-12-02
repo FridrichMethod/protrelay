@@ -159,7 +159,17 @@ The placeholder receipts of BoltzGen and PXDesign declare
 `boltzgen_native_metadata`. The adapters emit `placeholder` and
 `native_metadata`. The snapshot freezes this difference as a fact. Changing
 either side changes artifact digests, so the choice belongs to a deliberate
-change that updates the snapshot with it.
+change that updates the snapshot with it. The declarations of the two adapters
+list the receipt names as aliases that resolve only for the format
+`placeholder.json/1` and the direction `to_emitted`
+([interfaces](interfaces.md#declared-outputs)).
+
+`tests/compat/test_declared_outputs.py` shows that the declared output roles of
+every adapter equal the emitted roles: the snapshot roles, CPU collect fixtures
+for the fold draw layouts and the role literals in the adapter sources are each
+declared, and every declared role is emitted by one of them. The same file runs
+every legacy replay check with `protrelay.tools.declaration` refusing, which
+shows that no identity, hash or legacy reader consults a declaration.
 
 ## Changing a frozen value
 

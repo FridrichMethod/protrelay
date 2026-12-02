@@ -15,10 +15,10 @@ that same entry point. Execution owns shard schema, dispatch and ownership.
 Pipeline owns lineage, ingest, per-parent results and export. Record content
 digests and protocol inputs in identity keys; physical paths are locators.
 
-## Declared inputs
+## Declarations
 
-Each tool package keeps its scientific file inputs in a sibling module
-`_declaration.py` as a `protrelay.contracts.roles.Declaration`. Obtain it with
+Each tool package keeps its scientific file inputs and its emitted artifact roles in a
+sibling module `_declaration.py` as a `protrelay.contracts.roles.Declaration`. Obtain it with
 `protrelay.tools.declaration(label)` for any execution label (`esmfold2-fast` and
 `esmfold2-full` share one declaration, as do `esm3dg` and `saprotdg`). The call imports
 only that module and its standard-library descriptor types, so it works without any
@@ -28,7 +28,7 @@ what `collect` emits.
 | Descriptor | Meaning |
 | --- | --- |
 | `FileSlot(field, kind, formats, cardinality, optional, inline)` | One scientific file read from the specification. `kind` is `structure`, `alignment`, `template` or `document`. `formats` lists accepted suffixes (empty when the adapter does not constrain them). `cardinality` is `many` exactly when `field` has a wildcard. `inline` marks documents that the adapter also accepts as a mapping in place of a file. |
-| `Declaration(adapter, inputs, model, settings, observed, outputs, capabilities)` | The slots, the model and settings descriptors below, observed fields, capability rules and a reserved container for `OutputRole` entries. The containers may be empty. |
+| `Declaration(adapter, inputs, model, settings, observed, outputs, capabilities)` | The slots, the model and settings descriptors below, observed fields, capability rules and the `OutputRole` entries of the emitted artifact roles. The containers may be empty. `output(name)` returns the declared output that emits a role name with its dimension values; `select(kind, mode)` filters the outputs; `resolve_alias(name, format, direction)` resolves a historical name. |
 
 `field` is a path into a member specification or `unit_spec`. Segments are joined by `.`;
 `*` selects every value of a mapping and `name[]` every element of a list. For example
@@ -105,3 +105,83 @@ capability rules therefore read:
 | `fp32` | `False` or `True` | unsupported (no precision override reaches the command line) |
 | `bf16` | `False` or `True` | unverifiable (the native default applies and the adapter neither sets nor reads it) |
 
+## Declared outputs
+
+An `OutputRole` declares one role of `Artifact.role` that the adapter emits. Roles stay
+arbitrary strings: a role no declaration lists is a valid artifact role and can be
+selected by its exact name.
+
+| Field | Meaning |
+| --- | --- |
+| `role` | The exact role name, or a template over the dimensions of the output, for example `draw_{draw}_structure` or `{seed}/coordinates.npz`. |
+| `kind` | The content: `structure`, `confidence`, `sequence`, `alignment`, `trajectory`, `table`, `score` or `document`. |
+| `mode` | How the file relates to the native tool: `raw_native` (written by the tool as is), `placeholder` (a derived structure whose sequence is a stand-in for sequence design), `folded` (a structure predicted by a fold tool), `receipt` (records or proves a production step) or `derived` (computed from native outputs). |
+| `producer` | The adapter package; the declaration sets it. |
+| `cardinality`, `dimensions` | `many` exactly when the role has dimensions: `draw`, `group`, `chain`, `seed` or `index`. |
+| `optional` | A complete result may lack the role. |
+| `formats` | The file suffixes of the content. |
+| `aliases` | `RoleAlias(name, format, direction)` entries: historical names of the role. |
+
+An alias resolves only for a stated context: the producer's declaration, the document
+`format` that uses the name (for example `placeholder.json/1`) and the `direction`
+(`to_emitted` reads the name as the declared role, `from_emitted` writes the role under the
+historical name). Outside that context the name is an ordinary, possibly missing role. The
+placeholder receipts of BoltzGen and PXDesign call the prepared structure
+`placeholder_structure` and BoltzGen's native arrays `boltzgen_native_metadata`; their
+declarations list those names as aliases of the emitted `backbone` and `native_metadata`.
+
+The declared vocabulary is the emitted vocabulary. Per-draw fold roles carry the prefix
+`draw_<ordinal>_` when a request has several draws per seed and no prefix with one.
+
+| Package | Declared output roles (kind, mode) |
+| --- | --- |
+| RFD4 | `backbone` (structure, raw native), `native_config`, `batch_observation`, `materialization`\*, `chemistry`\* |
+| BindCraft2 | `receipt`, `trajectories`, `state`, `campaign_metadata`, `backbone`\* (structure, raw native), `ranking`\*, `ranked_structure_{index}`\* (structure, raw native) |
+| BoltzGen | `protocol`, `native_structure` (structure, raw native), `placeholder`\* (the placeholder receipt, a document), `native_metadata`\*, `backbone` (structure, placeholder), `features`\*, `projection`\* |
+| PXDesign | `native_structure` (structure, raw native), `backbone` (structure, placeholder), `placeholder` (receipt) |
+| LigandMPNN | `sequences`, `sequences_{group}` (sequence, raw native) |
+| ColabFold | `a3m_{chain}` (alignment, raw native), `provenance` |
+| BioEmu2 | `receipt`, `{seed}/coordinates.npz`, `{seed}/samples.xtc`, `{seed}/topology.cif`, `{seed}/atoms.json`, `{seed}/physicality.json` |
+| Boltz | `structure` (structure, folded), `confidence`, `plddt`, `pae` (confidence, raw native), each also as `draw_{draw}_...` |
+| ESMFold2 | `structure` (folded), `confidence`, `confidence_arrays`, `native_invalid`\*, `native_invalid_confidence`\*, each also per draw |
+| OpenDDE, Protenix | `structure` (folded), `full_confidence`, `confidence`, each also per draw |
+| ESM3dG, SaProtdG | `score` |
+
+\* optional. The BoltzGen and PXDesign `backbone` is the sequence-ready placeholder: the
+metadata flag `sequence_is_placeholder` tells whether it is the placeholder structure or,
+when BoltzGen replaced no residue, the native file itself under a second role with the same
+path and digest.
+
+Declarations are data. They never enter a task, prediction, score or result identity or the
+digest of an existing result.
+
+## Selecting an artifact
+
+`protrelay.pipeline.select_artifact(source, *, tool=None, role=None, kind=None, mode=None,
+alias_format=None, alias_direction="to_emitted", verify=True, **dimensions)` takes a
+`ToolResult` or an artifact list and returns one `Selected` (the artifact, its declared
+output, dimension values and verified `path`). `select_artifacts` returns every match
+without verification. `tool` is an execution label and defaults to the result's tool.
+
+- `role` is the exact artifact role. `kind`, `mode` and dimensions (`draw=1`) need the
+  tool's declaration. With `alias_format`, `role` is a historical name read from a document
+  of that format and designates every artifact of the declared output that lists it.
+- The selection is exact-one. A missing match, several matches and a role that two
+  artifacts list raise `ValueError`; so does a changed file. The check is the one of
+  `stage_inputs`.
+- Two roles on one physical file are two artifacts. BoltzGen without placeholder residues
+  emits `native_structure` and `backbone` with one path and digest: `role=` selects either,
+  `kind="structure", mode="raw_native"` selects `native_structure` and `mode="placeholder"`
+  selects `backbone`. `Selected.is_placeholder` is true for a `placeholder` role unless the
+  result's `sequence_is_placeholder` is false.
+- `declared_roles(tool, kind=None, mode=None)` lists the declared role names and templates
+  of a content class. A `return_checkpoint` role list accepts exact names and these
+  templates (see [execution](execution.md)).
+
+```python
+from protrelay.pipeline import select_artifact
+
+raw = select_artifact(design, kind="structure", mode="raw_native")        # native coordinates
+ready = select_artifact(design, kind="structure", mode="placeholder")     # for sequence design
+folded = select_artifact(fold, kind="structure", mode="folded", draw=1)
+```
