@@ -307,6 +307,31 @@
    "roles": [],
    "state": "missing"
   },
+  "bioemu2-complete": {
+   "metadata_keys": [
+    "components",
+    "request_sha256",
+    "resolved_profile",
+    "runs",
+    "source_sha"
+   ],
+   "roles": [
+    "receipt",
+    "123/coordinates.npz",
+    "123/samples.xtc",
+    "123/topology.cif",
+    "123/atoms.json",
+    "123/physicality.json"
+   ],
+   "state": "complete"
+  },
+  "bioemu2-missing": {
+   "metadata_keys": [
+    "reason"
+   ],
+   "roles": [],
+   "state": "missing"
+  },
   "boltz-complex": {
    "metadata_keys": [
     "draws",

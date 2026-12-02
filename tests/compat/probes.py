@@ -33,6 +33,13 @@ LEGACY_SOURCE_SHA = "75cc0f72264754cf9bb6e29a8a85395b436c04ee"
 LEGACY_WHEEL_SHA256 = "e9875fdb22598c0b0a6445b199d060e8f7236d3adea266047d822fee713dae00"
 CANDIDATE_SOURCE_SHA = "20672cdde065247f1a33a29699b84bb12786649d"
 CANDIDATE_WHEEL_SHA256 = "360c4f88d63cf4b57cf7bd691fd9c5738526bb2598418631a17afeae573f3399"
+# The registered BioEmu2 source and the digests of its two model assets, as the 75cc0f72 driver
+# lock and the candidate registry both name them.
+BIOEMU2_SOURCE_SHA = "8d4a2b7238716a94543ceaf411dfe32f99c1ae7c"
+BIOEMU2_ASSETS = {
+    "checkpoint": "3b4ba9236b7b458f47b40b694847b6bb4110c744becd6d2c53de7b1d04c07a81",
+    "config": "90326e3b77e524420f5aad68a777355ecbbbe07bc006ddf88f7ee921b0f772e3",
+}
 BOLTZGEN_DRIVERS = ("_boltzgen_driver.py", "_boltzgen_hard.py", "_boltzgen_protocol.py")
 
 # Lock files whose bytes sit in installation markers of built prefixes.
@@ -50,6 +57,7 @@ class Logical:
         import protrelay
 
         package = Path(protrelay.__file__).resolve().parent
+        self.digests: dict[str, str] = {}
         self.pairs = sorted(
             [(str(root), LOGICAL), (str(root.resolve()), LOGICAL), (str(package), LOGICAL_PACKAGE)],
             key=lambda pair: len(pair[0]),
@@ -70,12 +78,19 @@ class Logical:
         found = {}
         for path in sorted(directory.rglob("*")):
             if path.is_file() and not path.is_symlink():
-                found[path.relative_to(directory).as_posix()] = sha256(self.data(path.read_bytes()))
+                raw = path.read_bytes()
+                found[path.relative_to(directory).as_posix()] = sha256(self.data(raw))
+                # Adapters record the digest of a file they wrote; at the logical path that is
+                # the digest of the normalized bytes.
+                self.digests[sha256(raw)] = sha256(self.data(raw))
         return found
 
     def document(self, value) -> str:
-        """Digest a JSON-compatible value after path normalization."""
-        return sha256(self.text(json.dumps(value, sort_keys=True, default=str)).encode())
+        """Digest a JSON-compatible value after path and file digest normalization."""
+        text = self.text(json.dumps(value, sort_keys=True, default=str))
+        for raw, normalized in self.digests.items():
+            text = text.replace(raw, normalized)
+        return sha256(text.encode())
 
 
 def masked_receipt(path: Path) -> str:
@@ -504,7 +519,11 @@ def boltzgen(root: Path, logical: Logical) -> dict:
 
 
 def accepted_states() -> dict:
-    """Result and attempt states that the readers of the installed build accept."""
+    """Result and attempt states that the readers of the installed build accept.
+
+    Acceptance is probed against a fixed list of plausible state names, so a state added later
+    under one of those names changes the snapshot.
+    """
     from protrelay.contracts import Observation
     from protrelay.execution.coordinator import Coordinator, Resource
     from protrelay.execution.worker import read_result
@@ -522,6 +541,14 @@ def accepted_states() -> dict:
         "partial",
         "cancelled",
         "timeout",
+        "paused",
+        "queued",
+        "submitted",
+        "completed",
+        "preempted",
+        "held",
+        "requeued",
+        "intent",
     ]
     results = []
     for state in candidates:
@@ -595,7 +622,87 @@ def vocabulary(root: Path) -> dict:
     return {"documents": support.document_keysets(out), "states": accepted_states()}
 
 
-SCENARIOS = (colabfold, fold, sequence_and_stability, rfd4, bindcraft2, pxdesign, boltzgen)
+def bioemu2(root: Path, logical: Logical) -> dict:
+    import numpy as np
+
+    from protrelay.tools import adapter
+
+    module = adapter("bioemu2")
+    inputs = root / "inputs"
+    reference = write(inputs / "bioemu2-reference.cif", "data_model\n")
+    atoms = [["A", 1, "ALA", "CA", "C"]]
+    chemistry = write(
+        inputs / "bioemu2-mapping.json",
+        json.dumps({"source_sha256": sha256(reference.read_bytes()), "atom_order": atoms}),
+    )
+    spec = {
+        "components": [{"instance_id": "A", "kind": "protein", "value": "A", "role": "probe"}],
+        "msa": {"A": str(inputs / "pair.a3m")},
+        "reference_structure": str(reference),
+        "chemistry_contract": str(chemistry),
+        "runtime": {
+            key: str(root / "bioemu2-runtime" / key)
+            for key in ("source_dir", "checkpoint_path", "ccd_cache")
+        },
+        "model_identity": {
+            "source_sha": BIOEMU2_SOURCE_SHA,
+            "assets": {
+                "checkpoint": {"sha256": BIOEMU2_ASSETS["checkpoint"], "size": 1},
+                "config": {"sha256": BIOEMU2_ASSETS["config"], "size": 1},
+            },
+        },
+        "profile": {
+            "seeds": [123],
+            "mode": "propagation",
+            "lag_time_ns": 10.0,
+            "trajectory_steps": 2,
+            "num_steps": 5,
+            "batch_size": 1,
+        },
+    }
+    work = root / "bioemu2-run"
+    inv = module.prepare(spec, work)
+    bytes_ = {"bioemu2-propagation": observed(logical, work, inv)}
+    roles = {"bioemu2-missing": result_record(module.collect(inv, "m"))}
+    directory = Path(inv.expected["123/coordinates.npz"]).parent
+    write(directory / "atoms.json", json.dumps({"atom_order": atoms}))
+    write(
+        directory / "physicality.json",
+        json.dumps([{"frame": i, "status": "passed", "reason": None} for i in range(3)]),
+    )
+    for name in ("samples.xtc", "topology.cif"):
+        write(directory / name, "fixture")
+    write(
+        Path(inv.expected["receipt"]),
+        json.dumps(
+            {
+                "request_sha256": inv.settings["request_sha256"],
+                "source_sha": BIOEMU2_SOURCE_SHA,
+                "resolved_profile": inv.settings["profile"],
+                "runs": [{"seed": 123, "raw_frames": 3}],
+            }
+        ),
+    )
+    np.savez(
+        directory / "coordinates.npz",
+        coordinates_nm=np.zeros((3, 1, 3)),
+        time_ps=[0, 10000, 20000],
+        reference_nm=np.zeros((1, 3)),
+    )
+    roles["bioemu2-complete"] = result_record(module.collect(inv, "m"))
+    return {"bytes": bytes_, "roles": roles}
+
+
+SCENARIOS = (
+    colabfold,
+    fold,
+    sequence_and_stability,
+    rfd4,
+    bindcraft2,
+    pxdesign,
+    boltzgen,
+    bioemu2,
+)
 
 
 def stage_inputs(root: Path) -> None:
@@ -787,9 +894,13 @@ def main(argv=None):
     if args.candidate_wheel:
         candidate_site = unpack(Path(args.candidate_wheel), CANDIDATE_WHEEL_SHA256)
     try:
-        legacy = run_observation(legacy_site)
-        candidate = run_observation(candidate_site)
+        # Both builds run in turn at the same real path.
+        root = Path(tempfile.mkdtemp(prefix="protrelay-freeze-")) / "fixture"
+        legacy = run_observation(legacy_site, root)
+        shutil.rmtree(root)
+        candidate = run_observation(candidate_site, root)
     finally:
+        shutil.rmtree(root.parent, ignore_errors=True)
         shutil.rmtree(legacy_site, ignore_errors=True)
         if candidate_site:
             shutil.rmtree(candidate_site, ignore_errors=True)

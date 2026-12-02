@@ -17,6 +17,12 @@
    },
    "invocation": "df2a65adc0a62dfe3fcfdc6862790b0bc7f9f789f6a66fb3dc923ebbd4af306f"
   },
+  "bioemu2-propagation": {
+   "files": {
+    "request.json": "72e875846cd8918abcce962ba38bf2e0dfc4185ef9d2e822c40fd8d3bd35e52a"
+   },
+   "invocation": "f6078f9ba1a6631bf034af881564e930903491f2adc22d82781dcffabf91b790"
+  },
   "boltz-complex": {
    "files": {
     "input.yaml": "12f99698298296f151841126ec0c58310d7884afaa3640a6e15b28e7754a1a67"
