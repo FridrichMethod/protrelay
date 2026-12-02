@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -38,6 +39,8 @@ def read_esmfold2_confidence(
         raise ValueError("ESMFold2 token chemical identities differ from native CIF")
     if observed != expected:
         raise ValueError("Native ESMFold2 protein tokens differ from exported residues")
+    _check_protein_order(tokens, atoms)
+    _check_asym_ids(tokens)
     for chain in summary.get("consumed", {}).get("chains", []):
         if "smiles" not in chain:
             continue
@@ -71,3 +74,33 @@ def read_esmfold2_confidence(
     return NativeConfidence(
         tokens, pae, plddt, {}, summary, "esmfold2-native-chaininfo-v1"
     )
+
+
+def _check_protein_order(tokens, atoms):
+    """The sidecar token axis and the exported CIF list protein residues in one order.
+
+    A sidecar which relabels or reorders chains relative to the structure would
+    attach PAE and pLDDT rows to the wrong chain even when every chain, residue
+    and chemical identity is individually present.
+    """
+    declared = [
+        (t["chain"], str(t["residue"]), t["ccd"]) for t in tokens if t.get("polymer") == "protein"
+    ]
+    exported = list(
+        dict.fromkeys(
+            (a["chain"], a["residue"], a["resname"]) for a in atoms if a["polymer"] == "protein"
+        )
+    )
+    if declared != exported:
+        raise ValueError("ESMFold2 protein token order or chain labels differ from native CIF")
+
+
+def _check_asym_ids(tokens):
+    """A native asym ID names one chain and one chain has one native asym ID."""
+    by_chain: dict[str, Any] = {}
+    for token in tokens:
+        asym = token.get("native_asym_id")
+        if asym is not None and by_chain.setdefault(token["chain"], asym) != asym:
+            raise ValueError("ESMFold2 chain carries multiple native asym IDs")
+    if len(set(by_chain.values())) != len(by_chain):
+        raise ValueError("ESMFold2 native asym ID is shared by multiple chains")

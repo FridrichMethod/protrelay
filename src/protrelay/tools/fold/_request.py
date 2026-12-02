@@ -125,14 +125,32 @@ def build(
     )
 
 
+def reader_roles(molecule):
+    """Map the keys that readers label tokens with to molecular instance IDs.
+
+    Unique roles address their instance. Repeated roles are ambiguous, so every
+    instance is addressed by its own instance ID.
+    """
+    counts = Counter(c.role for c in molecule.components)
+    if max(counts.values()) == 1:
+        return {c.role: c.instance_id for c in molecule.components}
+    return {c.instance_id: c.instance_id for c in molecule.components}
+
+
 def validate_instances(tokens, molecule):
     by_chain = {}
     for token in tokens:
         by_chain.setdefault(token["chain"], []).append(token)
     if set(by_chain) != {c.instance_id for c in molecule.components}:
         raise ValueError("Native and requested chain instances differ")
+    key_of = {instance: key for key, instance in reader_roles(molecule).items()}
     for component in molecule.components:
         records = by_chain[component.instance_id]
+        accepted = {key_of[component.instance_id], component.role}
+        if any("role" in r and r["role"] not in accepted for r in records):
+            raise ValueError(
+                f"Native role label differs from the requested role on {component.instance_id}"
+            )
         names = [r.get("resname", r.get("ccd")) for r in records]
         if component.kind == "protein":
             value = "".join(
@@ -157,12 +175,7 @@ def collect_draws(inv, member_id, reader, ordered=None):
     settings = inv.settings
     count = settings["settings"]["samples_per_seed"]
     mol = system(settings)
-    counts = Counter(c.role for c in mol.components)
-    roles = (
-        {c.role: c.instance_id for c in mol.components}
-        if max(counts.values()) == 1
-        else {c.instance_id: c.instance_id for c in mol.components}
-    )
+    roles = reader_roles(mol)
     files = []
     draws = []
     for ordinal, rank in enumerate(ordered if ordered is not None else range(count)):
