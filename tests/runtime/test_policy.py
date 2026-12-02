@@ -4,6 +4,7 @@ Fixture evidence only: kernel selection is run against a fake ``torch``; git run
 repositories created by the test; no vendor process starts.
 """
 
+import contextlib
 import json
 import re
 import subprocess
@@ -95,17 +96,37 @@ def test_kernel_facts_equal_the_shared_decision(package, cc, tmp_path, monkeypat
     assert decision["selected_dtype"] == ("fp32" if cc[0] == 7 and facts.fp32_on_cc7 else "bf16")
 
 
-def test_optional_family_is_probed_exactly_for_the_tools_that_declare_one():
+FAMILY_OF_PROBE = {"_cueq": "cuequivariance", "_esm": "esm", "_pxdesign": "layernorm"}
+
+
+def probed_family(label, monkeypatch, tmp_path):
+    """The optional family the shared probe runs for a label, or None when it runs none."""
     from protrelay.runtime.native import _kernel_policy
 
-    source = Path(_kernel_policy.__file__).read_text()
-    probed = {
-        name
-        for name in ("boltz", "boltzgen", "protenix", "opendde", "pxdesign", "esmfold2")
-        if re.search(rf'"{name}"|startswith\("{name}"\)', source)
-    }
-    declared = {p for p, f in capability.KERNELS.items() if f.optional}
-    assert probed == declared
+    called = []
+    for name in FAMILY_OF_PROBE:
+        monkeypatch.setattr(_kernel_policy, name, lambda *a, _n=name, **k: called.append(_n))
+    torch = fake_torch((8, 0))
+    torch.bfloat16, torch.float32 = "bf16", "fp32"
+    torch.inference_mode = lambda: contextlib.nullcontext()
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setattr(_kernel_policy.runpy, "run_path", lambda *a, **k: {"load": lambda b: None})
+    binding = tmp_path / "binding.json"
+    binding.write_text("{}")
+    try:
+        _kernel_policy.probe(label, "bf16", binding)
+    except ValueError as error:
+        assert "No optional primitive smoke" in str(error)
+        return None
+    families = {FAMILY_OF_PROBE[name] for name in called}
+    assert len(families) == 1, (label, called)
+    return families.pop()
+
+
+@pytest.mark.parametrize("package", SHARED)
+def test_optional_family_is_the_one_the_shared_probe_runs(package, monkeypatch, tmp_path):
+    found = probed_family(LABELS[package], monkeypatch, tmp_path)
+    assert found == capability.KERNELS[package].optional, package
 
 
 @pytest.mark.parametrize("package", sorted(LABELS))
@@ -162,6 +183,31 @@ def test_boltzgen_precision_rules_follow_the_kernel_selection():
 # Guard facts against the native sources
 
 
+# What each guard looks like in the native sources. A download mode is read from the strongest
+# marker present: a replaced downloader, a recorded protocol, a local-file precheck, the
+# offline variables, nothing.
+DOWNLOAD_MARKERS = (
+    ("hook", r"refuse_download|download_from_url = |download_inference_cache"),
+    ("protocol", r"downloads_allowed"),
+    ("precheck", r"missing local Protenix asset"),
+    ("env", r"HF_HUB_OFFLINE|TRANSFORMERS_OFFLINE"),
+)
+ASSET_MARKER = r"verify_bound_assets|verify_assets|item\[\"sha256\"\]"
+
+
+def native_sources(package):
+    """The modules that run inside the vendor environment (everything but ``__init__``)."""
+    return {n: t for n, t in sources(package).items() if n != "__init__.py"}
+
+
+def observed_download(package):
+    text = "\n".join(sources(package).values())
+    for mode, marker in DOWNLOAD_MARKERS:
+        if re.search(marker, text):
+            return mode
+    return "none"
+
+
 @pytest.mark.parametrize("package", sorted(LABELS))
 def test_guard_facts_match_the_native_sources(package):
     facts = capability.GUARDS[package]
@@ -169,17 +215,26 @@ def test_guard_facts_match_the_native_sources(package):
     cleanliness = bool(re.search(r"diff\", \"--quiet|--porcelain", text))
     assert cleanliness is (facts.clean == "tracked")
     assert ("is_relative_to(source)" in text) is facts.imports
-    markers = {
-        "env": "HF_HUB_OFFLINE",
-        "hook": "forbidden" if package == "opendde" else None,
-        "protocol": "downloads_allowed",
-        "precheck": "missing local Protenix asset",
-    }
-    if markers.get(facts.download):
-        assert markers[facts.download] in text
-    if facts.download == "none":
-        assert not re.search(r"HF_HUB_OFFLINE|downloads_allowed|refuse_download", text)
+    assert observed_download(package) == facts.download
+    rehashes = any(re.search(ASSET_MARKER, t) for t in native_sources(package).values())
+    assert rehashes is facts.assets
     assert ("offline" in text and "msa" in text.lower()) or not facts.network
+
+
+def test_the_source_markers_tell_the_download_modes_apart():
+    assert {capability.GUARDS[p].download for p in LABELS} == {
+        "hook",
+        "env",
+        "precheck",
+        "protocol",
+        "none",
+    }
+    assert {p for p in LABELS if capability.GUARDS[p].assets} == {
+        "bindcraft2",
+        "pxdesign",
+        "opendde",
+        "bioemu2",
+    }
 
 
 def test_every_guard_and_kernel_row_names_an_adapter_package():
