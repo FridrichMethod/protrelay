@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -105,10 +106,14 @@ def write_scores(
 
 def read_scores(path: Path | Artifact) -> list[ParentOutcome]:
     """Validate evaluator-bound identity and read the compact returned decisions."""
-    local = path.verify() if isinstance(path, Artifact) else Path(path)
-    data = wire.loads(
-        local.read_bytes(), "score_batch", refusal="Unsupported score manifest schema"
-    )
+    if isinstance(path, Artifact):
+        # The digest is checked on the bytes that are parsed, not on a separate read.
+        raw = Path(path.path).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != path.sha256:
+            raise ValueError(f"Content changed for {path.role}")
+    else:
+        raw = Path(path).read_bytes()
+    data = wire.loads(raw, "score_batch", refusal="Unsupported score manifest schema")
     rows = []
     for row in data["outcomes"]:
         score_id = row.pop("score_id")
