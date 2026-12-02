@@ -120,11 +120,10 @@ def _arrays(pae: Any, plddt: Any, count: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _score(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, numbers.Real):
-        raise ValueError("Native pair ipTM must be a number")
-    result = float(value)
+    number = isinstance(value, numbers.Real) and not isinstance(value, bool)
+    result = float(value) if number else float("nan")
     if not np.isfinite(result) or not 0 <= result <= 1:
-        raise ValueError("Native pair ipTM outside 0-1")
+        raise ValueError("Native pair ipTM must be a number in 0-1")
     return result
 
 

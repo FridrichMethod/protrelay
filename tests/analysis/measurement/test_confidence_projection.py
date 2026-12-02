@@ -308,7 +308,9 @@ def test_a_frame_mask_that_selects_no_rows_is_distinct_from_a_producer_without_a
         assert len(rows) == len(SLOTS)
     # Without the policy the mask is not needed and the scores are measured.
     ignored = by_name(project_confidence(measure(frame_policy="ignore")))
-    assert {ignored[n].availability for n in ("ipsae_forward", "pair_pae_forward_A")} == {"measured"}
+    assert {ignored[n].availability for n in ("ipsae_forward", "pair_pae_forward_A")} == {
+        "measured"
+    }
     # The reason belongs to the frame policy: a score that is missing under "ignore" keeps
     # the generic reason, whatever the producer.
     forged = measure(frame_policy="ignore")

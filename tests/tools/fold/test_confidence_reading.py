@@ -12,6 +12,8 @@ from protrelay.contracts import Component, Molecule, ToolResult
 from protrelay.execution.checkpoints import checkpoint_return
 from protrelay.pipeline import read_checkpoint, read_staged_parents, stage_parents
 from protrelay.tools.fold import (
+    _confidence,
+    _request,
     boltz,
     describe_confidence,
     esmfold2,
@@ -19,7 +21,6 @@ from protrelay.tools.fold import (
     protenix,
     read_confidence,
 )
-from protrelay.tools.fold import _confidence, _request
 from protrelay.tools.fold.esmfold2.confidence import _check_asym_ids
 from protrelay.tools.fold.opendde import read_opendde_native_confidence
 from protrelay.tools.fold.protenix import read_protenix_confidence
@@ -148,9 +149,7 @@ def test_esmfold2_reader_itself_refuses_exchanged_or_unknown_role_labels(tmp_pat
     assert len(esmfold2_reader(inv, {"A": "A", "B": "B"}).tokens) == 2
     with pytest.raises(ValueError, match="role label"):
         esmfold2_reader(inv, roles)
-    Path(inv.expected["confidence"]).write_text(
-        json.dumps(esmfold2_sidecar(roles=("B", "A")))
-    )
+    Path(inv.expected["confidence"]).write_text(json.dumps(esmfold2_sidecar(roles=("B", "A"))))
     with pytest.raises(ValueError, match="role label"):
         esmfold2_reader(inv, {"A": "A", "B": "B"})
     for label in ("", None, 3):
@@ -794,4 +793,3 @@ def test_native_chains_must_be_exactly_the_requested_instances():
     for chains in (("A",), ("A", "B", "C"), ("A", "C"), ("C", "D")):
         with pytest.raises(ValueError, match="chain instances differ"):
             _request.validate_instances(native_tokens(*chains), molecule)
-

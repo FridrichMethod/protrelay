@@ -32,8 +32,7 @@ def test_invalid_cutoff(cutoff):
 
 def _measure(*, frames=None, frame_policy="ignore", plddt=(0.8, 0.4, 0.9), pae=True):
     tokens = [
-        {"polymer": "protein", "role": "probe", "chain": "U", "residue": i}
-        for i in (1, 2)
+        {"polymer": "protein", "role": "probe", "chain": "U", "residue": i} for i in (1, 2)
     ] + [{"polymer": "protein", "role": "site", "chain": "V", "residue": 1}]
     # Columns include partners regardless of their own frame validity.
     return confidence_metrics(
@@ -79,9 +78,9 @@ def test_missing_values_and_invalid_mask():
 
 
 def _tokens3():
-    return [
-        {"polymer": "protein", "role": "probe", "chain": "U", "residue": i} for i in (1, 2)
-    ] + [{"polymer": "protein", "role": "site", "chain": "V", "residue": 1}]
+    return [{"polymer": "protein", "role": "probe", "chain": "U", "residue": i} for i in (1, 2)] + [
+        {"polymer": "protein", "role": "site", "chain": "V", "residue": 1}
+    ]
 
 
 def _default_scale_measure(plddt=(90.0, 80.0, 90.0), **kwargs):
