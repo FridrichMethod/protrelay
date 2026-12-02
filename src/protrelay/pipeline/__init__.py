@@ -2,6 +2,13 @@
 
 from .lineage import Observation, observation_summary, prediction_id, stage_inputs
 from .manifests import ResultStore, read_worker_results
+from .selection import (
+    BACKBONE_ROLE,
+    Selected,
+    declared_roles,
+    select_artifact,
+    select_artifacts,
+)
 from .transfer import (
     ParentOutcome,
     export_backbones,
@@ -12,15 +19,20 @@ from .transfer import (
 )
 
 __all__ = [
+    "BACKBONE_ROLE",
     "Observation",
     "ParentOutcome",
     "ResultStore",
+    "Selected",
+    "declared_roles",
     "export_backbones",
     "observation_summary",
     "prediction_id",
     "read_scores",
     "read_staged_parents",
     "read_worker_results",
+    "select_artifact",
+    "select_artifacts",
     "stage_inputs",
     "stage_parents",
     "write_scores",
