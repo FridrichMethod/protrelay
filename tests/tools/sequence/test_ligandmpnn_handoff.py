@@ -291,3 +291,69 @@ def test_the_native_checks_still_apply_to_a_cif(tmp_path):
     with pytest.raises(ValueError, match="seed"):
         prepare(tmp_path, "identical_chains.cif", seed=0)
     assert not (tmp_path / "run" / "backbone").exists()
+
+
+CIF_HEADER = (
+    "data_t\nloop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n"
+    "_atom_site.label_atom_id\n_atom_site.label_alt_id\n_atom_site.label_comp_id\n"
+    "_atom_site.label_asym_id\n_atom_site.label_entity_id\n_atom_site.label_seq_id\n"
+    "_atom_site.pdbx_PDB_ins_code\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n"
+    "_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n_atom_site.auth_seq_id\n"
+    "_atom_site.auth_asym_id\n_atom_site.pdbx_PDB_model_num\n"
+)
+
+
+def mini_cif(residues):
+    """residues: (auth chain, auth number, name) rows with one CA atom each."""
+    rows = [
+        f"ATOM {i} C CA . {name} {chr(65 + i % 26)} 1 {i + 1} ? 0.000 0.000 0.000 1.00 20.00 "
+        f"{number} {chain} 1\n"
+        for i, (chain, number, name) in enumerate(residues)
+    ]
+    return CIF_HEADER + "".join(rows) + "#\n"
+
+
+@pytest.mark.parametrize(
+    ("residues", "extra", "message"),
+    [
+        # conflict: two residues share chain, number and insertion code
+        ([("A", 1, "ALA"), ("A", 1, "GLY")], {}, "used by several residues"),
+        # loss: author numbers outside the PDB columns
+        ([("A", 10000, "ALA")], {}, "outside the PDB range"),
+        ([("A", -1000, "ALA")], {}, "outside the PDB range"),
+        # truncation: a residue name of four characters
+        ([("A", 1, "ALAX")], {}, "Residue name"),
+        # chain overflow: 63 chains cannot be single PDB characters
+        ([(f"C{i:02d}", 1, "ALA") for i in range(63)], {}, "63 chains exceed the 62"),
+        ([("A", 1, "ALA"), ("AA", 1, "GLY")], {"chain_map": {"AA": "A"}}, "one-to-one"),
+        # a structure without a designable chain
+        ([("A", 1, "HOH")], {}, "no protein residues"),
+    ],
+)
+def test_unrepresentable_structures_are_rejected_without_a_partial_workdir(
+    tmp_path, residues, extra, message
+):
+    source = tmp_path / "bad.cif"
+    source.write_text(mini_cif(residues))
+    chains = ["A"]
+    with pytest.raises(ValueError, match=message):
+        ligandmpnn.prepare(
+            spec(tmp_path, source, structure=extra, chains_to_design=chains),
+            tmp_path / "run",
+        )
+    assert not (tmp_path / "run" / "backbone").exists()
+    assert not (tmp_path / "run" / "structure_conversion.json").exists()
+
+
+def test_the_mmcif_suffix_is_read_and_a_malformed_record_is_refused(tmp_path):
+    path = tmp_path / "design.mmcif"
+    path.write_text((FIXTURES / "ligand_mg.cif").read_text())
+    invocation = ligandmpnn.prepare(spec(tmp_path, path), tmp_path / "run")
+    assert Path(invocation.expected["sequences"]).name == "design.fa"
+    sidecar = Path(invocation.settings["structure_conversion"]["sidecar"])
+    data = json.loads(sidecar.read_text())
+    del data["conversion"]["chain_map"]
+    broken = tmp_path / "broken.json"
+    broken.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="Malformed"):
+        ligandmpnn.read_conversion(broken)

@@ -269,7 +269,10 @@ def read_conversion(source: Any) -> HandoffRecord:
         data = json.loads(path.read_text(encoding="ascii"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise ValueError(f"Unreadable structure handoff record: {error}") from None
-    return HandoffRecord.from_dict(data)
+    try:
+        return HandoffRecord.from_dict(data)
+    except (KeyError, TypeError) as error:
+        raise ValueError(f"Malformed structure handoff record: {error!r}") from None
 
 
 # -- verification against the source ------------------------------------------------------
@@ -375,7 +378,7 @@ def verify_conversion(
     selector reads, with the same residue name and CA position. Raises
     `StructureConversionError` on the first difference and returns the figures otherwise.
     """
-    original = gemmi.read_structure(str(source))
+    original = gemmi.read_structure(str(source), format=gemmi.CoorFormat.Mmcif)
     published = gemmi.read_structure(conversion.output_path)
     if len(published) != 1:
         raise StructureConversionError("The converted PDB has an unexpected number of models")
@@ -611,11 +614,13 @@ def _convert(
         not isinstance(k, str) or not isinstance(v, str) for k, v in chain_map.items()
     ):
         raise ValueError("structure.chain_map maps source chain IDs to PDB chain IDs")
-    unusable = [
-        c
-        for c in inspection.chains_by_model[model - 1]
-        if not (len(c) == 1 and c in CHAIN_CHARACTERS)
-    ]
+    present = inspection.chains_by_model[model - 1]
+    if len(present) > len(CHAIN_CHARACTERS):
+        raise ValueError(
+            f"{len(present)} chains exceed the {len(CHAIN_CHARACTERS)} single-character "
+            "chain IDs of a PDB file; split the structure"
+        )
+    unusable = [c for c in present if not (len(c) == 1 and c in CHAIN_CHARACTERS)]
     missing = [c for c in unusable if c not in chain_map]
     if missing:
         raise ValueError(
