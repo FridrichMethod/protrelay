@@ -368,3 +368,63 @@ def test_documents_built_in_memory_may_hold_tuples():
         wire.check(
             document | {"results": document["results"] + document["results"]}, "worker_result"
         )
+
+
+def test_text_that_cannot_be_parsed_is_a_wire_error_naming_the_problem():
+    with pytest.raises(WireError, match="undecodable bytes"):
+        wire.loads(b'\xff\xfe{"schema_version": 1}', "score_batch")
+    with pytest.raises(WireError, match="undecodable bytes"):
+        wire.loads(b'{"schema_version": 1, "x": "\xc3("}', "worker_result")
+    with pytest.raises(WireError, match="nested too deeply"):
+        wire.loads("[" * 100_000, "score_batch")
+    deep = json.dumps(envelope()).replace('"metadata": {}', '"metadata": {"k": ' + "[" * 100_000)
+    with pytest.raises(WireError, match="nested too deeply"):
+        wire.loads(deep, "worker_result")
+    with pytest.raises(WireError, match=r"not JSON: .*4300 digits"):
+        wire.loads('{"schema_version": ' + "1" * 5000 + "}", "score_batch")
+    with pytest.raises(WireError, match="4300 digits"):
+        wire.loads(
+            '{"schema_version": 1, "molecule": {}, "total": 0, "observed": 0, '
+            '"observations": [{"role": "r", "instances": [], "value": ' + "1" * 5000 + "}]}",
+            "observation_summary",
+        )
+    # Every refusal is the wire error of the kind, so a reader catches one exception type.
+    for bad in (b"\xff", "[" * 100_000, "1" * 5000, "{"):
+        with pytest.raises(WireError) as raised:
+            wire.loads(bad, "score_batch")
+        assert raised.value.kind == "score_batch" and raised.value.field == "<document>"
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity"])
+def test_a_legacy_non_finite_literal_in_a_free_form_member_still_reads(literal):
+    # Writers once used json.dumps with allow_nan, so archived documents hold these literals.
+    text = json.dumps(envelope()).replace(
+        '"metadata": {}', '"metadata": {"score": ' + literal + "}"
+    )
+    row = wire.loads(text, "worker_result")["results"][0]
+    assert (
+        row["metadata"]["score"] != row["metadata"]["score"]
+        or abs(row["metadata"]["score"]) > 1e300
+    )
+    text = json.dumps(scores()).replace(
+        '"parameters": {}', '"parameters": {"cutoff": ' + literal + "}"
+    )
+    assert wire.loads(text, "score_batch")["outcomes"][0]["parameters"]["cutoff"] is not None
+    text = json.dumps(shard()).replace('"fp32"', literal)
+    assert wire.loads(text, "shard")["protocol"]["dtype"] is not None
+    text = json.dumps(manifest()).replace('"protocol": {}', '"protocol": {"w": ' + literal + "}")
+    wire.loads(text, "result_manifest")
+
+
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity", "1e999"])
+def test_a_declared_numeric_field_stays_finite(literal):
+    text = json.dumps(summary()).replace('"value": null', '"value": ' + literal)
+    with pytest.raises(WireError, match=r"observations\[0\]\.value: expected number"):
+        wire.loads(text, "observation_summary")
+    text = json.dumps(measurements()).replace('"value": 0.5', '"value": ' + literal)
+    with pytest.raises(WireError, match=r"measurements\[0\]\.value: expected number"):
+        wire.loads(text, "measurement_set")
+    for field in ("schema_version", "total"):
+        text = json.dumps(summary()).replace(f'"{field}": 1', f'"{field}": {literal}')
+        with pytest.raises(WireError):
+            wire.loads(text, "observation_summary")

@@ -534,7 +534,21 @@ field. The refused cases are:
 - a member that belongs to another kind (a tagged score receipt that carries `members`, or
   a staged manifest handed to `read_scores`);
 - a duplicate member in the JSON text, or a repeated `member_id` or `score_id` in a list of rows;
-- an unexpected member in a closed row (an artifact, a tool result, a score outcome).
+- an unexpected member in a closed row (an artifact, a tool result, a score outcome);
+- text the JSON parser cannot read as a document: bytes that are not Unicode text, nesting
+  deeper than the interpreter's recursion limit, and an integer with more digits than
+  `sys.get_int_max_str_digits()` allows. `wire.loads` raises a `WireError` of the expected kind
+  at field `<document>` for each, so a caller catches one exception type.
+
+Finiteness is a rule of the declared numeric fields only. The literals `NaN`, `Infinity` and
+`-Infinity` parse to floats, and a member the kind leaves free-form (the `metadata` of a tool
+result, `parameters` and `evidence` of a score outcome, a shard's `protocol`, `binding` and
+`unit_spec`, the `molecule` of an observation summary, any `any`-typed member) keeps whatever
+value it holds at the wire level, because archived writers emitted them with `allow_nan` and those
+documents stay readable. A member declared `number` (an observation or measurement `value`)
+refuses `NaN`, both infinities and an integer beyond the float range with a `WireError`; the
+documents the current writers produce never contain a non-finite value. `read_scores` then
+applies the finite-scalar rule of `ParentOutcome` to `measurements` when it builds the outcomes.
 
 A reader may lead the tag and version errors with its own sentence (`refusal`), which the
 readers above use for their existing messages (`Unsupported score manifest schema`,
