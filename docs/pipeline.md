@@ -136,6 +136,13 @@ files on the way are traced. ProtRelay verifies and reports; the consuming repos
 decides which structure a step uses, which chains are designed and which residues are
 fixed.
 
+The handoff functions and their result types are exported from `protrelay.pipeline`:
+`backbone_input`, `origin_of`, `require_modes`, `read_placeholder_receipt`,
+`structure_lineage`, `PlaceholderTrace`, `StructureLineage`, `LineageStep`,
+`sequence_view`, `apply_draw`, `SequenceView`, `GroupView` and `DrawView`. The modules
+`protrelay.pipeline.handoff` and `protrelay.pipeline.sequences` define them and stay
+importable.
+
 ### Structure input of LigandMPNN
 
 Which file is the backbone depends on the producer:
@@ -150,8 +157,8 @@ Which file is the backbone depends on the producer:
 | PXDesign | `native_structure` | raw native | the native file with `xpb` residues |
 
 `select_artifact(result, kind="structure", mode="raw_native")` or `role=` picks one (see
-[interfaces](interfaces.md#selecting-an-artifact)). `protrelay.pipeline.handoff.backbone_input(selected,
-tool=None, modes=None)` turns the verified selection into the specification entries below;
+[interfaces](interfaces.md#selecting-an-artifact)). `backbone_input(selected, tool=None,
+modes=None)` turns the verified selection into the specification entries below;
 `modes` lists the modes the call accepts and a selection of another mode raises.
 `origin_of(selected, tool=None)` returns the `backbone_origin` mapping alone and
 `require_modes(selected_or_origin, modes, step=...)` the mode check. The effective mode of a
@@ -159,8 +166,7 @@ BoltzGen `backbone` that no residue replaced is `raw_native`; its declared mode 
 `placeholder`.
 
 ```python
-from protrelay.pipeline import select_artifact
-from protrelay.pipeline.handoff import backbone_input
+from protrelay.pipeline import backbone_input, select_artifact
 from protrelay.tools.sequence import ligandmpnn
 
 selected = select_artifact(design, kind="structure", mode="placeholder")
@@ -248,8 +254,7 @@ native sequences of the LigandMPNN FASTA.
 
 ### Raw native, placeholder and converted PDB
 
-`protrelay.pipeline.handoff.read_placeholder_receipt(receipt, native=None, placeholder=None)`
-reads the `placeholder.json` of BoltzGen (`boltzgen-atom14-UNK`) or PXDesign
+`read_placeholder_receipt(receipt, native=None, placeholder=None)` reads the `placeholder.json` of BoltzGen (`boltzgen-atom14-UNK`) or PXDesign
 (`pxdesign-xpb-backbone`), selects the producer from its `native_format`, rejects another
 format or schema version, and compares the digests of the files it is given with those the
 receipt names. It returns a `PlaceholderTrace`.
@@ -280,11 +285,10 @@ and they say nothing about model behavior.
 
 ### Sequence view of the designed draws
 
-`protrelay.pipeline.sequences.sequence_view(result, *, chain_order=None, designed_chains=None,
-record=None, seed=None)` reads the FASTA artifacts of a collected LigandMPNN result and
-returns an immutable `SequenceView`. It is computed when called: nothing is stored into the
-result, its files or its metadata, and every collected result reads the same way. The module
-is not exported from `protrelay.pipeline`.
+`sequence_view(result, *, chain_order=None, designed_chains=None, record=None, seed=None)`
+reads the FASTA artifacts of a collected LigandMPNN result and returns an immutable
+`SequenceView`. It is computed when called: nothing is stored into the result, its files or
+its metadata, and every collected result reads the same way.
 
 Each file is selected with `select_artifact`, so a file that changed since collection
 raises. The files are parsed in the order the chains are written in the FASTA records, with
@@ -321,14 +325,14 @@ mapped to PDB chain `T` is chain `T` in the FASTA, and `source_chain("T")` retur
 
 ### Applying a draw to a molecule
 
-`protrelay.pipeline.sequences.apply_draw(molecule, draw, instances)` takes the caller's
+`apply_draw(molecule, draw, instances)` takes the caller's
 `Molecule`, one `DrawView` and an explicit map from FASTA chain to instance ID, and returns
 a new `Molecule`. The designed protein instances carry the designed sequences; every other
 component, including ligands, ions and proteins the design does not cover, is returned as
 supplied, and the caller's object is not changed.
 
 ```python
-from protrelay.pipeline.sequences import apply_draw, sequence_view
+from protrelay.pipeline import apply_draw, sequence_view
 
 view = sequence_view(sequence_result)
 draw = view.draw(group=1, draw_id=3)

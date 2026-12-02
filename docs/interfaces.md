@@ -192,9 +192,10 @@ folded = select_artifact(fold, kind="structure", mode="folded", draw=1)
 
 ## Sequence view and instance replacement
 
-`protrelay.pipeline.sequences` (not exported from `protrelay.pipeline`) turns the FASTA
-artifacts of a LigandMPNN result into designed sequences on molecular instances. Both
-functions are read-time: they store nothing into a result and keep every identity.
+`protrelay.pipeline` exports `sequence_view` and `apply_draw` (defined in
+`protrelay.pipeline.sequences`), which turn the FASTA artifacts of a LigandMPNN result into
+designed sequences on molecular instances. Both functions are read-time: they store nothing
+into a result and keep every identity.
 
 | Function | Meaning |
 | --- | --- |
