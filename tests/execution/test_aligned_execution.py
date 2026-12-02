@@ -99,7 +99,7 @@ def test_rfd4_dtype_difference_escapes_the_legacy_check_and_not_the_validated_on
     cif.write_text("data_x\n")
     spec = {
         "seed": 7,
-        "model_snapshot": str(tmp_path / "model"),
+        "model_snapshot": "model",
         "members": [{"member_id": "m", "annotated_cif": {"$artifact": "cif"}}],
     }
     inputs = {"cif": str(cif)}
@@ -279,6 +279,107 @@ def test_rfd4_precision_mismatch_is_caught_by_the_validated_check(tmp_path):
     with pytest.raises(ValueError, match="Observed dtype"):
         alignment.check_observation("rfd4", result, Run(0, "", "", {}), {"dtype": "fp32"})
     alignment.check_observation("rfd4", result, Run(0, "", "", {}), {"dtype": "bf16"})
+
+
+def test_the_unit_shard_path_checks_the_observed_dtype(tmp_path, monkeypatch):
+    # The legacy check reads only top-level resident keys, so the declared nested field is
+    # what distinguishes the validated check on the unit path.
+    from protrelay import runtime
+
+    real = tools.adapter("protenix")
+    module = SimpleNamespace(
+        prepare=real.prepare, collect=lambda inv, member: ToolResult(member, "protenix", "complete")
+    )
+    monkeypatch.setattr(tools, "adapter", lambda _: module)
+    rows = {}
+    for label, dtype, mode in (
+        ("legacy", "bf16", {}),
+        ("conflict", "bf16", {"execution_mode": "validated"}),
+        ("consistent", "fp32", {"execution_mode": "validated"}),
+    ):
+        run = Run(0, "", "", resident(dtype))
+        monkeypatch.setattr(runtime, "launch", lambda *a, run=run, **kw: run)
+        spec = protenix_spec()
+        shard = {
+            "schema_version": 1,
+            "shard_id": "unit",
+            "attempt": label,
+            "tool": "protenix",
+            "protocol": {"dtype": "fp32"},
+            "binding": {},
+            "unit_spec": spec,
+            "members": [{"member_id": "m", "spec": spec}],
+            "requirements": {"size": 1, "stageable_sites": ["local"]},
+            "output_dir": str(tmp_path / "out"),
+            "timeout": 20,
+        } | mode
+        manifest = tmp_path / f"{label}.json"
+        write_json(manifest, shard)
+        (rows[label],) = run_worker(manifest)["results"]
+    assert rows["legacy"]["state"] == "complete"
+    assert rows["consistent"]["state"] == "complete"
+    assert rows["conflict"]["state"] == "failed"
+    assert "Observed dtype" in rows["conflict"]["metadata"]["error"]
+
+
+def recovered_row(tmp_path, monkeypatch, *, observed, mode):
+    """Recover a prepared BioEmu2 member whose collector reports one nested precision."""
+    from dataclasses import asdict
+
+    from protrelay.execution import partial_return
+
+    module = SimpleNamespace(
+        collect=lambda inv, member: ToolResult(
+            member,
+            "bioemu2",
+            "complete",
+            metadata={"resolved_profile": {"precision": observed}},
+        )
+    )
+    monkeypatch.setattr(tools, "adapter", lambda _: module)
+    import hashlib
+
+    tmp_path.mkdir(parents=True)
+    files = {"msa": "a.a3m", "contract": "c.json", "reference": "r.pdb"}
+    inputs = []
+    for role, name in files.items():
+        (tmp_path / name).write_bytes(role.encode())
+        digest = hashlib.sha256(role.encode()).hexdigest()
+        inputs.append({"role": role, "path": str(tmp_path / name), "sha256": digest})
+    spec = {
+        "msa": {"A": {"$artifact": "msa"}},
+        "chemistry_contract": {"$artifact": "contract"},
+        "reference_structure": {"$artifact": "reference"},
+    }
+    directory = tmp_path / "out" / "a"
+    (directory / "prepared").mkdir(parents=True)
+    shard = {
+        "schema_version": 1,
+        "shard_id": "obs",
+        "attempt": "a",
+        "tool": "bioemu2",
+        "protocol": {"dtype": "bf16-mixed"},
+        "binding": {},
+        "inputs": inputs,
+        "members": [{"member_id": "m", "spec": spec}],
+    } | mode
+    write_json(directory / "request.json", shard)
+    invocation = NativeInvocation("bioemu2", (), str(tmp_path))
+    write_json(directory / "prepared" / "m.json", asdict(invocation))
+    (row,) = partial_return(directory)["results"]
+    return row
+
+
+def test_partial_return_checks_the_observed_dtype_of_a_recovered_run(tmp_path, monkeypatch):
+    validated = {"execution_mode": "validated"}
+    legacy = recovered_row(tmp_path / "l", monkeypatch, observed="32-true", mode={})
+    assert legacy["state"] == "complete"
+    row = recovered_row(tmp_path / "v", monkeypatch, observed="32-true", mode=validated)
+    assert row["state"] == "failed"
+    assert "Observed dtype" in row["metadata"]["error"]
+    same = recovered_row(tmp_path / "s", monkeypatch, observed="bf16-mixed", mode=validated)
+    assert same["state"] == "complete"
+    assert same["metadata"]["execution"]["recovered_after_interruption"] is True
 
 
 def test_json_documents_round_trip(tmp_path):
