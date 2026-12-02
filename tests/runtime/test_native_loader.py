@@ -196,6 +196,32 @@ def test_hard_exit_mid_batch_fails_one_member_and_the_rest_recover(tmp_path):
     assert runs[3].provenance["resident"]["model_initialized"] is False
 
 
+def test_a_member_that_raises_ends_the_interpreter_and_the_rest_run_in_a_new_one(tmp_path):
+    # A model whose state is undefined after an exception must not serve later members.
+    module = tmp_path / "_raises.py"
+    module.write_text(
+        "class Adapter:\n"
+        "    def __init__(self, request): pass\n"
+        "    def predict(self, request):\n"
+        "        if request['settings'].get('raise'): raise ValueError('broken state')\n"
+        "        return {}\n"
+    )
+    members = [
+        member(tmp_path, module, 1),
+        member(tmp_path, module, 2, **{"raise": True}),
+        member(tmp_path, module, 3),
+        member(tmp_path, module, 4),
+    ]
+    runs = run_resident(BINDING, members, timeout=20)
+    assert [r.returncode for r in runs] == [0, 1, 0, 0]
+    records = [r.provenance["resident"] for r in runs]
+    assert records[1]["pid"] == records[0]["pid"]
+    assert records[2]["model_initialized"] is True
+    assert records[2]["pid"] != records[0]["pid"]
+    assert records[3]["model_initialized"] is False
+    assert records[3]["pid"] == records[2]["pid"]
+
+
 def test_partial_return_publishes_each_member_before_the_batch_ends(tmp_path):
     module = tmp_path / "_partial.py"
     module.write_text(
