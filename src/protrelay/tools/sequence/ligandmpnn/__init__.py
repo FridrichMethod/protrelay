@@ -90,8 +90,6 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         handoff.fixed,
         handoff.redesigned,
     )
-    if converting:
-        _check_pdb_names(chains, fixed, designed)
     output = directory / "native"
     request = {
         "input": str(backbone),

@@ -542,6 +542,11 @@ def _selectors(
             raise ValueError(
                 f"Selector {item!r} names {row.residue_name} ({row.kind}), not a protein residue"
             )
+        if not re.fullmatch(r"[A-Za-z]?", row.pdb_icode):
+            raise ValueError(
+                f"Selector {item!r} names a residue with insertion code {row.pdb_icode!r}; "
+                "a LigandMPNN selector carries a letter or none"
+            )
         text = f"{row.pdb_chain}{row.pdb_number}{row.pdb_icode}"
         if text in pdb:
             raise ValueError(f"Residue {item!r} ({text}) is selected twice")
