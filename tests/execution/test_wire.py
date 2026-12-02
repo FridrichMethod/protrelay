@@ -184,14 +184,63 @@ def test_accept_return_reads_untagged_and_explicit_envelopes(tmp_path):
         assert coordinator.population("A")["outstanding"] == []
 
 
+def stored_digests(path):
+    with closing(sqlite3.connect(path)) as db:
+        return dict(db.execute("SELECT member, digest FROM returns").fetchall())
+
+
 def test_the_return_digest_does_not_depend_on_the_envelope_tag(tmp_path):
-    coordinator, assignment = claimed(tmp_path)
+    digests = {}
+    for tagged in (False, True):
+        directory = tmp_path / str(tagged)
+        directory.mkdir()
+        coordinator, assignment = claimed(directory)
+        document = returned(assignment, rows("m1", "m2"))
+        coordinator.accept_return(
+            assignment.token, wire.tag(document, "worker_result") if tagged else document
+        )
+        digests[tagged] = stored_digests(directory / "owner.db")
+    assert set(digests[False]) == {"m1", "m2"}
+    assert digests[False] == digests[True]
+    # The digest is the identity of the member row with the artifacts reduced to role and digest.
+    assert digests[True] == {r["member_id"]: identity(r) for r in rows("m1", "m2")}
+    # The same rows delivered again in the other form are the same evidence.
+    again = tmp_path / "again"
+    again.mkdir()
+    coordinator, assignment = claimed(again)
     document = returned(assignment, rows("m1", "m2"))
     coordinator.accept_return(assignment.token, document)
-    # The same rows delivered in the explicit form are the same evidence.
     coordinator.accept_return(assignment.token, wire.tag(document, "worker_result"))
-    with closing(sqlite3.connect(tmp_path / "owner.db")) as db:
-        assert db.execute("SELECT COUNT(*) FROM returns").fetchone() == (2,)
+    assert stored_digests(again / "owner.db") == digests[False]
+
+
+def corrupt_member_record(tmp_path, change):
+    manifest = tmp_path / "shard.json"
+    write_json(manifest, request(tmp_path))
+    run_worker(manifest)
+    record = tmp_path / "w1" / "members" / "a.json"
+    row = json.loads(record.read_text())
+    change(row)
+    record.write_text(json.dumps(row))
+    return manifest, tmp_path / "w1"
+
+
+@pytest.mark.parametrize(
+    "change,field",
+    [
+        (lambda row: row.update(metadata=["not", "a", "mapping"]), "metadata"),
+        (lambda row: row.update(state=["failed"]), "state"),
+        (lambda row: row.update(artifacts={"role": "x"}), "artifacts"),
+    ],
+)
+def test_a_corrupted_member_record_is_a_wire_error_at_restart_and_snapshot(tmp_path, change, field):
+    manifest, attempt = corrupt_member_record(tmp_path, change)
+    with pytest.raises(WireError) as raised:
+        run_worker(manifest)
+    assert raised.value.kind == "tool_result" and raised.value.field == field
+    with pytest.raises(WireError) as raised:
+        partial_return(attempt)
+    assert raised.value.kind == "tool_result" and raised.value.field == field
 
 
 @pytest.mark.parametrize(
