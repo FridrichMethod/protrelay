@@ -306,3 +306,24 @@ def test_attempt_records_keep_stored_strings(tmp_path):
     assert stored == [("running",)]
     with pytest.raises(KeyError):
         c.attempt("missing")
+
+
+def test_local_receipt_and_worker_states_are_declared(tmp_path):
+    import json
+    import shutil
+
+    from protrelay.execution import local
+
+    assert set(get_args(local.LaunchState)) == {"intent", "submitted", "not_submitted"}
+    assert set(get_args(local.WorkerState)) == {"running", "terminal"}
+    stored = []
+    for executable in (shutil.which("true"), "/nonexistent/protrelay"):
+        backend = local.LocalBackend(tmp_path / f"launch-{len(stored)}", executable)
+        assignment = attempts.Assignment(f"t{len(stored)}", "here", "S", "task", {}, ("m1",))
+        backend.submit(assignment)
+        receipt = json.loads((backend.state / assignment.token / "submission.json").read_text())
+        stored.append(receipt["state"])
+        for child in backend.children.values():
+            child.wait()
+    assert stored == ["submitted", "not_submitted"]
+    assert set(stored) <= set(get_args(local.LaunchState))

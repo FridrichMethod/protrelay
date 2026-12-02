@@ -76,6 +76,15 @@ profile = SiteProfile.load(Path("deployment/sherlock/profile.json"))
 client = KitClient(profile, "/path/to/shk")
 ```
 
+`SlurmBackend` implements the [backend protocol](execution.md#execution-backends):
+`submit` and `status`, the batched `status_many`, and `collect`, which refuses until the
+backend has a `ReturnLocation` (or the campaign passes a collector). It depends on
+`protrelay.contracts.attempts` and is the Kit implementation behind
+`protrelay.integrations.sherlock_kit`. The modules of `protrelay.execution.slurm` and
+`python -m protrelay.execution.slurm` remain as compatibility imports of the same objects.
+The worker and the coordinator do not import either package, so a workstation or allocation
+without Kit never loads them.
+
 1. Call `client.capacity(job)` to read the union of configured partitions
    for the job shape.
    Supply eligible tools/protocols and resource observations to the coordinator.

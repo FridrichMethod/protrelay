@@ -10,7 +10,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Callable
 
-from protrelay.contracts.attempts import Assignment, Observation
+from protrelay.contracts.attempts import Assignment, Observation, ObservationState
 
 from .client import KitClient, KitError
 from .jobs import Submission
@@ -32,7 +32,11 @@ def _delay(reply: dict, hint_time: str | None = None) -> float:
 
 
 class SlurmBackend:
-    """Use the persisted unique token as both the Kit task and Slurm Comment."""
+    """Use the persisted unique token as both the Kit task and Slurm Comment.
+
+    Implements ``protrelay.execution.backends.ExecutionBackend`` with the optional batched
+    ``status_many`` and, once a return location is configured, ``collect``.
+    """
 
     def __init__(
         self,
@@ -52,7 +56,7 @@ class SlurmBackend:
             )
         return collect_returns(self.client, assignment, self.returns)
 
-    def _observe(self, state: str, reply: dict, **kwargs) -> Observation:
+    def _observe(self, state: ObservationState, reply: dict, **kwargs) -> Observation:
         return Observation(
             state=state,
             provenance={

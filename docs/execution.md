@@ -197,10 +197,9 @@ backend = LocalBackend(Path("local-launches"))
 assignments = campaign.dispatch([local], {"local": backend})
 ```
 
-Supply a resource and backend for each site your project selects. A project
-scheduler can implement `submit(assignment)` and `status(assignment)`,
-returning an `Observation` from each. The [sherlock-kit integration](slurm.md)
-provides these callbacks for a configured Kit site. Supply multiple resources
+Supply a resource and backend for each site your project selects. A backend
+implements the [backend protocol](#execution-backends); the
+[sherlock-kit integration](slurm.md) provides one for a configured Kit site. Supply multiple resources
 in one dispatch call to reserve disjoint shards across sites. Slot counts
 include active assignments. For comparable protocols, supply observed throughput
 in members/s, a refill window and estimated setup, transfer and queue seconds. These estimates
@@ -210,6 +209,11 @@ array width and restarts), and set the explicit aggregate using
 `campaign.authorize(site, core_hours=..., gpu_hours=...)`. Unresolved and used
 attempts consume their reserved maximum. Only a definitively unsubmitted attempt
 releases its reservation.
+
+Pass `profile="validated"` to `Coordinator` to enforce the backend protocol (see
+[Execution backends](#execution-backends)). The default profile keeps every
+constructor shape and accepts duck-typed backends, collector callables and
+observation-like objects.
 
 Run `campaign.reconcile(backends)` on restart or when a check is due. A committed
 intent precedes the launch. Transport failure, scheduler delay, requeue or absent
@@ -277,3 +281,72 @@ bytes. A protocol can also name required role digests under `asset_digests`
 or supply a `weight_sha256` for `weight_role` (default `checkpoint`).
 An unbound planning protocol must be regenerated with its deployment before
 dispatch.
+
+## Execution backends
+
+`protrelay.execution.backends` declares what the coordinator needs from a site. A backend is
+any object with two methods, each returning an `Observation`:
+
+| Method | Required | Meaning |
+| --- | --- | --- |
+| `submit(assignment)` | yes | Start the attempt once for its token and report what is known. |
+| `status(assignment)` | yes | Report the current state of that token without starting anything. |
+| `status_many(assignments)` | optional | Read several due assignments of one site; return a mapping from attempt token to `Observation` with exactly the requested tokens. |
+| `collect(assignment)` | optional | Return the versioned return envelope of a terminal attempt. |
+
+`ExecutionBackend` is a runtime-checkable `Protocol` for the required pair.
+`capabilities(backend)` returns a `BackendCapabilities(status_many, collect)` that tells
+which optional methods are callable, and `batch_status(backend)` and `collector(backend)`
+return them or `None`. A collector callable passed to `advance(..., collectors=...)`
+takes precedence over `backend.collect`. No backend cancels a job.
+
+`Assignment`, `Observation` and the state vocabularies live in `protrelay.contracts.attempts`;
+the Local backend and the sherlock-kit implementation depend on that module only, so a backend
+can be written without importing the coordinator. `protrelay.execution.coordinator`,
+`protrelay.execution` and `protrelay.contracts` re-export `Assignment` and `Observation`. The
+worker and the coordinator never import the Kit integration; importing either leaves
+`protrelay.integrations.sherlock_kit` and `protrelay.execution.slurm` unloaded.
+
+### Attempt lifecycle and external observation
+
+Two vocabularies are separate types.
+
+- `Observation.state` (`ObservationState`) is an external report: `unknown`, `pending`,
+  `running`, `terminal` or `not_submitted`.
+- `AttemptRecord.state` (`AttemptState`) is the lifecycle the coordinator persisted: the same
+  five strings plus `intent`, which only `reserve` writes before the backend is called.
+  `Coordinator.attempt(token)` and `Coordinator.attempts(shard_id)` return the records;
+  `Coordinator.assignment(token)` carries the assignment and its latest provenance.
+
+`protrelay.contracts.attempts.lifecycle_after(observation)` is the single mapping. The stored
+state equals the reported one, an `intent` report is rejected, and only `not_submitted`
+releases the owner.
+
+| Report | Owner afterwards | New attempt for the shard | Return with `reconciled=True` |
+| --- | --- | --- | --- |
+| `unknown` (lost submit, absent or partial scheduler record, transport failure) | kept | refused | refused, the attempt may still run |
+| `pending`, `running`, or `terminal` with `restartable=True` | kept | refused | refused |
+| `terminal` with `restartable=False` | kept until a reconciled return | refused | accepted and releases |
+| `not_submitted` (requires `restartable=False` and definitive evidence) | released | allowed within `max_attempts` | refused |
+
+A backend that raises `ValueError`, `OSError`, `RuntimeError` or a subprocess error, and a
+batch reply with the wrong token set, is recorded as `unknown`. A collector that raises
+leaves the owner in place; `advance` returns the token and message in its error mapping and
+the next pass collects again. Returns for a released attempt cannot add members, and an
+identical repeated return is accepted without change. The Local and sherlock-kit backends
+have the same effects for each row; a parity test runs both through the coordinator.
+
+### Execution profile
+
+By default the coordinator calls `submit`, `status`, `status_many` and `collect` on
+whatever object a site maps to, and reads observation attributes by name. Constructing
+`Coordinator(database, profile="validated")` enforces the protocol instead:
+
+- `dispatch` and `reconcile` raise `TypeError` before any attempt is reserved when a backend
+  lacks a callable `submit` or `status`;
+- a value that is not an `Observation` (also inside a `status_many` mapping) is recorded as
+  `unknown` with the reason in the provenance;
+- a collector must return a `dict`; anything else is a collector error.
+
+The profile is a property of the coordinator process, not of the stored database, so the same
+ledger opens in either profile.

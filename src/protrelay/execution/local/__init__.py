@@ -9,10 +9,18 @@ import socket
 import subprocess
 import time
 from pathlib import Path
+from typing import Literal
 
 from protrelay.contracts.attempts import Assignment, Observation
 from ..worker import partial_return, write_json
 from protrelay.contracts import identity
+
+
+LaunchState = Literal["intent", "submitted", "not_submitted"]
+"""States of ``submission.json``, the launch receipt this backend writes."""
+
+WorkerState = Literal["running", "terminal"]
+"""States of ``worker.json``, the lifecycle the installed worker writes."""
 
 
 def launch_worker(shard: Path, *, timeout: float, executable: str = "protrelay"):
@@ -37,7 +45,10 @@ def process_identity(pid):
 
 
 class LocalBackend:
-    """Persist intent and launch the worker directly in its own process group."""
+    """Persist intent and launch the worker directly in its own process group.
+
+    Implements ``protrelay.execution.backends.ExecutionBackend`` and provides ``collect``.
+    """
 
     def __init__(self, state: Path, executable: str = "protrelay"):
         self.state = Path(state).resolve()
