@@ -225,7 +225,8 @@ def run_worker(path: Path) -> dict:
 
 def _run(shard):
     from protrelay.runtime import launch, run_resident
-    from protrelay.runtime.policy import VALIDATED as PROFILE, check_policy
+    from protrelay.runtime.policy import VALIDATED as PROFILE
+    from protrelay.runtime.policy import check_policy
     from protrelay.tools import adapter
 
     task_id = task_identity(shard)
