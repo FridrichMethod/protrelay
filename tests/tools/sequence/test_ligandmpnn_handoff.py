@@ -357,3 +357,9 @@ def test_the_mmcif_suffix_is_read_and_a_malformed_record_is_refused(tmp_path):
     broken.write_text(json.dumps(data))
     with pytest.raises(ValueError, match="Malformed"):
         ligandmpnn.read_conversion(broken)
+
+
+def test_a_selector_that_is_not_text_leaves_no_converted_file(tmp_path):
+    with pytest.raises(ValueError, match="not text"):
+        prepare(tmp_path, "identical_chains.cif", fixed_residues=[5])
+    assert not (tmp_path / "run" / "backbone" / "identical_chains.pdb").exists()

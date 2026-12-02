@@ -512,7 +512,7 @@ def _selectors(
     listed: list[dict[str, Any]] = []
     for item in items:
         if not isinstance(item, str):
-            raise TypeError(f"Residue selector {item!r} is not text")
+            raise ValueError(f"Residue selector {item!r} is not text")  # noqa: TRY004
         row = conversion.residue(item, scheme=scheme)
         if row.kind != "protein":
             raise ValueError(
