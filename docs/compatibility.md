@@ -31,8 +31,30 @@ wheel digest, which the tests record as data.
 | Frozen candidate | `20672cdde065247f1a33a29699b84bb12786649d` | `360c4f88d63cf4b57cf7bd691fd9c5738526bb2598418631a17afeae573f3399` |
 
 `frozen_bytes.json` and `vocabulary.json` hold the value observed with each
-wheel. The two builds agree on every entry; `legacy_differences` in both files
-lists any entry on which they do not, and the tests require it to be empty.
+wheel. The two builds agree on every probed entry, which are the adapter bytes,
+emitted roles, lock and driver digests and document vocabulary described below;
+`legacy_differences` in both files lists any probed entry on which they do not,
+and the tests require it to be empty. The probes do not cover every source file.
+
+### Differences between the baselines
+
+The packaged sources differ in the areas below. No probed byte, role, key set,
+state or lock file differs.
+
+| Area | Difference | Effect on a legacy input |
+| --- | --- | --- |
+| `revisions.py`, every `lock.json` | The tool locks use schema 2: a list of registered revisions selected by the full source SHA | A legacy revision stays registered with the same models, environment profiles and guarded hashes |
+| `execution/worker.py`, `execution/protocol.py` | The worker calls `check_source_revision` after `check_binding` | A binding without `source.checkout` or `source.revision` runs as before. A checkout at an unregistered revision, or a binding whose `source.revision` and `native.source_sha` (or the two model names) disagree, is refused before preparation |
+| `tools/design/boltzgen` | The vendor hashes in the controls come from the guarded files of the selected revision instead of an in-code table | The hashes and the controls bytes are the same |
+| `tools/*/__init__.py`, `ADAPTER_API` | Adapters name the registry levels they serve and select a revision, by `runtime.source_sha` or as the only registered one | A spec without `source_sha` selects the legacy revision only while it is the sole registered revision; with two revisions it must declare `source_sha` |
+| `provision.py`, `cli.py` | `install_plan` lists the registered revisions and `install_runtime` requires the checkout at a registered revision that declares the profile | `locked_profiles` and the resolution directories are unchanged; the plan carries `revisions` instead of `source_sha` |
+| `opendde`, `ligandmpnn`, `bioemu2` drivers and `opendde/resident.py` | Native-side drivers read the sibling `lock.json` and select a registered revision | Not exercised on CPU; no native or GPU qualification |
+
+`tests/compat/registry_baseline.json` holds the legacy source SHA, models,
+profiles and BoltzGen vendor hashes of each tool as the baseline declared them.
+`tests/compat/test_registry_bindings.py` runs bindings and specs of that shape
+through the worker and the adapters on fixtures and pins the accepted and the
+refused cases.
 
 ## Legacy samples
 

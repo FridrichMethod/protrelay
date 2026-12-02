@@ -4,7 +4,6 @@ Only committed bytes are read here. ``replay.py`` holds the checks, so the opt-i
 (``test_live_replay.py``) runs the same ones over a fresh rewrite by an old install.
 """
 
-import hashlib
 import json
 from pathlib import Path
 
@@ -85,4 +84,5 @@ def test_replay(name, sample, tmp_path):
 def test_every_check_is_registered_once():
     names = [c.__name__ for c in CHECKS]
     assert len(names) == len(set(names)) and len(names) >= 14
-    assert hashlib.sha256  # the replay module is loaded exactly once
+    # The replay module is loaded once: every test module sees the same function objects.
+    assert CHECKS is _checks()
