@@ -259,25 +259,35 @@ class StructureConversion:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> StructureConversion:
-        if data.get("schema_version") != 1:
+        """The record of `to_dict`; a document that is not one raises `StructureConversionError`."""
+        if (
+            not isinstance(data, Mapping)
+            or type(data.get("schema_version")) is not int
+            or data["schema_version"] != 1
+        ):
             raise StructureConversionError("Unsupported structure conversion schema")
-        return cls(
-            output_path=data["output_path"],
-            input_sha256=data["input_sha256"],
-            output_sha256=data["output_sha256"],
-            input_format=data["input_format"],
-            converted=data["converted"],
-            model_policy=data["model_policy"],
-            altloc_policy=data["altloc_policy"],
-            chain_map=tuple((a, b) for a, b in data["chain_map"]),
-            numbering=tuple(ResidueRecord(**row) for row in data["numbering"]),
-            fasta_chain_order=tuple(data["fasta_chain_order"]),
-            chain_sequences=tuple((a, b) for a, b in data["chain_sequences"]),
-            atoms_in=data["atoms_in"],
-            atoms_out=data["atoms_out"],
-            atoms_dropped_by_altloc=data["atoms_dropped_by_altloc"],
-            provenance=dict(data["provenance"]),
-        )
+        try:
+            return cls(
+                output_path=data["output_path"],
+                input_sha256=data["input_sha256"],
+                output_sha256=data["output_sha256"],
+                input_format=data["input_format"],
+                converted=data["converted"],
+                model_policy=data["model_policy"],
+                altloc_policy=data["altloc_policy"],
+                chain_map=tuple((a, b) for a, b in data["chain_map"]),
+                numbering=tuple(ResidueRecord(**row) for row in data["numbering"]),
+                fasta_chain_order=tuple(data["fasta_chain_order"]),
+                chain_sequences=tuple((a, b) for a, b in data["chain_sequences"]),
+                atoms_in=data["atoms_in"],
+                atoms_out=data["atoms_out"],
+                atoms_dropped_by_altloc=data["atoms_dropped_by_altloc"],
+                provenance=dict(data["provenance"]),
+            )
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            raise StructureConversionError(
+                f"Malformed structure conversion record: {error!r}"
+            ) from None
 
 
 @dataclass

@@ -229,27 +229,59 @@ class HandoffRecord:
 
     @classmethod
     def from_dict(cls, data: Any) -> HandoffRecord:
+        """The record of `to_dict`; any other document raises `ValueError`."""
         if (
             not isinstance(data, dict)
             or data.get("kind") != RECORD_KIND
-            or data.get("schema_version") != RECORD_VERSION
+            or type(data.get("schema_version")) is not int
+            or data["schema_version"] != RECORD_VERSION
         ):
             raise ValueError("Not a structure handoff record of schema version 1")
+        try:
+            return cls._read(data)
+        except (KeyError, TypeError, AttributeError, RecursionError) as error:
+            raise ValueError(f"Malformed structure handoff record: {error!r}") from None
+
+    @classmethod
+    def _read(cls, data: dict) -> HandoffRecord:
         conversion = StructureConversion.from_dict(data["conversion"])
         if _digest(data["conversion"]["numbering"]) != data["numbering_sha256"]:
             raise ValueError("The numbering table does not match its recorded digest")
+        source, output, policies = data["source"], data["output"], data["policies"]
+        flags = data["flags"]
+        if not all(isinstance(part, dict) for part in (source, output, policies)) or not (
+            isinstance(flags, list) and all(isinstance(flag, str) for flag in flags)
+        ):
+            raise ValueError("The record's source, output, policies and flags are malformed")
         if (
-            conversion.output_sha256 != data["output"]["sha256"]
-            or conversion.input_sha256 != data["source"]["sha256"]
+            conversion.output_sha256 != output["sha256"]
+            or conversion.input_sha256 != source["sha256"]
         ):
             raise ValueError("The conversion digests differ from the record's source and output")
+        for key in ("mode", "declared_mode"):
+            if source[key] not in MODES:
+                raise ValueError(f"The record's source {key} {source[key]!r} is not a mode")
+        for key in ("role", "tool"):
+            if source[key] is not None and not isinstance(source[key], str):
+                raise ValueError(f"The record's source {key} must be text or null")
+        if not all(isinstance(policies[key], dict) for key in ("model", "altloc")):
+            raise ValueError("The record's model and altloc policies are malformed")
+        for part in (data["selectors"], data["verification"]):
+            if not isinstance(part, dict):
+                raise ValueError(  # noqa: TRY004
+                    "The record's selectors and verification are malformed"
+                )
+        if not all("value" in policies[key] for key in ("model", "altloc")) or (
+            "selectors" not in policies
+        ):
+            raise ValueError("The record's policies lack a value")
         return cls(
-            data["source"],
-            data["output"],
-            data["policies"],
+            source,
+            output,
+            policies,
             data["selectors"],
             data["verification"],
-            tuple(data["flags"]),
+            tuple(flags),
             conversion,
             data["numbering_sha256"],
         )
@@ -279,12 +311,9 @@ def read_conversion(source: Any) -> HandoffRecord:
         path = Path(source)
     try:
         data = json.loads(path.read_text(encoding="ascii"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError(f"Unreadable structure handoff record: {error}") from None
-    try:
-        return HandoffRecord.from_dict(data)
-    except (KeyError, TypeError) as error:
-        raise ValueError(f"Malformed structure handoff record: {error!r}") from None
+    return HandoffRecord.from_dict(data)
 
 
 # -- verification against the source ------------------------------------------------------

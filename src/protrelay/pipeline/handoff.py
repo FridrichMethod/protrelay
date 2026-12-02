@@ -151,13 +151,18 @@ def read_placeholder_receipt(
     path, receipt_digest = _file(receipt)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError(f"Unreadable placeholder receipt: {error}") from None
-    if not isinstance(data, dict) or data.get("schema_version") != 1:
+    if (
+        not isinstance(data, dict)
+        or type(data.get("schema_version")) is not int
+        or data["schema_version"] != 1
+    ):
         raise ValueError("Placeholder receipt is not a version 1 document")
-    producer = PLACEHOLDER_FORMATS.get(data.get("native_format"))
+    native_format = data.get("native_format")
+    producer = PLACEHOLDER_FORMATS.get(native_format) if isinstance(native_format, str) else None
     if producer is None:
-        raise ValueError(f"Unknown placeholder receipt format {data.get('native_format')!r}")
+        raise ValueError(f"Unknown placeholder receipt format {native_format!r}")
     try:
         native_digest = data["native_structure"]["sha256"]
         placeholder_digest = data["prepared_structure"]["sha256"]
@@ -168,6 +173,10 @@ def read_placeholder_receipt(
         )
     except (KeyError, TypeError) as error:
         raise ValueError(f"Placeholder receipt lacks {error}") from None
+    if not all(isinstance(v, str) for v in (native_digest, placeholder_digest, *names)) or any(
+        not isinstance(v, str) for row in residues for v in row
+    ):
+        raise ValueError("Placeholder receipt digests, residue names and residues must be text")
     verified = []
     for label, wanted, expected in (
         ("native", native, native_digest),
@@ -253,7 +262,25 @@ def structure_lineage(result: ToolResult, record: HandoffRecord) -> StructureLin
     files, and the lineage then runs raw native, placeholder, PDB. Everything is verified
     against the files; nothing is inferred from names alone.
     """
+    if not hasattr(record, "source") or not hasattr(record, "conversion"):
+        raise ValueError("structure_lineage needs a conversion record from read_conversion")
+    if not isinstance(result, ToolResult):
+        raise ValueError(  # noqa: TRY004
+            "structure_lineage needs the ToolResult that the record was made from"
+        )
+    try:
+        return _lineage(result, record)
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError(f"Malformed conversion record: {error!r}") from None
+
+
+def _lineage(result: ToolResult, record: HandoffRecord) -> StructureLineage:
     source = record.source
+    texts = (source["sha256"], source["mode"], source["declared_mode"], record.output["sha256"])
+    if not all(isinstance(text, str) for text in texts) or not (
+        source["role"] is None or isinstance(source["role"], str)
+    ):
+        raise ValueError("The conversion record's source and output fields must be text")
     selected = (
         select_artifact(result, role=source["role"], verify=False) if source["role"] else None
     )

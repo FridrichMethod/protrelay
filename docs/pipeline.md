@@ -121,7 +121,8 @@ file of a draw plan. The first record is the native record; each later record
 needs a unique `id`. Sequences are split by `:` along `chain_order`, designed
 chains are separated from fixed chains, and each fixed chain must equal the
 native record. Duplicate IDs, missing or surplus IDs (`first_id` selects zero-
-indexed output), chain-count and length mismatches, seed mismatches and native
+indexed output; the expected count comes from result metadata, so the IDs are compared by
+count and bounds and the message names at most ten of each kind), chain-count and length mismatches, seed mismatches and native
 sequences that differ from the input structure raise `FastaError`. Chains with
 identical sequences remain separate entries.
 
@@ -288,8 +289,11 @@ native sequences of the LigandMPNN FASTA.
 
 `read_placeholder_receipt(receipt, native=None, placeholder=None)` reads the `placeholder.json` of BoltzGen (`boltzgen-atom14-UNK`) or PXDesign
 (`pxdesign-xpb-backbone`), selects the producer from its `native_format`, rejects another
-format or schema version, and compares the digests of the files it is given with those the
-receipt names. It returns a `PlaceholderTrace`.
+format or schema version (the version is the integer 1, not a bool or a float), and compares
+the digests of the files it is given with those the receipt names. It returns a
+`PlaceholderTrace`. Every document that is not a receipt, however malformed or deeply nested,
+raises `ValueError`; `read_conversion`, `HandoffRecord.from_dict`,
+`StructureConversion.from_dict` and `structure_lineage` do the same for a conversion record.
 
 `structure_lineage(result, record)` joins a design `ToolResult` with a conversion record.
 The record's source must be an artifact of the result (role and digest) and the mode the
