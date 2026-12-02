@@ -1,4 +1,4 @@
-"""Read the designed sequences of a LigandMPNN result.
+"""Read the designed sequences of a LigandMPNN result and apply one draw to a molecule.
 
 `sequence_view` reads the FASTA artifacts of a collected LigandMPNN result: each file is
 selected with `select_artifact` (so its digest is verified), parsed in the chain order
@@ -6,15 +6,21 @@ LigandMPNN wrote it and checked against the conversion record of the backbone, t
 plan and the result's own `draws` metadata. The view is a tree of immutable objects keyed by
 group and native draw ID. It is computed on read; nothing is stored into the result.
 
+`apply_draw` takes the caller's `Molecule`, one `DrawView` and an explicit map from FASTA
+chain to molecular instance, and returns a new `Molecule` whose designed protein instances
+carry the designed sequences. Chains are matched to instances by the map alone, never by
+sequence value or by name. ProtRelay does not decide whether a system is binary or ternary,
+which ligands, nucleotides or ions it holds, or which MSA and template an instance uses:
+the caller supplies the molecule and those choices and receives them back untouched.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
-from protrelay.contracts import ToolResult
+from protrelay.contracts import Molecule, ToolResult
 from protrelay.tools.sequence.ligandmpnn import HandoffRecord, read_conversion
 from protrelay.tools.sequence.ligandmpnn._fasta import GroupSequences, read_fasta, read_groups
 
@@ -275,10 +281,72 @@ def sequence_view(
     )
 
 
+def apply_draw(molecule: Molecule, draw: DrawView, instances: Mapping[str, str]) -> Molecule:
+    """A new molecule whose designed protein instances carry the sequences of `draw`.
+
+    `instances` maps every FASTA chain of the draw (designed and fixed) to the instance ID
+    of a protein component of `molecule`, one chain per instance. The map is the only link
+    between chains and instances: two chains with one sequence are told apart by it, and
+    no chain is matched by sequence value or by name. A fixed chain must equal its
+    instance's sequence; a designed chain must keep its instance's length. Components that
+    are not mapped (ligands, ions, nucleotides, further proteins) are returned as they are,
+    and `molecule` is not changed. An unmapped chain, an extra key, an instance that does
+    not exist, is not a protein or is claimed twice, a differing fixed sequence and a
+    length change raise `ValueError`.
+    """
+    if not isinstance(molecule, Molecule):
+        raise ValueError("apply_draw takes a Molecule")  # noqa: TRY004
+    chains = dict(draw.chains)
+    mapping = dict(instances)
+    unmapped = [c for c in chains if c not in mapping]
+    if unmapped:
+        raise ValueError(f"Chains {unmapped} of the draw are not mapped to a molecular instance")
+    extra = sorted(c for c in mapping if c not in chains)
+    if extra:
+        raise ValueError(f"The instance map names chains {extra} that the draw does not have")
+    by_id = {c.instance_id: c for c in molecule.components}
+    claimed: dict[str, str] = {}
+    for chain, instance in mapping.items():
+        component = by_id.get(instance)
+        if component is None:
+            raise ValueError(f"Chain {chain} is mapped to unknown instance {instance!r}")
+        if component.kind != "protein":
+            raise ValueError(
+                f"Chain {chain} is mapped to instance {instance!r}, a {component.kind}"
+            )
+        if instance in claimed:
+            raise ValueError(
+                f"Chains {claimed[instance]} and {chain} are mapped to instance {instance!r}"
+            )
+        claimed[instance] = chain
+    designed = dict(draw.designed)
+    values: dict[str, str] = {}
+    for chain, instance in mapping.items():
+        current, sequence = by_id[instance].value, chains[chain]
+        if chain in designed:
+            if len(current) != len(sequence):
+                raise ValueError(
+                    f"Designed chain {chain} has {len(sequence)} residues but instance "
+                    f"{instance!r} has {len(current)}"
+                )
+            values[instance] = sequence
+        elif current != sequence:
+            raise ValueError(
+                f"Fixed chain {chain} differs from the sequence of instance {instance!r}"
+            )
+    return Molecule(
+        tuple(
+            replace(c, value=values[c.instance_id]) if c.instance_id in values else c
+            for c in molecule.components
+        )
+    )
+
+
 __all__ = [
     "STANDARD_RESIDUES",
     "DrawView",
     "GroupView",
     "SequenceView",
+    "apply_draw",
     "sequence_view",
 ]
