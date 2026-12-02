@@ -1,0 +1,192 @@
+{
+ "baselines": {
+  "candidate": {
+   "source_sha": "20672cdde065247f1a33a29699b84bb12786649d",
+   "wheel_sha256": "360c4f88d63cf4b57cf7bd691fd9c5738526bb2598418631a17afeae573f3399"
+  },
+  "legacy": {
+   "source_sha": "75cc0f72264754cf9bb6e29a8a85395b436c04ee",
+   "wheel_sha256": "e9875fdb22598c0b0a6445b199d060e8f7236d3adea266047d822fee713dae00"
+  }
+ },
+ "bytes": {
+  "bindcraft2-run": {
+   "files": {
+    "assets.json": "f62fe8bfd566ee4d7e719b69e018fa6653453c129dc572037348f0e932377a77",
+    "settings.json": "0e527ef431eaaf05ac95f32953f266f40f262b76f585f094226da13c939496ee"
+   },
+   "invocation": "df2a65adc0a62dfe3fcfdc6862790b0bc7f9f789f6a66fb3dc923ebbd4af306f"
+  },
+  "boltz-complex": {
+   "files": {
+    "input.yaml": "12f99698298296f151841126ec0c58310d7884afaa3640a6e15b28e7754a1a67"
+   },
+   "invocation": "b85e1821bbebb2a9b45a5ebab11ae87db76e0d873fcc86b9a2fc295ca52951a4"
+  },
+  "boltz-msa": {
+   "files": {
+    "input.yaml": "c447dcedb49da2d864a3eb094bea54c5036d02686713e7e3395462627baed8fb",
+    "msa-0.csv": "41ff4cc70878d13703a85d2d7cb1fc7a0bbaf9d964dff02853f8924b2a0d7e4e"
+   },
+   "invocation": "7086172035a7bd1041fe20ecb4c7fb43da1de62c454fdab33f84ba677f994d63"
+  },
+  "boltzgen-controls": {
+   "embedded_adapter_sha256": {
+    "_boltzgen_driver.py": "3b9be4150d253543ffc776d9fa4fd85044c0757d3c7d34d02e3d0efe5e3ea380",
+    "_boltzgen_hard.py": "611c1090558ee28d6f941672eb22654215c684c0d225c71affa4e0b38ba1a6b2",
+    "_boltzgen_protocol.py": "4b4c6ff91caa5dd95e0b6da7e635969604c2c1994cfad362604d11f638cfe9c9"
+   },
+   "files": {
+    "controls.json": "6a6df11648345681ac16febca657f76a339f06b46a077f7dc00c2b85cf1abea9",
+    "input.yaml": "4f1201c19dcfd4fac66f0b3c76a0d0b343d085613dd8ac711d2c504acd53ae4b"
+   },
+   "invocation": "98ee3c1419e41155148cd2730544b503fbedb34e5a953c1534f3e35daa7ef91a"
+  },
+  "boltzgen-controls-collect": {
+   "derived": {
+    "backbone-placeholder.cif": "e7602a5107cf33d54bcd144ba4c57d51e1e9e75f36b63ab2a5e015484b98a494",
+    "placeholder.json": "2d82a4c50298cef9c95e9b18d9978c9b6a82b0593cdcca60d83964820d90d5b3"
+   },
+   "receipt_masked": "ecbcc74d9e774c2dc0da2fda14eb5f2a02822ba46d2df6f8b38e7183beabffc3"
+  },
+  "boltzgen-plain": {
+   "files": {
+    "input.yaml": "4f1201c19dcfd4fac66f0b3c76a0d0b343d085613dd8ac711d2c504acd53ae4b"
+   },
+   "invocation": "51ac4ff8ffd44f850458ed8a9cd2aad941385675c60495e7a13d891a95111e22"
+  },
+  "boltzgen-plain-collect": {
+   "derived": {
+    "backbone-placeholder.cif": "e7602a5107cf33d54bcd144ba4c57d51e1e9e75f36b63ab2a5e015484b98a494",
+    "placeholder.json": "2d82a4c50298cef9c95e9b18d9978c9b6a82b0593cdcca60d83964820d90d5b3"
+   },
+   "receipt_masked": "ecbcc74d9e774c2dc0da2fda14eb5f2a02822ba46d2df6f8b38e7183beabffc3"
+  },
+  "colabfold-paired": {
+   "files": {
+    "request.json": "7875ee28747f97e7565ada0b0dccb6655232a2b6ba0129ea82bf55cb1a8fb10d"
+   },
+   "invocation": "16976a0e12fafeaef29c3cadc9737292878ad20f0f7813b2d0a68c76e7e0be87"
+  },
+  "colabfold-query-only": {
+   "files": {
+    "request.json": "087a0d7e87cd868171fc99a7a8fb50e2a61d92b5e8d18c1863d9efedc2065711"
+   },
+   "invocation": "74b64794e627dc464e64b4db7b36276e4055075960e0fd7e0224c4ffe1ea99f2"
+  },
+  "colabfold-supplied": {
+   "files": {
+    "request.json": "329000a0e425d41e71b10a88879706441cfb73db7b1b8cc24fc097c5594f82d2"
+   },
+   "invocation": "f5d0c6d8a584cf48796c9c4485ad6fc38ac8f3e73e306ceea05ae70cd9082f0a"
+  },
+  "esm3dg-stability": {
+   "files": {},
+   "invocation": "faf28bab5c8a1ff58f4b00c955e1190b7f45738fe8aa9e2cc54a144d9e9493bd"
+  },
+  "esmfold2-fast-complex": {
+   "files": {
+    "input.json": "e35b716b3207fe8414a2616202463bf34c19237fc21857babab1f030c34dd9b5"
+   },
+   "invocation": "1b7f4919f6e1495bf1ede2bd5b7457434fbd9698b22c0e4bbc895657b6bcffb5"
+  },
+  "esmfold2-full-complex": {
+   "files": {
+    "input.json": "e35b716b3207fe8414a2616202463bf34c19237fc21857babab1f030c34dd9b5"
+   },
+   "invocation": "129c0d0f4b350cea4513d9a8f9246e625cd49ed9b2221315087828fb6a72714e"
+  },
+  "esmfold2-full-msa": {
+   "files": {
+    "alignment-0.a3m": "c28776a3a6ea99e8f796823e08183d392901f3c530e2ede6bdc1ca899ed8c75c",
+    "input.json": "d67036e807886a5239ccdf077b0ba7866679eb75e7227bfe76f2b01905c2844c"
+   },
+   "invocation": "86f2cc2dbd9d4b03387509b900d360442b3d23aa9a1e2c6bd8eca2dcae1d902f"
+  },
+  "ligandmpnn-draw-plan": {
+   "files": {},
+   "invocation": "d77fa71f0b90a4f27ce73090e9f2e5c2330a426408b4001407a666b0dc029917"
+  },
+  "ligandmpnn-single": {
+   "files": {},
+   "invocation": "78a43fd52a56b02328e4df7cf043618d5216db49873d255b6eefd4cbb1b30770"
+  },
+  "opendde-complex": {
+   "files": {
+    "input.json": "d5d0f61900afdc04264ff8fe84c6d1b6840e34e88f7ef4d9d02d9405c109ac94"
+   },
+   "invocation": "c511bb7b7df21bace82eca31c16655ab6f65561907b4bd37336376140c9374ad"
+  },
+  "opendde-msa": {
+   "files": {
+    "input.json": "947e3e6b7d6677519cad439502d4f0f7fdc63f32eade835a8d1501dd0b8e198d"
+   },
+   "invocation": "2583d3233c82f96d7fdd4f989006ba9d871eab0d8f1fe05dd774d615ed0c8511"
+  },
+  "protenix-complex": {
+   "files": {
+    "input.json": "d5d0f61900afdc04264ff8fe84c6d1b6840e34e88f7ef4d9d02d9405c109ac94"
+   },
+   "invocation": "75d03a78070a881e2f8899762c2cbca0bf928a18a8173f04b1f4531ad16d7c12"
+  },
+  "protenix-msa": {
+   "files": {
+    "input.json": "947e3e6b7d6677519cad439502d4f0f7fdc63f32eade835a8d1501dd0b8e198d"
+   },
+   "invocation": "fc38c6ab433e84f47888046abc7f312b4bc369d07e622ea9ac189256fe25c106"
+  },
+  "pxdesign-placeholder": {
+   "derived": {
+    "backbone-placeholder.cif": "d138af54a3cb698264ea5ba6e56f1bbc1cec52d910e5433ab0a3aec14941e79a",
+    "placeholder.json": "f310d26ebf2171ecfa81c085ef8745927e47bf5543f450464d85f988296d5e3f"
+   },
+   "receipt_masked": "8516efc73fcf72b0e20733b75721dabccebd7bd67e11a601da002960563d5b06"
+  },
+  "pxdesign-prepare": {
+   "files": {
+    "input.json": "1b7a32195f2e176209eba85a5cfdd6bff5c25e92bcdb23897aaf4510beff698c",
+    "request.json": "8991b0a7504a99be4dfaba18572889ed6c684bcc42ce2890457356d5ab8ccc3a"
+   },
+   "invocation": "9229fcc965fa8bb6a3e6f63d9d88b5f853de93d06239024e2a473236631eb01c"
+  },
+  "rfd4-ordered-batch": {
+   "files": {
+    "generate.json": "81fe227bf6ee9ad5188c4115d82d6aaf42c94cf219a414e0bd77c6bdfbc59a92"
+   },
+   "invocation": "109e3d2fe0ee820b5680ab7abce7800984a01e63bfd039249723d44ee40ec0c8"
+  },
+  "saprotdg-stability": {
+   "files": {},
+   "invocation": "7e15d823c13c107b6832078e3b72350751c91c4c49dc3fbbe9e30e84a1cae2bd"
+  }
+ },
+ "drivers": {
+  "_boltzgen_driver.py": "3b9be4150d253543ffc776d9fa4fd85044c0757d3c7d34d02e3d0efe5e3ea380",
+  "_boltzgen_hard.py": "611c1090558ee28d6f941672eb22654215c684c0d225c71affa4e0b38ba1a6b2",
+  "_boltzgen_protocol.py": "4b4c6ff91caa5dd95e0b6da7e635969604c2c1994cfad362604d11f638cfe9c9"
+ },
+ "environment": {
+  "gemmi": "0.7.5",
+  "numpy": "2.5.5"
+ },
+ "format": 1,
+ "legacy_differences": {
+  "bytes": {},
+  "drivers": {},
+  "locks": {}
+ },
+ "locks": {
+  "design/bindcraft2/locks/local-blackwell/conda-explicit.txt": "ac5427d5d5f3f672f965b5c94809950436dfb8ed8bc1e81b9d0139a9060bca35",
+  "design/bindcraft2/locks/local-blackwell/requirements.txt": "358c1758e5da2422938f11a5bce293498fb6d6089b110d844c0a690f19dfa5be",
+  "design/bindcraft2/locks/local-blackwell/resolution.json": "5cb51f1d213459bba4deec07807a90110d669dd919f5a595c77cf0d01a5566dd",
+  "design/bindcraft2/locks/sherlock-h100/conda-explicit.txt": "ac5427d5d5f3f672f965b5c94809950436dfb8ed8bc1e81b9d0139a9060bca35",
+  "design/bindcraft2/locks/sherlock-h100/requirements.txt": "75defccbffa886ece51e61a1f5d075b1697302c9ec37962e1beac969f499b72f",
+  "design/bindcraft2/locks/sherlock-h100/resolution.json": "107305b6bb120fbe2d041f05db23a45bb25f14672f25c0d35ab8994a2eaaece0",
+  "design/rfd4/locks/local-blackwell/conda-explicit.txt": "ac5427d5d5f3f672f965b5c94809950436dfb8ed8bc1e81b9d0139a9060bca35",
+  "design/rfd4/locks/local-blackwell/requirements.txt": "123c0cd2b386c8373db7b52b9f82a81dace7033aebb603fc1fe798d9e38be354",
+  "design/rfd4/locks/local-blackwell/resolution.json": "2e7a691372e5a952342476fe5ad73a2e2204f20d36b23b58bc6bb8effed2aba9",
+  "design/rfd4/locks/sherlock-h100/conda-explicit.txt": "ac5427d5d5f3f672f965b5c94809950436dfb8ed8bc1e81b9d0139a9060bca35",
+  "design/rfd4/locks/sherlock-h100/requirements.txt": "4aa4f815fe78e61bcbbe43f2c9437eb22d8d74c97ec791995299439bbb698fd0",
+  "design/rfd4/locks/sherlock-h100/resolution.json": "dc1aab8d7c5b50cf8ceadee809572efff90bee99e5bba123ecdfa2f4fbeddabe"
+ }
+}

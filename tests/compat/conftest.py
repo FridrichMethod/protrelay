@@ -1,6 +1,7 @@
 """Load the compatibility helpers by path; the test directories are not packages."""
 
 import importlib.util
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -41,3 +42,23 @@ def sample(support, tmp_path):
     """A scratch copy of the committed legacy samples; SQLite files may be opened in place."""
     shutil.copytree(HERE / "legacy", tmp_path / "sample")
     return support.Sample(tmp_path / "sample")
+
+
+@pytest.fixture(scope="session")
+def observation(probes):
+    """One observation of the installed build, made in a separate process.
+
+    The vocabulary scenario patches module state of a worker, so it never runs in the test
+    process.
+    """
+    return probes.run_observation(None)
+
+
+@pytest.fixture(scope="session")
+def frozen():
+    return json.loads((HERE / "frozen_bytes.json").read_text())
+
+
+@pytest.fixture(scope="session")
+def vocabulary():
+    return json.loads((HERE / "vocabulary.json").read_text())
