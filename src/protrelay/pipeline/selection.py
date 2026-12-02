@@ -173,6 +173,8 @@ def select_artifact(
     verified with ``stage_inputs`` unless ``verify`` is false; ``Selected.path`` is then
     ``None``.
     """
+    if not isinstance(source, ToolResult):
+        source = tuple(source)
     matches = select_artifacts(
         source,
         tool=tool,
@@ -189,7 +191,7 @@ def select_artifact(
     (chosen,) = matches
     if not verify:
         return chosen
-    artifacts = source.artifacts if isinstance(source, ToolResult) else tuple(source)
+    artifacts = source.artifacts if isinstance(source, ToolResult) else source
     path = stage_inputs(artifacts, [chosen.artifact.role])[chosen.artifact.role]
     return Selected(
         chosen.artifact, chosen.output, chosen.dimensions, path, chosen.placeholder_flag

@@ -140,6 +140,12 @@ def test_external_roles_select_by_exact_name_without_a_declaration(tmp_path):
     assert select_artifact(ToolResult("m", "site-tool", "complete", (mine,)), role="site_report")
 
 
+def test_any_iterable_of_artifacts_is_a_source(tmp_path):
+    first = artifact(tmp_path, "site_report", "x")
+    assert select_artifact(iter([first]), role="site_report").artifact == first
+    assert select_artifact(iter([first]), role="site_report", verify=False).path is None
+
+
 def test_draws_are_selected_by_their_dimension(tmp_path):
     files = tuple(
         artifact(tmp_path, f"draw_{i}_{role}", f"{i}{role}")
