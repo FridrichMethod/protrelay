@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from protrelay.analysis.confidence import confidence_metrics, confidence_metrics_from_reading
+from protrelay.analysis.measurement import project_confidence
 from protrelay.contracts import Component, Molecule
 from protrelay.tools.fold import NativeConfidence, describe_confidence, esmfold2, read_confidence
 
@@ -620,3 +621,19 @@ def test_repeated_roles_of_a_collected_draw_are_scored_by_instance(tmp_path):
     assert metrics["binder_plddt"] == pytest.approx(90.0)
     assert metrics["target_plddt"] == pytest.approx(80.0)
     assert metrics["confidence_source"]["addressing"] == "instance"
+
+
+@pytest.mark.parametrize("name", [n for n, spec in CASES.items() if spec.get("plddt", True)])
+def test_measurements_keep_every_golden_scalar_and_its_type(name):
+    """Each scalar of the earlier array entry is one measurement with the same value."""
+    rows = {row.name: row for row in project_confidence(new_entry(CASES[name]))}
+    scalars = {key: value for key, value in GOLDEN[name].items() if key in rows}
+    assert len(rows) == len(scalars) == 18
+    for key, value in scalars.items():
+        row = rows[key]
+        if value is None:
+            assert row.value is None and row.availability != "measured", key
+        else:
+            assert row.availability == "measured", key
+            assert row.value == pytest.approx(value, rel=1e-12, abs=0), key
+            assert type(row.value) is type(value), key
