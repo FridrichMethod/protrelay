@@ -73,7 +73,7 @@ def test_read_conversion_names_a_malformed_record_with_value_error(
 
 def test_read_conversion_refuses_deeply_nested_json_and_odd_files(tmp_path):
     broken = tmp_path / "broken.json"
-    for text in (deep(), '{"kind":' + deep() + "}", "", "[]", "null", "﻿{}"):
+    for text in (deep(), '{"kind":' + deep() + "}", "", "[]", "null", "\ufeff{}"):
         broken.write_text(text, encoding="utf-8")
         with pytest.raises(ValueError, match="Unreadable|Malformed|Not a structure handoff"):
             ligandmpnn.read_conversion(broken)
@@ -120,6 +120,36 @@ def test_the_receipt_reader_accepts_a_good_receipt(tmp_path):
 def test_the_receipt_reader_refuses_a_malformed_receipt_with_value_error(tmp_path, changes):
     with pytest.raises(ValueError):
         read_placeholder_receipt(receipt(tmp_path, **changes))
+
+
+NUMERIC_RECEIPTS = [
+    {"native_structure": {"sha256": 12}},
+    {"prepared_structure": {"sha256": 12}},
+    {"native_structure": {"sha256": None}},
+    {"replacement": {"source_resname": 5, "placeholder_resname": "GLY"}},
+    {"replacement": {"source_resname": "xpb", "placeholder_resname": 5}},
+    {"residues": [{"author_chain": "A", "author_residue": 1}]},
+    {"residues": [{"author_chain": 1, "author_residue": "1"}]},
+]
+
+
+@pytest.mark.parametrize("changes", NUMERIC_RECEIPTS)
+@pytest.mark.parametrize("files", ["none", "native", "placeholder"])
+def test_a_receipt_whose_digests_names_or_residues_are_not_text_is_refused(
+    tmp_path, changes, files
+):
+    # also when neither file is passed, so that the digests are never compared with a file
+    path = receipt(tmp_path, **changes)
+    wanted = {"none": {}, "native": {"native": path}, "placeholder": {"placeholder": path}}[files]
+    with pytest.raises(ValueError, match="must be text"):
+        read_placeholder_receipt(path, **wanted)
+
+
+def test_the_receipt_digests_are_text_in_a_returned_trace(tmp_path):
+    trace = read_placeholder_receipt(receipt(tmp_path))
+    assert (trace.native_sha256, trace.placeholder_sha256) == ("a" * 64, "b" * 64)
+    assert (trace.replaced, trace.replacement, trace.residues) == ("xpb", "GLY", (("A", "1"),))
+    assert all(isinstance(v, str) for v in (trace.native_sha256, trace.placeholder_sha256))
 
 
 def test_the_receipt_reader_refuses_deeply_nested_and_odd_files(tmp_path):
