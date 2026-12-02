@@ -269,7 +269,7 @@ def install_runtime(tool: str, profile: str, source: Path, destination: Path) ->
         _install_packages(record, requirements, source, prefix, prefix / "bin/uv", destination)
         binding = {
             "kind": "conda",
-            "entrypoint": "python",
+            "entrypoint": registry.entry or "python",
             "prefix": str(prefix),
             "source": {"checkout": str(source), "revision": record["source_sha"]},
         }

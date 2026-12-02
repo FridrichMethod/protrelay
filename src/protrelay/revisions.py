@@ -49,6 +49,17 @@ REVISION_KEYS = frozenset(
         "source_snapshot_exceptions",
     }
 )
+# Revision properties that carry upstream facts for readers and reviewers. No code decides
+# anything from them; ``Revision`` exposes them read-only.
+DOCUMENTATION_KEYS = frozenset(
+    {
+        "bundled_source_weights",
+        "asset_policy",
+        "transitive_sources",
+        "metadata_overrides",
+        "source_snapshot_exceptions",
+    }
+)
 _ID = re.compile(r"[A-Za-z0-9._+-]+")
 _FULL_HEX = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -241,6 +252,59 @@ class Revision:
         return tuple(model["id"] for model in self.raw.get("models", ()))
 
     @property
+    def source_url(self) -> str | None:
+        return self.raw["source"].get("url")
+
+    @property
+    def source_branch(self) -> str | None:
+        return self.raw["source"].get("branch")
+
+    @property
+    def provenance_url(self) -> str | None:
+        return self.raw["source"].get("provenance_url")
+
+    @property
+    def python(self) -> str | None:
+        """The interpreter version the revision targets."""
+        return self.raw.get("python")
+
+    @property
+    def artifacts(self) -> tuple[dict, ...]:
+        return tuple(copy.deepcopy(artifact) for artifact in self.raw.get("artifacts", ()))
+
+    @property
+    def artifact_ids(self) -> tuple[str, ...]:
+        return tuple(artifact["id"] for artifact in self.raw.get("artifacts", ()))
+
+    @property
+    def bundled_source_weights(self) -> tuple[dict, ...]:
+        """Weight files the source tree itself carries (documentation only)."""
+        return copy.deepcopy(tuple(self.raw.get("bundled_source_weights", ())))
+
+    @property
+    def transitive_sources(self) -> tuple[Any, ...]:
+        """Further vendor sources the revision depends on (documentation only)."""
+        return copy.deepcopy(tuple(self.raw.get("transitive_sources", ())))
+
+    @property
+    def asset_policy(self) -> dict:
+        """Upstream statements about assets and their binding (documentation only)."""
+        return copy.deepcopy(self.raw.get("asset_policy", {}))
+
+    @property
+    def metadata_overrides(self) -> dict:
+        return copy.deepcopy(self.raw.get("metadata_overrides", {}))
+
+    @property
+    def source_snapshot_exceptions(self) -> dict:
+        return copy.deepcopy(self.raw.get("source_snapshot_exceptions", {}))
+
+    @property
+    def documentation(self) -> dict[str, Any]:
+        """The documentation-only properties this revision states, by key."""
+        return {k: copy.deepcopy(self.raw[k]) for k in sorted(DOCUMENTATION_KEYS & self.raw.keys())}
+
+    @property
     def environments(self) -> dict[str, str]:
         return dict(self.raw.get("environments", {}))
 
@@ -278,6 +342,25 @@ class Lock:
     binding: dict
     revisions: tuple[Revision, ...]
     raw: dict
+
+    @property
+    def binding_kinds(self) -> tuple[str, ...]:
+        """The binding kinds the tool states for its adapter (empty when it states none)."""
+        return tuple(self.binding.get("binding_kinds", ()))
+
+    @property
+    def entry(self) -> str | None:
+        """The interpreter entry name a binding uses, whichever key the lock spells it with.
+
+        Locks name the concept ``entrypoint`` or ``binding_entry``; a lock that states both
+        must state one value.
+        """
+        values = {self.binding[k] for k in ("entrypoint", "binding_entry") if k in self.binding}
+        if len(values) > 1:
+            raise ValueError(
+                f"{self.tool} lock states two different binding entries {sorted(values)}"
+            )
+        return next(iter(values), None)
 
     def _registered(self) -> str:
         return ", ".join(f"{revision.id}={revision.sha}" for revision in self.revisions)
