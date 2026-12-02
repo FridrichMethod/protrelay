@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import gc
-import importlib
+import importlib.util
 import json
 import os
 import random
 import sys
 import time
 import traceback
-import types
 from contextlib import ExitStack
 from pathlib import Path
+
+
+def _loader():
+    """Load the shared loader by path, so no helper name enters the vendor namespace."""
+    spec = importlib.util.spec_from_file_location(
+        "_protrelay_loader", Path(__file__).resolve().with_name("_loader.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def write_result(path, payload):
@@ -68,9 +77,8 @@ def main(batch):
     rows = json.loads(batch.read_text())
     # Keep tool helper basenames out of the upstream module namespace.
     path = Path(rows[0]["module"]).resolve(strict=True)
-    package = types.ModuleType("_protrelay_native")
-    package.__path__ = [str(path.parent), str(Path(__file__).resolve().parent)]
-    sys.modules[package.__name__] = package
+    loader = _loader()
+    package = loader.install(path)
     adapter = None
     engine = rows[0]["engine"]
     for index, row in enumerate(rows):

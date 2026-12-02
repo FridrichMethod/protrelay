@@ -3,20 +3,18 @@
 import importlib.util
 import json
 import sys
-import types
 from pathlib import Path
 
 
 def main():
     here = Path(__file__).resolve().parent
-    package = types.ModuleType("_protrelay_px")
-    package.__path__ = [str(here), str(here.parents[2] / "runtime/native")]
-    sys.modules[package.__name__] = package
+    # The shared loader is loaded by path so that no helper name enters the vendor namespace.
     spec = importlib.util.spec_from_file_location(
-        package.__name__ + ".adapter", here / "_resident_pxdesign.py"
+        "_protrelay_loader", here.parents[2] / "runtime/native/_loader.py"
     )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    loader = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loader)
+    module = loader.load(here / "_resident_pxdesign.py")
     request = json.loads(Path(sys.argv[1]).read_text())
     module.Adapter(request).predict(request)
 
