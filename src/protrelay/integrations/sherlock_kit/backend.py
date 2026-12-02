@@ -10,7 +10,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Callable
 
-from protrelay.execution.coordinator import Assignment, Observation
+from protrelay.contracts.attempts import Assignment, Observation
 
 from .client import KitClient, KitError
 from .jobs import Submission

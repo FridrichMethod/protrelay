@@ -10,7 +10,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from ..coordinator import Assignment, Observation
+from protrelay.contracts.attempts import Assignment, Observation
 from ..worker import partial_return, write_json
 from protrelay.contracts import identity
 

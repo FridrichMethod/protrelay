@@ -14,7 +14,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from protrelay.contracts import Assignment, Observation, identity, wire
+from protrelay.contracts.attempts import AttemptRecord, lifecycle_after
 
+from .backends import batch_status, collector, require_backend
+from .protocol import LEGACY, VALIDATED
 from .worker import members_of, read_result, task_identity
 
 
@@ -111,7 +114,17 @@ CREATE TABLE IF NOT EXISTS budgets (
 class Coordinator:
     """One SQLite file on the coordinator host is the authoritative ownership ledger."""
 
-    def __init__(self, database: Path):
+    def __init__(self, database: Path, *, profile: str = LEGACY):
+        """Open or create the ledger.
+
+        ``profile="validated"`` enforces the backend protocol: every backend must provide
+        callable ``submit`` and ``status`` and must return ``Observation`` instances,
+        ``status_many`` must return a mapping of them and ``collect`` a dict. The default
+        keeps duck-typed backends and observations.
+        """
+        if profile not in (LEGACY, VALIDATED):
+            raise ValueError(f"Unknown execution profile: {profile}")
+        self.profile = profile
         self.database = Path(database)
         self.database.parent.mkdir(parents=True, exist_ok=True)
         with self._transaction() as conn:
@@ -203,6 +216,41 @@ class Coordinator:
     def assignment(self, token):
         with self._transaction() as conn:
             return self._assignment(conn, token)
+
+    @staticmethod
+    def _record(conn, token) -> AttemptRecord:
+        row = conn.execute(
+            """SELECT token,shard_id,site,state,active,restartable,job_id,check_at
+            FROM attempts WHERE token=?""",
+            (token,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(token)
+        return AttemptRecord(
+            row["token"],
+            row["shard_id"],
+            row["site"],
+            row["state"],
+            bool(row["active"]),
+            bool(row["restartable"]),
+            row["job_id"],
+            row["check_at"],
+        )
+
+    def attempt(self, token) -> AttemptRecord:
+        """The persisted lifecycle of one attempt, as distinct from its latest observation."""
+        with self._transaction() as conn:
+            return self._record(conn, token)
+
+    def attempts(self, shard_id) -> list[AttemptRecord]:
+        """Every attempt of a shard in creation order."""
+        with self._transaction() as conn:
+            return [
+                self._record(conn, r["token"])
+                for r in conn.execute(
+                    "SELECT token FROM attempts WHERE shard_id=? ORDER BY rowid", (shard_id,)
+                )
+            ]
 
     def active(self):
         with self._transaction() as conn:
@@ -313,22 +361,15 @@ class Coordinator:
 
     def observe(self, token: str, observed: Observation):
         """Uncertain and restartable states retain the existing owner."""
-        if observed.state not in {
-            "unknown",
-            "pending",
-            "running",
-            "terminal",
-            "not_submitted",
-        }:
-            raise ValueError(f"Unknown observation: {observed.state}")
+        state, active = lifecycle_after(observed)
         if not math.isfinite(observed.check_after) or observed.check_after < 0:
             raise ValueError("Invalid check interval")
         with self._transaction() as conn:
             previous = self._assignment(conn, token)
-            state, active, restartable = conn.execute(
+            stored, owned, restartable = conn.execute(
                 "SELECT state,active,restartable FROM attempts WHERE token=?", (token,)
             ).fetchone()
-            if not active or (state == "terminal" and not restartable):
+            if not owned or (stored == "terminal" and not restartable):
                 return
             if previous.job_id and (
                 observed.job_id not in (None, previous.job_id)
@@ -344,8 +385,8 @@ class Coordinator:
                 """UPDATE attempts SET state=?, active=?,job_id=?,next=?,check_at=?,restartable=?,provenance=?
                 WHERE token=?""",
                 (
-                    observed.state,
-                    int(observed.state != "not_submitted"),
+                    state,
+                    int(active),
                     observed.job_id or previous.job_id,
                     _json(next_args),
                     time.time() + observed.check_after,
@@ -355,10 +396,21 @@ class Coordinator:
                 ),
             )
 
+    def _enforce(self, backends):
+        """Reject a backend that breaks the protocol when the validated profile is on."""
+        if self.profile == VALIDATED:
+            for site, backend in backends.items():
+                require_backend(site, backend)
+
+    def _observation(self, observed):
+        if self.profile == VALIDATED and not isinstance(observed, Observation):
+            raise ValueError("A backend must return an Observation")
+        return observed
+
     def _call(self, assignments, backends, method):
         def invoke(a):
             try:
-                observed = getattr(backends[a.site], method)(a)
+                observed = self._observation(getattr(backends[a.site], method)(a))
             except (
                 ValueError,
                 OSError,
@@ -378,12 +430,14 @@ class Coordinator:
     def dispatch(self, resources, backends):
         if any(r.site not in backends for r in resources):
             raise ValueError("A configured resource has no submission backend")
+        self._enforce(backends)
         assignments = self.reserve(resources)
         self._call(assignments, backends, "submit")
         return assignments
 
     def reconcile(self, backends):
         """Probe due intents by their durable token, including an unanswered submission."""
+        self._enforce(backends)
         by_site = {}
         now = time.time()
         with self._transaction() as conn:
@@ -405,7 +459,7 @@ class Coordinator:
 
         def probe(group):
             site, assignments = group
-            batch = getattr(backends[site], "status_many", None)
+            batch = batch_status(backends[site])
             if batch is None:
                 self._call(assignments, backends, "status")
                 return
@@ -413,6 +467,8 @@ class Coordinator:
                 observations = batch(assignments)
                 if set(observations) != {a.token for a in assignments}:
                     raise ValueError("Incomplete batch status identity")
+                for observed in observations.values():
+                    self._observation(observed)
             except (
                 ValueError,
                 OSError,
@@ -444,12 +500,13 @@ class Coordinator:
             ]
         transfer_errors = {}
         for a in terminal:
-            collect = (collectors or {}).get(a.site) or getattr(
-                backends.get(a.site), "collect", None
-            )
+            collect = (collectors or {}).get(a.site) or collector(backends.get(a.site))
             if collect is not None:
                 try:
-                    self.accept_return(a.token, collect(a), reconciled=True)
+                    envelope = collect(a)
+                    if self.profile == VALIDATED and not isinstance(envelope, dict):
+                        raise ValueError("A collector must return a return envelope")
+                    self.accept_return(a.token, envelope, reconciled=True)
                 except (
                     ValueError,
                     OSError,

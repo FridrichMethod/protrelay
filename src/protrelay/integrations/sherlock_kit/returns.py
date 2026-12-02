@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 from protrelay.contracts import identity
 from protrelay.execution.checkpoints import checkpoint_return as checkpoint_return
 from protrelay.execution.checkpoints import object_locator
-from protrelay.execution.coordinator import Assignment
+from protrelay.contracts.attempts import Assignment
 from protrelay.pipeline import read_worker_results, view_result
 
 from .client import KitClient, KitRefusal

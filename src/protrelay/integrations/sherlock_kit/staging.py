@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 
-from protrelay.execution.coordinator import Assignment
+from protrelay.contracts.attempts import Assignment
 from protrelay.execution.worker import task_identity
 
 from protrelay.contracts import Artifact, file_digest
