@@ -89,3 +89,68 @@ def test_inconsistent_roles_and_unbound_recipes_are_rejected(tmp_path):
         check_binding(binding, {"binding_state": "unbound"})
     with pytest.raises(ValueError, match="registered"):
         model_asset_fingerprint({"assets": {"checkpoint": "/missing"}})
+
+
+def test_a_registered_role_digest_is_never_replaced_by_an_inventory_digest(tmp_path):
+    _, entry = asset()
+    path = tmp_path / "checkpoint"
+    wrong = {"sha256": "0" * 64, "size": entry["size"]}
+    manifest = {
+        "source": {"asset_digests": {"checkpoint": entry["sha256"]}},
+        "assets": {"checkpoint": str(path)},
+        "native": {"asset_inventory": {"checkpoint": {**wrong, "path": str(path)}}},
+    }
+    with pytest.raises(ValueError, match="digest conflicts for checkpoint"):
+        model_asset_fingerprint(manifest)
+    # The same conflict against a pinned receipt inventory.
+    receipt = tmp_path / "assets.json"
+    receipt.write_text(
+        json.dumps({"name": "m", "source_sha": "a", "assets": {"checkpoint": wrong}})
+    )
+    pinned = {
+        "source": {
+            "asset_digests": {"checkpoint": entry["sha256"]},
+            "asset_receipt": str(receipt),
+            "asset_receipt_sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
+        },
+        "assets": {"checkpoint": str(path)},
+    }
+    with pytest.raises(ValueError, match="digest conflicts for checkpoint"):
+        model_asset_fingerprint(pinned)
+    # Agreeing records give the registered inventory.
+    manifest["native"]["asset_inventory"]["checkpoint"] = {**entry, "path": str(path)}
+    assert model_asset_fingerprint(manifest) == identity({"checkpoint": entry})
+
+
+def test_a_dict_protocol_model_must_match_the_bound_source():
+    binding = {"source": {"model_name": "boltz2", "revision": "a" * 40}}
+    check_binding(binding, {"model": {"name": "boltz2", "source_sha": "a" * 40}})
+    for model, key in (({"name": "other"}, "name"), ({"source_sha": "b" * 40}, "source_sha")):
+        with pytest.raises(ValueError, match=f"protocol model {key}"):
+            check_binding(binding, {"model": model})
+    # A key the binding does not declare is a conflict, not a pass.
+    with pytest.raises(ValueError, match="protocol model name"):
+        check_binding({"source": {}}, {"model": {"name": "boltz2"}})
+    with pytest.raises(ValueError, match="protocol model name"):
+        check_binding(binding, {"model": "other"})
+
+
+@pytest.mark.parametrize("key", ["actual_dtype", "effective_dtype", "precision"])
+def test_every_observed_dtype_key_is_checked_against_the_protocol(key):
+    from protrelay.contracts import ToolResult
+    from protrelay.execution.protocol import check_observed
+
+    class Run:
+        def __init__(self, provenance):
+            self.provenance = provenance
+
+    protocol = {"dtype": "fp32"}
+    conflicting = ToolResult("m", "boltz", "complete", (), {key: "bf16"})
+    with pytest.raises(ValueError, match=f"Observed {key} differs"):
+        check_observed(conflicting, Run({}), protocol)
+    with pytest.raises(ValueError, match=f"Observed {key} differs"):
+        check_observed(
+            ToolResult("m", "boltz", "complete", (), {}), Run({"resident": {key: "bf16"}}), protocol
+        )
+    agreeing = ToolResult("m", "boltz", "complete", (), {key: "float32"})
+    check_observed(agreeing, Run({"resident": {key: "torch.float32"}}), protocol)
