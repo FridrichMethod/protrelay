@@ -200,6 +200,9 @@ def test_the_conformer_rule_is_one_function_with_stated_ties():
     assert choose_altloc({"B": [0.3] * 3, "A": [0.3] * 2}, "highest-occupancy") == "A"
     assert choose_altloc({"B": [0.5, 0.5], "A": [0.25, 0.75, 0.5]}, "highest-occupancy") == "A"
     assert choose_altloc({"B": [0.5], "A": [0.5, 0.0]}, "highest-occupancy") == "B"
+    # means that differ only by float noise (0.2 against 0.19999999999999998) are equal
+    noisy = {"B": [0.2], "A": [0.1, 0.2, 0.3]}
+    assert choose_altloc(noisy, "highest-occupancy") == "A"
     assert choose_altloc({}, "highest-occupancy") is None
     with pytest.raises(StructureConversionError, match="altloc"):
         choose_altloc(ranked, "last")
