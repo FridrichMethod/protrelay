@@ -235,6 +235,32 @@ def test_row_member_types_are_checked_before_they_are_used(tmp_path):
         read_worker_results(path)
 
 
+@pytest.mark.parametrize("tagged", [False, True])
+@pytest.mark.parametrize("field", ["parameters", "evidence"])
+def test_a_score_with_a_null_parameters_or_evidence_member_reads_back(tmp_path, field, tagged):
+    # ParentOutcome does not check these two members, so a receipt can hold an explicit null.
+    free = asdict(outcome()) | {field: None}
+    written = ParentOutcome(**free)
+    path = tmp_path / "scores.json"
+    write_scores([written], path, tagged=tagged)
+    assert json.loads(path.read_text())["outcomes"][0][field] is None
+    (read,) = read_scores(path)
+    assert read == written and read.score_id == written.score_id
+
+
+@pytest.mark.parametrize(
+    "field", ["measurements", "inputs", "parent_id", "prediction_id", "disposition", "evaluator"]
+)
+def test_the_other_members_of_a_score_stay_non_null(tmp_path, field):
+    path = tmp_path / "scores.json"
+    write_scores([outcome()], path)
+    document = json.loads(path.read_text())
+    document["outcomes"][0][field] = None
+    path.write_text(json.dumps(document))
+    with pytest.raises(WireError, match=rf"outcomes\[0\]\.{field}: expected"):
+        read_scores(path)
+
+
 def test_frozen_writers_keep_the_bytes_of_earlier_builds(tmp_path):
     legacy = LEGACY / "scores" / "scores.json"
     rows = read_scores(legacy)

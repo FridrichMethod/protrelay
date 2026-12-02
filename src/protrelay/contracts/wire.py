@@ -148,9 +148,10 @@ _KINDS = [
             "disposition": _STR,
             "evaluator": _STR,
             "measurements": Field("dict"),
-            "parameters": Field("dict"),
+            # ParentOutcome does not check these two members, so a receipt can hold a null.
+            "parameters": Field("dict", nullable=True),
             "inputs": Field("dict"),
-            "evidence": Field("dict", required=False),
+            "evidence": Field("dict", required=False, nullable=True),
         },
         nested=True,
         closed=True,

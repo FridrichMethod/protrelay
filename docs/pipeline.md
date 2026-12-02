@@ -513,7 +513,10 @@ field. The refused cases are:
 - a `kind` that is not a string, names no kind, or names another kind;
 - a `schema_version` that is missing, not an integer (a bool, string, float or null), or not
   supported, tagged or not;
-- a required member that is missing, or a member of the wrong type;
+- a required member that is missing, or a member of the wrong type; a null member is a wrong type
+  unless the kind declares it nullable (the shard's optional members, the sequence and prediction
+  identities of a result manifest, an observation or measurement value, and the `parameters` and
+  `evidence` of a score outcome);
 - a member that belongs to another kind (a tagged score receipt that carries `members`, or
   a staged manifest handed to `read_scores`);
 - a duplicate member in the JSON text, or a repeated `member_id` or `score_id` in a list of rows;
