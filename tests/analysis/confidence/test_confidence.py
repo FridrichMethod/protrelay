@@ -78,24 +78,69 @@ def test_missing_values_and_invalid_mask():
         directional_ipsae([[float("nan")]], 10)
 
 
-def _default_scale_measure():
-    tokens = [
+def _tokens3():
+    return [
         {"polymer": "protein", "role": "probe", "chain": "U", "residue": i} for i in (1, 2)
     ] + [{"polymer": "protein", "role": "site", "chain": "V", "residue": 1}]
+
+
+def _default_scale_measure(plddt=(90.0, 80.0, 90.0), **kwargs):
     return confidence_metrics(
-        None, (0.9, 0.8, 0.9), tokens, binder_role="probe", target_role="site"
+        None, plddt, _tokens3(), binder_role="probe", target_role="site", **kwargs
     )
 
 
 def test_default_scale_is_declared_in_the_output_not_inferred():
-    # A 0-1 value that reaches the array entry without a declared scale is read as
-    # 0-100. The declaration is echoed so a consumer can see what was assumed.
+    # An undeclared vector with a value above 1 is read as 0-100, and the reading is echoed.
     default = _default_scale_measure()
     assert default["raw_plddt_units"] == "0-100"
-    assert default["binder_plddt"] == pytest.approx(0.85)
+    assert default["plddt_units"] == "0-100"
+    assert default["binder_plddt"] == pytest.approx(85.0)
+    assert default["availability"]["plddt"] == "available"
+    explicit = _default_scale_measure(plddt_scale="0-100")
+    assert explicit == default
     declared = _measure(plddt=(0.9, 0.8, 0.9))
     assert declared["raw_plddt_units"] == "0-1"
     assert declared["binder_plddt"] == pytest.approx(85.0)
+
+
+@pytest.mark.parametrize(
+    "plddt",
+    [(0.9, 0.8, 0.9), (0.9, 0.8, 1.0), (0.01, 0.0, 0.0), (1.0, 1.0, 1.0), (0.0, 0.0, 0.5)],
+)
+def test_an_undeclared_vector_that_fits_both_scales_is_refused(plddt):
+    with pytest.raises(ValueError, match="plddt_scale.*'0-1'.*'0-100'"):
+        _default_scale_measure(plddt)
+    with pytest.raises(ValueError, match="plddt_scale"):
+        _default_scale_measure(np.asarray(plddt))
+    # Declaring either scale keeps the old behavior.
+    as_fraction = _default_scale_measure(plddt, plddt_scale="0-1")
+    assert as_fraction["raw_plddt_units"] == "0-1"
+    assert as_fraction["binder_plddt"] == pytest.approx(100 * np.mean(plddt[:2]))
+    as_percent = _default_scale_measure(plddt, plddt_scale="0-100")
+    assert as_percent["raw_plddt_units"] == "0-100"
+    assert as_percent["binder_plddt"] == pytest.approx(np.mean(plddt[:2]))
+
+
+@pytest.mark.parametrize("plddt", [(0.0, 0.0, 0.0), (1.5, 0.2, 0.3), (0.0, 0.0, 30.0)])
+def test_an_undeclared_vector_that_is_read_on_one_scale_only_is_measured(plddt):
+    result = _default_scale_measure(plddt)
+    assert result["raw_plddt_units"] == "0-100"
+    assert result["binder_plddt"] == pytest.approx(np.mean(plddt[:2]))
+
+
+def test_undeclared_scale_checks_only_protein_tokens_and_needs_no_vector():
+    tokens = _tokens3() + [{"polymer": "ligand", "role": "x", "chain": "W", "residue": 1}]
+    assert confidence_metrics(
+        None, (90.0, 80.0, 90.0, 0.5), tokens, binder_role="probe", target_role="site"
+    )["binder_plddt"] == pytest.approx(85.0)
+    absent = confidence_metrics(None, None, tokens, binder_role="probe", target_role="site")
+    assert absent["raw_plddt_units"] == "0-100"
+    assert absent["availability"]["plddt"] == "unavailable"
+    with pytest.raises(ValueError, match="scale"):
+        _default_scale_measure(plddt_scale="1")
+    # unknown is still a declaration and reports no measurement, whatever the values.
+    assert _default_scale_measure((0.5, 0.5, 0.5), plddt_scale="unknown")["binder_plddt"] is None
 
 
 def test_unknown_scale_is_labeled_and_never_guessed():

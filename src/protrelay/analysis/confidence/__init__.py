@@ -99,7 +99,7 @@ def confidence_metrics(
     *,
     binder_role: str,
     target_role: str,
-    plddt_scale: str = "0-100",
+    plddt_scale: str | None = None,
     pae_cutoff: float = 10.0,
     low_confidence_threshold: float = 70.0,
     interface_residues=None,
@@ -113,9 +113,14 @@ def confidence_metrics(
     frames. Both directed PAE means, quantiles and coverage use the selected rows.
     pLDDT and PAE can be supplied independently. `plddt_scale` declares the units
     of `plddt`: "0-1", "0-100", or "unknown", which reports no pLDDT measurement.
+    Left undeclared, a vector with a value above 1 or with only zeros is read as
+    "0-100", and a vector whose largest value lies in (0, 1] is refused because it
+    fits both scales.
     """
     _selection(pae_cutoff, comparison, frame_policy)
-    if plddt_scale not in PLDDT_SCALES or not 0 <= low_confidence_threshold <= 100:
+    if (
+        plddt_scale is not None and plddt_scale not in PLDDT_SCALES
+    ) or not 0 <= low_confidence_threshold <= 100:
         raise ValueError("Invalid confidence scale or low-confidence threshold")
     proteins = np.asarray([t.get("polymer") == "protein" for t in tokens], dtype=bool)
     identities = [
@@ -154,10 +159,17 @@ def confidence_metrics(
             [str(t.get("residue")) in selected for t in tokens]
         )
     binder_mean = target_mean = low_fraction = interface_mean = None
+    declared = plddt_scale
+    plddt_scale = declared or "0-100"
     if plddt is not None:
         values = np.asarray(plddt, dtype=float)
         if values.shape != (size,) or not np.isfinite(values[proteins]).all():
             raise ValueError("Invalid protein confidence or confidence axes")
+        if declared is None and 0 < values[proteins].max() <= 1.0:
+            raise ValueError(
+                "Protein confidence lies in (0, 1] and fits both scales; declare "
+                "plddt_scale='0-1' (fractions) or plddt_scale='0-100' (percent)"
+            )
         # An undeclared scale is never guessed: no pLDDT measurement is reported.
         if plddt_scale != "unknown":
             maximum = 1.0 if plddt_scale == "0-1" else 100.0
@@ -330,6 +342,8 @@ def confidence_metrics_from_reading(
                 f"Unknown {addressing} {role!r}; the reading addresses {sorted(labels)}"
             )
     pae, has_frame = _reading_arrays(reading)
+    if reading.plddt_scale not in PLDDT_SCALES:
+        raise ValueError(f"Reading declares an invalid pLDDT scale {reading.plddt_scale!r}")
     result = confidence_metrics(
         pae,
         reading.native.plddt,

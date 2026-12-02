@@ -167,11 +167,11 @@ def test_zero_one_and_zero_hundred_pLDDT_give_identical_reports():
 
 
 def test_a_result_that_does_not_carry_its_scale_is_refused():
-    # The array entry assumes 0-100 when nothing is declared; 0.9 would be reported as 0.9.
+    # The array entry reads an undeclared vector above 1 as 0-100 and carries no reading.
     array_entry = confidence_metrics(
-        PAE, [0.9] * 8, tokens(), binder_role="b", target_role="t", pae_cutoff=10.0
+        PAE, [90.0] * 8, tokens(), binder_role="b", target_role="t", pae_cutoff=10.0
     )
-    assert array_entry["binder_plddt"] == pytest.approx(0.9)
+    assert array_entry["binder_plddt"] == pytest.approx(90.0)
     with pytest.raises(ValueError, match="confidence_metrics_from_reading"):
         project_confidence(array_entry)
 

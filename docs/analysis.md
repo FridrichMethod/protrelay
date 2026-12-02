@@ -42,9 +42,14 @@ PAE matrix in angstroms, a pLDDT vector with declared scale and a token map
 with role, polymer, chain instance and residue ID. The adapter aligns native
 axes to this map before calling the measurement. The keyword arguments
 `binder_role` and `target_role` select the first and second protein roles.
-`plddt_scale` declares the units of the input vector: `"0-1"`, `"0-100"` (the
-default) or `"unknown"`. pLDDT output uses 0-100 units and `raw_plddt_units`
-echoes the declaration. An unknown scale is never guessed: the entry validates
+`plddt_scale` declares the units of the input vector: `"0-1"`, `"0-100"` or
+`"unknown"`. It is undeclared by default. Without a declaration, a vector with a
+value above 1 or with only zeros is read as `"0-100"`, because a value above 1
+is not a fraction and zeros are the same on both scales; a vector whose largest
+finite protein value lies in (0, 1] fits both scales and raises a `ValueError`
+that names `plddt_scale` and both choices. A declared scale always follows the
+declaration. pLDDT output uses 0-100 units and `raw_plddt_units` echoes the
+declaration, or `"0-100"` for an undeclared vector. An unknown scale is never guessed: the entry validates
 the axes, reports no pLDDT measurement, sets `plddt_units` to `None` and marks
 `availability["plddt"]` as `"unknown_scale"`. Missing PAE and missing pLDDT give
 independently unavailable measurements. Invalid numeric values on the selected
@@ -185,8 +190,7 @@ identity is `confidence_group_digest`; a reading without draw evidence has no in
 says `no content-verification evidence`.
 
 The pLDDT scale comes from the reading. `project_confidence` refuses a result that carries no
-`confidence_source`, which is what a bare `confidence_metrics` call returns when it assumes
-the default `0-100` for a vector that is on the 0-1 scale, and a result whose
+`confidence_source`, which is what a bare `confidence_metrics` call returns, and a result whose
 `raw_plddt_units` differs from the scale of its reading. A 0-1 reading of 0.9 and a 0-100
 reading of 90 give the same `binder_plddt` of 90 in `plddt_0_100`. An unknown scale gives
 unavailable pLDDT records with the reason `plddt_unknown_scale`.

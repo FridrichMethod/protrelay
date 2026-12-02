@@ -245,11 +245,9 @@ def test_directions_are_not_symmetric_and_swapping_roles_swaps_them():
 
 
 def test_a_zero_one_plddt_of_point_nine_is_reported_as_ninety():
-    # The array entry assumes 0-100 when nothing is declared; the reading declares 0-1.
-    undeclared = confidence_metrics(
-        None, PLDDT, tokens(), binder_role="b", target_role="t", pae_cutoff=10.0
-    )
-    assert undeclared["binder_plddt"] < 1.0
+    # The array entry refuses an undeclared 0-1 vector; the reading declares 0-1.
+    with pytest.raises(ValueError, match="plddt_scale"):
+        confidence_metrics(None, PLDDT, tokens(), binder_role="b", target_role="t", pae_cutoff=10.0)
     result = new_entry(dict(cutoff=10.0))
     assert result["binder_plddt"] == pytest.approx(100 * np.mean(PLDDT[:3]))
     single = reading_of(plddt=[0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9])
@@ -277,6 +275,18 @@ def test_a_zero_hundred_reading_keeps_its_values():
             pae_cutoff=10.0,
             low_confidence_threshold=70.0,
         )
+
+
+def test_a_reading_without_a_declared_scale_is_refused_even_for_ambiguous_values():
+    for scale in (None, "", "percent"):
+        with pytest.raises(ValueError, match="invalid pLDDT scale"):
+            confidence_metrics_from_reading(
+                reading_of(scale=scale),
+                binder_role="b",
+                target_role="t",
+                pae_cutoff=10.0,
+                low_confidence_threshold=70.0,
+            )
 
 
 def test_an_unknown_scale_reports_no_plddt_and_keeps_pae():
