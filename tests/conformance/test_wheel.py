@@ -29,6 +29,7 @@ RUNTIME_FILES = (
     "contract.py",
     "capability.py",
 )
+SOURCE = Path(__file__).resolve().parents[2] / "src" / "protrelay"
 BOLTZGEN_DRIVERS = ("_boltzgen_driver.py", "_boltzgen_hard.py", "_boltzgen_protocol.py")
 
 
@@ -88,6 +89,36 @@ def test_registry_and_environments_are_readable(label):
             assert record["profile"] == profile and record["source_sha"] == revision.sha
             for name in ("requirements.txt", "conda-explicit.txt"):
                 assert adapter_resource(label, relative, name).read_bytes()
+
+
+def source_resources():
+    """Every non-Python file tracked under the source package, relative to it."""
+    if not SOURCE.is_dir():
+        pytest.skip("no source tree beside the tests")
+    return sorted(
+        path.relative_to(SOURCE).as_posix()
+        for path in SOURCE.rglob("*")
+        if path.is_file()
+        and path.suffix not in {".py", ".pyc"}
+        and "__pycache__" not in path.parts
+        and path.name != ".gitattributes"
+    )
+
+
+def test_the_source_tree_declares_resources_to_check():
+    found = source_resources()
+    assert any(name.endswith(".patch") for name in found)
+    assert any(name.endswith("lock.json") for name in found)
+    assert any(name.endswith("conda-explicit.txt") for name in found)
+
+
+def test_every_non_python_resource_in_the_source_is_readable_from_the_install():
+    missing = [
+        name
+        for name in source_resources()
+        if not resource(*name.split("/")).is_file() or not resource(*name.split("/")).read_bytes()
+    ]
+    assert not missing, f"not packaged or empty in the installed distribution: {missing}"
 
 
 def test_boltzgen_control_drivers_ship_as_resources():
