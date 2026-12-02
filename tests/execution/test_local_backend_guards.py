@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import time
 
 import pytest
@@ -22,6 +23,17 @@ def assignment(tmp_path, token="tok1"):
     return Assignment(token, "local", "S", "T", shard, ("m1", "m2"))
 
 
+def quiet_worker(tmp_path):
+    """An executable that exits at once, built on the interpreter so no PATH lookup is needed."""
+    shebang = f"#!{sys.executable}\n"
+    if len(shebang) > 120 or " " in shebang.strip():
+        pytest.skip("the interpreter path cannot serve as a script interpreter")
+    script = tmp_path / "quiet-worker"
+    script.write_text(shebang + "raise SystemExit(0)\n")
+    script.chmod(0o755)
+    return str(script)
+
+
 def launch_count(monkeypatch):
     launched = []
     real = subprocess.Popen
@@ -37,13 +49,14 @@ def launch_count(monkeypatch):
 def test_a_token_launches_one_worker_even_after_that_worker_finished(tmp_path, monkeypatch):
     launched = launch_count(monkeypatch)
     a = assignment(tmp_path)
-    backend = LocalBackend(tmp_path / "state", executable="true")
+    quiet = quiet_worker(tmp_path)
+    backend = LocalBackend(tmp_path / "state", executable=quiet)
     assert backend.submit(a).state == "running"
     backend.children[a.token].wait()
     assert len(launched) == 1
     # The same instance, and a coordinator restarted on the same state directory.
     backend.submit(a)
-    LocalBackend(tmp_path / "state", executable="true").submit(a)
+    LocalBackend(tmp_path / "state", executable=quiet).submit(a)
     assert len(launched) == 1
     receipt = json.loads((tmp_path / "state" / a.token / "submission.json").read_text())
     assert receipt["state"] == "submitted"
@@ -99,7 +112,7 @@ def test_a_receipt_of_another_host_is_unknown_not_a_second_launch(tmp_path, monk
     (directory / "submission.json").write_text(
         json.dumps({"state": "submitted", "host": "another-host-" + str(time.time())})
     )
-    backend = LocalBackend(tmp_path / "state", executable="true")
+    backend = LocalBackend(tmp_path / "state", executable=quiet_worker(tmp_path))
     assert backend.status(a).state == "unknown"
     assert backend.submit(a).state == "unknown"
     assert launched == []
