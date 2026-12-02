@@ -1,0 +1,350 @@
+"""Every declared setting reaches the prepared request where its declaration says.
+
+Fixture evidence only: prepare runs on CPU and no native process starts.
+"""
+
+import json
+
+import pytest
+
+from protrelay import revisions, tools
+from protrelay.execution import alignment
+
+
+def packages():
+    return sorted({module.rsplit(".", 1)[1] for module in set(tools.TOOLS.values())})
+
+
+# -- trace: every declared setting reaches the prepared request where the declaration says --
+
+BIOEMU2_SOURCE_SHA = "8d4a2b7238716a94543ceaf411dfe32f99c1ae7c"
+BIOEMU2_ASSETS = {
+    "checkpoint": "3b4ba9236b7b458f47b40b694847b6bb4110c744becd6d2c53de7b1d04c07a81",
+    "config": "90326e3b77e524420f5aad68a777355ecbbbe07bc006ddf88f7ee921b0f772e3",
+}
+PDB = "ATOM      1  CA  ALA A   1       1.000   2.000   3.000  1.00 80.00           C\nEND\n"
+MOLECULE = {"components": [{"instance_id": "A", "kind": "protein", "value": "A", "role": "e"}]}
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return str(path)
+
+
+def fold(settings, **extra):
+    return {"molecule": MOLECULE, "seed": 5, "settings": settings, **extra}
+
+
+def traces(root):
+    """label -> (specification, protocol states) with every declared setting off its default."""
+    import hashlib
+
+    pdb = write(root / "in" / "a.pdb", PDB)
+    reference = write(root / "in" / "ref.cif", "data_model\n")
+    chemistry = write(
+        root / "in" / "map.json",
+        json.dumps(
+            {
+                "source_sha256": hashlib.sha256(b"data_model\n").hexdigest(),
+                "atom_order": [["A", 1, "ALA", "CA", "C"]],
+            }
+        ),
+    )
+    msa = write(root / "in" / "a.a3m", ">query\nA\n")
+    common = {"num_cycles": 4, "num_steps": 20, "samples_per_seed": 2, "use_kernels": "auto"}
+    sha = {name: revisions.lock(name).sole().sha for name in ("opendde", "boltzgen")}
+    design_runtime = {"data_dir": "/data", "checkpoints": "/weights"}
+    assets = {
+        role: write(root / "assets" / role, role)
+        for role in ("checkpoint", "folding_checkpoint", "moldir")
+    }
+    return {
+        "protenix": (
+            fold({"dtype": "fp32", **common}, model="protenix_base_default_v1.0.0"),
+            {
+                "dtype": "fp32",
+                "seed": 5,
+                "model": "protenix_base_default_v1.0.0",
+                "settings": {**common, "use_msa": False},
+            },
+        ),
+        "opendde": (
+            fold(
+                {"dtype": "fp32", **common},
+                runtime={"model_name": "opendde_v1", "source_sha": sha["opendde"]},
+            ),
+            {
+                "dtype": "fp32",
+                "seed": 5,
+                "model": "opendde_v1",
+                "source_revision": sha["opendde"],
+                "settings": {**common, "guided": False},
+            },
+        ),
+        "boltz": (
+            fold({"dtype": "fp32", **common, "use_potentials": False, "max_parallel_samples": 1}),
+            {
+                "dtype": "fp32",
+                "seed": 5,
+                "model": "boltz2_conf",
+                "settings": {**common, "use_potentials": False, "max_parallel_samples": 1},
+            },
+        ),
+        "esmfold2-fast": (
+            fold(
+                {
+                    "dtype": "fp32",
+                    "num_loops": 4,
+                    "num_sampling_steps": 20,
+                    "samples_per_seed": 2,
+                    "use_kernels": "auto",
+                }
+            ),
+            {
+                "dtype": "fp32",
+                "seed": 5,
+                "model": "biohub/ESMFold2-Fast",
+                "settings": {
+                    "num_loops": 4,
+                    "num_sampling_steps": 20,
+                    "samples_per_seed": 2,
+                    "use_kernels": "auto",
+                },
+            },
+        ),
+        "rfd4": (
+            {
+                "seed": 34,
+                "model_snapshot": str(root / "model"),
+                "batch_size": 2,
+                "recycle_strategy": "short/uniform",
+                "dtype": "fp32",
+                "use_kernels": "auto",
+                "runtime": {"model_name": "RFD4-Proteina-a06e2509", "source_sha": "a" * 40},
+                "members": [{"member_id": "m", "requested_seed": 34, "annotated_cif": reference}],
+            },
+            {
+                "dtype": "fp32",
+                "seed": 34,
+                "model": "RFD4-Proteina-a06e2509",
+                "source_revision": "a" * 40,
+                "settings": {
+                    "batch_size": 2,
+                    "recycle_strategy": "short/uniform",
+                    "use_kernels": "auto",
+                },
+            },
+        ),
+        "bindcraft2": (
+            {
+                "seed": 13,
+                "member_id": "m",
+                "endpoint": "ranked",
+                "use_kernels": "auto",
+                "native": {"max_trajectories": 1, "targets": [{"target_path": pdb}]},
+                "runtime": {
+                    "source_dir": "/src",
+                    "source_sha": "b" * 40,
+                    "af_params_dir": "/af",
+                    "mpnn_checkpoint": "/w/mpnn.npz",
+                    "asset_inventory": {"af": {"path": "/af/x.npz", "sha256": "a" * 64, "size": 5}},
+                },
+            },
+            {
+                "dtype": "bf16",
+                "seed": 13,
+                "source_revision": "b" * 40,
+                "settings": {"endpoint": "ranked", "use_kernels": "auto"},
+            },
+        ),
+        "pxdesign": (
+            {
+                "seed": 21,
+                "member_id": "p",
+                "binder_length": 1,
+                "dtype": "fp32",
+                "num_steps": 10,
+                "use_kernels": "auto",
+                "native": [{"name": "t", "sequences": []}],
+                "runtime": design_runtime,
+            },
+            {
+                "dtype": "fp32",
+                "seed": 21,
+                "model": "pxdesign_v0.1.0",
+                "settings": {"num_steps": 10, "use_kernels": "auto"},
+            },
+        ),
+        "boltzgen": (
+            {
+                "seed": 1,
+                "member_id": "d",
+                "binder_length": 2,
+                "dtype": "fp32",
+                "use_kernels": "auto",
+                "step_scale": 1.5,
+                "noise_scale": 2.0,
+                "sampling_steps": 20,
+                "recycling_steps": 2,
+                "native": {"entities": [{"protein": {"id": "A", "sequence": "3"}}]},
+                "runtime": {
+                    "assets": assets,
+                    **assets,
+                    "cache": str(root / "cache"),
+                    "source_sha": sha["boltzgen"],
+                },
+            },
+            {
+                "dtype": "fp32",
+                "seed": 1,
+                "source_revision": sha["boltzgen"],
+                "settings": {
+                    "use_kernels": "auto",
+                    "step_scale": 1.5,
+                    "noise_scale": 2.0,
+                    "sampling_steps": 20,
+                    "recycling_steps": 2,
+                },
+            },
+        ),
+        "ligandmpnn": (
+            {
+                "backbone": pdb,
+                "seed": 12,
+                "chains_to_design": ["A"],
+                "model_type": "protein_mpnn",
+                "use_kernels": False,
+                "use_side_chain_context": False,
+                "omit_AA": "C",
+                "source_dir": str(root / "src"),
+                "checkpoint": str(root / "ckpt"),
+            },
+            {
+                "dtype": "fp32",
+                "seed": 12,
+                "model": "protein_mpnn",
+                "settings": {"use_kernels": False, "use_side_chain_context": False, "omit_AA": "C"},
+            },
+        ),
+        "esm3dg": (
+            {
+                "structure": pdb,
+                "variant": "esm3dg",
+                "ensemble": "plain",
+                "seed": 3,
+                "weights": str(root / "w"),
+                "cache": str(root / "c"),
+                "chain": "A",
+            },
+            {"dtype": "fp32", "seed": 3, "model": "ESM3dG", "settings": {"ensemble": "plain"}},
+        ),
+        "colabfold": (
+            {"mode": "query-only", "chains": [{"id": "A", "sequence": "AGT"}]},
+            {"dtype": "cpu", "mode": "query-only"},
+        ),
+        "bioemu2": (
+            {
+                "components": [{"instance_id": "A", "kind": "protein", "value": "A", "role": "p"}],
+                "msa": {"A": msa},
+                "reference_structure": reference,
+                "chemistry_contract": chemistry,
+                "runtime": {
+                    k: str(root / "rt" / k) for k in ("source_dir", "checkpoint_path", "ccd_cache")
+                },
+                "model_identity": {
+                    "source_sha": BIOEMU2_SOURCE_SHA,
+                    "name": "bioemu2-preview",
+                    "assets": {k: {"sha256": v, "size": 1} for k, v in BIOEMU2_ASSETS.items()},
+                },
+                "profile": {
+                    "precision": "32-true",
+                    "seeds": [123],
+                    "mode": "propagation",
+                    "lag_time_ns": 10.0,
+                    "trajectory_steps": 2,
+                    "num_steps": 5,
+                    "batch_size": 1,
+                },
+            },
+            {
+                "dtype": "fp32",
+                "seed": 123,
+                "model": "bioemu2-preview",
+                "source_revision": BIOEMU2_SOURCE_SHA,
+                "settings": {
+                    "num_steps": 5,
+                    "batch_size": 1,
+                    "mode": "propagation",
+                    "seeds": [123],
+                },
+            },
+        ),
+    }
+
+
+def errors(diagnostics):
+    return [d for d in diagnostics if d.severity == "error"]
+
+
+# Adapters that apply no precision: a protocol dtype is reported, never applied.
+NO_DTYPE = {"bindcraft2", "colabfold", "esm3dg", "ligandmpnn"}
+
+
+TRACED = sorted(
+    [
+        "protenix",
+        "opendde",
+        "boltz",
+        "esmfold2-fast",
+        "rfd4",
+        "bindcraft2",
+        "pxdesign",
+        "boltzgen",
+        "ligandmpnn",
+        "esm3dg",
+        "colabfold",
+        "bioemu2",
+    ]
+)
+
+
+def test_trace_covers_every_adapter_package(tmp_path):
+    covered = {tools.TOOLS[label].rsplit(".", 1)[1] for label in traces(tmp_path)}
+    assert covered == set(packages())
+
+
+@pytest.mark.parametrize("label", TRACED)
+def test_prepare_applies_every_declared_setting_where_the_declaration_says(label, tmp_path):
+    spec, protocol = traces(tmp_path)[label]
+    inv = tools.adapter(label).prepare(spec, tmp_path / "work")
+    declaration = tools.declaration(label)
+    assert errors(alignment.align(label, spec, protocol, {}, inv)) == []
+    # The protocol above states a value off every default, so each carrier is checked for a value.
+    stated = alignment.requested_settings(protocol, declaration)[0]
+    for setting in declaration.settings:
+        if setting.name in stated and setting.applied:
+            carried = [alignment.read_carrier(inv, loc) for loc in setting.applied]
+            assert alignment._MISSING not in carried, (label, setting.name)
+    for field in declaration.model:
+        if field.applied and (field.spec or field.kind == "name"):
+            values = [alignment.read_carrier(inv, loc) for loc in field.applied]
+            assert alignment._MISSING not in values and None not in values, (label, field.kind)
+
+
+@pytest.mark.parametrize("label", TRACED)
+def test_prediction_without_prepare_agrees_with_prepare(label, tmp_path):
+    spec, protocol = traces(tmp_path)[label]
+    assert errors(alignment.align(label, spec, protocol, {})) == []
+
+
+@pytest.mark.parametrize("label", TRACED)
+def test_a_protocol_dtype_is_unsupported_exactly_where_the_adapter_applies_none(label, tmp_path):
+    spec, protocol = traces(tmp_path)[label]
+    inv = tools.adapter(label).prepare(spec, tmp_path / "work")
+    found = {
+        d.subject
+        for d in alignment.align(label, spec, protocol, {}, inv)
+        if d.code == "setting_unsupported"
+    }
+    assert found == ({"dtype"} if label in NO_DTYPE else set())
