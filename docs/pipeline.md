@@ -65,9 +65,15 @@ worker. Each reports the digests of the bytes it consumed and produced, and
 files are published atomically.
 
 `protrelay.tools.sequence.ligandmpnn._structure.convert_to_pdb(source, destination,
-model=1, altloc="highest-occupancy", chain_map=None)` writes a design-output
-mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
+model=1, altloc="highest-occupancy", chain_map=None, max_decompressed_bytes=...)` writes a
+design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
 `StructureConversion`.
+
+- The file is read once; the input digest is that of the bytes that were parsed. A gzip
+  stream is recognized by its content, whatever the file is named, and expanded in chunks.
+  A file or an expansion over `max_decompressed_bytes` (default: the limit of
+  `object_view`, 4 GiB; `None` lifts it) raises `StructureConversionError` naming the
+  limit, before the rest of the stream is read. `inspect_structure` takes the same limit.
 
 - Author chain IDs, author residue numbers, insertion codes and negative numbers
   are kept; nothing is renumbered. Numbers outside -999..9999, residue names over

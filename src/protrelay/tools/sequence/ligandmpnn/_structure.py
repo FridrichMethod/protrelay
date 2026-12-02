@@ -14,11 +14,14 @@ needs no vendor environment.
 from __future__ import annotations
 
 import gzip
+import hashlib
+import io
 import json
 import math
 import os
 import re
 import tempfile
+import zlib
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from functools import cached_property
@@ -28,6 +31,7 @@ from typing import Any
 import gemmi
 
 from protrelay.contracts import file_digest
+from protrelay.pipeline.objects import DEFAULT_MAX_DECOMPRESSED_BYTES
 
 CONVERTER = "protrelay.ligandmpnn.structure-to-pdb"
 CONVERTER_VERSION = 1
@@ -38,6 +42,7 @@ ALTLOC_POLICIES = ("highest-occupancy", "first")
 #: Characters LigandMPNN accepts as chain identifiers, in the order a chain map draws from them.
 CHAIN_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
+_CHUNK = 1 << 20
 _MIN_NUMBER, _MAX_NUMBER = -999, 9999
 _MAX_SERIAL = 99999
 _WATER = {"HOH", "WAT", "DOD"}
@@ -287,15 +292,37 @@ class _Residue:
         return "hetero"
 
 
-def _decode(raw: bytes) -> tuple[str, bool]:
+def _drain(stream: Any, limit: int | None, what: str) -> bytes:
+    """Read `stream` to its end, refusing more than `limit` bytes without holding them."""
+    chunks: list[bytes] = []
+    size = 0
+    while chunk := stream.read(_CHUNK):
+        size += len(chunk)
+        if limit is not None and size > limit:
+            raise StructureConversionError(f"{what} exceeds the limit of {limit} bytes")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _read_text(path: Path, limit: int | None) -> tuple[str, str, bool]:
+    """The ASCII text of a structure file, the SHA-256 of the file's bytes and gzip or not.
+
+    The file is read once and that read is what is hashed and parsed. A gzip stream (whatever
+    the file name says) is expanded in chunks and refused once it passes `limit` bytes; the
+    compressed file is held to the same limit.
+    """
+    with Path(path).open("rb") as stream:
+        raw = _drain(stream, limit, "Structure file")
+    digest = hashlib.sha256(raw).hexdigest()
     compressed = raw[:2] == b"\x1f\x8b"
     if compressed:
         try:
-            raw = gzip.decompress(raw)
-        except (OSError, EOFError) as error:
+            with gzip.GzipFile(fileobj=io.BytesIO(raw), mode="rb") as expanded:
+                raw = _drain(expanded, limit, "Decompressed structure")
+        except (OSError, EOFError, zlib.error) as error:
             raise StructureConversionError(f"Invalid gzip structure: {error}") from None
     try:
-        return raw.decode("ascii"), compressed
+        return raw.decode("ascii"), digest, compressed
     except UnicodeDecodeError:
         raise StructureConversionError("Structure text must be ASCII") from None
 
@@ -388,9 +415,15 @@ class StructureInspection:
     chains_by_model: tuple[tuple[str, ...], ...]  # source author chains, in file order
 
 
-def inspect_structure(source: Path | str) -> StructureInspection:
-    """Count the models and report alternate locations and chains without converting."""
-    text, _ = _decode(Path(source).read_bytes())
+def inspect_structure(
+    source: Path | str, *, max_decompressed_bytes: int | None = DEFAULT_MAX_DECOMPRESSED_BYTES
+) -> StructureInspection:
+    """Count the models and report alternate locations and chains without converting.
+
+    A file, or the expansion of a gzip stream, over `max_decompressed_bytes` is refused (the
+    default is the limit of `protrelay.pipeline.objects.object_view`; `None` lifts it).
+    """
+    text, _, _ = _read_text(Path(source), max_decompressed_bytes)
     fmt, models = _read_models(text)
     return StructureInspection(
         fmt,
@@ -648,6 +681,7 @@ def convert_to_pdb(
     model: int = 1,
     altloc: str = "highest-occupancy",
     chain_map: Mapping[str, str] | None = None,
+    max_decompressed_bytes: int | None = DEFAULT_MAX_DECOMPRESSED_BYTES,
 ) -> StructureConversion:
     """Write `source` (mmCIF or PDB, optionally gzip) as the PDB LigandMPNN reads.
 
@@ -663,16 +697,15 @@ def convert_to_pdb(
 
     Nothing is written when the structure is unrepresentable (chain or residue
     conflicts, numbers outside -999..9999, names or coordinates that overflow PDB
-    columns, a failed read-back comparison) and an existing, different destination
-    raises FileExistsError.
+    columns, a failed read-back comparison, a file or a gzip expansion over
+    `max_decompressed_bytes`) and an existing, different destination raises
+    FileExistsError. The file is read once; `input_sha256` is the digest of those bytes.
     """
     source = Path(source)
     destination = Path(destination)
     if altloc not in ALTLOC_POLICIES:
         raise StructureConversionError(f"altloc must be one of {ALTLOC_POLICIES}")
-    raw = source.read_bytes()
-    input_digest = file_digest(source)
-    text, compressed = _decode(raw)
+    text, input_digest, compressed = _read_text(source, max_decompressed_bytes)
     fmt, models = _read_models(text)
     if not isinstance(model, int) or not 1 <= model <= len(models):
         raise StructureConversionError(f"Structure has {len(models)} model(s); requested {model}")
@@ -701,7 +734,7 @@ def convert_to_pdb(
         if source_chain != pdb
     ]
     if verbatim:
-        payload = raw
+        payload = text.encode("ascii")  # the bytes that were read: ASCII decoding is lossless
         atoms_out = atoms_in
     else:
         rendered, atoms_out = _pdb_text(residues, mapping, remarks)

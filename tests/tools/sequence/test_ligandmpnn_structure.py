@@ -1,16 +1,20 @@
 import gzip
 import hashlib
 import json
+import tracemalloc
 from pathlib import Path
 
 import gemmi
 import pytest
 
+from protrelay.pipeline.objects import DEFAULT_MAX_DECOMPRESSED_BYTES
+from protrelay.tools.sequence.ligandmpnn import _structure
 from protrelay.tools.sequence.ligandmpnn._structure import (
     COORDINATE_TOLERANCE,
     StructureConversion,
     StructureConversionError,
     convert_to_pdb,
+    inspect_structure,
 )
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "handoff"
@@ -234,6 +238,83 @@ def test_gzip_input_and_existing_destination(tmp_path):
         convert_to_pdb(compressed, tmp_path / "other.pdb")
     assert (tmp_path / "other.pdb").read_text() == "not the same\n"
     assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".pdb-")) == []
+
+
+def gzip_stream(tmp_path, megabytes, name="bomb.cif"):
+    """A file named like an mmCIF whose bytes are gzip and expand to `megabytes` MiB of spaces."""
+    path = tmp_path / name
+    block = b" " * (1 << 20)
+    with gzip.GzipFile(path, "wb", compresslevel=9, mtime=0) as stream:
+        for _ in range(megabytes):
+            stream.write(block)
+    return path
+
+
+def test_structure_reads_share_the_decompression_limit_of_object_views():
+    assert _structure.DEFAULT_MAX_DECOMPRESSED_BYTES == DEFAULT_MAX_DECOMPRESSED_BYTES
+
+
+def test_a_gzip_stream_over_the_limit_is_refused_before_it_is_expanded(tmp_path):
+    bomb = gzip_stream(tmp_path, 64)
+    assert bomb.stat().st_size < 1 << 17
+    destination = tmp_path / "out" / "bomb.pdb"
+    tracemalloc.start()
+    try:
+        with pytest.raises(StructureConversionError, match=r"exceeds the limit of 1048576 bytes"):
+            convert_to_pdb(bomb, destination, max_decompressed_bytes=1 << 20)
+        with pytest.raises(StructureConversionError, match=r"exceeds the limit of 1048576 bytes"):
+            inspect_structure(bomb, max_decompressed_bytes=1 << 20)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 << 20  # a few chunks, nowhere near the 64 MiB the stream expands to
+    assert not destination.exists()
+
+
+def test_a_plain_file_over_the_limit_is_refused_and_one_at_the_limit_is_read(tmp_path):
+    source = FIXTURES / "ligand_mg.cif"
+    size = source.stat().st_size
+    result = convert_to_pdb(source, tmp_path / "ok.pdb", max_decompressed_bytes=size)
+    assert result.atoms_in == 13
+    with pytest.raises(StructureConversionError, match=f"exceeds the limit of {size - 1} bytes"):
+        convert_to_pdb(source, tmp_path / "no.pdb", max_decompressed_bytes=size - 1)
+    assert not (tmp_path / "no.pdb").exists()
+    unlimited = convert_to_pdb(source, tmp_path / "all.pdb", max_decompressed_bytes=None)
+    assert unlimited.output_sha256 == result.output_sha256
+
+
+def test_the_compressed_file_is_bounded_too_and_corrupt_streams_are_named(tmp_path):
+    packed = gzip.compress((FIXTURES / "ligand_mg.cif").read_bytes(), mtime=0)
+    path = tmp_path / "x.cif"
+    path.write_bytes(packed)
+    with pytest.raises(StructureConversionError, match="exceeds the limit"):
+        inspect_structure(path, max_decompressed_bytes=len(packed) - 1)
+    for broken in (packed[: len(packed) // 2], packed[:20] + bytes(10) + packed[30:]):
+        path.write_bytes(broken)
+        with pytest.raises(StructureConversionError, match="Invalid gzip structure"):
+            inspect_structure(path)
+    assert inspect_structure(FIXTURES / "ligand_mg.cif").models == 1
+
+
+def test_the_input_digest_is_that_of_the_bytes_that_were_parsed(tmp_path, monkeypatch):
+    source = tmp_path / "x.cif"
+    source.write_bytes((FIXTURES / "ligand_mg.cif").read_bytes())
+    real = hashlib.sha256(source.read_bytes()).hexdigest()
+    original = Path.open
+    opened = []
+
+    def reading(self, *args, **kwargs):
+        if self == source:  # a writer replaces the file after the first read
+            opened.append(1)
+            if len(opened) > 1:
+                return original(FIXTURES / "precision.cif", *args, **kwargs)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", reading)
+    result = convert_to_pdb(source, tmp_path / "x.pdb")
+    assert len(opened) == 1
+    assert result.input_sha256 == real
+    assert result.atoms_in == 13
 
 
 def write(tmp_path, text, name="bad.cif"):
