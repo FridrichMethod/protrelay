@@ -61,6 +61,23 @@ registry.sole()                             # ValueError when several are regist
 Unregistered values raise `UnregisteredRevision` (a `ValueError`) that names the tool,
 the observed value and every registered `id=sha` pair.
 
+## Reading a lock
+
+`Revision` and `Lock` expose the lock through read-only accessors; each returns a copy, so
+a caller cannot change the cached registry.
+
+| Accessor | Meaning |
+| --- | --- |
+| `Revision.python`, `source_url`, `source_branch`, `provenance_url` | Declared source facts (`None` when absent). |
+| `Revision.artifacts`, `artifact_ids`, `artifact(id)`, `models`, `model_ids`, `environments`, `guarded` | Registered assets, models, environment profiles and guard table. |
+| `Revision.documentation` | The documentation-only properties the revision states, by key: `bundled_source_weights`, `asset_policy`, `transitive_sources`, `metadata_overrides` and `source_snapshot_exceptions` (`DOCUMENTATION_KEYS`). No code decides anything from them; each also has a property of its own. |
+| `Lock.binding_kinds` | The binding kinds the tool states (empty when it states none). |
+| `Lock.entry` | The interpreter entry name, whichever spelling the lock uses (`entrypoint` or `binding_entry`). A lock that states both must state one value. |
+
+Source facts are selected by the exact 40-hex `source.sha` (`Lock.select`) and checked
+against the adapter's `ADAPTER_API`; no accessor selects by label, prefix or range.
+`protrelay install --apply` reads the binding entry from `Lock.entry`.
+
 ## Native-side readers
 
 A vendor process loads the adapter modules as the synthetic package `_protrelay_native`

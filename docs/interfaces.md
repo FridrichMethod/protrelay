@@ -205,3 +205,47 @@ See [pipeline](pipeline.md#sequence-view-of-the-designed-draws) for the checks a
 object fields. The consuming repository chooses binary or ternary systems, nucleotides,
 ligands, MSAs and templates; neither function branches on them.
 
+## Adapter admission checklist
+
+A new adapter package is admitted when `tests/conformance` passes against the installed
+wheel on CPU. The suite is table-driven: it reads the tables in `protrelay.tools`
+(`TOOLS`, declarations) and `protrelay.runtime.native` (`contract`, `capability`), so a
+package that a table does not name fails the admission test.
+
+1. Export `prepare` and `collect` from the package `__init__.py`, add every execution label
+   to `protrelay.tools.TOOLS` and ship `lock.json` and an installation guide beside it.
+2. Write `_declaration.py` (inputs, model, settings, observed fields, capability rules and
+   every emitted output role). Every role a fixture `collect` emits must be declared.
+3. Add one row for the package to each of `COLD`, `RESIDENT`, `LOAD` and `REPLAY` in
+   `runtime/native/contract.py` (`None` where it has no such interface) and to `KERNELS` and
+   `GUARDS` in `runtime/native/capability.py`.
+4. Serve `ADAPTER_API` from the package for every `adapter_api` its registered revisions
+   state; a tool without a vendor source states none and has no registry.
+5. Add CPU fixture scenarios (prepare, and collect on synthetic native files) to the probes
+   in `tests/compat/probes.py`; the conformance suite records them through the adapter.
+6. Package the driver files beside the adapter and keep a resident module's helper imports
+   relative (it is loaded as `_protrelay_native.<module>`).
+
+The suite checks, per execution label (fourteen labels of twelve packages): `prepare` and
+fixture `collect`, the declared roles, the cold argv, resident request and replay facts, the
+load-time `ADAPTER_API` against the registry, the capability tables, and the declared
+variants. It checks, from the installed distribution: that the declarations, locks,
+environment resolutions, drivers, control drivers and runtime helper files are readable
+resources, that the `protrelay` CLI lists and accepts every label for `prepare`, `collect`
+and `install`, the kernel policy script's argument checks, translation of every prepared
+invocation into an Apptainer namespace, the legacy resident file names, and the old import
+and `-m` entry points. Unit tests under `tests/runtime` cover the loader, the facts, the
+policy and the replay unit with CPU stand-ins.
+
+The suite does not prove:
+
+- that a vendor model starts, loads weights or produces a valid result: no native, vendor or
+  GPU process runs, and every `collect` reads files the test wrote;
+- that a deployment's binding, mounts, weights or caches are right on the target host;
+- that a kernel selection, dtype or offline guard behaves as declared on real hardware (the
+  facts are compared with the shared policy under a stand-in device, not with a GPU);
+- that the SIF namespace works under a real Apptainer runtime or with real site mounts;
+- scheduler behavior of any site.
+
+Real hardware coverage is a separate qualification record.
+

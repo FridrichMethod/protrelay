@@ -132,3 +132,83 @@ The same interface accepts a new site already supported by the Kit. The Kit
 dry run reads the site profile and can run before the native files are mounted.
 Use on_result(index, run) with run_resident to verify and persist each member
 as soon as its native report is visible, even while later group members run.
+
+## Native interface facts
+
+An adapter package reaches its vendor environment through up to four separate interfaces.
+`protrelay.runtime.native.contract` declares each as its own table with one row per adapter
+package (twelve packages, fourteen execution labels). A row is `None` where the package has
+no such interface, so a new adapter states what it does not have.
+
+| Table | Fact |
+| --- | --- |
+| `COLD` (`ColdArgv`) | The one-shot start. `packaged`: `prepare` puts a script that ships beside the adapter at `argv[0]`. `vendor`: `argv[0]` is a script of the bound checkout (LigandMPNN `run.py`). `none`: `argv` is empty because the tool only runs resident. |
+| `RESIDENT` (`ResidentMember`) | The resident batch protocol: the packaged module that defines `Adapter(request).predict(request)`, and its engine (`cpu`, `jax` or `torch`). Every request carries a nonnegative integer `seed`. The resident process answers each member with a record of `MEMBER_KEYS`, plus `device` and `metrics` on success or `error` on failure. |
+| `LOAD` (`LoadTime`) | Load-time compatibility: the adapter package exposes `ADAPTER_API`, the `adapter_api` levels it serves, and every registered revision's level must be in it (`check_source_revision`, `protrelay install`). `native_lock` names the native-side module that reads the sibling `lock.json` with the standard library. A tool without a vendor source has no registry. |
+| `REPLAY` (`OrderedReplay`) | The ordered replay unit. RFD4 records `settings["replay"]` (seed, batch size and the members in registered order) and `settings["replay_id"]`, the identity of the whole unit. `collect` accepts a member only when the observed native order is a prefix of the registered order, the resolved native seed and width equal the unit's, and every insertion event belongs to an observed member. |
+
+`contract.cold(label)`, `resident(label)`, `load_time(label)` and `replay(label)` take an
+execution label or a package name. The module uses the standard library only; a vendor
+process never imports it.
+
+### Resident module loader
+
+`runtime/native/_loader.py` (standard library only) builds the synthetic package
+`_protrelay_native` for a tool module. Its search path lists, in this order, the directory of
+the tool's module and `runtime/native`. A name in the first hides the same name in the second,
+so a fold adapter's `resident.py` is the module `_protrelay_native.resident`. After the
+package is registered, both directories leave `sys.path`: a vendor import of a top-level
+module named `resident`, `supervise` or `_kernel_policy` reaches the vendor module. One
+process holds one namespace; installing a different tool in it is refused. `resident.py` and
+the PXDesign cold entry (`_launch.py`) load the tool through this one implementation.
+`resident.py` loads `_loader.py` by path so that no helper name enters the vendor namespace.
+
+Resident launch semantics: members of one compatible group run in one interpreter, and the
+later members reuse the loaded model (`model_initialized` is false). A failed member, a
+member that exceeds its deadline (return code 124) and a process that exits without a record
+each end that interpreter. The failure belongs to that member alone, and the remaining
+members run in a new interpreter. `on_result(index, run)` receives each member as soon as its
+record is visible, so a later failure cannot withdraw an earlier result.
+
+### Kernel and precision facts
+
+A tool states its precision through its declaration (`protrelay.tools.declaration`): the
+`dtype` setting, the receipt field that reports the executed dtype (`ObservedField`) and the
+capability rules. `protrelay.runtime.policy.precision_facts(label)` returns them and answers
+`result(dtype, **given)` with `supported`, `unsupported` or `unverifiable` and a reason.
+`kernel_policy_facts(label)` adds the `use_kernels` setting and the driver-side facts of
+`runtime/native/capability.py`:
+
+| Fact | Meaning |
+| --- | --- |
+| `KernelFacts.policy` | `shared`: the tool asks `_kernel_policy` (Boltz, BoltzGen, Protenix, OpenDDE, ESMFold2, PXDesign, LigandMPNN, RFD4). `own`: BindCraft2 selects its own. `none`: no optional kernel path. |
+| `KernelFacts.optional` | The fused family the shared policy probes: `cuequivariance`, `esm` or `layernorm`. None for LigandMPNN and RFD4, whose optional path is not applicable. |
+| `KernelFacts.fp32_on_cc7` | The selected dtype is `fp32` on devices of compute capability 7. |
+
+A test runs the shared decision against a stand-in `torch` for every shared tool and requires
+these rows to equal its receipt.
+
+### Source and offline policy
+
+`GuardFacts` (same module) records what a tool's native modules enforce themselves: a clean
+tracked tree, an import from the bound checkout, an asset re-hash, and how downloads are kept
+away (`hook`, `env`, `precheck`, `protocol` or `none`). It also lists the tool's intentional
+network modes (`msa` for ColabFold). A binding states what its installation guarantees in
+`source.capabilities`:
+
+| Key | Meaning |
+| --- | --- |
+| `clean` | `tracked`: no modified or staged tracked file at HEAD. `all`: additionally no untracked file that git does not ignore. Needs `source.checkout`. |
+| `imports` | `checkout`: the vendor package is imported from the bound checkout. |
+| `assets` | `consumed`: the native process reads exactly the bound asset files. |
+| `offline` | The installation holds every file the run needs. A tool with a network mode (ColabFold) also needs `native.offline` true, its cache-only option. |
+| `caches` | Names of provided caches; each is an asset role or a `native` key. |
+| `network` | Intentional network modes (`msa`). Only a tool that has the mode accepts it, and it excludes `offline`. |
+
+`protrelay.runtime.policy.check_policy(tool, binding, profile)` applies them. The legacy
+profile (`None`) checks nothing. A shard with `execution_mode` `validated` selects the
+`validated` profile: the worker verifies `clean` on the host and rejects contradictions
+before launch, and reports `imports` and `assets` as `declared` where the tool's own guard
+checks them and `unverifiable` where nothing does. A capability the binding does not declare
+is `not declared` and never fails. Existing bindings carry none, so they behave as they did.
+`Binding.check_source` still compares HEAD only.
