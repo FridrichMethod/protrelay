@@ -276,3 +276,140 @@ def test_a_shared_decompressed_view_is_verified_against_the_decompressed_object(
     with pytest.raises(FileExistsError):
         view_result(stored, views, decompress=True)
     assert existing.read_bytes() == CIF + b"# changed\n"
+
+
+def sums_lines(ck):
+    return (ck / "SHA256SUMS").read_text().splitlines(keepends=True)
+
+
+def test_sha256sums_must_list_return_json(tmp_path):
+    # The writers of every release list return.json; a bundle without it is unverified.
+    ck = checkpoint(tmp_path, make(tmp_path, "site-tool", {"model": PDB}))
+    assert any(line.endswith("  return.json\n") for line in sums_lines(ck))
+    tampered = json.loads((ck / "return.json").read_text())
+    tampered["results"][0]["metadata"]["tampered"] = True
+    (ck / "return.json").write_text(json.dumps(tampered))
+    (ck / "SHA256SUMS").write_text(
+        "".join(line for line in sums_lines(ck) if not line.endswith("  return.json\n"))
+    )
+    with pytest.raises(ValueError, match="lacks return.json"):
+        read_checkpoint(ck)
+
+
+def test_checksum_lines_with_parent_parts_absolute_names_or_links_are_refused(tmp_path):
+    ck = checkpoint(tmp_path, make(tmp_path, "site-tool", {"model": PDB}))
+    (obj,) = (ck / "objects").iterdir()
+    good = sums_lines(ck)
+    digest = obj.name
+    outside = tmp_path / "outside"
+    outside.write_bytes(PDB)
+    for name in ("objects/../objects/" + digest, "../outside", str(outside), "objects//..//x"):
+        (ck / "SHA256SUMS").write_text("".join(good) + f"{sha256(PDB).hexdigest()}  {name}\n")
+        with pytest.raises(ValueError, match="Invalid line"):
+            read_checkpoint(ck)
+    # A repeated name is as invalid as a path that leaves the bundle.
+    (ck / "SHA256SUMS").write_text("".join(good) + good[0])
+    with pytest.raises(ValueError, match="Invalid line"):
+        read_checkpoint(ck)
+    # A listed link is refused even though its target has the listed digest.
+    (ck / "SHA256SUMS").write_text("".join(good) + f"{digest}  link\n")
+    (ck / "link").symlink_to(obj)
+    with pytest.raises(ValueError, match="link is missing"):
+        read_checkpoint(ck)
+    (ck / "link").unlink()
+    (ck / "SHA256SUMS").write_text("".join(good))
+    (obj.parent / "moved").write_bytes(PDB)
+    obj.unlink()
+    obj.symlink_to("moved")
+    with pytest.raises(ValueError, match="missing"):
+        read_checkpoint(ck)
+
+
+def test_checksums_that_are_not_text_are_a_value_error(tmp_path):
+    ck = checkpoint(tmp_path, make(tmp_path, "site-tool", {"model": PDB}))
+    (ck / "SHA256SUMS").write_bytes(b"\xff\xfe" + (ck / "SHA256SUMS").read_bytes())
+    with pytest.raises(ValueError, match="not UTF-8"):
+        read_checkpoint(ck)
+
+
+def test_a_damaged_compressed_object_of_a_checkpoint_is_a_value_error(tmp_path):
+    long = gzip.compress(CIF * 40)[:-9]
+    ck = checkpoint(tmp_path, make(tmp_path, "site-tool", {"model": long}))
+    _, (stored,) = read_checkpoint(ck)
+    with pytest.raises(ValueError, match=stored.artifacts[0].sha256):
+        view_result(stored, tmp_path / "plain", decompress=True)
+    # A short stream is read to its end while the inner format is sniffed.
+    short = gzip.compress(b"data_x\n" + b"#" * 40)[:-9]
+    ck = checkpoint(tmp_path, make(tmp_path, "site-tool", {"model": short}), "short")
+    _, (stored,) = read_checkpoint(ck)
+    with pytest.raises(ValueError, match=stored.artifacts[0].sha256):
+        read_checkpoint(ck, views=tmp_path / "views")
+
+
+def test_return_json_is_parsed_from_the_bytes_that_were_verified(tmp_path, monkeypatch):
+    from protrelay.pipeline import transport
+
+    ck = checkpoint(tmp_path, make(tmp_path, "site-tool", {"model": PDB}))
+    genuine = json.loads((ck / "return.json").read_text())
+    forged = json.loads(json.dumps(genuine))
+    forged["results"][0]["state"] = "failed"
+    forged["results"][0]["metadata"]["forged"] = True
+    sums = transport._sums
+
+    def swapped(root, keep=()):
+        verified = sums(root, keep)
+        (root / "return.json").write_text(json.dumps(forged))  # replaced after the check
+        return verified
+
+    monkeypatch.setattr(transport, "_sums", swapped)
+    _, (result,) = read_checkpoint(ck)
+    assert result.state == "complete" and "forged" not in result.metadata
+
+
+def test_decompress_by_role_converts_only_the_listed_roles(tmp_path):
+    result = make(
+        tmp_path,
+        "site-tool",
+        {"backbone": gzip.compress(CIF), "other": gzip.compress(PDB), "plain": PDB},
+    )
+    _, (stored,) = read_checkpoint(checkpoint(tmp_path, result))
+    one = view_result(stored, tmp_path / "one", decompress=["backbone"])
+    assert [c.role for c in one.conversions] == ["backbone"]
+    names = {a.role: Path(a.path).name for a in one.result.artifacts}
+    assert names["backbone"].endswith(".cif") and names["other"].endswith(".pdb.gz")
+    assert one.result.artifacts[1].sha256 == result.artifacts[1].sha256
+    # A role template selects the roles it matches, and an empty list selects none.
+    none = view_result(stored, tmp_path / "none", decompress=[])
+    assert none.conversions == ()
+    both = view_result(stored, tmp_path / "both", decompress=["backbone", "other"])
+    assert [c.role for c in both.conversions] == ["backbone", "other"]
+    assert view_result(stored, tmp_path / "all", decompress=True).conversions[1].role == "other"
+    assert view_result(stored, tmp_path / "off", decompress=False).conversions == ()
+
+
+def test_a_staged_bundle_names_each_member_by_its_basename_and_never_by_a_link(tmp_path):
+    source = tmp_path / "m.cif"
+    source.write_bytes(CIF)
+    artifact = Artifact.from_path("model", source)
+    bundle = tmp_path / "bundle"
+    stage_parents({"p": artifact}, bundle)
+    manifest = json.loads((bundle / "manifest.json").read_text())
+    name = manifest["members"]["p"]["path"]
+    (bundle / "sub").mkdir()
+    (bundle / "sub" / name).write_bytes(CIF)
+    for bad in (f"sub/{name}", f"../{name}", f"./{name}", "", ".", "..", "manifest.json"):
+        forged = json.loads(json.dumps(manifest))
+        forged["members"]["p"]["path"] = bad
+        (bundle / "manifest.json").write_text(json.dumps(forged))
+        with pytest.raises(ValueError, match="Invalid staged filename"):
+            read_staged_parents(bundle)
+    (bundle / "manifest.json").write_text(json.dumps(manifest))
+    assert read_staged_parents(bundle)["p"].sha256 == artifact.sha256
+    # A member that is a link is refused even when its target has the listed bytes.
+    (bundle / name).unlink()
+    (bundle / name).symlink_to(source)
+    with pytest.raises(ValueError, match="Expected a regular staged file"):
+        read_staged_parents(bundle)
+    (bundle / name).unlink()
+    with pytest.raises(ValueError, match="Expected a regular staged file"):
+        read_staged_parents(bundle)

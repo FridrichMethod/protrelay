@@ -29,8 +29,19 @@ def read_worker_results(
     Return the attempt envelope separately from its per-member results.
     """
     document = wire.loads(
-        Path(path).read_text(), "worker_result", refusal="Unsupported worker result schema"
+        Path(path).read_bytes(), "worker_result", refusal="Unsupported worker result schema"
     )
+    return worker_results(document, relocated=relocated)
+
+
+def worker_results(
+    document: Mapping, *, relocated: Mapping[str, Path] | None = None
+) -> tuple[dict, list[ToolResult]]:
+    """The envelope and verified results of a parsed ``worker_result`` document.
+
+    ``document`` has passed ``wire.loads`` or ``wire.check`` as ``worker_result``. A reader
+    that verified the bytes of the file passes the document parsed from those same bytes.
+    """
     provenance = {key: document[key] for key in ("shard_id", "protocol_id", "task_id", "attempt")}
     results = []
     members = set()

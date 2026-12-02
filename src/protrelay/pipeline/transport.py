@@ -162,10 +162,18 @@ def _compression_of(artifact: Artifact) -> str | None:
         return _compression(stream.read(8))
 
 
-def _sums(root: Path) -> dict[str, str]:
-    """The verified ``name -> sha256`` table of a bundle's ``SHA256SUMS``."""
-    table = {}
-    for line in (root / _CHECKSUMS).read_text().splitlines():
+def _sums(root: Path, keep: Collection[str] = ()) -> tuple[dict[str, str], dict[str, bytes]]:
+    """The verified ``name -> sha256`` table of a bundle's ``SHA256SUMS``.
+
+    A file named in ``keep`` is read once: its digest is checked on the bytes returned with
+    the table, so the caller parses exactly the bytes that were verified.
+    """
+    try:
+        listing = (root / _CHECKSUMS).read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("The checkpoint checksums are not UTF-8 text") from None
+    table, kept = {}, {}
+    for line in listing.splitlines():
         digest, _, name = line.partition("  ")
         if not name or name in table or Path(name).is_absolute() or ".." in Path(name).parts:
             raise ValueError("Invalid line in the checkpoint checksums")
@@ -173,30 +181,37 @@ def _sums(root: Path) -> dict[str, str]:
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Checkpoint file {name} is missing")
         with path.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
-                raise ValueError(f"Checkpoint file {name} changed")
+            if name in keep:
+                kept[name] = stream.read()
+                actual = hashlib.sha256(kept[name]).hexdigest()
+            else:
+                actual = hashlib.file_digest(stream, "sha256").hexdigest()
+        if actual != digest:
+            raise ValueError(f"Checkpoint file {name} changed")
         table[name] = digest
-    return table
+    return table, kept
 
 
 def read_checkpoint(directory: Path, *, views: Path | None = None) -> tuple[dict, list[ToolResult]]:
     """Read a return checkpoint bundle (``return.json``, ``SHA256SUMS``, ``objects/``).
 
     Every file named by ``SHA256SUMS`` is verified, every artifact must be a stored object
-    of the bundle, and the results are read with ``read_worker_results``. The artifacts
-    point at ``objects/<sha256>`` unless ``views`` names a directory: then each is replaced
+    of the bundle, and the results are read as ``read_worker_results`` reads them, from the
+    very bytes of ``return.json`` that were verified. The artifacts point at
+    ``objects/<sha256>`` unless ``views`` names a directory: then each is replaced
     by a suffixed view of the same bytes (same role, same digest) that tools can read.
     A bundle written with the old path names reads the same way.
     """
     from protrelay.execution.checkpoints import object_locator
 
-    from .manifests import read_worker_results
+    from .manifests import worker_results
 
     root = Path(directory)
-    sums = _sums(root)
+    sums, kept = _sums(root, keep=("return.json",))
     if "return.json" not in sums:
         raise ValueError("Checkpoint lacks return.json")
-    for row in wire.loads((root / "return.json").read_bytes(), "worker_result")["results"]:
+    document = wire.loads(kept["return.json"], "worker_result")
+    for row in document["results"]:
         for artifact in row["artifacts"]:
             name = object_locator(artifact["sha256"])
             if artifact["path"] != name or sums.get(name) != artifact["sha256"]:
@@ -204,7 +219,7 @@ def read_checkpoint(directory: Path, *, views: Path | None = None) -> tuple[dict
     relocated = {
         digest: root / name for name, digest in sums.items() if name.startswith("objects/")
     }
-    provenance, results = read_worker_results(root / "return.json", relocated=relocated)
+    provenance, results = worker_results(document, relocated=relocated)
     if views is not None:
         results = [view_result(r, views).result for r in results]
     return provenance, results

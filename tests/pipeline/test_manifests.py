@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from protrelay.contracts import Artifact, ToolResult
+from protrelay.contracts import Artifact, ToolResult, WireError
 from protrelay.pipeline import ResultStore, read_worker_results
 
 
@@ -80,3 +80,10 @@ def test_imports_relocated_worker_file_by_digest(tmp_path):
     payload.write_bytes(b"corrupted")
     with pytest.raises(ValueError, match="Content changed"):
         read_worker_results(receipt, relocated={native.sha256: payload})
+
+
+def test_a_worker_return_that_is_not_text_is_a_wire_error(tmp_path):
+    receipt = tmp_path / "results.json"
+    receipt.write_bytes(b'{"schema_version": 1, "shard_id": "\xff"}')
+    with pytest.raises(WireError, match="undecodable bytes"):
+        read_worker_results(receipt)
