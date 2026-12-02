@@ -145,14 +145,22 @@ class Measurement:
         value = self.value
         # Integral and Real include the numpy integer and floating scalars. They are stored
         # as int and float, so a record compares and serializes like one built from Python
-        # numbers. A bool, NaN and infinity are not values.
+        # numbers. A bool, NaN, infinity, a numpy duration or date and anything that cannot
+        # be converted are not values.
+        refused = ValueError(f"Measurement {self.name!r} needs a finite number or None")
         if value is not None and not isinstance(value, bool):
-            if isinstance(value, numbers.Integral):
-                value = int(value)
-            elif isinstance(value, numbers.Real):
-                value = float(value)
+            # numpy registers its timedelta64 as an integer, but its count has a unit.
+            if getattr(getattr(value, "dtype", None), "kind", "") in ("m", "M"):
+                raise refused
+            try:
+                if isinstance(value, numbers.Integral):
+                    value = int(value)
+                elif isinstance(value, numbers.Real):
+                    value = float(value)
+            except (TypeError, ValueError, ArithmeticError):
+                raise refused from None
         if value is not None and not is_number(value):
-            raise ValueError(f"Measurement {self.name!r} needs a finite number or None")
+            raise refused
         state = self.availability or ("measured" if value is not None else "unavailable")
         if state not in MEASUREMENT_STATES:
             raise ValueError(f"Unknown measurement availability {state!r}")

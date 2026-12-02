@@ -2,6 +2,8 @@
 
 import base64
 import dataclasses
+import decimal
+import fractions
 import json
 import math
 import pickle
@@ -117,6 +119,35 @@ def test_numpy_scalars_are_accepted_and_stored_as_python_numbers(scalar, expecte
 )
 def test_numpy_booleans_nan_and_infinity_are_not_values(bad):
     with pytest.raises(ValueError, match="finite number"):
+        make(bad)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        np.timedelta64(1, "s"),
+        np.timedelta64(5, "ns"),
+        np.timedelta64("NaT"),
+        np.datetime64("2020-01-01"),
+        np.datetime64("NaT"),
+        1 + 2j,
+        np.complex128(1.0),
+        np.complex64(2.0),
+        b"1.0",
+        bytearray(b"1"),
+        np.bytes_(b"1"),
+        np.str_("1.0"),
+        decimal.Decimal("1.5"),
+        fractions.Fraction(10**400),
+        np.array(1.0),
+        np.array([1.0]),
+        [1.0],
+        object(),
+    ],
+    ids=lambda bad: type(bad).__name__ + "-" + repr(bad)[:12],
+)
+def test_every_coercion_failure_of_the_value_is_a_value_error_naming_the_field(bad):
+    with pytest.raises(ValueError, match="ipsae_forward.*finite number"):
         make(bad)
 
 
