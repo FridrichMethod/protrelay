@@ -248,6 +248,7 @@ kind)` returns the explicit form.
 | `score_batch` | Score receipt | `write_scores` | `read_scores` | `schema_version` 1; `kind` with `tagged=True` |
 | `staged_parents` | Staged bundle `manifest.json` | `stage_parents`, `export_backbones` | `read_staged_parents` | `schema_version` 1; `kind` with `tagged=True` |
 | `observation_summary` | Observation denominators | `observation_summary` | `read_observation_summary` | `schema_version` 1; `kind` with `tagged=True` |
+| `measurement_set` | Sidecar of Measurement records | `measurement_document` | `read_measurement_document` | `kind` always (a new document; an untagged one is refused) |
 | `result_manifest` | `ResultStore` result and attempt manifest | `ResultStore.ingest` | `ResultStore.manifest`, `view` | `schema_version` 1; `kind` only in `view` |
 
 Documents outside these kinds keep their own readers. Prepared records

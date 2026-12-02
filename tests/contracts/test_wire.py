@@ -88,7 +88,26 @@ def manifest():
     }
 
 
+def measurements():
+    return {
+        "schema_version": 1,
+        "measurements": [
+            {
+                "name": "ipsae_forward",
+                "value": 0.5,
+                "units": "dimensionless",
+                "evaluator": "e",
+                "parameters": {},
+                "inputs": ["confidence_group_digest=" + DIGEST],
+                "availability": "measured",
+                "reason": "",
+            }
+        ],
+    }
+
+
 SAMPLES = {
+    "measurement_set": measurements,
     "score_batch": scores,
     "worker_result": envelope,
     "staged_parents": staged,

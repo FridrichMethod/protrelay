@@ -178,6 +178,28 @@ _KINDS = [
         },
     ),
     _kind(
+        "measurement",
+        {
+            "name": _STR,
+            "value": Field("number", nullable=True),
+            "units": _STR,
+            "evaluator": _STR,
+            "parameters": Field("dict"),
+            "inputs": Field("list", items="str"),
+            "availability": _STR,
+            "reason": _STR,
+        },
+        nested=True,
+        closed=True,
+    ),
+    _kind(
+        "measurement_set",
+        {
+            "measurements": Field("list", items="measurement"),
+            "source": Field("dict", required=False),
+        },
+    ),
+    _kind(
         "result_manifest",
         {
             "member_id": _STR,
