@@ -1,0 +1,727 @@
+"""Convert design-output structures to the PDB form LigandMPNN reads.
+
+The conversion keeps author (auth) chain IDs and author residue numbers, so
+`fixed_residues` and `redesigned_residues` selectors written against the source
+structure keep their meaning. Residues are never renumbered. A chain ID that PDB
+cannot carry (several characters, or not a letter or digit) is replaced through
+an explicit, reversible chain map. Anything that PDB cannot represent without
+loss raises `StructureConversionError`; no partial file is published.
+
+The module is a pure library: it imports gemmi and the standard library only and
+needs no vendor environment.
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import math
+import os
+import re
+import tempfile
+from collections.abc import Iterable, Mapping
+from dataclasses import asdict, dataclass, field
+from functools import cached_property
+from pathlib import Path
+from typing import Any
+
+import gemmi
+
+from protrelay.contracts import file_digest
+
+CONVERTER = "protrelay.ligandmpnn.structure-to-pdb"
+CONVERTER_VERSION = 1
+COORDINATE_DECIMALS = 3
+#: Largest coordinate difference a round trip may show (half a unit of the last PDB decimal).
+COORDINATE_TOLERANCE = 0.5 * 10**-COORDINATE_DECIMALS + 1e-9
+ALTLOC_POLICIES = ("highest-occupancy", "first")
+#: Characters LigandMPNN accepts as chain identifiers, in the order a chain map draws from them.
+CHAIN_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+_MIN_NUMBER, _MAX_NUMBER = -999, 9999
+_MAX_SERIAL = 99999
+_WATER = {"HOH", "WAT", "DOD"}
+_ONE_LETTER = {
+    "ALA": "A", "ARG": "R", "ASN": "N", "ASP": "D", "CYS": "C", "GLN": "Q", "GLU": "E",
+    "GLY": "G", "HIS": "H", "ILE": "I", "LEU": "L", "LYS": "K", "MET": "M", "PHE": "F",
+    "PRO": "P", "SER": "S", "THR": "T", "TRP": "W", "TYR": "Y", "VAL": "V",
+}  # fmt: skip
+_PLAIN = re.compile(r"-?[0-9]+[A-Za-z]?")
+_NUMBERED = re.compile(r"(-?[0-9]+)([A-Za-z]?)")
+
+
+class StructureConversionError(ValueError):
+    """The structure cannot be written as PDB without loss or ambiguity."""
+
+
+@dataclass(frozen=True)
+class ResidueRecord:
+    """One row of the numbering table: a residue in source and PDB coordinates.
+
+    `auth_*` are the author chain, number and insertion code of the source (the PDB
+    values for a PDB input). `label_*` are the mmCIF label identifiers and are None
+    for a PDB input or for residues without them (ligands have no label sequence ID).
+    """
+
+    auth_chain: str
+    auth_number: int
+    auth_icode: str
+    label_asym_id: str | None
+    label_seq_id: int | None
+    entity_id: str | None
+    residue_name: str
+    kind: str  # protein, nucleic, water or hetero
+    pdb_chain: str
+    pdb_number: int
+    pdb_icode: str
+
+
+@dataclass(frozen=True)
+class StructureConversion:
+    """The converted file, its digests, chain map, numbering table and provenance."""
+
+    output_path: str
+    input_sha256: str
+    output_sha256: str
+    input_format: str  # "mmcif" or "pdb"
+    converted: bool  # False when the supplied PDB bytes were published unchanged
+    model_policy: str
+    altloc_policy: str
+    chain_map: tuple[tuple[str, str], ...]  # (source auth chain, PDB chain)
+    numbering: tuple[ResidueRecord, ...]
+    fasta_chain_order: tuple[str, ...]  # PDB chains with protein residues, in LigandMPNN order
+    chain_sequences: tuple[tuple[str, str], ...]  # (PDB chain, one-letter sequence), CA-bearing
+    atoms_in: int  # atoms of the selected model
+    atoms_out: int
+    atoms_dropped_by_altloc: int
+    provenance: dict[str, Any] = field(default_factory=dict)
+
+    @cached_property
+    def _by_auth(self) -> dict[tuple[str, int, str], ResidueRecord]:
+        return {(r.auth_chain, r.auth_number, r.auth_icode): r for r in self.numbering}
+
+    @cached_property
+    def _by_pdb(self) -> dict[tuple[str, int, str], ResidueRecord]:
+        return {(r.pdb_chain, r.pdb_number, r.pdb_icode): r for r in self.numbering}
+
+    @cached_property
+    def _by_label(self) -> dict[tuple[str, int], ResidueRecord]:
+        return {
+            (r.label_asym_id, r.label_seq_id): r
+            for r in self.numbering
+            if r.label_asym_id is not None and r.label_seq_id is not None
+        }
+
+    @cached_property
+    def forward_chains(self) -> dict[str, str]:
+        """Source auth chain to PDB chain."""
+        return dict(self.chain_map)
+
+    @cached_property
+    def reverse_chains(self) -> dict[str, str]:
+        """PDB chain to source auth chain."""
+        return {pdb: source for source, pdb in self.chain_map}
+
+    def pdb_chain(self, source_chain: str) -> str:
+        try:
+            return self.forward_chains[source_chain]
+        except KeyError:
+            raise StructureConversionError(f"Unknown source chain {source_chain!r}") from None
+
+    def source_chain(self, pdb_chain: str) -> str:
+        try:
+            return self.reverse_chains[pdb_chain]
+        except KeyError:
+            raise StructureConversionError(f"Unknown PDB chain {pdb_chain!r}") from None
+
+    def pdb_chains(self, source_chains: Iterable[str]) -> list[str]:
+        """Translate a `chains_to_design` list written against the source chains."""
+        return [self.pdb_chain(chain) for chain in source_chains]
+
+    def to_pdb_selector(self, selector: str, *, scheme: str = "auth") -> str:
+        """Translate a source residue selector to the form LigandMPNN reads.
+
+        The `auth` scheme takes `<chain><number><icode>` (`A12`, `B-3`, `A12B`) or the
+        unambiguous `<chain>:<number><icode>`; it is required for chains with several
+        characters. The `label` scheme takes `<label_asym_id>:<label_seq_id>`.
+        """
+        record = self._resolve(selector, scheme)
+        return f"{record.pdb_chain}{record.pdb_number}{record.pdb_icode}"
+
+    def to_pdb_selectors(self, selectors: Iterable[str], *, scheme: str = "auth") -> list[str]:
+        return [self.to_pdb_selector(item, scheme=scheme) for item in selectors]
+
+    def to_source_selector(self, selector: str) -> str:
+        """Translate a PDB selector back to the source author numbering.
+
+        A single-character source chain gives `A12B`; any other chain gives `AA:12B`.
+        """
+        match = _NUMBERED.fullmatch(selector[1:]) if selector else None
+        if match is None:
+            raise StructureConversionError(f"Invalid PDB residue selector {selector!r}")
+        key = (selector[0], int(match[1]), match[2])
+        try:
+            record = self._by_pdb[key]
+        except KeyError:
+            raise StructureConversionError(f"No residue {selector!r} in the PDB file") from None
+        number = f"{record.auth_number}{record.auth_icode}"
+        if len(record.auth_chain) == 1 and record.auth_chain != ":":
+            return record.auth_chain + number
+        return f"{record.auth_chain}:{number}"
+
+    def _resolve(self, selector: str, scheme: str) -> ResidueRecord:
+        if scheme == "label":
+            asym, _, seq = selector.rpartition(":")
+            if not asym or not seq.isdigit():
+                raise StructureConversionError(f"Label selector needs asym:seq, got {selector!r}")
+            try:
+                return self._by_label[(asym, int(seq))]
+            except KeyError:
+                raise StructureConversionError(f"No label residue {selector!r}") from None
+        if scheme != "auth":
+            raise StructureConversionError(f"Unknown selector scheme {scheme!r}")
+        if ":" in selector:
+            chain, _, rest = selector.rpartition(":")
+            candidates = [(chain, rest)] if chain in self.forward_chains else []
+        else:
+            candidates = [
+                (chain, selector[len(chain) :])
+                for chain in self.forward_chains
+                if selector.startswith(chain) and _PLAIN.fullmatch(selector[len(chain) :])
+            ]
+        if len(candidates) > 1:
+            raise StructureConversionError(
+                f"Ambiguous selector {selector!r}; write it as chain:number"
+            )
+        match = _NUMBERED.fullmatch(candidates[0][1]) if candidates else None
+        if match is None:
+            raise StructureConversionError(f"Selector {selector!r} names no known source chain")
+        key = (candidates[0][0], int(match[1]), match[2])
+        try:
+            return self._by_auth[key]
+        except KeyError:
+            raise StructureConversionError(f"No source residue {selector!r}") from None
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-compatible record, including the numbering table."""
+        return {
+            "schema_version": 1,
+            "output_path": self.output_path,
+            "input_sha256": self.input_sha256,
+            "output_sha256": self.output_sha256,
+            "input_format": self.input_format,
+            "converted": self.converted,
+            "model_policy": self.model_policy,
+            "altloc_policy": self.altloc_policy,
+            "chain_map": [list(pair) for pair in self.chain_map],
+            "numbering": [asdict(record) for record in self.numbering],
+            "fasta_chain_order": list(self.fasta_chain_order),
+            "chain_sequences": [list(pair) for pair in self.chain_sequences],
+            "atoms_in": self.atoms_in,
+            "atoms_out": self.atoms_out,
+            "atoms_dropped_by_altloc": self.atoms_dropped_by_altloc,
+            "provenance": self.provenance,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> StructureConversion:
+        if data.get("schema_version") != 1:
+            raise StructureConversionError("Unsupported structure conversion schema")
+        return cls(
+            output_path=data["output_path"],
+            input_sha256=data["input_sha256"],
+            output_sha256=data["output_sha256"],
+            input_format=data["input_format"],
+            converted=data["converted"],
+            model_policy=data["model_policy"],
+            altloc_policy=data["altloc_policy"],
+            chain_map=tuple((a, b) for a, b in data["chain_map"]),
+            numbering=tuple(ResidueRecord(**row) for row in data["numbering"]),
+            fasta_chain_order=tuple(data["fasta_chain_order"]),
+            chain_sequences=tuple((a, b) for a, b in data["chain_sequences"]),
+            atoms_in=data["atoms_in"],
+            atoms_out=data["atoms_out"],
+            atoms_dropped_by_altloc=data["atoms_dropped_by_altloc"],
+            provenance=dict(data["provenance"]),
+        )
+
+
+@dataclass
+class _Atom:
+    name: str
+    element: str
+    x: float
+    y: float
+    z: float
+    occupancy: float
+    b_factor: float
+    charge: int
+
+
+@dataclass
+class _Residue:
+    chain: str  # source auth chain
+    number: int
+    icode: str
+    name: str
+    hetero: bool
+    label_asym_id: str | None
+    label_seq_id: int | None
+    entity_id: str | None
+    atoms: list[_Atom]
+
+    @property
+    def kind(self) -> str:
+        if self.name in _WATER:
+            return "water"
+        info = gemmi.find_tabulated_residue(self.name)
+        if not self.hetero and info is not None and info.found():
+            if info.is_amino_acid():
+                return "protein"
+            if info.is_nucleic_acid():
+                return "nucleic"
+        return "hetero"
+
+
+def _decode(raw: bytes) -> tuple[str, bool]:
+    compressed = raw[:2] == b"\x1f\x8b"
+    if compressed:
+        try:
+            raw = gzip.decompress(raw)
+        except (OSError, EOFError) as error:
+            raise StructureConversionError(f"Invalid gzip structure: {error}") from None
+    try:
+        return raw.decode("ascii"), compressed
+    except UnicodeDecodeError:
+        raise StructureConversionError("Structure text must be ASCII") from None
+
+
+def _is_mmcif(text: str) -> bool:
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        return stripped.startswith("data_")
+    return False
+
+
+def _read_models(text: str) -> tuple[str, list[list[_Residue]]]:
+    """Parse text into one residue list per model; residues of a chain stay file-ordered."""
+    if _is_mmcif(text):
+        try:
+            block = gemmi.cif.read_string(text).sole_block()
+        except (RuntimeError, ValueError) as error:
+            raise StructureConversionError(f"Unreadable mmCIF: {error}") from None
+        for column in ("auth_asym_id", "auth_seq_id", "label_comp_id", "Cartn_x"):
+            if not block.find(["_atom_site." + column]):
+                raise StructureConversionError(f"mmCIF lacks _atom_site.{column}")
+        try:
+            structure = gemmi.make_structure_from_block(block)
+        except (RuntimeError, ValueError) as error:
+            raise StructureConversionError(f"Unreadable mmCIF: {error}") from None
+        fmt = "mmcif"
+    else:
+        try:
+            structure = gemmi.read_pdb_string(text)
+        except (RuntimeError, ValueError) as error:
+            raise StructureConversionError(f"Unreadable PDB: {error}") from None
+        fmt = "pdb"
+    models = []
+    for model in structure:
+        residues = []
+        for chain in model:
+            for residue in chain:
+                atoms = []
+                for atom in residue:
+                    atoms.append(
+                        (
+                            atom.altloc,
+                            _Atom(
+                                atom.name,
+                                atom.element.name.upper(),
+                                atom.pos.x,
+                                atom.pos.y,
+                                atom.pos.z,
+                                atom.occ,
+                                atom.b_iso,
+                                atom.charge,
+                            ),
+                        )
+                    )
+                label = residue.subchain if fmt == "mmcif" else None
+                residues.append(
+                    (
+                        _Residue(
+                            chain.name,
+                            residue.seqid.num,
+                            residue.seqid.icode.strip(),
+                            residue.name,
+                            residue.het_flag == "H",
+                            label or None,
+                            residue.label_seq if fmt == "mmcif" else None,
+                            (residue.entity_id or None) if fmt == "mmcif" else None,
+                            [],
+                        ),
+                        atoms,
+                    )
+                )
+        models.append(residues)
+    return fmt, models
+
+
+def _resolve_altlocs(
+    entries: list[tuple[_Residue, list[tuple[str, _Atom]]]], policy: str
+) -> tuple[list[_Residue], int, bool]:
+    """Apply the conformer policy per (chain, number, icode) group; reject identity conflicts."""
+    groups: dict[tuple[str, int, str], list[tuple[_Residue, list[tuple[str, _Atom]]]]] = {}
+    for entry in entries:
+        residue = entry[0]
+        groups.setdefault((residue.chain, residue.number, residue.icode), []).append(entry)
+    kept: list[_Residue] = []
+    dropped = 0
+    had_altloc = False
+    for key, group in groups.items():
+        ids: list[str] = []
+        weight: dict[str, float] = {}
+        for _, atoms in group:
+            for altloc, atom in atoms:
+                if altloc != "\0":
+                    if altloc not in weight:
+                        ids.append(altloc)
+                    weight[altloc] = weight.get(altloc, 0.0) + atom.occupancy
+        if not ids and len(group) > 1:
+            names = ", ".join(sorted({entry[0].name for entry in group}))
+            raise StructureConversionError(
+                f"Residue identity {key[0]!r} {key[1]}{key[2]} is used by several residues ({names})"
+            )
+        chosen = None
+        if ids:
+            had_altloc = True
+            if policy == "first":
+                chosen = ids[0]
+            else:
+                chosen = min(ids, key=lambda a: (-weight[a], a))
+        survivors = []
+        for residue, atoms in group:
+            residue.atoms = [a for alt, a in atoms if alt == "\0" or alt == chosen]
+            dropped += len(atoms) - len(residue.atoms)
+            if residue.atoms:
+                survivors.append(residue)
+        if len(survivors) != 1:
+            raise StructureConversionError(
+                f"Residue identity {key[0]!r} {key[1]}{key[2]} has conflicting residues "
+                "after conformer selection"
+            )
+        names = [atom.name for atom in survivors[0].atoms]
+        if len(set(names)) != len(names):
+            raise StructureConversionError(
+                f"Duplicate atom names in residue {key[0]!r} {key[1]}{key[2]}"
+            )
+        kept.append(survivors[0])
+    return kept, dropped, had_altloc
+
+
+def _chains_in_order(residues: Iterable[_Residue]) -> list[str]:
+    seen: dict[str, None] = {}
+    for residue in residues:
+        seen.setdefault(residue.chain)
+    return list(seen)
+
+
+def _build_chain_map(chains: list[str], explicit: Mapping[str, str] | None) -> dict[str, str]:
+    """Map every source chain to a distinct letter or digit, keeping usable IDs as they are."""
+    explicit = dict(explicit or {})
+    unknown = sorted(set(explicit) - set(chains))
+    if unknown:
+        raise StructureConversionError(f"chain_map names unknown source chains {unknown}")
+    mapping: dict[str, str] = {}
+    for source, target in explicit.items():
+        if len(target) != 1 or target not in CHAIN_CHARACTERS:
+            raise StructureConversionError(f"chain_map target {target!r} is not a letter or digit")
+        mapping[source] = target
+    for chain in chains:
+        if chain not in mapping and len(chain) == 1 and chain in CHAIN_CHARACTERS:
+            mapping[chain] = chain
+    if len(set(mapping.values())) != len(mapping):
+        raise StructureConversionError("Chain map is not one-to-one")
+    pool = (c for c in CHAIN_CHARACTERS if c not in mapping.values())
+    for chain in chains:
+        if chain not in mapping:
+            try:
+                mapping[chain] = next(pool)
+            except StopIteration:
+                raise StructureConversionError(
+                    f"No chain map exists: {len(chains)} chains exceed the {len(CHAIN_CHARACTERS)} "
+                    "single-character identifiers PDB readers accept"
+                ) from None
+    return {chain: mapping[chain] for chain in chains}
+
+
+def _atom_name_field(atom: _Atom) -> str:
+    if len(atom.name) == 4 or len(atom.element) == 2:
+        return atom.name.ljust(4)
+    return " " + atom.name.ljust(3)
+
+
+def _check_representable(residues: list[_Residue]) -> None:
+    for residue in residues:
+        where = f"{residue.chain!r} {residue.number}{residue.icode} {residue.name}"
+        if not _MIN_NUMBER <= residue.number <= _MAX_NUMBER:
+            raise StructureConversionError(
+                f"Author number of residue {where} is outside the PDB range "
+                f"{_MIN_NUMBER}..{_MAX_NUMBER}"
+            )
+        if len(residue.icode) > 1:
+            raise StructureConversionError(f"Insertion code of residue {where} is too long")
+        if not 1 <= len(residue.name) <= 3 or not residue.name.isprintable():
+            raise StructureConversionError(f"Residue name of {where} does not fit PDB columns")
+        if not residue.chain.isascii() or not residue.chain.isprintable():
+            raise StructureConversionError(f"Chain ID {residue.chain!r} is not printable ASCII")
+        for atom in residue.atoms:
+            if not 1 <= len(atom.name) <= 4 or not atom.name.isprintable() or " " in atom.name:
+                raise StructureConversionError(f"Atom name {atom.name!r} of {where} does not fit")
+            if atom.element in ("", "X", "?") or len(atom.element) > 2:
+                raise StructureConversionError(f"Atom {atom.name} of {where} has no element")
+            for value in (atom.x, atom.y, atom.z):
+                if not math.isfinite(value):
+                    raise StructureConversionError(f"Nonfinite coordinate in {where}")
+                if len(f"{value:.{COORDINATE_DECIMALS}f}") > 8:
+                    raise StructureConversionError(f"Coordinate {value} of {where} overflows PDB")
+            if len(f"{atom.occupancy:.2f}") > 6 or len(f"{atom.b_factor:.2f}") > 6:
+                raise StructureConversionError(f"Occupancy or B factor of {where} overflows PDB")
+            if not -9 <= atom.charge <= 9:
+                raise StructureConversionError(f"Charge of atom {atom.name} of {where} overflows")
+
+
+def _pdb_text(
+    residues: list[_Residue], chain_map: Mapping[str, str], remarks: list[str]
+) -> tuple[str, int]:
+    """Render ATOM records, then TER, then HETATM records, chain by chain."""
+    lines = [f"REMARK 999 {remark}"[:80] for remark in remarks]
+    serial = 0
+    atoms_written = 0
+
+    def put(record: str, residue: _Residue, atom: _Atom, chain: str) -> None:
+        nonlocal serial, atoms_written
+        serial += 1
+        atoms_written += 1
+        charge = f"{abs(atom.charge)}{'+' if atom.charge > 0 else '-'}" if atom.charge else "  "
+        lines.append(
+            f"{record:<6}{serial:>5} {_atom_name_field(atom)} {residue.name:>3} {chain}"
+            f"{residue.number:>4}{residue.icode or ' '}   "
+            f"{atom.x:8.3f}{atom.y:8.3f}{atom.z:8.3f}{atom.occupancy:6.2f}{atom.b_factor:6.2f}"
+            f"          {atom.element:>2}{charge}"
+        )
+
+    for source_chain in _chains_in_order(residues):
+        chain = chain_map[source_chain]
+        members = [r for r in residues if r.chain == source_chain]
+        polymer = [r for r in members if not r.hetero]
+        hetero = [r for r in members if r.hetero]
+        for residue in polymer:
+            for atom in residue.atoms:
+                put("ATOM", residue, atom, chain)
+        if polymer:
+            serial += 1
+            last = polymer[-1]
+            lines.append(
+                f"TER   {serial:>5}      {last.name:>3} {chain}{last.number:>4}{last.icode or ' '}"
+            )
+        for residue in hetero:
+            for atom in residue.atoms:
+                put("HETATM", residue, atom, chain)
+    lines.append("END")
+    if serial > _MAX_SERIAL:
+        raise StructureConversionError(
+            f"{serial} PDB records exceed the {_MAX_SERIAL} atom serial numbers of the format"
+        )
+    return "\n".join(lines) + "\n", atoms_written
+
+
+def _verify_roundtrip(text: str, residues: list[_Residue], chain_map: Mapping[str, str]) -> None:
+    """Read the rendered PDB back and require the same residues, atoms and coordinates."""
+    expected = []
+    for source_chain in _chains_in_order(residues):
+        members = [r for r in residues if r.chain == source_chain]
+        for residue in [r for r in members if not r.hetero] + [r for r in members if r.hetero]:
+            expected.append((chain_map[source_chain], residue))
+    try:
+        structure = gemmi.read_pdb_string(text)
+    except (RuntimeError, ValueError) as error:
+        raise StructureConversionError(f"Rendered PDB is unreadable: {error}") from None
+    if len(structure) != 1:
+        raise StructureConversionError("Rendered PDB has an unexpected number of models")
+    observed = [(chain.name, residue) for chain in structure[0] for residue in chain]
+    if len(observed) != len(expected):
+        raise StructureConversionError(
+            f"Residue loss in PDB output: {len(expected)} expected, {len(observed)} read back"
+        )
+    for (chain, want), (read_chain, got) in zip(expected, observed, strict=True):
+        key = (chain, want.number, want.icode, want.name, want.hetero)
+        read = (read_chain, got.seqid.num, got.seqid.icode.strip(), got.name, got.het_flag == "H")
+        if key != read:
+            raise StructureConversionError(f"Residue changed in PDB output: {key} became {read}")
+        if len(got) != len(want.atoms):
+            raise StructureConversionError(
+                f"Atom loss in residue {key}: {len(want.atoms)} expected, {len(got)} read back"
+            )
+        for atom, back in zip(want.atoms, got, strict=True):
+            if atom.name != back.name or atom.element != back.element.name.upper():
+                raise StructureConversionError(f"Atom identity changed in residue {key}")
+            if atom.charge != back.charge:
+                raise StructureConversionError(f"Charge changed in residue {key}")
+            shift = max(
+                abs(atom.x - back.pos.x), abs(atom.y - back.pos.y), abs(atom.z - back.pos.z)
+            )
+            if shift > COORDINATE_TOLERANCE:
+                raise StructureConversionError(f"Coordinates of {atom.name} in {key} moved {shift}")
+
+
+def _protein_sequences(
+    residues: list[_Residue], chain_map: Mapping[str, str]
+) -> tuple[tuple[str, str], ...]:
+    sequences: dict[str, list[str]] = {}
+    for residue in residues:
+        if residue.kind != "protein":
+            continue
+        if any(a.name == "CA" and a.occupancy > 0 for a in residue.atoms):
+            sequences.setdefault(chain_map[residue.chain], []).append(
+                _ONE_LETTER.get(residue.name, "X")
+            )
+    return tuple((chain, "".join(letters)) for chain, letters in sequences.items())
+
+
+def _publish(destination: Path, payload: bytes) -> None:
+    """Atomically publish new bytes; an existing file must already hold the same bytes."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(dir=destination.parent, prefix=".pdb-")
+    pending = Path(name)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(payload)
+        try:
+            os.link(pending, destination)
+        except FileExistsError:
+            if destination.read_bytes() != payload:
+                raise FileExistsError(
+                    f"{destination} already holds a different structure"
+                ) from None
+    finally:
+        pending.unlink(missing_ok=True)
+
+
+def convert_to_pdb(
+    source: Path | str,
+    destination: Path | str,
+    *,
+    model: int = 1,
+    altloc: str = "highest-occupancy",
+    chain_map: Mapping[str, str] | None = None,
+) -> StructureConversion:
+    """Write `source` (mmCIF or PDB, optionally gzip) as the PDB LigandMPNN reads.
+
+    `model` selects the 1-based model to keep; the rest are dropped and counted in
+    `model_policy`. `altloc` selects one conformer per residue: `highest-occupancy`
+    keeps the alternate location with the largest summed occupancy (ties go to the
+    lowest identifier) and `first` keeps the first one listed in the file. Atoms
+    of other conformers are dropped and counted. A single-model, altloc-free PDB
+    whose chains are letters or digits is published byte for byte (`converted` is
+    False). `chain_map` pins source-to-PDB chain assignments; the remaining chains
+    keep their ID when it is a letter or digit and otherwise take the first unused
+    letter or digit, in file order.
+
+    Nothing is written when the structure is unrepresentable (chain or residue
+    conflicts, numbers outside -999..9999, names or coordinates that overflow PDB
+    columns, a failed read-back comparison) and an existing, different destination
+    raises FileExistsError.
+    """
+    source = Path(source)
+    destination = Path(destination)
+    if altloc not in ALTLOC_POLICIES:
+        raise StructureConversionError(f"altloc must be one of {ALTLOC_POLICIES}")
+    raw = source.read_bytes()
+    input_digest = file_digest(source)
+    text, compressed = _decode(raw)
+    fmt, models = _read_models(text)
+    if not isinstance(model, int) or not 1 <= model <= len(models):
+        raise StructureConversionError(f"Structure has {len(models)} model(s); requested {model}")
+    entries = models[model - 1]
+    atoms_in = sum(len(atoms) for _, atoms in entries)
+    if not atoms_in:
+        raise StructureConversionError("Structure has no atoms")
+    residues, dropped, had_altloc = _resolve_altlocs(entries, altloc)
+    _check_representable(residues)
+    chains = _chains_in_order(residues)
+    mapping = _build_chain_map(chains, chain_map)
+    identity = all(source_chain == pdb for source_chain, pdb in mapping.items())
+    sequences = _protein_sequences(residues, mapping)
+    if not sequences:
+        raise StructureConversionError("Structure has no protein residues with a CA atom")
+
+    verbatim = fmt == "pdb" and not compressed and identity and len(models) == 1 and not had_altloc
+    model_policy = f"model {model} of {len(models)}"
+    remarks = [
+        f"{CONVERTER} v{CONVERTER_VERSION}",
+        f"SOURCE SHA256 {input_digest[:32]}",
+        f"SOURCE FORMAT {fmt}; {model_policy}; ALTLOC {altloc}",
+    ] + [
+        f"CHAIN {source_chain} -> {pdb}"
+        for source_chain, pdb in mapping.items()
+        if source_chain != pdb
+    ]
+    if verbatim:
+        payload = raw
+        atoms_out = atoms_in
+    else:
+        rendered, atoms_out = _pdb_text(residues, mapping, remarks)
+        _verify_roundtrip(rendered, residues, mapping)
+        payload = rendered.encode("ascii")
+    _publish(destination, payload)
+    output_digest = file_digest(destination)
+    numbering = tuple(
+        ResidueRecord(
+            r.chain,
+            r.number,
+            r.icode,
+            r.label_asym_id,
+            r.label_seq_id,
+            r.entity_id,
+            r.name,
+            r.kind,
+            mapping[r.chain],
+            r.number,
+            r.icode,
+        )
+        for r in residues
+    )
+    provenance = {
+        "converter": CONVERTER,
+        "converter_version": CONVERTER_VERSION,
+        "gemmi_version": gemmi.__version__,
+        "coordinate_decimals": COORDINATE_DECIMALS,
+        "models_in_input": len(models),
+        "conformers_present": had_altloc,
+        "passthrough": verbatim,
+    }
+    return StructureConversion(
+        output_path=str(destination),
+        input_sha256=input_digest,
+        output_sha256=output_digest,
+        input_format=fmt,
+        converted=not verbatim,
+        model_policy=model_policy,
+        altloc_policy=altloc,
+        chain_map=tuple(mapping.items()),
+        numbering=numbering,
+        fasta_chain_order=tuple(sorted({chain for chain, _ in sequences})),
+        chain_sequences=sequences,
+        atoms_in=atoms_in,
+        atoms_out=atoms_out,
+        atoms_dropped_by_altloc=dropped,
+        provenance=provenance,
+    )
+
+
+def conversion_json(conversion: StructureConversion) -> str:
+    """Canonical JSON text of a conversion record."""
+    return json.dumps(conversion.to_dict(), sort_keys=True, separators=(",", ":"), allow_nan=False)

@@ -1,0 +1,336 @@
+import gzip
+import hashlib
+import json
+from pathlib import Path
+
+import gemmi
+import pytest
+
+from protrelay.tools.sequence.ligandmpnn._structure import (
+    COORDINATE_TOLERANCE,
+    StructureConversion,
+    StructureConversionError,
+    convert_to_pdb,
+)
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "handoff"
+CIF_HEADER = (
+    "data_t\nloop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n"
+    "_atom_site.label_atom_id\n_atom_site.label_alt_id\n_atom_site.label_comp_id\n"
+    "_atom_site.label_asym_id\n_atom_site.label_entity_id\n_atom_site.label_seq_id\n"
+    "_atom_site.pdbx_PDB_ins_code\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n"
+    "_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n_atom_site.auth_seq_id\n"
+    "_atom_site.auth_asym_id\n_atom_site.pdbx_PDB_model_num\n"
+)
+
+
+def mini_cif(residues, x="0.000"):
+    """residues: (auth_chain, auth_number, name) rows, one CA atom each."""
+    rows = [
+        f"ATOM {i} C CA . {name} {chr(65 + i % 26)} 1 {i + 1} ? {x} 0.000 0.000 1.00 20.00 "
+        f"{number} {chain} 1\n"
+        for i, (chain, number, name) in enumerate(residues)
+    ]
+    return CIF_HEADER + "".join(rows) + "#\n"
+
+
+def convert(tmp_path, name, **kwargs):
+    return convert_to_pdb(FIXTURES / name, tmp_path / (Path(name).stem + ".pdb"), **kwargs)
+
+
+def atoms(path, source_chain_of=lambda chain: chain):
+    """(source chain, number, icode, name, atom, x, y, z) for every atom of the first model."""
+    structure = gemmi.read_structure(str(path))
+    return [
+        (source_chain_of(chain.name), r.seqid.num, r.seqid.icode.strip(), r.name, a.name)
+        + tuple(round(v, 6) for v in (a.pos.x, a.pos.y, a.pos.z))
+        for chain in structure[0]
+        for r in chain
+        for a in r
+    ]
+
+
+def assert_same_atoms(source, conversion):
+    """Every source atom (first model, author IDs) is present in the PDB within PDB precision."""
+    reverse = conversion.reverse_chains
+    want = {a[:5]: a[5:] for a in atoms(FIXTURES / source)}
+    got = {a[:5]: a[5:] for a in atoms(conversion.output_path, reverse.__getitem__)}
+    assert want.keys() == got.keys()
+    for key, xyz in want.items():
+        assert max(abs(p - q) for p, q in zip(xyz, got[key], strict=True)) <= COORDINATE_TOLERANCE
+
+
+def test_multicharacter_chains_use_an_explicit_reversible_map(tmp_path):
+    result = convert(tmp_path, "multichar_chains.cif")
+    assert result.chain_map == (("AA", "B"), ("A", "A"), ("BB", "C"))
+    assert result.reverse_chains == {"B": "AA", "A": "A", "C": "BB"}
+    assert result.pdb_chains(["AA", "BB"]) == ["B", "C"]
+    assert result.fasta_chain_order == ("A", "B", "C")
+    assert dict(result.chain_sequences) == {"B": "AGS", "A": "VL", "C": "KD"}
+    assert result.to_pdb_selector("AA:2") == "B2"
+    assert result.to_pdb_selector("AA2") == "B2"
+    assert result.to_pdb_selector("A2") == "A2"
+    assert result.to_source_selector("B2") == "AA:2"
+    assert result.to_source_selector("A2") == "A2"
+    assert_same_atoms("multichar_chains.cif", result)
+    text = Path(result.output_path).read_text()
+    assert "REMARK 999 CHAIN AA -> B" in text and result.converted
+
+
+def test_negative_numbers_and_insertion_codes_are_distinct_residues(tmp_path):
+    result = convert(tmp_path, "negative_insertion.cif")
+    keys = [(r.pdb_chain, r.pdb_number, r.pdb_icode) for r in result.numbering]
+    assert keys == [("A", n, i) for n, i in [(-2, ""), (-1, ""), (0, ""), (1, ""), (1, "A")]] + [
+        ("A", 1, "B"),
+        ("A", 2, ""),
+    ]
+    assert result.to_pdb_selectors(["A-2", "A0", "A1", "A1A", "A1B"]) == [
+        "A-2",
+        "A0",
+        "A1",
+        "A1A",
+        "A1B",
+    ]
+    assert result.to_source_selector("A1B") == "A1B"
+    assert result.to_source_selector("A-1") == "A-1"
+    lines = Path(result.output_path).read_text().splitlines()
+    assert any(line[22:27] == "  -2 " for line in lines) and any(
+        line[22:27] == "   1B" for line in lines
+    )
+    assert_same_atoms("negative_insertion.cif", result)
+    with pytest.raises(StructureConversionError, match="No source residue"):
+        result.to_pdb_selector("A3")
+
+
+def test_chains_with_identical_sequences_stay_distinct_instances(tmp_path):
+    result = convert(tmp_path, "identical_chains.cif")
+    assert result.chain_sequences == (("A", "AGS"), ("B", "AGS"))
+    assert [r.pdb_chain for r in result.numbering].count("A") == 3
+    assert result.to_pdb_selector("A2") == "A2" and result.to_pdb_selector("B2") == "B2"
+    assert {r.auth_chain for r in result.numbering} == {"A", "B"}
+    assert_same_atoms("identical_chains.cif", result)
+
+
+def test_ligand_and_magnesium_are_kept_as_hetatm(tmp_path):
+    result = convert(tmp_path, "ligand_mg.cif")
+    assert result.atoms_in == result.atoms_out == 13
+    assert [(r.residue_name, r.kind) for r in result.numbering] == [
+        ("ALA", "protein"),
+        ("GLY", "protein"),
+        ("ACT", "hetero"),
+        ("MG", "hetero"),
+    ]
+    lines = Path(result.output_path).read_text().splitlines()
+    hetero = [line for line in lines if line.startswith("HETATM")]
+    assert len(hetero) == 5 and hetero[-1][12:16] == "MG  " and hetero[-1][76:78] == "MG"
+    assert result.fasta_chain_order == ("A",)
+    assert_same_atoms("ligand_mg.cif", result)
+
+
+def test_label_and_author_identifiers_are_both_tracked(tmp_path):
+    result = convert(tmp_path, "label_auth.cif")
+    first = result.numbering[0]
+    assert (first.auth_chain, first.auth_number, first.label_asym_id, first.label_seq_id) == (
+        "P",
+        10,
+        "A",
+        1,
+    )
+    magnesium = next(r for r in result.numbering if r.residue_name == "MG")
+    assert (magnesium.auth_chain, magnesium.auth_number, magnesium.label_asym_id) == ("P", 300, "C")
+    assert magnesium.label_seq_id is None
+    assert result.to_pdb_selector("P10") == "P10"
+    assert result.to_pdb_selector("A:1", scheme="label") == "P10"
+    assert result.to_pdb_selector("B:2", scheme="label") == "Q21"
+    with pytest.raises(StructureConversionError, match="No label residue"):
+        result.to_pdb_selector("C:1", scheme="label")
+    with pytest.raises(StructureConversionError, match="No source residue"):
+        result.to_pdb_selector("P1")
+    assert_same_atoms("label_auth.cif", result)
+
+
+def test_model_and_altloc_policies_are_deterministic_and_reported(tmp_path):
+    best = convert_to_pdb(FIXTURES / "altloc_models.cif", tmp_path / "best.pdb")
+    first = convert_to_pdb(FIXTURES / "altloc_models.cif", tmp_path / "first.pdb", altloc="first")
+    assert best.model_policy == first.model_policy == "model 1 of 2"
+    assert (best.altloc_policy, first.altloc_policy) == ("highest-occupancy", "first")
+    assert best.provenance["conformers_present"] is True
+    assert best.atoms_in == 9 and best.atoms_out == 8 and best.atoms_dropped_by_altloc == 1
+
+    def ca(result):
+        return next(a for a in atoms(result.output_path) if a[4] == "CA" and a[1] == 2)
+
+    assert ca(best)[6] == 0.5 and ca(first)[6] == 0.0
+    second = convert_to_pdb(FIXTURES / "altloc_models.cif", tmp_path / "m2.pdb", model=2)
+    assert second.model_policy == "model 2 of 2"
+    assert min(a[5] for a in atoms(second.output_path)) == 49.0
+    assert convert_to_pdb(FIXTURES / "altloc_models.cif", tmp_path / "best2.pdb").output_sha256 == (
+        best.output_sha256
+    )
+    for bad in (0, 3):
+        with pytest.raises(StructureConversionError, match="model"):
+            convert_to_pdb(FIXTURES / "altloc_models.cif", tmp_path / "x.pdb", model=bad)
+    with pytest.raises(StructureConversionError, match="altloc"):
+        convert_to_pdb(FIXTURES / "altloc_models.cif", tmp_path / "x.pdb", altloc="last")
+    assert not (tmp_path / "x.pdb").exists()
+
+
+def test_coordinates_round_trip_within_pdb_precision(tmp_path):
+    result = convert(tmp_path, "precision.cif")
+    want = {a[:5]: a[5:] for a in atoms(FIXTURES / "precision.cif")}
+    got = {a[:5]: a[5:] for a in atoms(result.output_path)}
+    assert want.keys() == got.keys()
+    shifts = [abs(p - q) for key in want for p, q in zip(want[key], got[key], strict=True)]
+    assert 0 < max(shifts) <= COORDINATE_TOLERANCE
+
+
+def test_input_and_output_digests_and_record_round_trip(tmp_path):
+    result = convert(tmp_path, "ligand_mg.cif")
+    source = (FIXTURES / "ligand_mg.cif").read_bytes()
+    assert result.input_sha256 == hashlib.sha256(source).hexdigest()
+    assert result.output_sha256 == hashlib.sha256(Path(result.output_path).read_bytes()).hexdigest()
+    assert result.input_format == "mmcif" and result.provenance["converter_version"] == 1
+    restored = StructureConversion.from_dict(json.loads(json.dumps(result.to_dict())))
+    assert restored == result
+    assert restored.to_source_selector("A101") == "A101"
+    with pytest.raises(StructureConversionError, match="schema"):
+        StructureConversion.from_dict({**result.to_dict(), "schema_version": 2})
+
+
+def test_clean_pdb_is_published_unchanged(tmp_path):
+    source = FIXTURES / "design_clean.pdb"
+    result = convert_to_pdb(source, tmp_path / "out" / "design.pdb")
+    assert result.converted is False and result.provenance["passthrough"] is True
+    assert Path(result.output_path).read_bytes() == source.read_bytes()
+    assert result.input_sha256 == result.output_sha256
+    assert result.input_format == "pdb" and result.chain_map == (("A", "A"), ("B", "B"))
+    assert result.to_pdb_selector("B3") == "B3"
+
+
+def test_pdb_with_conformers_or_models_is_rewritten_under_the_policy(tmp_path):
+    pdb = tmp_path / "alt.pdb"
+    pdb.write_text(
+        "MODEL        1\n"
+        "ATOM      1  CA AALA A   1       0.000   0.000   0.000  0.40 20.00           C\n"
+        "ATOM      2  CA BALA A   1       0.000   1.000   0.000  0.60 20.00           C\n"
+        "ENDMDL\nMODEL        2\n"
+        "ATOM      1  CA  ALA A   1       9.000   9.000   9.000  1.00 20.00           C\n"
+        "ENDMDL\nEND\n"
+    )
+    result = convert_to_pdb(pdb, tmp_path / "out.pdb")
+    assert result.converted and result.model_policy == "model 1 of 2"
+    assert result.atoms_dropped_by_altloc == 1
+    assert [a[6] for a in atoms(result.output_path)] == [1.0]
+
+
+def test_gzip_input_and_existing_destination(tmp_path):
+    compressed = tmp_path / "x.cif.gz"
+    compressed.write_bytes(gzip.compress((FIXTURES / "ligand_mg.cif").read_bytes(), mtime=0))
+    result = convert_to_pdb(compressed, tmp_path / "x.pdb")
+    assert result.input_sha256 == hashlib.sha256(compressed.read_bytes()).hexdigest()
+    assert convert_to_pdb(compressed, tmp_path / "x.pdb").output_sha256 == result.output_sha256
+    (tmp_path / "other.pdb").write_text("not the same\n")
+    with pytest.raises(FileExistsError):
+        convert_to_pdb(compressed, tmp_path / "other.pdb")
+    assert (tmp_path / "other.pdb").read_text() == "not the same\n"
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".pdb-")) == []
+
+
+def write(tmp_path, text, name="bad.cif"):
+    path = tmp_path / name
+    path.write_text(text)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("residues", "message"),
+    [
+        ([("A", 1, "ALA"), ("A", 1, "GLY")], "used by several residues"),
+        ([("A", 10000, "ALA")], "outside the PDB range"),
+        ([("A", -1000, "ALA")], "outside the PDB range"),
+        ([("A", 1, "ALAX")], "Residue name"),
+        ([("A", 1, "HOH")], "no protein residues"),
+    ],
+)
+def test_unrepresentable_or_conflicting_structures_write_nothing(tmp_path, residues, message):
+    source = write(tmp_path, mini_cif(residues))
+    destination = tmp_path / "out" / "bad.pdb"
+    with pytest.raises(StructureConversionError, match=message):
+        convert_to_pdb(source, destination)
+    assert not destination.exists()
+    assert not destination.parent.exists() or not list(destination.parent.iterdir())
+
+
+def test_coordinate_overflow_and_nonfinite_values_are_rejected(tmp_path):
+    for x in ("123456.000", "nan"):
+        source = write(tmp_path, mini_cif([("A", 1, "ALA")], x=x))
+        with pytest.raises(StructureConversionError):
+            convert_to_pdb(source, tmp_path / "x.pdb")
+    assert not (tmp_path / "x.pdb").exists()
+
+
+def test_no_chain_map_exists_for_more_chains_than_pdb_identifiers(tmp_path):
+    source = write(tmp_path, mini_cif([(f"C{i:02d}", 1, "ALA") for i in range(63)]))
+    with pytest.raises(StructureConversionError, match="No chain map"):
+        convert_to_pdb(source, tmp_path / "x.pdb")
+    fits = write(tmp_path, mini_cif([(f"C{i:02d}", 1, "ALA") for i in range(62)]), "fits.cif")
+    assert len(convert_to_pdb(fits, tmp_path / "fits.pdb").reverse_chains) == 62
+
+
+def test_explicit_chain_map_is_validated_and_honored(tmp_path):
+    result = convert(tmp_path, "multichar_chains.cif", chain_map={"AA": "X", "BB": "Y"})
+    assert result.chain_map == (("AA", "X"), ("A", "A"), ("BB", "Y"))
+    assert result.fasta_chain_order == ("A", "X", "Y")
+    for bad, message in (
+        ({"AA": "A"}, "one-to-one"),
+        ({"ZZ": "Z"}, "unknown source chains"),
+        ({"AA": "XY"}, "not a letter or digit"),
+        ({"AA": "-"}, "not a letter or digit"),
+    ):
+        with pytest.raises(StructureConversionError, match=message):
+            convert(tmp_path, "multichar_chains.cif", chain_map=bad)
+
+
+def test_ambiguous_selectors_require_the_explicit_form(tmp_path):
+    source = write(tmp_path, mini_cif([("A", 12, "ALA"), ("A1", 2, "GLY")]))
+    result = convert_to_pdb(source, tmp_path / "x.pdb")
+    assert result.chain_map == (("A", "A"), ("A1", "B"))
+    with pytest.raises(StructureConversionError, match="Ambiguous"):
+        result.to_pdb_selector("A12")
+    assert result.to_pdb_selector("A:12") == "A12"
+    assert result.to_pdb_selector("A1:2") == "B2"
+    assert result.to_source_selector("B2") == "A1:2"
+    with pytest.raises(StructureConversionError, match="no known source chain"):
+        result.to_pdb_selector("Z4")
+    with pytest.raises(StructureConversionError, match="Invalid PDB residue selector"):
+        result.to_source_selector("B")
+
+
+def test_mmcif_without_author_identifiers_is_rejected(tmp_path):
+    text = mini_cif([("A", 1, "ALA")]).replace("_atom_site.auth_asym_id\n", "")
+    text = text.replace(" 1 A 1\n", " 1 1\n")
+    with pytest.raises(StructureConversionError, match="auth_asym_id"):
+        convert_to_pdb(write(tmp_path, text), tmp_path / "x.pdb")
+
+
+def test_readback_comparison_rejects_atom_loss_and_moved_coordinates(tmp_path, monkeypatch):
+    from protrelay.tools.sequence.ligandmpnn import _structure
+
+    original = _structure._pdb_text
+
+    def dropping(residues, chain_map, remarks):
+        text, count = original(residues, chain_map, remarks)
+        lines = [ln for ln in text.splitlines() if " O  " not in ln[:20]]
+        return "\n".join(lines) + "\n", count
+
+    def shifting(residues, chain_map, remarks):
+        text, count = original(residues, chain_map, remarks)
+        return text.replace(
+            "   0.000   0.000   0.000  1.00", "   0.002   0.000   0.000  1.00"
+        ), count
+
+    for broken, message in ((dropping, "Atom loss"), (shifting, "moved")):
+        monkeypatch.setattr(_structure, "_pdb_text", broken)
+        with pytest.raises(StructureConversionError, match=message):
+            convert_to_pdb(FIXTURES / "ligand_mg.cif", tmp_path / "x.pdb")
+        assert not (tmp_path / "x.pdb").exists()
