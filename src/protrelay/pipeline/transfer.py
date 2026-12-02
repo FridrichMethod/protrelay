@@ -223,9 +223,7 @@ def _native_backbone(entry: Selected) -> Artifact:
         raise ValueError(
             f"Placeholder structure {entry.role} cannot be exported as the native backbone"
         )
-    native = entry.mode == "raw_native" or (
-        entry.mode == "placeholder" and entry.placeholder_flag is False
-    )
+    native = entry.mode in ("raw_native", "placeholder")  # a placeholder passed is_placeholder
     if entry.kind != "structure" or not native:
         raise ValueError(
             f"Expected a raw native structure, selected {entry.role} "
