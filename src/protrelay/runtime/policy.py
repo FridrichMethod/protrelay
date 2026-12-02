@@ -194,40 +194,79 @@ def _git_environment() -> dict[str, str]:
     return env
 
 
+def _filter_names(run) -> list[str]:
+    """The names of the filter drivers git's configuration defines, whatever their commands."""
+    done = run("config", "--name-only", "--get-regexp", r"^filter\.", check=False)
+    names = []
+    for key in done.stdout.decode("utf-8", "surrogateescape").splitlines():
+        # filter.<name>.<variable>; the name may itself contain dots.
+        name = key.removeprefix("filter.").rpartition(".")[0]
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
 def source_state(checkout: str | Path) -> SourceState:
     """Read HEAD, the tracked changes (staged or not), the untracked, unignored files and the
     paths hidden from git's comparison.
 
-    The checkout is only read: git runs without optional locks, so the index is never refreshed
-    or rewritten, and without the checkout's ``core.fsmonitor`` command, so nothing the checkout
-    configures is executed. Inherited ``GIT_*`` variables do not redirect the repository.
+    The checkout must be the root of a git repository with a commit; otherwise ``ValueError``
+    names it. A directory inside another repository is refused, because git would discover and
+    verify the enclosing repository.
+
+    The checkout is only read. Git runs without optional locks, so the index is never refreshed
+    or rewritten. Inherited ``GIT_*`` variables do not redirect the repository. Nothing the
+    checkout or the user's git configuration names as a command runs: ``core.fsmonitor`` is
+    disabled, and every configured filter driver (``filter.<name>.clean``, ``smudge``,
+    ``process``, and ``required``, which would turn the missing command into an error) is
+    overridden, because ``git status`` applies a clean filter to a file whose stat data are
+    stale. Other settings are read as configured. Paths are decoded with the file system
+    encoding, so a name that is not valid UTF-8 survives as surrogate escapes.
     """
+    root = str(checkout)
 
-    def git(*args):
-        return subprocess.check_output(
-            [
-                "git",
-                "--no-optional-locks",
-                "-c",
-                "core.fsmonitor=false",
-                "-C",
-                str(checkout),
-                *args,
-            ],
-            text=True,
-            timeout=30,
-            env=_git_environment(),
-        )
+    def run(*args, config=(), check=True):
+        command = ["git", "--no-optional-locks", "-c", "core.fsmonitor=false"]
+        for item in config:
+            command += ["-c", item]
+        try:
+            return subprocess.run(
+                [*command, "-C", root, *args],
+                capture_output=True,
+                timeout=30,
+                env=_git_environment(),
+                check=check,
+            )
+        except subprocess.CalledProcessError as error:
+            detail = error.stderr.decode("utf-8", "replace").strip()
+            raise ValueError(f"Source checkout {root} cannot be read by git: {detail}") from error
 
-    head = git("rev-parse", "HEAD").strip()
+    if not Path(root).is_dir():
+        raise ValueError(f"Source checkout {root} is not a directory")
+    top = os.fsdecode(run("rev-parse", "--show-toplevel").stdout).strip()
+    if os.path.realpath(top) != os.path.realpath(root):
+        raise ValueError(f"Source checkout {root} is not the root of its git repository ({top})")
+    try:
+        head = run("rev-parse", "--verify", "HEAD").stdout.decode().strip()
+    except ValueError as error:
+        raise ValueError(f"Source checkout {root} has no commit") from error.__cause__
+    config = []
+    for name in _filter_names(run):
+        if "=" in name or "\n" in name:
+            raise ValueError(
+                f"Source checkout {root} defines filter driver {name!r}, which cannot be disabled"
+            )
+        config += [f"filter.{name}.{key}=" for key in ("clean", "smudge", "process")]
+        config.append(f"filter.{name}.required=false")
     modified, untracked = [], []
-    for line in git("status", "--porcelain", "--untracked-files=all").splitlines():
+    status = run("status", "--porcelain", "--untracked-files=all", config=config)
+    for line in status.stdout.decode("utf-8", "surrogateescape").splitlines():
         (untracked if line.startswith("??") else modified).append(line[3:])
     hidden = []
-    for entry in git("ls-files", "-v", "-z").split("\0"):
-        tag, _, path = entry.partition(" ")
-        if path and (tag.islower() or tag == "S"):  # assume-unchanged, or skip-worktree
-            hidden.append(path)
+    for entry in run("ls-files", "-v", "-z").stdout.split(b"\0"):
+        tag, _, path = entry.partition(b" ")
+        if path and (tag.islower() or tag == b"S"):  # assume-unchanged, or skip-worktree
+            hidden.append(os.fsdecode(path))
     return SourceState(head, tuple(modified), tuple(untracked), tuple(hidden))
 
 

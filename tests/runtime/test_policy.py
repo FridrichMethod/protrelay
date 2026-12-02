@@ -301,6 +301,103 @@ def test_source_state_does_not_touch_the_index(checkout):
     assert (index.read_bytes(), index.stat().st_mtime_ns) == before
 
 
+def test_a_tracked_name_that_is_not_utf8_is_read(checkout):
+    raw = os.fsencode(checkout) + b"/bad-\xff-name.txt"
+    try:
+        with open(raw, "w") as handle:
+            handle.write("y\n")
+    except OSError:
+        pytest.skip("the file system refuses a name that is not UTF-8")
+    git(checkout, "add", "-A")
+    git(checkout, "commit", "-qm", "odd")
+    assert policy.source_state(checkout).hidden == ()
+    git(checkout, "update-index", "--assume-unchanged", os.fsdecode(b"bad-\xff-name.txt"))
+    assert policy.source_state(checkout).hidden == (os.fsdecode(b"bad-\xff-name.txt"),)
+
+
+FILTERS = {
+    "clean": "sh -c 'touch {marker}; cat'",
+    "smudge": "sh -c 'touch {marker}; cat'",
+    "process": "sh -c 'touch {marker}; exit 1'",
+}
+
+
+@pytest.mark.parametrize("driver", sorted(FILTERS))
+@pytest.mark.parametrize("required", [False, True])
+def test_source_state_never_runs_a_configured_filter_driver(checkout, tmp_path, driver, required):
+    marker = tmp_path / "ran"
+    (checkout / ".gitattributes").write_text("*.py filter=probe\n")
+    git(checkout, "add", ".gitattributes")
+    git(checkout, "commit", "-qm", "attributes")
+    git(checkout, "config", f"filter.probe.{driver}", FILTERS[driver].format(marker=marker))
+    if required:
+        git(checkout, "config", "filter.probe.required", "true")
+    # Stale stat data make git read the file again, and reading applies the clean filter.
+    os.utime(checkout / "tracked.py", (1, 1))
+    state = policy.source_state(checkout)
+    assert not marker.exists()
+    assert state.modified == () and state.head == head(checkout)
+    (checkout / "tracked.py").write_text("x = 5\n")
+    assert policy.source_state(checkout).modified == ("tracked.py",)
+    assert not marker.exists()
+
+
+def test_the_filter_probe_would_run_without_the_neutralization(checkout, tmp_path):
+    # Control for the test above: plain git status does run the configured clean filter.
+    marker = tmp_path / "ran"
+    (checkout / ".gitattributes").write_text("*.py filter=probe\n")
+    git(checkout, "add", ".gitattributes")
+    git(checkout, "commit", "-qm", "attributes")
+    git(checkout, "config", "filter.probe.clean", FILTERS["clean"].format(marker=marker))
+    os.utime(checkout / "tracked.py", (1, 1))
+    git(checkout, "status", "--porcelain")
+    assert marker.exists()
+
+
+def test_a_missing_or_unversioned_checkout_is_a_value_error(tmp_path):
+    for path in (tmp_path / "absent", tmp_path):
+        with pytest.raises(ValueError, match="checkout") as caught:
+            policy.source_state(path)
+        assert str(path) in str(caught.value)
+    absent = {
+        "source": {"checkout": str(tmp_path / "absent"), "capabilities": {"clean": "tracked"}}
+    }
+    with pytest.raises(ValueError, match="checkout"):
+        policy.check_policy("opendde", absent, "validated")
+
+
+def test_a_repository_without_a_commit_is_a_value_error(tmp_path):
+    root = tmp_path / "unborn"
+    root.mkdir()
+    git(root, "init", "-q")
+    with pytest.raises(ValueError, match="no commit") as caught:
+        policy.source_state(root)
+    assert isinstance(caught.value.__cause__, subprocess.CalledProcessError)
+
+
+def test_a_subdirectory_of_another_repository_is_not_a_checkout(checkout):
+    inner = checkout / "inner"
+    inner.mkdir()
+    (inner / "file.txt").write_text("z\n")
+    with pytest.raises(ValueError, match="not the root") as caught:
+        policy.source_state(inner)
+    assert str(inner) in str(caught.value)
+    nested = binding(checkout, clean="tracked")
+    nested["source"]["checkout"] = str(inner)
+    with pytest.raises(ValueError, match="not the root"):
+        policy.check_policy("opendde", nested, "validated")
+    git(checkout, "add", "inner")
+    git(checkout, "commit", "-qm", "inner")
+    with pytest.raises(ValueError, match="not the root"):
+        policy.source_state(inner)
+
+
+def test_a_symlink_to_the_repository_root_is_a_checkout(checkout, tmp_path):
+    link = tmp_path / "link"
+    link.symlink_to(checkout, target_is_directory=True)
+    assert policy.source_state(link) == policy.source_state(checkout)
+
+
 def test_source_state_ignores_inherited_git_environment(checkout, tmp_path, monkeypatch):
     other = tmp_path / "other"
     other.mkdir()
