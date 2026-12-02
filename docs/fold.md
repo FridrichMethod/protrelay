@@ -120,7 +120,12 @@ layout has no PAE. Boltz pair ipTM is `unavailable` without a native-to-author
 chain map. ESMFold2 pair ipTM is `unavailable`. Missing PAE is never replaced by
 zero.
 
-A sidecar that carries role labels must agree with the instance map. When an
+A sidecar that carries role labels must agree with the instance map. The
+per-format reader `read_esmfold2_confidence` refuses a token whose label is not
+the reader key of its chain (exchanged, empty or unknown labels), so `collect`,
+`read_confidence` and direct calls share the check. With instance addressing
+(repeated roles) a label that is a molecular role rather than an instance ID is
+checked against the instance map by `collect` and `read_confidence`. When an
 ESMFold2 sidecar has no role labels, the labels come from the instance map.
 
 `describe_confidence(native)` applies the same definitions to the object of a

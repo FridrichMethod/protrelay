@@ -110,6 +110,50 @@ def test_esmfold2_sidecar_with_exchanged_labels_is_not_complete(tmp_path, exchan
     assert result.metadata["draws"][0]["error"]
 
 
+def esmfold2_reader(inv, roles):
+    return esmfold2.read_esmfold2_confidence(
+        Path(inv.expected["structure"]),
+        Path(inv.expected["confidence_arrays"]),
+        Path(inv.expected["confidence"]),
+        roles,
+    )
+
+
+@pytest.mark.parametrize("sequences", [("A", "A"), ("A", "G")], ids=["same", "distinct"])
+def test_esmfold2_reader_itself_refuses_exchanged_or_unknown_role_labels(tmp_path, sequences):
+    molecule = Molecule(
+        (
+            Component("A", "protein", sequences[0], "binder"),
+            Component("B", "protein", sequences[1], "target"),
+        )
+    )
+    roles = {"binder": "A", "target": "B"}
+    inv = esmfold2_group(tmp_path, molecule)
+    assert [t["role"] for t in esmfold2_reader(inv, roles).tokens] == ["binder", "target"]
+    for sidecar in (
+        esmfold2_sidecar(roles=("target", "binder")),
+        esmfold2_sidecar(roles=("binder", "binder")),
+        esmfold2_sidecar(roles=("binder", "someone")),
+        esmfold2_sidecar(roles=("", "target")),
+        esmfold2_sidecar(roles=(["binder"], "target")),
+    ):
+        Path(inv.expected["confidence"]).write_text(json.dumps(sidecar))
+        with pytest.raises(ValueError, match="role label"):
+            esmfold2_reader(inv, roles)
+    # Instance-addressed reads (repeated roles) accept the molecular role as a label.
+    Path(inv.expected["confidence"]).write_text(
+        json.dumps(esmfold2_sidecar(roles=("enzyme", "enzyme")))
+    )
+    assert len(esmfold2_reader(inv, {"A": "A", "B": "B"}).tokens) == 2
+    with pytest.raises(ValueError, match="role label"):
+        esmfold2_reader(inv, roles)
+    Path(inv.expected["confidence"]).write_text(
+        json.dumps(esmfold2_sidecar(roles=("B", "A")))
+    )
+    with pytest.raises(ValueError, match="role label"):
+        esmfold2_reader(inv, {"A": "A", "B": "B"})
+
+
 def test_esmfold2_native_asym_ids_name_one_chain_each(tmp_path):
     inv = esmfold2_group(tmp_path, two_proteins())
     shared = esmfold2_sidecar()
