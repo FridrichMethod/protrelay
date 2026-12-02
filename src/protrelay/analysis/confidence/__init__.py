@@ -170,7 +170,12 @@ def confidence_metrics(
         values = np.asarray(plddt, dtype=float)
         if values.shape != (size,) or not np.isfinite(values[proteins]).all():
             raise ValueError("Invalid protein confidence or confidence axes")
-        if declared is None and 0 < values[proteins].max() <= _FRACTION_CEILING:
+        protein_values = values[proteins]
+        if (
+            declared is None
+            and protein_values.min() >= 0
+            and 0 < protein_values.max() <= _FRACTION_CEILING
+        ):
             raise ValueError(
                 "Protein confidence lies in (0, 1] and fits both scales; declare "
                 "plddt_scale='0-1' (fractions) or plddt_scale='0-100' (percent)"

@@ -144,6 +144,16 @@ def test_an_undeclared_vector_within_rounding_noise_of_one_is_refused(plddt):
         _default_scale_measure(plddt, plddt_scale="0-1")
 
 
+@pytest.mark.parametrize("plddt", [(0.9, -0.1, 0.9), (-0.5, 0.5, 0.5), (0.9, 0.8, -1e-3)])
+def test_an_undeclared_vector_with_a_negative_value_fits_neither_scale(plddt):
+    # The advice to declare a scale applies only when a declaration would make the vector valid.
+    with pytest.raises(ValueError, match="outside the declared scale"):
+        _default_scale_measure(plddt)
+    for scale in ("0-1", "0-100"):
+        with pytest.raises(ValueError, match="outside the declared scale"):
+            _default_scale_measure(plddt, plddt_scale=scale)
+
+
 @pytest.mark.parametrize("above", [1.0 + 2e-6, 1.001, 1.5, 2.0])
 def test_an_undeclared_vector_clearly_above_one_is_read_as_percent(above):
     plddt = (0.5, 0.5, above)
