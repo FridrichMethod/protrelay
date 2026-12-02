@@ -110,9 +110,7 @@ def relocated(invocation, root, tmp_path):
 
 
 @pytest.mark.parametrize("label", MOUNTED)
-def test_vendor_paths_translate_through_the_mounts_a_deployment_declares(
-    label, recorded, tmp_path
-):
+def test_vendor_paths_translate_through_the_mounts_a_deployment_declares(label, recorded, tmp_path):
     root = common_root(recorded)
     bare = sif(tmp_path, root)
     for original in recorded[label]["prepared"]:
