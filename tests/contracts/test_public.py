@@ -254,9 +254,10 @@ def test_environment_directories_exist_and_are_all_registered():
 
 
 def test_package_data_ships_nested_environment_locks(tmp_path):
-    configuration = tomllib.loads(
-        (Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8")
-    )
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    if not pyproject.is_file():
+        pytest.skip("no pyproject.toml beside the tests")
+    configuration = tomllib.loads(pyproject.read_text(encoding="utf-8"))
     patterns = configuration["tool"]["setuptools"]["package-data"]["*"]
     for nested in ("locks/profile", "locks/v2/profile", "locks/v2/site/profile"):
         directory = tmp_path / nested
