@@ -14,6 +14,7 @@ import bz2
 import gzip
 import hashlib
 import lzma
+import os
 import re
 import shutil
 import tempfile
@@ -163,6 +164,17 @@ def _copy_digest(source: BinaryIO, target: BinaryIO, limit: int | None) -> tuple
     return digest.hexdigest(), size
 
 
+def _create(target: Path) -> BinaryIO:
+    """Create ``target`` exclusively for writing and reading; it is never a followed link."""
+    flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    return os.fdopen(os.open(target, flags, 0o600), "w+b")
+
+
+def _is_regular(path: Path) -> bool:
+    """True for a regular file that is not a link (a dangling link is not a file at all)."""
+    return path.is_file() and not path.is_symlink()
+
+
 class _Discard:
     def write(self, chunk: bytes) -> None:
         pass
@@ -283,8 +295,8 @@ def object_view(
             ending = _COMPRESSION_SUFFIX[compression]
             suffix = inner if inner.endswith(ending) else inner + ending
         target = folder / (artifact.sha256 + suffix)
-        if target.exists():
-            if not reuse:
+        if os.path.lexists(target):
+            if not reuse or not _is_regular(target):
                 raise FileExistsError(target)
             if not converted:
                 known = artifact.sha256
@@ -305,24 +317,31 @@ def object_view(
                 converted=converted,
                 _cleanup=[],
             )
-        created.insert(0, target)
-        if converted:
-            with (
-                source.open("rb") as raw,
-                _decoder(compression)(raw) as plain,
-                target.open("xb") as out,
-            ):
-                view_digest, _ = _copy_digest(plain, out, max_decompressed_bytes)
-            if expected_view_sha256 is not None and view_digest != expected_view_sha256:
-                raise ValueError(f"Decompressed {artifact.role} differs from the expected digest")
-        else:
-            shutil.copyfile(source, target)
-            view_digest = artifact.sha256
-            if expected_view_sha256 not in (None, view_digest):
-                raise ValueError(f"View of {artifact.role} differs from the expected digest")
-        if file_digest(target) != view_digest or file_digest(source) != artifact.sha256:
-            raise ValueError(f"Object or view of {artifact.role} changed while materializing")
-        target.chmod(0o444)
+        with _create(target) as out:
+            created.insert(0, target)
+            if converted:
+                with source.open("rb") as raw, _decoder(compression)(raw) as plain:
+                    view_digest, _ = _copy_digest(plain, out, max_decompressed_bytes)
+                if expected_view_sha256 is not None and view_digest != expected_view_sha256:
+                    raise ValueError(
+                        f"Decompressed {artifact.role} differs from the expected digest"
+                    )
+            else:
+                with source.open("rb") as raw:
+                    written, _ = _copy_digest(raw, out, None)
+                if written != artifact.sha256:
+                    raise ValueError(f"Object {artifact.role} changed while materializing")
+                view_digest = artifact.sha256
+                if expected_view_sha256 not in (None, view_digest):
+                    raise ValueError(f"View of {artifact.role} differs from the expected digest")
+            # The file that was written is read back and checked before it is made read only.
+            out.flush()
+            out.seek(0)
+            if hashlib.file_digest(out, "sha256").hexdigest() != view_digest:
+                raise ValueError(f"View of {artifact.role} changed while materializing")
+            if file_digest(source) != artifact.sha256:
+                raise ValueError(f"Object of {artifact.role} changed while materializing")
+            os.fchmod(out.fileno(), 0o444)
     except BaseException:
         for path in created:
             if path.is_dir():

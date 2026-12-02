@@ -223,3 +223,51 @@ def test_reuse_accepts_only_an_existing_view_with_the_right_digest(tmp_path):
         object_view(packed, decompress=True, directory=folder, reuse=True)
     with pytest.raises(FileExistsError):
         object_view(packed, decompress=True, directory=folder)
+
+
+@pytest.mark.parametrize("reuse", [False, True])
+@pytest.mark.parametrize("compressed", [False, True])
+def test_a_link_at_the_view_name_is_refused_and_never_written_through(tmp_path, reuse, compressed):
+    artifact = stored(tmp_path, gzip.compress(CIF) if compressed else CIF, "model")
+    folder = tmp_path / "views"
+    folder.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    name = artifact.sha256 + ".cif"
+    options = {"decompress": compressed, "directory": folder, "reuse": reuse, "format": ".cif"}
+    # A dangling link must not make the view create or chmod the file behind it.
+    dangling = outside / "victim"
+    (folder / name).symlink_to(dangling)
+    with pytest.raises(FileExistsError):
+        object_view(artifact, **options)
+    assert not dangling.exists() and (folder / name).is_symlink()
+    (folder / name).unlink()
+    # A link to an existing file with the right bytes is a link, not a regular view.
+    existing = outside / "existing"
+    existing.write_bytes(CIF)
+    existing.chmod(0o640)
+    (folder / name).symlink_to(existing)
+    with pytest.raises(FileExistsError):
+        object_view(artifact, **options)
+    assert existing.read_bytes() == CIF and existing.stat().st_mode & 0o777 == 0o640
+    (folder / name).unlink()
+    # A directory at the name is neither reused nor replaced.
+    (folder / name).mkdir()
+    with pytest.raises(FileExistsError):
+        object_view(artifact, **options)
+    (folder / name).rmdir()
+    with object_view(artifact, **options) as view:
+        assert view.path == folder / name and not view.path.is_symlink()
+        assert view.path.stat().st_mode & 0o777 == 0o444
+
+
+def test_a_view_that_fails_never_removes_a_link_it_did_not_create(tmp_path):
+    artifact = stored(tmp_path, CIF)
+    folder = tmp_path / "views"
+    folder.mkdir()
+    keep = tmp_path / "keep"
+    keep.write_bytes(b"mine")
+    (folder / (artifact.sha256 + ".cif")).symlink_to(keep)
+    with pytest.raises(FileExistsError):
+        object_view(artifact, directory=folder)
+    assert (folder / (artifact.sha256 + ".cif")).is_symlink() and keep.read_bytes() == b"mine"
