@@ -325,7 +325,7 @@ def test_a_placeholder_without_its_receipt_has_no_lineage(tmp_path, producers):
         structure_lineage(stale, record)
 
 
-def test_a_folded_or_undeclared_structure_has_no_raw_native_digest(tmp_path, producers):
+def test_an_undeclared_structure_has_mode_unknown_and_no_raw_native_digest(tmp_path, producers):
     path = tmp_path / "supplied" / "mine.cif"
     path.parent.mkdir()
     shutil.copyfile(select_artifact(producers.rfd4(), role="backbone").path, path)
@@ -337,6 +337,35 @@ def test_a_folded_or_undeclared_structure_has_no_raw_native_digest(tmp_path, pro
     lineage = structure_lineage(result, record)
     assert lineage.mode == lineage.declared_mode == "unknown"
     assert lineage.raw_native_sha256 is None and lineage.placeholder_sha256 is None
+
+
+def test_a_folded_structure_is_flagged_predicted_and_has_no_raw_native_digest(tmp_path, producers):
+    path = tmp_path / "fold" / "model.cif"
+    path.parent.mkdir()
+    shutil.copyfile(select_artifact(producers.rfd4(), role="backbone").path, path)
+    result = ToolResult("f", "boltz", "complete", (Artifact.from_path("structure", path),))
+    selected = select_artifact(result, role="structure")
+    origin = origin_of(selected, tool="boltz")
+    assert origin["declared_mode"] == origin["mode"] == "folded"
+    invocation = prepare(tmp_path, selected, "boltz", chains_to_design=["A"])
+    record = ligandmpnn.read_conversion(invocation)
+    assert record.source["mode"] == "folded"
+    assert record.flags == ("predicted_backbone",)
+    lineage = structure_lineage(result, record)
+    assert lineage.mode == lineage.declared_mode == "folded"
+    assert lineage.flags == ("predicted_backbone",)
+    assert lineage.raw_native_sha256 is None and lineage.placeholder_sha256 is None
+    assert [step.operation for step in lineage.steps] == ["convert_to_pdb"]
+    # The consumer can refuse a predicted backbone for a step that needs a native one.
+    with pytest.raises(ValueError, match="mode 'folded'"):
+        require_modes(selected, ["raw_native", "placeholder"], step="LigandMPNN")
+    with pytest.raises(ValueError, match="mode 'folded'"):
+        backbone_input(selected, tool="boltz", modes=["raw_native"])
+    spec = {**backbone_input(selected, tool="boltz"), "backbone_modes": ["raw_native"]}
+    spec.update(seed=1, chains_to_design=["A"])
+    spec["runtime"] = {"source_dir": str(tmp_path / "source"), "assets": {"checkpoint": "w"}}
+    with pytest.raises(ValueError, match="folded"):
+        ligandmpnn.prepare(spec, tmp_path / "refused")
 
 
 def test_an_unverified_selection_cannot_be_handed_over(producers):
