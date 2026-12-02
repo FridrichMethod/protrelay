@@ -26,10 +26,11 @@ def make(
     *,
     state: str | None = None,
     reason: str = "",
+    bounds: tuple | None = None,
 ) -> Measurement:
     """One record. A value outside the closed range of its unit is an error, not a record."""
-    bounds = RANGES.get(units)
-    if value is not None and bounds is not None:
+    bounds = bounds or RANGES.get(units)
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and bounds is not None:
         low, high = bounds
         if (low is not None and value < low) or (high is not None and value > high):
             raise ValueError(f"{name} = {value!r} is outside the range of {units}")

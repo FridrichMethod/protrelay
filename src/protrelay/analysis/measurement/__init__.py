@@ -6,6 +6,7 @@ from protrelay.analysis.confidence import confidence_metrics_from_reading
 from protrelay.contracts import Measurement
 
 from ._confidence import project_confidence
+from ._scalars import project_outcome, project_pair_geometry, project_rmsd, project_tmalign
 
 
 def confidence_measurements(reading, **arguments) -> tuple[Measurement, ...]:
@@ -17,4 +18,11 @@ def confidence_measurements(reading, **arguments) -> tuple[Measurement, ...]:
     return project_confidence(confidence_metrics_from_reading(reading, **arguments))
 
 
-__all__ = ["confidence_measurements", "project_confidence"]
+__all__ = [
+    "confidence_measurements",
+    "project_confidence",
+    "project_outcome",
+    "project_pair_geometry",
+    "project_rmsd",
+    "project_tmalign",
+]
