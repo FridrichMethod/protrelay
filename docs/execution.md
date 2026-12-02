@@ -58,7 +58,7 @@ legacy task ID; enter the mode with a new `shard_id` and register it beside the
 legacy plan, which keeps its IDs and evidence.
 
 In validated mode every file slot declared by the tool (`protrelay.tools.declaration`,
-see [interfaces](interfaces.md#declared-inputs)) of every member `spec` and of
+see [interfaces](interfaces.md#declarations)) of every member `spec` and of
 `unit_spec` is either `{"$artifact": role}` or a string equal to the `path` of exactly one
 declared input. A slot value that is anything else is rejected, including bare file
 names, relative paths and `~` paths. Each input carries a 64-digit `sha256`. A required
