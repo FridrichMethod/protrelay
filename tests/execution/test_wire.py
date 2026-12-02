@@ -255,3 +255,48 @@ def test_old_coordinator_database_replays_through_the_wire_reader(tmp_path):
     with closing(sqlite3.connect(copy)) as db:
         for (record,) in db.execute("SELECT record FROM returns"):
             wire.check(json.loads(record), "tool_result")
+
+
+OPTIONAL_SHARD_MEMBERS = (
+    "unit_spec",
+    "return_checkpoint",
+    "output_dir",
+    "admit",
+    "attempt",
+    "binding",
+    "requirements",
+    "inputs",
+    "execution_mode",
+)
+
+
+@pytest.mark.parametrize("name", OPTIONAL_SHARD_MEMBERS)
+def test_an_untagged_shard_with_an_explicit_null_optional_member_is_readable(name):
+    assert members_of(request(Path("/tmp")) | {name: None}) == ["a"]
+
+
+@pytest.mark.parametrize("name", ("unit_spec", "return_checkpoint", "output_dir", "binding"))
+def test_a_null_optional_member_does_not_change_the_task_identity(name):
+    absent = request(Path("/tmp"))
+    absent.pop(name, None)
+    assert task_identity(absent | {name: None}) == task_identity(absent)
+
+
+@pytest.mark.parametrize("name", ("unit_spec", "return_checkpoint"))
+def test_a_null_optional_member_registers_like_an_absent_one(tmp_path, name):
+    spec = shard("A", ["m1"], tool="colabfold")
+    del spec["unit_spec"]
+    site = Resource(
+        "local",
+        {"colabfold": {"kind": "executable", "entrypoint": "colabfold"}},
+        frozenset([identity({"dtype": "bf16"})]),
+        1,
+        17,
+    )
+    tasks = []
+    for label, document in (("absent", spec), ("null", spec | {name: None})):
+        coordinator = Coordinator(tmp_path / f"{label}.db")
+        coordinator.register(document)
+        (assignment,) = coordinator.reserve([site])
+        tasks.append(assignment.task_id)
+    assert tasks[0] == tasks[1]
