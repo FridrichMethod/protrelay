@@ -47,3 +47,29 @@ def test_effective_fold_inputs_roles_content_and_dtype(tmp_path):
     with pytest.raises(ValueError, match="Content changed"):
         prediction_id(apo, protocol, [file])
     assert prediction_id(apo, protocol, [Artifact.from_path("msa:A", alignment)]) != expected
+
+
+def test_prediction_id_does_not_depend_on_the_order_of_its_inputs(tmp_path):
+    protocol = {"model": "fixture", "seed": 1}
+    molecule = Molecule((Component("A", "protein", "ACD", "enzyme"),))
+    files = []
+    for name, role in (("one", "msa:A"), ("two", "template:A"), ("three", "msa:B")):
+        path = tmp_path / f"{name}.a3m"
+        path.write_text(f">{name}\nACD\n")
+        files.append(Artifact.from_path(role, path))
+    expected = prediction_id(molecule, protocol, files)
+    for order in ([2, 0, 1], [1, 2, 0], [2, 1, 0]):
+        assert prediction_id(molecule, protocol, [files[i] for i in order]) == expected
+    assert prediction_id(molecule, protocol, iter(reversed(files))) == expected
+    # The roles and digests are the identity: dropping or repeating an input changes it.
+    assert prediction_id(molecule, protocol, files[:2]) != expected
+    assert prediction_id(molecule, protocol, files + files[:1]) != expected
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_an_observation_summary_refuses_a_non_finite_value_on_write(value):
+    system = Molecule((Component("A", "protein", "ACD", "enzyme"),))
+    with pytest.raises(ValueError, match="Use None for missing observations"):
+        observation_summary(system, [Observation("site", ("A",), value)])
+    summary = observation_summary(system, [Observation("site", ("A",), 0.0)])
+    assert json.dumps(summary, allow_nan=False)
