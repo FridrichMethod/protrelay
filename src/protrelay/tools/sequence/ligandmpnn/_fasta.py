@@ -80,6 +80,38 @@ def _split(sequence: str, chain_order: Sequence[str], where: str) -> tuple[tuple
     return tuple(zip(chain_order, parts, strict=True))
 
 
+_LISTED = 10
+
+
+def _listed(ids: list[int], total: int) -> str:
+    shown = ", ".join(str(i) for i in ids)
+    return f"[{shown}]" if total <= len(ids) else f"[{shown}] and {total - len(ids)} more"
+
+
+def _check_ids(seen: set[int], first_id: int, count: int, path: Path) -> None:
+    """Require the draw IDs `first_id` ... `first_id + count - 1`, each once.
+
+    The comparison needs the records read, not the range: `count` comes from result metadata
+    and may be absurd. The message names a bounded number of the ids that differ.
+    """
+    last = first_id + count - 1
+    inside = sum(1 for i in seen if first_id <= i <= last)
+    if inside == count == len(seen):
+        return
+    extra = sorted(i for i in seen if not first_id <= i <= last)
+    missing = []
+    candidate = first_id
+    while candidate <= last and len(missing) < _LISTED:  # at most len(seen) + _LISTED steps
+        if candidate not in seen:
+            missing.append(candidate)
+        candidate += 1
+    raise FastaError(
+        f"{path}: draw ids differ from {first_id}..{last}; "
+        f"missing {_listed(missing, count - inside)}, "
+        f"unexpected {_listed(extra[:_LISTED], len(extra))}"
+    )
+
+
 def read_fasta(
     path: Path | str,
     *,
@@ -156,14 +188,7 @@ def read_fasta(
             )
         )
     if expected_draws is not None:
-        wanted = set(range(first_id, first_id + expected_draws))
-        missing = sorted(wanted - seen)
-        extra = sorted(seen - wanted)
-        if missing or extra:
-            raise FastaError(
-                f"{path}: draw ids differ from {first_id}..{first_id + expected_draws - 1}; "
-                f"missing {missing}, unexpected {extra}"
-            )
+        _check_ids(seen, first_id, expected_draws, path)
     if not draws:
         raise FastaError(f"{path}: no draw records")
     return GroupSequences(group, str(path), native, tuple(draws))

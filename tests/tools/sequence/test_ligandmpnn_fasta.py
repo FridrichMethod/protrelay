@@ -1,3 +1,4 @@
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,42 @@ def test_expected_draws_are_batch_size_times_batches(tmp_path):
     surplus = write(tmp_path, *records, header(7) + "SG:VL\n", name="surplus.fa")
     with pytest.raises(FastaError, match="draw ids differ from 1..6"):
         read_groups([surplus], plan, seed=111, **COMMON)
+
+
+@pytest.mark.parametrize("count", [10**7, 2 * 10**9])
+def test_an_absurd_draw_count_is_compared_without_building_the_range(tmp_path, count):
+    path = write(tmp_path, header() + "AG:VL\n", header(1) + "SG:VL\n", header(2) + "SG:VL\n")
+    tracemalloc.start()
+    try:
+        with pytest.raises(FastaError) as error:
+            read_fasta(path, expected_draws=count, seed=111, **COMMON)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 1 << 20
+    message = str(error.value)
+    assert f"1..{count}" in message and len(message) < 400
+    assert f"missing [3, 4, 5, 6, 7, 8, 9, 10, 11, 12] and {count - 12} more" in message
+
+
+def test_the_draw_id_check_lists_a_bounded_number_of_ids(tmp_path):
+    ids = (*range(1, 4), *range(100, 130))
+    path = write(tmp_path, header() + "AG:VL\n", *(header(i) + "SG:VL\n" for i in ids))
+    with pytest.raises(FastaError) as error:
+        read_fasta(path, expected_draws=5, seed=111, **COMMON)
+    message = str(error.value)
+    assert "missing [4, 5], unexpected [100, 101, 102, 103, 104, 105, 106, 107, 108, 109]" in (
+        message
+    )
+    assert "and 20 more" in message
+    ok = write(tmp_path, header() + "AG:VL\n", *(header(i) + "SG:VL\n" for i in (3, 1, 2)))
+    assert [d.draw_id for d in read_fasta(ok, expected_draws=3, seed=111, **COMMON).draws] == [
+        3,
+        1,
+        2,
+    ]
+    shifted = write(tmp_path, header() + "AG:VL\n", *(header(i) + "SG:VL\n" for i in (2, 3)))
+    assert len(read_fasta(shifted, expected_draws=2, first_id=2, seed=111, **COMMON).draws) == 2
 
 
 def test_wrong_chain_order_is_caught_by_the_input_sequences():
