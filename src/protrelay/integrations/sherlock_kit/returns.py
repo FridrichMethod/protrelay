@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import json
+import hashlib
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
-from protrelay.contracts import identity
+from protrelay.contracts import identity, wire
 from protrelay.execution.checkpoints import checkpoint_return as checkpoint_return
 from protrelay.execution.checkpoints import object_locator
 from protrelay.contracts.attempts import Assignment
-from protrelay.pipeline import read_worker_results, view_result
+from protrelay.pipeline import view_result
+from protrelay.pipeline.manifests import worker_results
 
 from .client import KitClient, KitRefusal
 
@@ -94,15 +95,19 @@ def collect_returns(
         allowed = {digest: local / name for name, digest in receipt["files"].items()}
         if "return.json" not in receipt["files"]:
             raise ValueError("Kit payload lacks return.json")
-        data = json.loads((local / "return.json").read_bytes())
-        for row in data["results"]:
+        # One read of the bytes serves the digest check, the locator checks and the results.
+        data = (local / "return.json").read_bytes()
+        if hashlib.sha256(data).hexdigest() != receipt["files"]["return.json"]:
+            raise ValueError("return.json differs from the digest the transfer verified")
+        document = wire.loads(data, "worker_result", refusal="Unsupported worker result schema")
+        for row in document["results"]:
+            if "artifacts" not in row:
+                raise ValueError("A returned member lacks its artifact list")
             for art in row["artifacts"]:
                 name = object_locator(art["sha256"])
                 if art["path"] != name or receipt["files"].get(name) != art["sha256"]:
                     raise ValueError("Artifact outside the verified return payload")
-        provenance, results = read_worker_results(
-            local / "return.json", relocated=allowed
-        )
+        provenance, results = worker_results(document, relocated=allowed)
         if {"schema_version": 1, **provenance} != head:
             raise ValueError("Unexpected returned assignment")
         admitted = set(assignment.admit[index::count])

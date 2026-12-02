@@ -143,7 +143,10 @@ without Kit never loads them.
    root until its receiving evidence is settled.
    Raw model files stay in their registered location. The site's `collect`
    callback fetches each element's snapshot, verifies ownership, rebinds local
-   artifacts by content digest and admits partial terminal returns. Supply a
+   artifacts by content digest and admits partial terminal returns. It reads each
+   `return.json` once, checks those bytes against the digest the transfer verified
+   and refuses a document that is malformed, repeats a member or names an artifact
+   outside the payload with `ValueError`. Supply a
    specialized collector to `Coordinator.advance` for other formats; use
    `KitClient.pull(remote, local, validator=...)` for an explicit pull. A fresh pull
    validates against the remote SHA256SUMS and records a local file-digest
