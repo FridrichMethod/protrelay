@@ -1,0 +1,167 @@
+import bz2
+import gzip
+import hashlib
+import io
+import lzma
+import tarfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from protrelay.contracts import Artifact
+from protrelay.pipeline import stage_inputs
+from protrelay.pipeline.objects import object_view
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "handoff"
+CIF = (FIXTURES / "ligand_mg.cif").read_bytes()
+PDB = (FIXTURES / "design_clean.pdb").read_bytes()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def stored(tmp_path, data, role="backbone"):
+    """Store bytes as a legacy checkpoint object: objects/<sha> with no suffix."""
+    objects = tmp_path / "objects"
+    objects.mkdir(exist_ok=True)
+    path = objects / digest(data)
+    path.write_bytes(data)
+    return Artifact(role, str(path), digest(data))
+
+
+@pytest.mark.parametrize(
+    ("data", "suffix"),
+    [(CIF, ".cif"), (PDB, ".pdb"), (b'{"a": 1}\n', ".json"), (b">x\nAG\n", ".fa")],
+)
+def test_suffix_comes_from_content(tmp_path, data, suffix):
+    artifact = stored(tmp_path, data)
+    assert Path(artifact.path).suffix == ""
+    with object_view(artifact) as view:
+        assert view.path.name == artifact.sha256 + suffix and view.suffix == suffix
+        assert view.path.read_bytes() == data
+        assert (view.sha256, view.source_sha256, view.converted) == (artifact.sha256,) * 2 + (
+            False,
+        )
+        assert view.verify() == view.path and view.compression is None
+        assert view.path.parent != Path(artifact.path).parent
+
+
+def test_numpy_zip_and_declared_format_and_role(tmp_path):
+    buffer = io.BytesIO()
+    np.savez(buffer, a=np.arange(3))
+    npz = stored(tmp_path, buffer.getvalue(), "confidence")
+    with object_view(npz) as view:
+        assert view.suffix == ".npz" and np.load(view.path)["a"].tolist() == [0, 1, 2]
+    odd = stored(tmp_path, b"data without a signature\n", "a3m_A")
+    with object_view(odd) as view:
+        assert view.suffix == ".a3m"
+    with object_view(odd, format="txt") as view:
+        assert view.suffix == ".txt"
+    with object_view(odd, format=".cfg") as view:
+        assert view.suffix == ".cfg"
+    with pytest.raises(ValueError, match="Cannot determine"):
+        object_view(stored(tmp_path, b"\x00\x01 mystery", "blob"))
+    with pytest.raises(ValueError, match="Unknown format"):
+        object_view(odd, format="weird")
+    with pytest.raises(ValueError, match="Invalid suffix"):
+        object_view(odd, format=".a/b")
+
+
+@pytest.mark.parametrize(
+    ("compress", "ending"),
+    [(gzip.compress, ".gz"), (bz2.compress, ".bz2"), (lzma.compress, ".xz")],
+)
+def test_compressed_object_keeps_its_bytes_or_is_decompressed(tmp_path, compress, ending):
+    artifact = stored(tmp_path, compress(CIF))
+    with object_view(artifact) as view:
+        assert view.suffix == ".cif" + ending and view.compression == ending[1:]
+        assert not view.converted and view.sha256 == view.source_sha256 == artifact.sha256
+        assert view.path.read_bytes() == compress(CIF)
+    with object_view(artifact, decompress=True) as view:
+        assert view.suffix == ".cif" and view.converted and view.compression is None
+        assert view.path.read_bytes() == CIF
+        assert view.source_sha256 == artifact.sha256 and view.sha256 == digest(CIF)
+        assert view.artifact("backbone") == Artifact("backbone", str(view.path), digest(CIF))
+    with object_view(artifact, decompress=True, expected_view_sha256=digest(CIF)):
+        pass
+    with pytest.raises(ValueError, match="expected digest"):
+        object_view(artifact, decompress=True, expected_view_sha256="0" * 64)
+
+
+def test_gzip_pdb_declared_suffix_and_tar(tmp_path):
+    artifact = stored(tmp_path, gzip.compress(PDB))
+    with object_view(artifact, format=".pdb.gz") as view:
+        assert view.suffix == ".pdb.gz"
+    with object_view(artifact, format=".pdb.gz", decompress=True) as view:
+        assert view.suffix == ".pdb" and view.path.read_bytes() == PDB
+    plain = stored(tmp_path, PDB)
+    with pytest.raises(ValueError, match="not compressed"):
+        object_view(plain, format=".pdb.gz")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        info = tarfile.TarInfo("a.txt")
+        info.size = 2
+        archive.addfile(info, io.BytesIO(b"hi"))
+    with object_view(stored(tmp_path, buffer.getvalue(), "response")) as view:
+        assert view.suffix == ".tar.gz"
+
+
+def test_decompression_is_bounded_and_failures_leave_nothing(tmp_path):
+    artifact = stored(tmp_path, gzip.compress(b"0" * 10_000))
+    target = tmp_path / "views"
+    with pytest.raises(ValueError, match="exceeds"):
+        object_view(
+            artifact, format=".txt", decompress=True, directory=target, max_decompressed_bytes=100
+        )
+    assert list(target.iterdir()) == []
+    with pytest.raises(ValueError, match="Cannot determine"):
+        object_view(artifact)
+
+
+def test_object_digest_is_verified_before_and_the_view_is_isolated(tmp_path):
+    artifact = stored(tmp_path, CIF)
+    Path(artifact.path).write_bytes(CIF + b"#\n")
+    with pytest.raises(ValueError, match="Object content changed"):
+        object_view(artifact)
+    Path(artifact.path).write_bytes(CIF)
+    with object_view(artifact) as view:
+        assert view.path.stat().st_mode & 0o222 == 0
+        view.path.chmod(0o644)
+        view.path.write_bytes(b"tampered")
+        with pytest.raises(ValueError, match="changed"):
+            view.verify()
+        assert Path(artifact.path).read_bytes() == CIF
+    with pytest.raises(ValueError):
+        object_view(stored(tmp_path, CIF, "x"), expected_view_sha256="1" * 64)
+
+
+def test_cleanup_is_deterministic_and_idempotent(tmp_path):
+    artifact = stored(tmp_path, CIF)
+    view = object_view(artifact)
+    folder = view.path.parent
+    assert folder.is_dir() and folder.name.startswith("protrelay-object-")
+    view.close()
+    view.close()
+    assert not view.path.exists() and not folder.exists()
+    with object_view(artifact) as inner:
+        path = inner.path
+    assert not path.exists()
+    with pytest.raises(RuntimeError), object_view(artifact) as inner:
+        path = inner.path
+        raise RuntimeError
+    assert not path.exists()
+    shared = tmp_path / "shared"
+    first = object_view(artifact, directory=shared)
+    with pytest.raises(FileExistsError):
+        object_view(artifact, directory=shared)
+    first.close()
+    assert shared.is_dir() and list(shared.iterdir()) == []
+
+
+def test_view_artifact_feeds_exact_one_stage_inputs(tmp_path):
+    artifact = stored(tmp_path, gzip.compress(CIF), "native_structure")
+    with object_view(artifact, decompress=True) as view:
+        staged = stage_inputs([view.artifact()], ["native_structure"])
+        assert staged["native_structure"].suffix == ".cif"
