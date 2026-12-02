@@ -454,7 +454,9 @@ def check_aligned(tool, spec, protocol, binding, inv):
 def _observe(field, result, run):
     """Return ``(state, value, reason)`` for one observed field."""
     if field.source == "resident":
-        provenance = run.provenance if run is not None else {}
+        if run is None:
+            return "unavailable", None, "not_run"
+        provenance = run.provenance
         if provenance.get("recovered_after_interruption"):
             return "unavailable", None, "recovered_after_interruption"
         record = provenance.get("resident")

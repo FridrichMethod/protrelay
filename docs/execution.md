@@ -161,7 +161,7 @@ contains it. For each setting it gives `requested`, `capability`, `applied` and 
 | --- | --- |
 | `applied.state` | `applied`, `conflict`, `dropped`, `unsupported`, `unavailable` (no prepared invocation) |
 | `observed.state` | `consistent`, `conflict`, `indeterminate` (a value such as `mixed`), `unavailable` |
-| `observed.reason` | `unsupported_setting`, `producer_cannot_observe`, `no_native_record` (a cold run), `recovered_after_interruption` (a partial return), `not_reported`, `not_run` |
+| `observed.reason` | `unsupported_setting`, `producer_cannot_observe`, `no_native_record` (a run without a native record), `recovered_after_interruption` (a partial return), `not_reported`, `not_run` (no run was given, for a resident-sourced or a metadata-sourced field alike) |
 
 An observed value that conflicts with the protocol is a different state from an
 unavailable observation and from a consistent one. A producer that returns nothing for a

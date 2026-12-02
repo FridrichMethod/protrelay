@@ -52,6 +52,9 @@ def test_a_conflicting_observation_differs_from_unavailable_and_from_consistent(
     cold = row(settings_report("protenix", {"dtype": "fp32"}, inv, run=Run(0, "", "", {})))
     assert cold["observed"]["state"] == "unavailable"
     assert cold["observed"]["reason"] == "no_native_record"
+    # No run at all is not_run, which differs from a run that left no native record.
+    absent = settings_report("protenix", {"dtype": "fp32"}, inv)
+    assert row(absent)["observed"]["reason"] == "not_run"
     states = {conflict["observed"]["state"], cold["observed"]["state"], "consistent"}
     assert len(states) == 3
 
@@ -90,7 +93,7 @@ def test_unavailable_has_a_reason_per_cause(tmp_path):
     assert {k: v["observed"].get("reason") for k, v in reasons.items()} == {
         "partial": "recovered_after_interruption",
         "not reported": "not_reported",
-        "no run": "no_native_record",
+        "no run": "not_run",
         "producer": "producer_cannot_observe",
         "unsupported": "unsupported_setting",
     }
