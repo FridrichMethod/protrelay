@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from protrelay.contracts import Artifact
+from protrelay.pipeline import declared_roles
 from protrelay.pipeline.sequences import DrawView, SequenceView, sequence_view
 from protrelay.tools.sequence import ligandmpnn
 
@@ -362,6 +363,13 @@ def test_a_converted_result_without_its_record_artifact_is_refused(tmp_path):
         sequence_view(stripped)
     with pytest.raises(ValueError, match="carries no structure_conversion record"):
         sequence_view(stripped, chain_order=["A", "B", "C"], designed_chains=["B"])
+    # The refusal says which role is missing and how a return checkpoint requests it.
+    with pytest.raises(ValueError) as error:
+        sequence_view(stripped)
+    message = str(error.value)
+    assert "'structure_conversion'" in message and "return_checkpoint" in message
+    assert 'declared_roles("ligandmpnn", kind="document")' in message and "record=" in message
+    assert declared_roles("ligandmpnn", kind="document") == ["structure_conversion"]
     # The record may be passed on instead of the artifact.
     record = ligandmpnn.read_conversion(result)
     view = sequence_view(stripped, record=record)

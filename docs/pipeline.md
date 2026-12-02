@@ -296,8 +296,10 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
   with. A stated `chain_order` or `designed_chains` must agree with it. A PDB call has no
   record, so both must be stated. A result whose metadata says it converted an mmCIF
   backbone but whose artifacts lack the `structure_conversion` role raises `ValueError`
-  unless `record` is passed; a return checkpoint of such a result must keep that role
-  (`declared_roles("ligandmpnn", kind="sequence")` does not list it).
+  unless `record` is passed. The error names the role and the way to request it: the
+  `roles` of the `return_checkpoint` list `structure_conversion` next to the sequence
+  roles, `declared_roles("ligandmpnn", kind="sequence") +
+  declared_roles("ligandmpnn", kind="document")`.
 - The draw plan of the result (`metadata["groups"]`) decides the files and draws. The
   result must hold exactly the FASTA roles of that plan (`sequences` for one group,
   `sequences_0` ... for several) and each group must hold the draw IDs `1` to

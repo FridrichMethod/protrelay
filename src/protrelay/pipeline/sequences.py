@@ -149,7 +149,10 @@ def _record(result: ToolResult, record: HandoffRecord | None) -> HandoffRecord |
             if "structure_conversion" in result.metadata:
                 raise ValueError(
                     "The result converted an mmCIF backbone but carries no structure_conversion "
-                    "record artifact; keep that role in the return or pass record="
+                    "record artifact. Request the role 'structure_conversion' in the "
+                    'return_checkpoint roles, next to declared_roles("ligandmpnn", '
+                    'kind="sequence") and declared_roles("ligandmpnn", kind="document"), '
+                    "or pass record="
                 )
             return None
         record = read_conversion(result)
