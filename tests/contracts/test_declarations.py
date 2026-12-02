@@ -1,6 +1,10 @@
-import ast
+import builtins
+import io
+import json
+import os
 import subprocess
 import sys
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -9,18 +13,6 @@ from protrelay import tools
 from protrelay.contracts import file_digest
 from protrelay.contracts.roles import Declaration, FileSlot, OutputRole
 
-TOOLS_DIR = Path(tools.__file__).parent
-# Preparation helpers an adapter package delegates to.
-SHARED = {
-    "boltz": ["fold/_request.py", "fold/_pairing.py"],
-    "esmfold2": ["fold/_request.py", "fold/_pairing.py"],
-    "opendde": ["fold/_request.py", "fold/_pairing.py", "fold/protenix/input.py"],
-    "protenix": ["fold/_request.py", "fold/_pairing.py", "fold/protenix/input.py"],
-    "rfd4": ["design/_products.py"],
-    "bindcraft2": ["design/_products.py"],
-    "boltzgen": ["design/_products.py"],
-    "pxdesign": ["design/_products.py"],
-}
 VENDORS = (
     "torch",
     "jax",
@@ -71,28 +63,154 @@ def test_declarations_import_without_any_vendor_environment():
     assert done.returncode == 0, done.stderr
 
 
-def constants(path):
-    tree = ast.parse(path.read_text())
-    strings = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            strings.add(node.value)
-    return strings
+# (field, kind, formats, cardinality, optional, inline) of every slot, per adapter package.
+# A declaration that gains, loses or changes a slot must change this table with it.
+EXPECTED = {
+    "rfd4": (
+        ("annotated_cif", "structure", (".cif",), "one", True, False),
+        ("source_spec", "document", (".json",), "one", True, True),
+        ("contract", "document", (".json",), "one", True, True),
+        ("source_spec.*.input", "structure", (".cif",), "many", True, False),
+        ("members[].annotated_cif", "structure", (".cif",), "many", True, False),
+        ("members[].source_spec", "document", (".json",), "many", True, True),
+        ("members[].contract", "document", (".json",), "many", True, True),
+        ("members[].source_spec.*.input", "structure", (".cif",), "many", True, False),
+    ),
+    "bindcraft2": (
+        ("native", "document", (".json",), "one", False, True),
+        ("native.targets[].target_path", "structure", (".pdb", ".cif"), "many", True, False),
+    ),
+    "boltzgen": (("native", "document", (".yaml", ".yml", ".json"), "one", False, True),),
+    "pxdesign": (("native", "document", (".json",), "one", False, True),),
+    "ligandmpnn": (("backbone", "structure", (".pdb",), "one", False, False),),
+    "colabfold": (("chains[].a3m", "alignment", (".a3m",), "many", True, False),),
+    "esmfold2": (
+        ("msa.*.paired", "alignment", (".a3m",), "many", True, False),
+        ("msa.*.unpaired", "alignment", (".a3m",), "many", True, False),
+    ),
+    "boltz": (
+        ("msa.*.native", "alignment", (".a3m", ".csv"), "many", True, False),
+        ("msa.*.paired", "alignment", (".a3m",), "many", True, False),
+        ("msa.*.unpaired", "alignment", (".a3m",), "many", True, False),
+        ("boltz_templates[].cif", "template", (".cif",), "many", True, False),
+        ("boltz_templates[].pdb", "template", (".pdb",), "many", True, False),
+    ),
+    "protenix": (
+        ("msa.*.paired", "alignment", (".a3m",), "many", True, False),
+        ("msa.*.unpaired", "alignment", (".a3m",), "many", True, False),
+        ("templates.*", "template", (".json", ".a3m", ".hhr"), "many", True, False),
+    ),
+    "opendde": (
+        ("msa.*.paired", "alignment", (".a3m",), "many", True, False),
+        ("msa.*.unpaired", "alignment", (".a3m",), "many", True, False),
+    ),
+    "bioemu2": (
+        ("msa.*", "alignment", (".a3m",), "many", False, False),
+        ("chemistry_contract", "document", (".json",), "one", False, False),
+        ("reference_structure", "structure", (), "one", False, False),
+    ),
+    "absolute_stability": (("structure", "structure", (".pdb", ".cif"), "one", False, False),),
+}
+
+
+def test_expected_table_covers_every_adapter_package():
+    assert set(EXPECTED) == set(packages())
 
 
 @pytest.mark.parametrize("package", packages())
-def test_declared_fields_are_read_by_the_adapter_prepare_path(package):
-    (directory,) = (p for p in TOOLS_DIR.glob(f"*/{package}") if p.is_dir())
-    sources = [p for p in directory.rglob("*.py") if p.name != "_declaration.py"] + [
-        TOOLS_DIR / name for name in SHARED.get(package, [])
-    ]
-    seen = set().union(*(constants(p) for p in sources))
+def test_each_declaration_matches_its_golden_slots(package):
     (label,) = [k for k, v in tools.TOOLS.items() if v.endswith("." + package)][:1]
-    for slot in tools.declaration(label).inputs:
-        for segment in slot.field.split("."):
-            literal = segment.removesuffix("[]")
-            if literal != "*":
-                assert literal in seen, f"{package} never reads {literal!r} of {slot.field}"
+    observed = tuple(
+        (s.field, s.kind, s.formats, s.cardinality, s.optional, s.inline)
+        for s in tools.declaration(label).inputs
+    )
+    assert observed == EXPECTED[package]
+
+
+def leaf_spec(parts, leaf):
+    """Build the nested specification whose path ``parts`` ends in ``leaf``."""
+    if not parts:
+        return leaf
+    head, rest = parts[0], parts[1:]
+    if head == "*":
+        return {"instance": leaf_spec(rest, leaf)}
+    if head.endswith("[]"):
+        return {head[:-2]: [leaf_spec(rest, leaf)]}
+    return {head: leaf_spec(rest, leaf)}
+
+
+def merge(base, extra):
+    if isinstance(base, dict) and isinstance(extra, dict):
+        return {**base, **{k: merge(base.get(k), v) if k in base else v for k, v in extra.items()}}
+    return extra
+
+
+def slot_spec(declaration, target, leaf):
+    """A specification with every required slot a reference and ``target`` set to ``leaf``."""
+    spec = {}
+    for slot in declaration.inputs:
+        covered = target.field == slot.field or target.field.startswith(slot.field + ".")
+        if not slot.optional and not covered:
+            spec = merge(spec, leaf_spec(slot.field.split("."), {"$artifact": "ref"}))
+    return merge(spec, leaf_spec(target.field.split("."), leaf))
+
+
+def shard_for(label, spec, inputs=()):
+    return {
+        "schema_version": 1,
+        "shard_id": "s",
+        "tool": label,
+        "protocol": {"dtype": "fp32"},
+        "members": [{"member_id": "m", "spec": spec}],
+        "inputs": list(inputs),
+        "requirements": {"size": 1, "stageable_sites": ["local"]},
+        "timeout": 20,
+        "execution_mode": "validated",
+    }
+
+
+SLOT_CASES = [
+    pytest.param(label, slot.field, id=f"{label}:{slot.field}")
+    for label in sorted(tools.TOOLS)
+    for slot in tools.declaration(label).inputs
+]
+
+
+@pytest.mark.parametrize(("label", "field"), SLOT_CASES)
+def test_every_declared_slot_refuses_an_unbound_locator_and_binds_a_declared_one(label, field):
+    from protrelay.execution import task_identity
+    from protrelay.execution.protocol import input_evidence
+
+    declaration = tools.declaration(label)
+    slot = declaration.slot(field)
+    for bare in ("model.dat", "sub/model.dat", "~/model.dat", "./model.dat", "/other/model.dat"):
+        with pytest.raises(ValueError, match="Unbound|Undeclared"):
+            task_identity(shard_for(label, slot_spec(declaration, slot, bare)))
+    data = b"content\n"
+    declared = [{"role": "ref", "path": "/staged/ref.dat", "sha256": sha256(data).hexdigest()}]
+    by_locator = shard_for(label, slot_spec(declaration, slot, "/staged/ref.dat"), declared)
+    by_reference = shard_for(label, slot_spec(declaration, slot, {"$artifact": "ref"}), declared)
+    key = task_identity(by_locator)
+    assert key == task_identity(by_reference)
+    changed = [{**declared[0], "sha256": sha256(b"other").hexdigest()}]
+    assert task_identity(shard_for(label, by_reference["members"][0]["spec"], changed)) != key
+    report = input_evidence(by_locator)
+    assert report["content_verification"] == "declared file slots bound to input digests"
+    assert any(row["state"] == "bound" and row["role"] == "ref" for row in report["slots"])
+    assert {row["state"] for row in report["slots"]} <= {"bound", "inline"}
+
+
+@pytest.mark.parametrize("package", packages())
+def test_required_slots_must_be_present(package):
+    from protrelay.execution import task_identity
+
+    (label,) = [k for k, v in tools.TOOLS.items() if v.endswith("." + package)][:1]
+    document = shard_for(label, {"seed": 1})
+    if any(not slot.optional for slot in tools.declaration(label).inputs):
+        with pytest.raises(ValueError, match="Missing declared file input"):
+            task_identity(document)
+    else:
+        assert task_identity(document)
 
 
 def test_slot_validation_and_addressing():
@@ -186,3 +304,117 @@ def test_declared_alignments_are_consumed_by_colabfold_and_protenix(tmp_path):
     )
     job = json.loads(Path(inv.settings["resident"]["request"]["input"]).read_text())
     assert job[0]["sequences"][0]["proteinChain"]["unpairedMsaPath"] == str(a3m.resolve())
+
+
+class Reads:
+    """Record the files under ``root`` that a block of code opens."""
+
+    def __init__(self, root, monkeypatch):
+        self.root, self.seen = Path(root).resolve(), set()
+        real = io.open
+
+        def traced(file, *args, **kwargs):
+            if isinstance(file, (str, os.PathLike)):
+                path = Path(file).resolve()
+                if path.is_relative_to(self.root):
+                    self.seen.add(path)
+            return real(file, *args, **kwargs)
+
+        monkeypatch.setattr(io, "open", traced)
+        monkeypatch.setattr(builtins, "open", traced)
+
+
+def declared_files(label, spec):
+    found = set()
+    for slot in tools.declaration(label).inputs:
+        for _, value in slot.locate(spec):
+            if isinstance(value, str):
+                found.add(Path(value).resolve())
+    return found
+
+
+def fold_spec(root):
+    from protrelay.contracts import Component, Molecule
+
+    root.mkdir()
+    files = {}
+    for name, text in {
+        "pa": ">query\nA\n>homolog key=3\nG\n",
+        "pb": ">query\nA\n>homolog key=3\nG\n",
+        "ua": ">query\nA\n>homolog\nG\n",
+    }.items():
+        files[name] = root / f"{name}.a3m"
+        files[name].write_text(text)
+    components = Molecule(
+        (Component("A", "protein", "A", "enzyme"), Component("B", "protein", "A", "enzyme"))
+    ).to_dict()
+    msa = {
+        "A": {"paired": str(files["pa"]), "unpaired": str(files["ua"])},
+        "B": {"paired": str(files["pb"])},
+    }
+    return {"molecule": components, "msa": msa}
+
+
+@pytest.mark.parametrize("label", ["opendde", "protenix", "boltz", "esmfold2-full"])
+def test_fold_prepare_reads_exactly_the_declared_alignments(label, tmp_path, monkeypatch):
+    spec = fold_spec(tmp_path / "in")
+    reads = Reads(tmp_path / "in", monkeypatch)
+    tools.adapter(label).prepare(spec, tmp_path / "work")
+    assert reads.seen == declared_files(label, spec)
+    assert len(reads.seen) == 3
+
+
+def test_protenix_prepare_reads_the_declared_template(tmp_path, monkeypatch):
+    spec = fold_spec(tmp_path / "in")
+    template = tmp_path / "in" / "t.json"
+    template.write_text(
+        json.dumps([{"mmcif": "data_x", "queryIndices": [0], "templateIndices": [10]}])
+    )
+    spec["templates"] = {"A": str(template)}
+    reads = Reads(tmp_path / "in", monkeypatch)
+    tools.adapter("protenix").prepare(spec, tmp_path / "work")
+    assert reads.seen == declared_files("protenix", spec)
+    assert template.resolve() in reads.seen
+
+
+def test_single_file_adapters_read_exactly_their_declared_file(tmp_path, monkeypatch):
+    from protrelay.tools.msa import colabfold
+    from protrelay.tools.sequence import ligandmpnn
+    from protrelay.tools.stability import absolute_stability as stability
+
+    (tmp_path / "in").mkdir()
+    pdb = tmp_path / "in" / "x.pdb"
+    pdb.write_text("END\n")
+    a3m = tmp_path / "in" / "c.a3m"
+    a3m.write_text(">query\nAGT\n")
+    cases = {
+        "ligandmpnn": (
+            ligandmpnn,
+            dict(
+                backbone=str(pdb),
+                seed=3,
+                chains_to_design=["A"],
+                source_dir=str(tmp_path),
+                checkpoint=str(tmp_path / "c"),
+            ),
+        ),
+        "esm3dg": (
+            stability,
+            dict(
+                structure=str(pdb),
+                variant="esm3dg",
+                weights=str(tmp_path),
+                cache=str(tmp_path),
+                chain="A",
+            ),
+        ),
+        "colabfold": (
+            colabfold,
+            {"mode": "unpaired", "chains": [{"id": "A", "sequence": "AGT", "a3m": str(a3m)}]},
+        ),
+    }
+    for label, (module, spec) in cases.items():
+        reads = Reads(tmp_path / "in", monkeypatch)
+        module.prepare(spec, tmp_path / f"w-{label}")
+        assert reads.seen == declared_files(label, spec), label
+        assert reads.seen
