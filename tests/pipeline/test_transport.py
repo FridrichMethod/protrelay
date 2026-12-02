@@ -366,6 +366,26 @@ def test_return_json_is_parsed_from_the_bytes_that_were_verified(tmp_path, monke
     assert result.state == "complete" and "forged" not in result.metadata
 
 
+def test_view_result_removes_the_views_it_made_when_a_later_artifact_fails(tmp_path, monkeypatch):
+    import tempfile
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    good = make(tmp_path, "site-tool", {"model": PDB, "report": b'{"x": 1}\n'})
+    _, (stored,) = read_checkpoint(checkpoint(tmp_path, good))
+    bad = Artifact("report", stored.artifacts[1].path, "0" * 64)
+    broken = ToolResult("m", "site-tool", "complete", (stored.artifacts[0], bad))
+    with pytest.raises(ValueError, match="changed"):
+        view_result(broken)
+    assert list(scratch.iterdir()) == []
+    # Views that the caller placed in a directory of its own are removed as well.
+    own = tmp_path / "own"
+    with pytest.raises(ValueError, match="changed"):
+        view_result(broken, own)
+    assert list(own.iterdir()) == []
+
+
 def test_decompress_by_role_converts_only_the_listed_roles(tmp_path):
     result = make(
         tmp_path,

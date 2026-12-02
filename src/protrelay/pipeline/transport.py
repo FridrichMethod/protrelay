@@ -132,26 +132,31 @@ def view_result(
     the digest of the decompressed bytes and are listed in ``conversions``.
     """
     views, artifacts, conversions = [], [], []
-    for artifact in result.artifacts:
-        view = view_artifact(
-            artifact,
-            tool=result.tool,
-            decompress=_wants(decompress, artifact.role),
-            directory=directory,
-        )
-        views.append(view)
-        artifacts.append(view.artifact())
-        if view.converted:
-            conversions.append(
-                Conversion(
-                    artifact.role,
-                    view.source_sha256,
-                    view.sha256,
-                    str(view.path),
-                    "decompress",
-                    _compression_of(artifact),
-                )
+    try:
+        for artifact in result.artifacts:
+            view = view_artifact(
+                artifact,
+                tool=result.tool,
+                decompress=_wants(decompress, artifact.role),
+                directory=directory,
             )
+            views.append(view)
+            artifacts.append(view.artifact())
+            if view.converted:
+                conversions.append(
+                    Conversion(
+                        artifact.role,
+                        view.source_sha256,
+                        view.sha256,
+                        str(view.path),
+                        "decompress",
+                        _compression_of(artifact),
+                    )
+                )
+    except BaseException:
+        for view in views:
+            view.close()
+        raise
     return ConsumableResult(
         replace(result, artifacts=tuple(artifacts)), tuple(conversions), tuple(views)
     )
