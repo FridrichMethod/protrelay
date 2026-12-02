@@ -191,6 +191,22 @@ def test_a_result_whose_scale_disagrees_with_its_reading_is_refused():
         project_confidence(result)
 
 
+def test_a_pLDDT_unit_other_than_0_100_is_refused_whatever_the_scale():
+    # 0.9 for 90 must not pass even when the scale and the raw unit agree with the reading.
+    declared = measure(reading_of(plddt=[0.9] * 8, scale="0-1"))
+    assert by_name(project_confidence(declared))["binder_plddt"].value == pytest.approx(90.0)
+    for result, unit in (
+        (declared, "0-1"),
+        (declared, None),
+        (declared, "0-1 fraction"),
+        (measure(reading_of(scale="unknown")), "0-100"),
+    ):
+        forged = copy.deepcopy(result)
+        forged["plddt_units"] = unit
+        with pytest.raises(ValueError, match="0-100"):
+            project_confidence(forged)
+
+
 def test_confidence_measurements_measures_and_projects_a_reading():
     reading = reading_of()
     rows = confidence_measurements(
@@ -233,6 +249,32 @@ def test_interface_scalars_are_not_applicable_without_a_selection():
     assert rows["binder_interface_residue_count"].availability == "measured"
 
 
+def test_a_missing_pLDDT_is_unavailable_with_its_own_reason():
+    result = measure()
+    result["availability"] = {**result["availability"], "plddt": "unavailable"}
+    for name in ("binder_plddt", "target_plddt", "binder_interface_plddt"):
+        result[name] = None
+    result["binder_low_confidence_fraction"] = None
+    rows = by_name(project_confidence(result))
+    for name in (
+        "binder_plddt",
+        "target_plddt",
+        "binder_interface_plddt",
+        "binder_low_confidence_fraction",
+    ):
+        assert rows[name].availability == "unavailable", name
+        assert rows[name].reason == "plddt_unavailable", name
+
+
+def test_interface_records_name_the_selection_and_the_minimum_names_its_direction():
+    rows = by_name(project_confidence(measure(interface_residues=[1, 3])))
+    for name in ("binder_interface_plddt", "binder_interface_residue_count"):
+        assert rows[name].parameters["interface_residues"] == ["1", "3"], name
+    assert rows["binder_plddt"].parameters.get("interface_residues") is None
+    assert rows["ipsae_min"].parameters["direction"] == "min"
+    assert rows["ipsae_forward"].parameters["direction"] == "forward"
+
+
 def test_a_missing_frame_mask_under_valid_rows_is_unavailable_not_zero():
     rows = by_name(project_confidence(measure(frame_policy="valid_rows")))
     for name in ("ipsae_forward", "ipsae_reverse", "ipsae_min", "pair_pae_forward_A"):
@@ -257,6 +299,8 @@ def test_a_zero_score_is_a_measured_zero():
     assert rows["ipsae_forward"].value == 0.0
     assert rows["ipsae_forward"].availability == "measured"
     assert rows["ipsae_n0_forward"].value == 0
+    for name in ("ipsae_forward", "ipsae_min", "pair_pae_forward_coverage"):
+        assert rows[name].parameters["pae_cutoff_A"] == 0.0, name
 
 
 def test_every_slot_stays_in_the_denominator_whatever_its_state():
