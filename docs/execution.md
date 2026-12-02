@@ -43,6 +43,11 @@ preparation. Site binding options are merged into the adapter's runtime map.
 Put protocol-sensitive parameters and source/model identities in the protocol.
 Bindings eligible for a protocol must implement its effective settings.
 
+A shard document without `kind` is accepted by shape: `schema_version` 1 and the declared
+member types. A top-level member that another document kind declares (`metadata`, `state`,
+`artifacts` or `results`, for example) marks a mixed document and is refused with a
+`WireError`, tagged or not; a key that no kind declares is ignored.
+
 ## Validated execution mode
 
 Set `"execution_mode": "validated"` on a shard to bind its scientific files to content.
