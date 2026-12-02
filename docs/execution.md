@@ -60,6 +60,9 @@ names, relative paths and `~` paths. Each input carries a 64-digit `sha256`. A r
 slot must be present, and an inline mapping or list is accepted only for slots that
 declare `inline`. A locator is canonicalized to its `$artifact` reference, so the task ID
 depends on role, digest and the canonical specification, not on where the file lives.
+A string inside an accepted inline mapping or list is checked as well: a value that starts
+with `/`, `./`, `../` or `~`, or ends in a structure, alignment, YAML, JSON or array
+suffix, must be an `$artifact` reference or equal the `path` of a declared input.
 One physical path declared under two roles is ambiguous: write explicit `$artifact`
 references, which give the same ID for any input order. Two roles at one path with
 different digests are rejected.
@@ -72,7 +75,10 @@ Direct calls to an adapter's `prepare` still accept local filesystem paths.
 shard with their state (`bound`, `inline` or `unbound`), role and digest. A validated
 shard reports `declared file slots bound to input digests`. A legacy shard always
 reports `no content-verification evidence`, because its identity does not require its
-slots to be bound.
+slots to be bound. When a document slot is bound to a file, its digest covers the document
+bytes but not the files they name; the report lists those slots under
+`paths_named_inside_bound_documents_not_covered`. Supply such a document inline, with each
+file as an `$artifact` reference, to bind the files it names.
 
 Members are prepared separately and compatible resident requests run together.
 Set `unit_spec` to an RFD4 native request to execute a frozen multi-member RNG

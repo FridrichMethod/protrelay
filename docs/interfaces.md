@@ -39,8 +39,10 @@ each selected value replaced.
 
 Slots cover files the adapter reads from the specification. Site assets (checkpoints,
 weights, vendor sources, caches) belong to the binding and are not slots. Paths written
-inside the bytes of a bound document, such as the target path in a native design file,
-are not slots: the document's digest does not cover the file it names.
+inside the bytes of a bound document file, such as the target path in a native design file,
+are not slots: the document's digest does not cover the file it names. Paths inside an
+inline document are checked in validated mode and must be `$artifact` references or
+declared input locators (see [execution](execution.md#validated-execution-mode)).
 
 | Package | Declared slots |
 | --- | --- |

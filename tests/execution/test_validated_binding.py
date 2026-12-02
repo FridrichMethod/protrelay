@@ -114,10 +114,12 @@ def test_one_file_under_two_roles_needs_an_explicit_reference_in_any_order():
         for declared in ([first, second], [second, first])
     }
     assert len(keys) == 1
-    elsewhere = shard([first, second], backbone="/staged/a.pdb")
+    # The slot is explicit, so only the sweep over the rest of the specification can object.
+    elsewhere = validated([first, second], backbone={"$artifact": "backbone"})
+    assert task_identity(elsewhere)
     elsewhere["members"][0]["spec"]["note"] = "/staged/a.pdb"
-    with pytest.raises(ValueError, match="ambiguous"):
-        task_identity(elsewhere | {"execution_mode": "validated"})
+    with pytest.raises(ValueError, match="ambiguous; supply"):
+        task_identity(elsewhere)
 
 
 def test_wildcard_and_nested_slots_are_bound():
@@ -255,10 +257,76 @@ def test_evidence_report_labels_legacy_and_lists_validated_bindings():
         {
             "scope": "members[0]",
             "field": "backbone",
+            "kind": "structure",
             "state": "bound",
             "role": "backbone",
             "sha256": declared[0]["sha256"],
         }
     ]
+    assert report["paths_named_inside_bound_documents_not_covered"] == []
     json.dumps(report)
     assert identity(report)
+
+
+def design(tool, spec, inputs=()):
+    document = shard(inputs) | {"tool": tool, "execution_mode": "validated"}
+    document["members"][0]["spec"] = spec
+    return document
+
+
+NESTED = {
+    "boltzgen": lambda p: {"native": {"entities": [{"file": {"path": p, "include": []}}]}},
+    "pxdesign": lambda p: {"native": [{"name": "t", "target": {"file": p}}]},
+    "bindcraft2": lambda p: {"native": {"targets": [{"target_path": p}]}},
+    "rfd4": lambda p: {"source_spec": {"x": {"input": p, "contig": "A1-2"}}},
+}
+
+
+@pytest.mark.parametrize("tool", sorted(NESTED))
+@pytest.mark.parametrize(
+    "locator", ["target.cif", "sub/target.cif", "~/t.cif", "./t.cif", "../t.pdb", "a.json"]
+)
+def test_validated_rejects_a_path_nested_in_an_inline_document(tool, locator):
+    with pytest.raises(ValueError, match="Unbound scientific file input"):
+        task_identity(design(tool, NESTED[tool](locator)))
+
+
+@pytest.mark.parametrize("tool", sorted(NESTED))
+def test_nested_document_paths_bind_to_declared_inputs(tool):
+    declared = [item("target", "/staged/t.cif", b"one")]
+    by_locator = task_identity(design(tool, NESTED[tool]("/staged/t.cif"), declared))
+    by_reference = task_identity(design(tool, NESTED[tool]({"$artifact": "target"}), declared))
+    assert by_locator == by_reference
+    relocated = [item("target", "/elsewhere/u.cif", b"one")]
+    assert task_identity(design(tool, NESTED[tool]({"$artifact": "target"}), relocated)) == (
+        by_reference
+    )
+    changed = [item("target", "/staged/t.cif", b"two")]
+    assert task_identity(design(tool, NESTED[tool]({"$artifact": "target"}), changed)) != (
+        by_reference
+    )
+
+
+def test_inline_documents_keep_their_non_path_values():
+    spec = {"native": {"entities": [{"protein": {"id": "B", "sequence": "80..140"}}], "n": 2}}
+    assert task_identity(design("boltzgen", spec))
+
+
+def test_worker_side_check_also_rejects_nested_paths():
+    from protrelay.execution.protocol import check_bound_spec
+
+    check_bound_spec("boltzgen", NESTED["boltzgen"]({"$artifact": "t"}), {"t": "/x/t.cif"})
+    with pytest.raises(ValueError, match="Unbound scientific file input"):
+        check_bound_spec("boltzgen", NESTED["boltzgen"]("t.cif"), {"t": "/x/t.cif"})
+
+
+def test_report_lists_bound_documents_whose_named_paths_are_not_covered():
+    declared = [item("native", "/staged/design.yaml", b"entities: []\n")]
+    report = input_evidence(design("boltzgen", {"native": "/staged/design.yaml"}, declared))
+    assert report["content_verification"] == "declared file slots bound to input digests"
+    assert report["paths_named_inside_bound_documents_not_covered"] == [
+        {"scope": "members[0]", "field": "native"}
+    ]
+    document = design("boltzgen", NESTED["boltzgen"]({"$artifact": "t"}), [item("t", "/t.cif")])
+    inline = input_evidence(document)
+    assert inline["paths_named_inside_bound_documents_not_covered"] == []

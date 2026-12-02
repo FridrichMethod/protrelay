@@ -30,6 +30,11 @@ LEGACY = "legacy"
 VALIDATED = "validated"
 NO_EVIDENCE = "no content-verification evidence"
 VERIFIED = "declared file slots bound to input digests"
+# Suffixes that mark a string inside an inline document as a reference to a scientific file.
+FILE_SUFFIXES = frozenset(
+    (".cif", ".mmcif", ".pdb", ".ent", ".a3m", ".sto", ".hhr", ".fasta", ".fa")
+    + (".yaml", ".yml", ".json", ".csv", ".npz", ".pt", ".ckpt")
+)
 
 
 def execution_mode(shard):
@@ -80,6 +85,31 @@ def _slots(tool):
         return ()
 
 
+def _looks_like_path(text):
+    return text.startswith(("/", "./", "../", "~")) or Path(text).suffix.lower() in FILE_SUFFIXES
+
+
+def _check_inline_paths(value, by_path, where):
+    """Reject file paths nested in an inline document unless a declared input names them.
+
+    A path string inside the document is only tied to content when it is an ``$artifact``
+    reference or equals the locator of a declared input; any other path-like string would
+    leave the bytes it names outside the task identity.
+    """
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _check_inline_paths(item, by_path, f"{where}[{index}]")
+    elif isinstance(value, dict):
+        if not _is_reference(value):
+            for key, item in value.items():
+                _check_inline_paths(item, by_path, f"{where}.{key}")
+    elif isinstance(value, str) and value not in by_path and _looks_like_path(value):
+        raise ValueError(
+            f"Unbound scientific file input {where}: {value!r} inside an inline document is "
+            "not a declared input locator; supply {'$artifact': role}"
+        )
+
+
 def _bind_spec(tool, spec, table, scope, evidence):
     """Replace every declared file locator of ``spec`` with an ``$artifact`` reference."""
     roles, by_path = table
@@ -107,7 +137,10 @@ def _bind_spec(tool, spec, table, scope, evidence):
                     )
                 role = owners[0]
             elif slot.inline and isinstance(value, (dict, list)):
-                evidence.append({"scope": scope, "field": _render(path), "state": "inline"})
+                _check_inline_paths(value, by_path, f"{scope} {_render(path)}")
+                evidence.append(
+                    {"scope": scope, "field": _render(path), "kind": slot.kind, "state": "inline"}
+                )
                 return value
             else:
                 raise ValueError(
@@ -118,6 +151,7 @@ def _bind_spec(tool, spec, table, scope, evidence):
                 {
                     "scope": scope,
                     "field": _render(path),
+                    "kind": slot.kind,
                     "state": "bound",
                     "role": role,
                     "sha256": roles[role],
@@ -198,7 +232,9 @@ def check_bound_spec(tool, spec, roles):
             if _is_reference(value):
                 if value["$artifact"] not in roles:
                     raise ValueError("Undeclared artifact role")
-            elif not (slot.inline and isinstance(value, (dict, list))):
+            elif slot.inline and isinstance(value, (dict, list)):
+                _check_inline_paths(value, {}, _render(path))
+            else:
                 raise ValueError(f"Unbound scientific file input {_render(path)}")
 
 
@@ -230,7 +266,7 @@ def input_evidence(shard):
                         role = value["$artifact"]
                     elif isinstance(value, str) and len(owners.get(value, [])) == 1:
                         role = owners[value][0]
-                    row = {"scope": scope, "field": _render(path)}
+                    row = {"scope": scope, "field": _render(path), "kind": slot.kind}
                     if role is None and slot.inline and isinstance(value, (dict, list)):
                         evidence.append({**row, "state": "inline"})
                     elif role is None:
@@ -240,7 +276,18 @@ def input_evidence(shard):
                             {**row, "state": "bound", "role": role, "sha256": roles[role]}
                         )
         label = NO_EVIDENCE
-    return {"mode": mode, "content_verification": label, "slots": evidence}
+    # The digest of a bound document covers its bytes, not the files those bytes name.
+    uncovered = [
+        {"scope": row["scope"], "field": row["field"]}
+        for row in evidence
+        if row["kind"] == "document" and row["state"] == "bound"
+    ]
+    return {
+        "mode": mode,
+        "content_verification": label,
+        "slots": evidence,
+        "paths_named_inside_bound_documents_not_covered": uncovered,
+    }
 
 
 def _dtype(v):
