@@ -58,11 +58,12 @@ def test_author_selectors_are_translated_to_the_pdb_terms(tmp_path):
 
 
 def test_label_selectors_are_translated_and_not_confused_with_author_chains(tmp_path):
-    kwargs = {"chains_to_design": ["AA"], "structure": {"chain_map": MAP, "selectors": "label"}}
+    kwargs = {"chains_to_design": ["A"], "structure": {"chain_map": MAP, "selectors": "label"}}
     invocation = prepare(
         tmp_path, "multichar_chains.cif", redesigned_residues=["A:2", "B:2"], **kwargs
     )
-    # Label asym A is author chain AA; label asym B is author chain A.
+    # Label asym A is author chain AA (PDB chain B); label asym B is author chain A.
+    assert argument(invocation, "--chains_to_design") == "B"
     assert argument(invocation, "--redesigned_residues") == "B2 A2"
     record = ligandmpnn.read_conversion(invocation)
     assert record.policies["selectors"] == "label"
@@ -94,11 +95,12 @@ def test_author_numbers_are_not_label_sequence_ids(tmp_path):
         tmp_path,
         "label_auth.cif",
         workdir="label",
-        chains_to_design=["P"],
+        chains_to_design=["A"],
         fixed_residues=["B:2", "A:1"],
         structure={"selectors": "label"},
     )
     assert argument(labeled, "--fixed_residues") == "Q21 P10"
+    assert argument(labeled, "--chains_to_design") == "P"
 
 
 def test_negative_numbers_and_insertion_codes_are_selected_exactly(tmp_path):
@@ -329,3 +331,63 @@ def test_the_verifier_applies_the_conformer_rule_of_the_converter(tmp_path):
     claimed = dataclasses.replace(first, altloc_policy="highest-occupancy")
     with pytest.raises(StructureConversionError, match="differ in the PDB"):
         verify_conversion(source, claimed, model=1, selections=[])
+
+
+def test_chains_to_design_follow_the_declared_selector_scheme(tmp_path):
+    # multichar_chains.cif: label asym A is author chain AA (PDB chain B), label asym B is
+    # author chain A (PDB chain A), label asym C is author chain BB (PDB chain C).
+    label = {"chain_map": MAP, "selectors": "label"}
+    both = prepare(
+        tmp_path,
+        "multichar_chains.cif",
+        chains_to_design=["A", "C"],
+        fixed_residues=["B:2"],
+        structure=label,
+    )
+    assert argument(both, "--chains_to_design") == "B,C"
+    assert argument(both, "--fixed_residues") == "A2"
+    record = ligandmpnn.read_conversion(both)
+    assert record.selectors["chains_to_design"] == [
+        {"given": "A", "pdb": "B"},
+        {"given": "C", "pdb": "C"},
+    ]
+    # The same text in the author scheme names the other chain.
+    author = prepare(
+        tmp_path,
+        "multichar_chains.cif",
+        workdir="author",
+        chains_to_design=["A"],
+        fixed_residues=["AA:2"],
+        structure={"chain_map": MAP},
+    )
+    assert argument(author, "--chains_to_design") == "A"
+    # An author chain that is not a label chain is refused under the label scheme, and the
+    # reverse; neither is read in the other's terms.
+    with pytest.raises(ValueError, match="No label chain 'AA'"):
+        prepare(
+            tmp_path,
+            "multichar_chains.cif",
+            workdir="bad1",
+            chains_to_design=["AA"],
+            structure=label,
+        )
+    with pytest.raises(ValueError, match="Unknown source chain 'C'"):
+        prepare(
+            tmp_path,
+            "multichar_chains.cif",
+            workdir="bad2",
+            chains_to_design=["C"],
+            structure={"chain_map": MAP},
+        )
+    for name in ("bad1", "bad2"):
+        assert list((tmp_path / name).rglob("*.pdb")) == []
+        assert not (tmp_path / name / "structure_conversion.json").exists()
+
+
+def test_a_label_chain_without_protein_residues_cannot_be_designed(tmp_path):
+    # label_auth.cif: label asym C is the magnesium ion, author chain P.
+    label = {"selectors": "label"}
+    with pytest.raises(ValueError, match="no protein residues"):
+        prepare(tmp_path, "label_auth.cif", chains_to_design=["C"], structure=label)
+    with pytest.raises(ValueError, match="No label chain 'Z'"):
+        prepare(tmp_path, "label_auth.cif", workdir="two", chains_to_design=["Z"], structure=label)

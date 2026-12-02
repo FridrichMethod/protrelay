@@ -203,7 +203,7 @@ Specification entries of `ligandmpnn.prepare`:
 
 | Key | Meaning |
 | --- | --- |
-| `backbone` | A `.pdb`, `.cif` or `.mmcif` file. A PDB file is used as supplied: it is neither parsed nor rewritten, and the request, settings and artifacts of the call stay as they are for PDB input. An mmCIF file is converted into `<workdir>/backbone/<stem>.pdb`, and the native FASTA is named after that stem. A compressed object needs a decompressed view first (`view_result(..., decompress=...)`). |
+| `backbone` | A `.pdb`, `.cif` or `.mmcif` file. A PDB file is used as supplied: it is neither parsed nor rewritten, and the request, settings and artifacts of the call stay as they are for PDB input. An mmCIF file is converted into `<workdir>/backbone/<stem>.pdb`, and the native FASTA is named after that stem. A compressed object needs a decompressed view first (`view_result(..., decompress=...)`) |
 | `backbone_origin` | Optional mapping `role`, `tool`, `kind`, `declared_mode`, `mode` and `sha256` that states what the file is. `mode` and `declared_mode` are one of the output modes or `unknown` (the default). A stated `sha256` must equal the file's digest. |
 | `backbone_modes` | Optional list of modes this call accepts; the effective mode of the backbone must be in it. |
 | `structure` | Conversion parameters of an mmCIF backbone (an error for a PDB backbone): `model`, `altloc`, `chain_map` and `selectors`. |
@@ -232,7 +232,11 @@ Specification entries of `ligandmpnn.prepare`:
   multi-character chains and whenever the plain form is ambiguous. In the `label` scheme
   residues are `label_asym_id:label_seq_id`. The selectors LigandMPNN reads are
   `<pdb chain><number><insertion code>`. Author numbers and insertion codes are never
-  renumbered.
+  renumbered. The scheme covers the chains too: `chains_to_design` lists author chains
+  under `auth` and label asym IDs under `label`, a label asym ID being translated to the
+  author chain that holds its residues. A name of the other scheme is not read in this
+  one: `AA` is refused under `label` when no label asym has that ID, and a label asym
+  that holds no protein residue (a ligand, an ion) cannot be designed.
 
 A selector that is ambiguous, names no residue, names a residue that is not a protein
 residue (a ligand, an ion, water), repeats a residue, names a residue whose insertion

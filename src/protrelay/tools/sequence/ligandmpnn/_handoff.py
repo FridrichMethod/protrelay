@@ -560,13 +560,14 @@ def _selectors(
     return pdb, resolved, listed
 
 
-def _chains(conversion: StructureConversion, chains: list[str]) -> list[str]:
-    out = conversion.pdb_chains(chains)
+def _chains(conversion: StructureConversion, chains: list[str], scheme: str) -> list[str]:
+    out = conversion.pdb_chains(chains, scheme=scheme)
     if len(set(chains)) != len(chains):
         raise ValueError("A chain is listed twice in chains_to_design")
     protein = {r.pdb_chain for r in conversion.numbering if r.kind == "protein"}
+    labeled = {r.label_asym_id for r in conversion.numbering if r.kind == "protein"}
     for chain, pdb in zip(chains, out, strict=True):
-        if pdb not in protein:
+        if pdb not in protein or (scheme == "label" and chain not in labeled):
             raise ValueError(f"Chain {chain!r} has no protein residues to design")
     return out
 
@@ -655,7 +656,7 @@ def _convert(
         backbone, destination, model=model, altloc=altloc, chain_map=chain_map or None
     )
     try:
-        pdb_chains = _chains(conversion, chains)
+        pdb_chains = _chains(conversion, chains, scheme)
         fixed_pdb, fixed_rows, fixed_listed = _selectors(conversion, fixed, scheme)
         designed_pdb, designed_rows, designed_listed = _selectors(conversion, redesigned, scheme)
         verification = verify_conversion(

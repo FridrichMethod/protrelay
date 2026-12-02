@@ -146,8 +146,26 @@ class StructureConversion:
         except KeyError:
             raise StructureConversionError(f"Unknown PDB chain {pdb_chain!r}") from None
 
-    def pdb_chains(self, source_chains: Iterable[str]) -> list[str]:
-        """Translate a `chains_to_design` list written against the source chains."""
+    def label_chain(self, label_asym_id: str) -> str:
+        """The source author chain that holds the residues of a label asym ID."""
+        chains = {r.auth_chain for r in self.numbering if r.label_asym_id == label_asym_id}
+        if not chains:
+            raise StructureConversionError(f"No label chain {label_asym_id!r}")
+        if len(chains) > 1:
+            raise StructureConversionError(
+                f"Label chain {label_asym_id!r} spans several author chains {sorted(chains)}"
+            )
+        return chains.pop()
+
+    def pdb_chains(self, source_chains: Iterable[str], *, scheme: str = "auth") -> list[str]:
+        """Translate a `chains_to_design` list written against the source chains.
+
+        The `auth` scheme names author chains and the `label` scheme label asym IDs.
+        """
+        if scheme == "label":
+            return [self.pdb_chain(self.label_chain(chain)) for chain in source_chains]
+        if scheme != "auth":
+            raise StructureConversionError(f"Unknown selector scheme {scheme!r}")
         return [self.pdb_chain(chain) for chain in source_chains]
 
     def residue(self, selector: str, *, scheme: str = "auth") -> ResidueRecord:
