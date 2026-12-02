@@ -1,10 +1,11 @@
-"""Declared inputs, model, settings and observations of the BindCraft2 adapter."""
+"""Declared inputs, model, settings, observations and emitted roles of the BindCraft2 adapter."""
 
 from protrelay.contracts.roles import (
     Capability,
     Declaration,
     FileSlot,
     ModelField,
+    OutputRole,
     SettingField,
 )
 
@@ -54,6 +55,25 @@ DECLARATION = Declaration(
             True,
             "unsupported",
             "Only use_kernels='auto' selects the compute driver; True changes nothing",
+        ),
+    ),
+    outputs=(
+        OutputRole("receipt", "document", "receipt", formats=(".json",)),
+        OutputRole("trajectories", "table", "raw_native", formats=(".csv",)),
+        OutputRole("state", "document", "raw_native", formats=(".json",)),
+        OutputRole("campaign_metadata", "document", "raw_native", formats=(".json",)),
+        # Present when the native trajectory geometry exists.
+        OutputRole("backbone", "structure", "raw_native", optional=True, formats=(".cif",)),
+        # The ranking and the ranked structures exist for the full-campaign endpoint.
+        OutputRole("ranking", "table", "raw_native", optional=True, formats=(".csv",)),
+        OutputRole(
+            "ranked_structure_{index}",
+            "structure",
+            "raw_native",
+            cardinality="many",
+            dimensions=("index",),
+            optional=True,
+            formats=(".cif",),
         ),
     ),
 )

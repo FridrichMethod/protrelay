@@ -1,8 +1,18 @@
-"""Declared inputs, model, settings and observations of the Boltz adapter."""
+"""Declared inputs, model, settings, observations and emitted roles of the Boltz adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot, ModelField
+from protrelay.contracts.roles import Declaration, FileSlot, ModelField, OutputRole, per_draw
 
 from .. import _declared as common
+
+# Collection names a draw's artifacts "draw_<ordinal>_<role>" when the request has several
+# draws per seed and "<role>" when it has one. The ordinal numbers the collected draws; the
+# native rank is metadata ("draws[].native_rank").
+OUTPUTS = per_draw(
+    OutputRole("structure", "structure", "folded", formats=(".cif",)),
+    OutputRole("confidence", "confidence", "raw_native", formats=(".json",)),
+    OutputRole("plddt", "confidence", "raw_native", formats=(".npz",)),
+    OutputRole("pae", "confidence", "raw_native", formats=(".npz",)),
+)
 
 # "msa" maps each protein instance ID to either one native alignment or paired and
 # unpaired A3M sources.
@@ -26,4 +36,5 @@ DECLARATION = Declaration(
         common.setting("max_parallel_samples", None),
         common.seed(),
     ),
+    outputs=OUTPUTS,
 )

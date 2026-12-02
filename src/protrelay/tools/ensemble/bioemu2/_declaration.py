@@ -1,10 +1,11 @@
-"""Declared inputs, model, settings and observations of the BioEmu2 adapter."""
+"""Declared inputs, model, settings, observations and emitted roles of the BioEmu2 adapter."""
 
 from protrelay.contracts.roles import (
     Declaration,
     FileSlot,
     ModelField,
     ObservedField,
+    OutputRole,
     SettingField,
 )
 
@@ -51,4 +52,48 @@ DECLARATION = Declaration(
     # The native receipt echoes the resolved profile, which the collector compares with the
     # prepared profile.
     observed=(ObservedField("dtype", "metadata", "resolved_profile.precision"),),
+    outputs=(
+        OutputRole("receipt", "document", "receipt", formats=(".json",)),
+        # One set of files per seed of the profile; the role is "<seed>/<file name>".
+        OutputRole(
+            "{seed}/coordinates.npz",
+            "trajectory",
+            "raw_native",
+            cardinality="many",
+            dimensions=("seed",),
+            formats=(".npz",),
+        ),
+        OutputRole(
+            "{seed}/samples.xtc",
+            "trajectory",
+            "raw_native",
+            cardinality="many",
+            dimensions=("seed",),
+            formats=(".xtc",),
+        ),
+        OutputRole(
+            "{seed}/topology.cif",
+            "structure",
+            "raw_native",
+            cardinality="many",
+            dimensions=("seed",),
+            formats=(".cif",),
+        ),
+        OutputRole(
+            "{seed}/atoms.json",
+            "document",
+            "derived",
+            cardinality="many",
+            dimensions=("seed",),
+            formats=(".json",),
+        ),
+        OutputRole(
+            "{seed}/physicality.json",
+            "document",
+            "derived",
+            cardinality="many",
+            dimensions=("seed",),
+            formats=(".json",),
+        ),
+    ),
 )

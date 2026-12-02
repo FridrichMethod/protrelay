@@ -1,10 +1,11 @@
-"""Declared inputs, model, settings and observations of the RFD4 adapter."""
+"""Declared inputs, model, settings, observations and emitted roles of the RFD4 adapter."""
 
 from protrelay.contracts.roles import (
     Declaration,
     FileSlot,
     ModelField,
     ObservedField,
+    OutputRole,
     SettingField,
 )
 
@@ -37,6 +38,18 @@ def _row(prefix, cardinality):
         ),
     )
 
+
+# A member is a single row or an ordered list of rows under "members"; each row supplies
+# either an annotated CIF or a native source specification with its optional contract.
+OUTPUTS = (
+    # The generated structure of the member (mmCIF) with the native sequence of its chains.
+    OutputRole("backbone", "structure", "raw_native", formats=(".cif",)),
+    OutputRole("native_config", "document", "raw_native", formats=(".yaml",)),
+    OutputRole("batch_observation", "document", "receipt", formats=(".json",)),
+    # Present when the member carries a native source contract.
+    OutputRole("materialization", "document", "receipt", optional=True, formats=(".json",)),
+    OutputRole("chemistry", "document", "receipt", optional=True, formats=(".json",)),
+)
 
 # A member is a single row or an ordered list of rows under "members"; each row supplies
 # either an annotated CIF or a native source specification with its optional contract.
@@ -76,4 +89,5 @@ DECLARATION = Declaration(
     ),
     # The native trainer reports its precision per batch; the adapter copies it into the result.
     observed=(ObservedField("dtype", "metadata", "precision"),),
+    outputs=OUTPUTS,
 )

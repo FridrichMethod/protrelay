@@ -8,17 +8,47 @@ through ``protrelay.tools.declaration``. Declarations are data: they never chang
 Field paths address a member or unit specification. Segments are separated by ``.``.
 ``*`` selects every value of a mapping and ``name[]`` selects every element of the list
 under ``name``. A path without wildcards names exactly one value.
+
+An ``OutputRole`` declares one emitted artifact role. Its ``role`` is the exact name or a
+template whose ``{draw}``, ``{group}``, ``{chain}``, ``{seed}`` and ``{index}`` fields stand
+for the dimensions of the output. Role names stay arbitrary strings: a role no adapter
+declares is still a valid ``Artifact.role``.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 CONTENT_KINDS = ("structure", "alignment", "template", "document")
 CARDINALITIES = ("one", "many")
+OUTPUT_KINDS = (
+    "structure",
+    "confidence",
+    "sequence",
+    "alignment",
+    "trajectory",
+    "table",
+    "score",
+    "document",
+)
+# How an output relates to the native tool: "raw_native" is a file the tool wrote as is,
+# "placeholder" a derived structure whose sequence is a stand-in that sequence design
+# replaces, "folded" a structure predicted by a fold tool, "receipt" a document that
+# records or proves a production step, and "derived" any other file ProtRelay or the
+# driver computed from native outputs.
+OUTPUT_MODES = ("raw_native", "placeholder", "folded", "receipt", "derived")
+DIRECTIONS = ("to_emitted", "from_emitted")
+_DIMENSION_PATTERNS = {
+    "draw": r"[0-9]+",
+    "group": r"[0-9]+",
+    "index": r"[0-9]+",
+    "seed": r"[0-9]+",
+    "chain": r"[^/{}]+",
+}
+_FIELD = re.compile(r"\{([a-z]+)\}")
 
 _SEGMENT = re.compile(r"(\*|[A-Za-z_][A-Za-z0-9_]*(\[\])?)")
 
@@ -118,16 +148,115 @@ class FileSlot:
 
 
 @dataclass(frozen=True)
-class OutputRole:
-    """Placeholder for a produced artifact role.
+class RoleAlias:
+    """A historical name for an emitted role, valid only in one stated context.
 
-    The output vocabulary is not populated yet. The type exists so that ``Declaration``
-    reserves its ``outputs`` field; the producer of the output roles defines the final
-    fields, and the ones here keep their meaning.
+    ``name`` is the historical spelling, ``format`` the document or format version in which
+    it appears (for example ``"placeholder.json/1"``) and ``direction`` how it translates:
+    ``"to_emitted"`` reads the name found in that document as the declared role,
+    ``"from_emitted"`` writes the declared role under the historical name for that reader.
+    The producer is the adapter whose declaration holds the alias. An alias never makes a
+    role resolvable outside its producer, format and direction.
+    """
+
+    name: str
+    format: str
+    direction: Literal["to_emitted", "from_emitted"] = "to_emitted"
+
+    def __post_init__(self):
+        if not self.name or not self.format:
+            raise ValueError("An alias needs a name and a format")
+        if self.direction not in DIRECTIONS:
+            raise ValueError(f"Unknown alias direction {self.direction!r}")
+
+
+@dataclass(frozen=True)
+class OutputRole:
+    """One artifact role an adapter emits.
+
+    ``role`` is the exact role name or a template over ``dimensions`` (``draw``, ``group``,
+    ``chain``, ``seed``, ``index``). ``kind`` is the content kind, ``mode`` how the file
+    relates to the native tool (see ``OUTPUT_MODES``), ``producer`` the adapter package
+    (filled in by ``Declaration``), ``cardinality`` ``"many"`` exactly when the role has
+    dimensions, ``optional`` whether a complete result may lack it, ``formats`` the file
+    suffixes of the content and ``aliases`` the historical names with their contexts.
+    A role that is the same physical file as another role is still its own declared role.
     """
 
     role: str
     kind: str | None = None
+    mode: str | None = None
+    producer: str = ""
+    cardinality: Literal["one", "many"] = "one"
+    dimensions: tuple[str, ...] = ()
+    optional: bool = False
+    formats: tuple[str, ...] = ()
+    aliases: tuple[RoleAlias, ...] = ()
+
+    def __post_init__(self):
+        if not self.role:
+            raise ValueError("An output role needs a name")
+        if self.kind is not None and self.kind not in OUTPUT_KINDS:
+            raise ValueError(f"Unknown output kind {self.kind!r}")
+        if self.mode is not None and self.mode not in OUTPUT_MODES:
+            raise ValueError(f"Unknown output mode {self.mode!r}")
+        if self.cardinality not in CARDINALITIES:
+            raise ValueError(f"Unknown cardinality {self.cardinality!r}")
+        fields = tuple(_FIELD.findall(self.role))
+        if fields != tuple(self.dimensions) or len(set(fields)) != len(fields):
+            raise ValueError(f"Dimensions of {self.role!r} must be its template fields")
+        if any(f not in _DIMENSION_PATTERNS for f in fields):
+            raise ValueError(f"Unknown dimension in {self.role!r}")
+        if re.sub(_FIELD, "", self.role).count("{") or re.sub(_FIELD, "", self.role).count("}"):
+            raise ValueError(f"Malformed role template {self.role!r}")
+        if (self.cardinality == "many") != bool(fields):
+            raise ValueError(f"Cardinality of {self.role!r} must match its dimensions")
+        if any(not re.fullmatch(r"\.[a-z0-9]+", f) for f in self.formats):
+            raise ValueError("Formats are lower-case suffixes such as '.pdb'")
+        keys = {(a.name, a.format, a.direction) for a in self.aliases}
+        if len(keys) != len(self.aliases):
+            raise ValueError(f"Duplicate alias on {self.role!r}")
+
+    @property
+    def pattern(self) -> re.Pattern:
+        """The regular expression that a role name of this declaration matches."""
+        parts = re.split(_FIELD, self.role)
+        text = "".join(
+            re.escape(part) if i % 2 == 0 else f"(?P<{part}>{_DIMENSION_PATTERNS[part]})"
+            for i, part in enumerate(parts)
+        )
+        return re.compile(text)
+
+    def match(self, name: str) -> dict[str, str] | None:
+        """The dimension values of ``name`` when it is a name of this role, else None."""
+        found = self.pattern.fullmatch(name)
+        return None if found is None else found.groupdict()
+
+    def name(self, **values: object) -> str:
+        """Render the role name for the given dimension values."""
+        if set(values) != set(self.dimensions):
+            raise ValueError(f"Give exactly the dimensions {self.dimensions} for {self.role!r}")
+        name = self.role.format(**values)
+        if self.match(name) is None:
+            raise ValueError(f"Invalid dimension value for {self.role!r}")
+        return name
+
+
+def per_draw(*roles: OutputRole) -> tuple[OutputRole, ...]:
+    """Each role as the single-draw name followed by its ``draw_{draw}_`` variant."""
+    out = []
+    for role in roles:
+        out.append(role)
+        out.append(
+            replace(
+                role,
+                role="draw_{draw}_" + role.role,
+                cardinality="many",
+                dimensions=("draw", *role.dimensions),
+                aliases=(),
+            )
+        )
+    return tuple(out)
 
 
 class _Unset:
@@ -294,8 +423,9 @@ class Declaration:
     ``inputs`` lists the scientific file slots. ``model`` names the effective model and
     revision fields, ``settings`` the executable settings with their prepared-request
     carriers, ``observed`` the values a producer reports and ``capabilities`` the requests
-    whose execution the adapter cannot apply or prove. ``outputs`` reserves the emitted
-    artifact roles. The containers may be empty.
+    whose execution the adapter cannot apply or prove. ``outputs`` lists every artifact role
+    the adapter emits; each entry takes this declaration's adapter as its producer. The
+    containers may be empty.
     """
 
     adapter: str
@@ -322,6 +452,21 @@ class Declaration:
         for rule in self.capabilities:
             if rule.setting not in names or any(key not in names for key, _ in rule.given):
                 raise ValueError(f"Capability for undeclared setting {rule.setting!r}")
+        outputs = []
+        for output in self.outputs:
+            if output.producer not in ("", self.adapter):
+                raise ValueError(f"Output {output.role!r} belongs to another producer")
+            outputs.append(replace(output, producer=self.adapter))
+        object.__setattr__(self, "outputs", tuple(outputs))
+        roles = [o.role for o in self.outputs]
+        if len(set(roles)) != len(roles):
+            raise ValueError("Duplicate output role")
+        aliases = [(a.name, a.format, a.direction) for o in self.outputs for a in o.aliases]
+        if len(set(aliases)) != len(aliases):
+            raise ValueError("An alias names two roles in one context")
+        for alias, *_ in aliases:
+            if any(o.match(alias) is not None for o in self.outputs):
+                raise ValueError(f"Alias {alias!r} is also an emitted role name")
 
     def slot(self, field: str) -> FileSlot:
         for slot in self.inputs:
@@ -337,3 +482,42 @@ class Declaration:
 
     def __iter__(self) -> Iterator[FileSlot]:
         return iter(self.inputs)
+
+    def output(self, name: str) -> tuple[OutputRole, dict[str, str]]:
+        """The declared output that emits the role ``name`` and its dimension values.
+
+        Raises ``KeyError`` for an undeclared name and ``ValueError`` when two declared
+        outputs both claim it.
+        """
+        found = [(o, v) for o in self.outputs if (v := o.match(name)) is not None]
+        if not found:
+            raise KeyError(name)
+        if len(found) > 1:
+            raise ValueError(f"Role {name!r} is declared by more than one output")
+        return found[0]
+
+    def select(self, *, kind: str | None = None, mode: str | None = None) -> tuple[OutputRole, ...]:
+        """The declared outputs with the given content kind and mode (None matches any)."""
+        return tuple(
+            o
+            for o in self.outputs
+            if (kind is None or o.kind == kind) and (mode is None or o.mode == mode)
+        )
+
+    def resolve_alias(self, name: str, *, format: str, direction: str = "to_emitted") -> OutputRole:
+        """The declared output a historical ``name`` designates in one stated context.
+
+        The name is only an alias of the output that lists it with this ``format`` and
+        ``direction``; any other context raises ``KeyError``.
+        """
+        found = [
+            o
+            for o in self.outputs
+            for a in o.aliases
+            if (a.name, a.format, a.direction) == (name, format, direction)
+        ]
+        if not found:
+            raise KeyError(name)
+        if len(found) > 1:
+            raise ValueError(f"Alias {name!r} is ambiguous")
+        return found[0]

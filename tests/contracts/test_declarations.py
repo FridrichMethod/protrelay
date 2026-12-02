@@ -37,7 +37,8 @@ def test_every_execution_label_has_a_declaration():
         assert isinstance(declaration, Declaration)
         assert declaration.adapter == tools.TOOLS[label].rsplit(".", 1)[1]
         assert declaration.inputs
-        assert declaration.outputs == ()
+        assert declaration.outputs
+        assert {o.producer for o in declaration.outputs} == {declaration.adapter}
     assert tools.declaration("esm3dg") is tools.declaration("saprotdg")
     with pytest.raises(ValueError, match="Unknown tool"):
         tools.declaration("nope")

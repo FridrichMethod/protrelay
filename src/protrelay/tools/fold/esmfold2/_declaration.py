@@ -1,8 +1,21 @@
-"""Declared inputs, model, settings and observations of the ESMFold2 adapter."""
+"""Declared inputs, model, settings, observations and emitted roles of the ESMFold2 adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot, ModelField
+from protrelay.contracts.roles import Declaration, FileSlot, ModelField, OutputRole, per_draw
 
 from .. import _declared as common
+
+# Collection names a draw's artifacts "draw_<ordinal>_<role>" when the request has several
+# draws per seed and "<role>" when it has one. The two invalid-output roles replace the
+# confidence files of a draw whose native confidence is invalid.
+OUTPUTS = per_draw(
+    OutputRole("structure", "structure", "folded", formats=(".cif",)),
+    OutputRole("confidence", "confidence", "raw_native", formats=(".json",)),
+    OutputRole("confidence_arrays", "confidence", "raw_native", formats=(".npz",)),
+    OutputRole("native_invalid", "document", "receipt", optional=True, formats=(".json",)),
+    OutputRole(
+        "native_invalid_confidence", "confidence", "raw_native", optional=True, formats=(".npz",)
+    ),
+)
 
 # "msa" maps each protein instance ID to paired and unpaired A3M sources (Full only).
 DECLARATION = Declaration(
@@ -30,4 +43,5 @@ DECLARATION = Declaration(
         common.kernels(),
         common.seed(),
     ),
+    outputs=OUTPUTS,
 )

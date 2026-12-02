@@ -1,6 +1,6 @@
-"""Declared inputs, model, settings and observations of the LigandMPNN adapter."""
+"""Declared inputs, model, settings, observations and emitted roles of the LigandMPNN adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot, ModelField, SettingField
+from protrelay.contracts.roles import Declaration, FileSlot, ModelField, OutputRole, SettingField
 
 # The checkpoint family is the model; the lock registers the ligand_mpnn release. The adapter
 # applies no precision, so a protocol dtype is reported as unsupported.
@@ -36,6 +36,19 @@ DECLARATION = Declaration(
         ),
         SettingField(
             "omit_AA", spec=("omit_AA",), default="", applied=("resident.request.omit_AA",)
+        ),
+    ),
+    outputs=(
+        # One native FASTA file per draw group: "sequences" for a single group and
+        # "sequences_{group}" (zero-based) for a draw plan with several groups.
+        OutputRole("sequences", "sequence", "raw_native", formats=(".fa",)),
+        OutputRole(
+            "sequences_{group}",
+            "sequence",
+            "raw_native",
+            cardinality="many",
+            dimensions=("group",),
+            formats=(".fa",),
         ),
     ),
 )

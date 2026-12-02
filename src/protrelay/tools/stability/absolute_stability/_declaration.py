@@ -1,6 +1,6 @@
 """Declared inputs, model and settings of the ESM3dG and SaProtdG stability adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot, ModelField, SettingField
+from protrelay.contracts.roles import Declaration, FileSlot, ModelField, OutputRole, SettingField
 
 DECLARATION = Declaration(
     "absolute_stability",
@@ -26,4 +26,5 @@ DECLARATION = Declaration(
             applied=("ensemble", "resident.request.ensemble"),
         ),
     ),
+    outputs=(OutputRole("score", "score", "raw_native", formats=(".json",)),),
 )

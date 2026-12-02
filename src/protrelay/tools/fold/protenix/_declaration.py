@@ -1,8 +1,24 @@
-"""Declared inputs, model, settings and observations of the Protenix adapter."""
+"""Declared inputs, model, settings, observations and emitted roles of the Protenix adapter."""
 
-from protrelay.contracts.roles import UNSET, Declaration, FileSlot, ModelField, ObservedField
+from protrelay.contracts.roles import (
+    Declaration,
+    FileSlot,
+    ModelField,
+    ObservedField,
+    OutputRole,
+    UNSET,
+    per_draw,
+)
 
 from .. import _declared as common
+
+# Collection names a draw's artifacts "draw_<ordinal>_<role>" when the request has several
+# draws per seed and "<role>" when it has one.
+OUTPUTS = per_draw(
+    OutputRole("structure", "structure", "folded", formats=(".cif",)),
+    OutputRole("full_confidence", "confidence", "raw_native", formats=(".json",)),
+    OutputRole("confidence", "confidence", "raw_native", formats=(".json",)),
+)
 
 # "msa" maps each protein instance ID to paired and unpaired A3M sources; "templates" maps
 # it to one native template file.
@@ -33,4 +49,5 @@ DECLARATION = Declaration(
         ObservedField("dtype", "resident", "metrics.effective_dtype"),
         ObservedField("samples_per_seed", "resident", "metrics.num_samples"),
     ),
+    outputs=OUTPUTS,
 )

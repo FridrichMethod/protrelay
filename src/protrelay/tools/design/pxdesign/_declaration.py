@@ -1,6 +1,13 @@
-"""Declared inputs, model, settings and observations of the PXDesign adapter."""
+"""Declared inputs, model, settings, observations and emitted roles of the PXDesign adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot, ModelField, SettingField
+from protrelay.contracts.roles import (
+    Declaration,
+    FileSlot,
+    ModelField,
+    OutputRole,
+    RoleAlias,
+    SettingField,
+)
 
 DECLARATION = Declaration(
     "pxdesign",
@@ -29,5 +36,18 @@ DECLARATION = Declaration(
             applied=("resident.request.use_kernels", "resident.compatibility.use_kernels"),
         ),
         SettingField("seed", spec=("seed",), applied=("seed", "resident.request.seed")),
+    ),
+    outputs=(
+        OutputRole("native_structure", "structure", "raw_native", formats=(".cif",)),
+        # Always the placeholder structure: every native residue is replaced.
+        OutputRole(
+            "backbone",
+            "structure",
+            "placeholder",
+            formats=(".cif",),
+            aliases=(RoleAlias("placeholder_structure", "placeholder.json/1"),),
+        ),
+        # The receipt of the placeholder preparation, not a structure.
+        OutputRole("placeholder", "document", "receipt", formats=(".json",)),
     ),
 )

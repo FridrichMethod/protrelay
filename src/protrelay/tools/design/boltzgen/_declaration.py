@@ -1,4 +1,4 @@
-"""Declared inputs, model, settings and observations of the BoltzGen adapter."""
+"""Declared inputs, model, settings, observations and emitted roles of the BoltzGen adapter."""
 
 from protrelay.contracts.roles import (
     ABSENT,
@@ -6,6 +6,8 @@ from protrelay.contracts.roles import (
     Declaration,
     FileSlot,
     ModelField,
+    OutputRole,
+    RoleAlias,
     SettingField,
 )
 
@@ -17,6 +19,10 @@ def _flag(name, flag):
         name, spec=(name,), default=ABSENT, applied=(f"resident.request.native_argv|{flag}",)
     )
 
+
+# The placeholder receipt (placeholder.json, schema 1) names the prepared structure and the
+# native metadata by its own vocabulary; the adapter emits them under other roles.
+_RECEIPT = "placeholder.json/1"
 
 DECLARATION = Declaration(
     "boltzgen",
@@ -97,5 +103,31 @@ DECLARATION = Declaration(
             "The native default precision applies; the adapter neither sets nor reads it",
             given=(("use_kernels", True),),
         ),
+    ),
+    outputs=(
+        OutputRole("protocol", "document", "receipt", formats=(".json",)),
+        OutputRole("native_structure", "structure", "raw_native", formats=(".cif",)),
+        # The receipt of the placeholder preparation, not a structure.
+        OutputRole("placeholder", "document", "receipt", optional=True, formats=(".json",)),
+        OutputRole(
+            "native_metadata",
+            "document",
+            "raw_native",
+            optional=True,
+            formats=(".npz",),
+            aliases=(RoleAlias("boltzgen_native_metadata", _RECEIPT),),
+        ),
+        # The sequence-ready backbone. Metadata "sequence_is_placeholder" tells whether it is
+        # the placeholder structure (True) or the native file itself under a second role
+        # with the same digest (False).
+        OutputRole(
+            "backbone",
+            "structure",
+            "placeholder",
+            formats=(".cif",),
+            aliases=(RoleAlias("placeholder_structure", _RECEIPT),),
+        ),
+        OutputRole("features", "document", "derived", optional=True, formats=(".json",)),
+        OutputRole("projection", "document", "derived", optional=True, formats=(".json",)),
     ),
 )
