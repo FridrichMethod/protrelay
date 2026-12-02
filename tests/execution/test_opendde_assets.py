@@ -384,6 +384,10 @@ RECORD_FAULTS = {
         "Inconsistent deployment asset record: checkpoint",
     ),
     "role set": (drop_role, "Deployment asset role sets differ"),
+    "relative locator": (
+        mutate(["assets", "checkpoint"], lambda v: "relative/checkpoint.pt"),
+        "Asset locations must be absolute",
+    ),
 }
 
 

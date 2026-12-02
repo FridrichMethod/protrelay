@@ -145,8 +145,10 @@ def _prepare(module, spec, inputs, binding, workdir, protocol, *, validated_tool
 
         try:
             installation = Binding.parse(binding)
-        except (TypeError, ValueError):
-            # Not an installation binding; the launcher refuses it when it is used.
+        except TypeError:
+            # A structurally partial binding (no kind or entrypoint) is not an installation;
+            # the launcher stays its authority. A complete binding that is invalid (a relative
+            # locator, say) is refused here.
             installation = None
         if installation is not None:
             installation.asset_records()
