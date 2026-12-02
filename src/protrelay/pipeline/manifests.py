@@ -190,7 +190,7 @@ class ResultStore:
 
         The result carries ``kind`` and ``schema_version`` whether or not the stored row has a
         tag, and a ``wire`` member that reports the stored form. Nothing is written back, so
-        the rows of a database from an earlier build, the content digests and the conflict
+        the rows of a database written with the legacy writer, the content digests and the conflict
         rules stay as they are.
         """
         manifest = self.manifest(result_id)

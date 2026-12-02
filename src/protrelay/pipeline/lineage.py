@@ -58,8 +58,7 @@ def observation_summary(
 ) -> dict:
     """Keep each registered observation in the denominator through JSON readback.
 
-    The summary is untagged version 1, as earlier builds wrote it, unless ``tagged`` adds the
-    explicit ``kind``.
+    The summary is untagged version 1 unless ``tagged`` adds the explicit ``kind``.
     """
     instances = {component.instance_id for component in molecule.components}
     rows = []

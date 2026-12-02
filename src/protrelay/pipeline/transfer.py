@@ -90,9 +90,8 @@ def write_scores(
 ) -> Artifact:
     """Publish a complete score batch, including negatives and missing measurements.
 
-    The receipt is untagged version 1, byte for byte what earlier builds wrote, unless
-    ``tagged`` adds the explicit ``kind``. An explicit receipt is another file: write it to
-    its own path.
+    The receipt is untagged version 1 unless ``tagged`` adds the explicit ``kind``. An
+    explicit receipt is another file: write it to its own path.
     """
     indexed = _outcome_index(outcomes)
     rows = [{"score_id": key, **asdict(indexed[key])} for key in sorted(indexed)]

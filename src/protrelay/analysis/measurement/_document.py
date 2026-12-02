@@ -16,7 +16,7 @@ def measurement_document(
 ) -> dict:
     """The explicit ``measurement_set`` document of ``measurements``, for a sidecar file.
 
-    The document is new, so it is always written with its ``kind``. ``source`` is an optional
+    The document is always written with its ``kind``. ``source`` is an optional
     JSON mapping that says where the records come from. Serialize it with
     ``json.dumps(document, sort_keys=True, allow_nan=False)``; the records are not written into
     any document that already exists.

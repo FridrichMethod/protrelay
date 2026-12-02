@@ -2,7 +2,7 @@
 
 Every persisted or transported document has a kind. A document may carry its kind in a
 top-level ``kind`` member beside an integer ``schema_version``. Documents written without a
-tag (version 1 as emitted by earlier builds) are read by the context of the reader and by their
+tag (untagged version 1) are read by the context of the reader and by their
 shape. The reader of a kind accepts exactly:
 
 - an untagged document whose ``schema_version`` is the integer 1 and whose members have the
@@ -410,6 +410,6 @@ def follow(source: Mapping, document: Mapping, kind: str) -> dict:
     """Write ``document`` in the form of ``source``: tagged as ``kind`` if the source is tagged.
 
     A worker uses this so that a request in the explicit form returns an explicit envelope and
-    an untagged request returns the bytes earlier builds wrote.
+    an untagged request returns untagged version 1 bytes.
     """
     return tag(document, kind) if is_tagged(source) else dict(document)
