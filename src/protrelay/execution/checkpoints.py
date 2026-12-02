@@ -11,6 +11,15 @@ from dataclasses import asdict
 from pathlib import Path
 
 from protrelay.contracts import Artifact, file_digest, identity
+from protrelay.contracts.roles import role_matches
+
+#: Directory of a checkpoint bundle that holds one file per artifact, named by its digest.
+OBJECTS = "objects"
+
+
+def object_locator(sha256: str) -> str:
+    """The bundle-relative path of the stored object with this digest."""
+    return f"{OBJECTS}/{sha256}"
 
 
 def _object(source: Artifact, store: Path) -> Path:
@@ -54,7 +63,7 @@ def checkpoint_return(
         raise FileExistsError(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
     depot = destination.with_name("." + destination.name + "-checkpoints")
-    objects = depot / "objects"
+    objects = depot / OBJECTS
     objects.mkdir(parents=True, exist_ok=True)
     retained = {}
     records = []
@@ -62,7 +71,9 @@ def checkpoint_return(
     for row in envelope["results"]:
         member = row["member_id"]
         artifacts = [
-            Artifact(**art) for art in row["artifacts"] if art["role"] in roles
+            Artifact(**art)
+            for art in row["artifacts"]
+            if any(role_matches(entry, art["role"]) for entry in roles)
         ]
         artifacts += derived.get(member, [])
         metadata = dict(row["metadata"])
@@ -80,7 +91,7 @@ def checkpoint_return(
         for artifact in artifacts:
             object_path = _object(artifact, objects)
             retained[artifact.sha256] = object_path
-            files.append(asdict(artifact) | {"path": "objects/" + artifact.sha256})
+            files.append(asdict(artifact) | {"path": object_locator(artifact.sha256)})
         records.append(row | {"artifacts": files, "metadata": metadata, "state": state})
     if derived.keys() - {row["member_id"] for row in records}:
         raise ValueError("Site score belongs to an unexpected worker member")
@@ -90,12 +101,12 @@ def checkpoint_return(
         with tempfile.TemporaryDirectory(dir=depot) as scratch:
             stage = Path(scratch) / "bundle"
             stage.mkdir()
-            blob = stage / "objects"
+            blob = stage / OBJECTS
             blob.mkdir()
             hashes = {}
             for digest, path in retained.items():
                 os.link(path, blob / digest)
-                hashes["objects/" + digest] = digest
+                hashes[object_locator(digest)] = digest
             result = stage / "return.json"
             result.write_text(
                 json.dumps(document, sort_keys=True, allow_nan=False) + "\n"

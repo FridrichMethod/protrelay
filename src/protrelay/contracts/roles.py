@@ -242,6 +242,27 @@ class OutputRole:
         return name
 
 
+def role_matches(entry: object, role: str) -> bool:
+    """True when ``entry`` names the artifact role ``role``.
+
+    An entry is the exact role string, or a template over dimensions such as
+    ``draw_{draw}_structure`` that names the role of every draw. The identical string
+    always matches, so a role that merely contains braces stays valid.
+    """
+    if not isinstance(entry, str):
+        return False
+    if entry == role:
+        return True
+    fields = tuple(_FIELD.findall(entry))
+    if not fields:
+        return False
+    try:
+        template = OutputRole(entry, cardinality="many", dimensions=fields)
+    except ValueError:
+        return False
+    return template.match(role) is not None
+
+
 def per_draw(*roles: OutputRole) -> tuple[OutputRole, ...]:
     """Each role as the single-draw name followed by its ``draw_{draw}_`` variant."""
     out = []

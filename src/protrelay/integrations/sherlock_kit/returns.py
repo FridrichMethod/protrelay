@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 
 from protrelay.contracts import identity
 from protrelay.execution.checkpoints import checkpoint_return as checkpoint_return
+from protrelay.execution.checkpoints import object_locator
 from protrelay.execution.coordinator import Assignment
 from protrelay.pipeline import read_worker_results
 
@@ -87,7 +88,7 @@ def collect_returns(
         data = json.loads((local / "return.json").read_bytes())
         for row in data["results"]:
             for art in row["artifacts"]:
-                name = "objects/" + art["sha256"]
+                name = object_locator(art["sha256"])
                 if art["path"] != name or receipt["files"].get(name) != art["sha256"]:
                     raise ValueError("Artifact outside the verified return payload")
         provenance, results = read_worker_results(
