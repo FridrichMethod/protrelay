@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from .. import _request
+from .. import _lazy, _request
 from . import _esmfold2_msa as msa_codec
 
 # adapter_api levels of the lock.json revisions that this adapter serves.
@@ -119,10 +119,5 @@ def collect(invocation, member_id):
     return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))
 
 
-def __getattr__(name):
-    # The native readers need numpy and gemmi; importing the adapter must not.
-    if name == "read_esmfold2_confidence":
-        from .confidence import read_esmfold2_confidence
-
-        return read_esmfold2_confidence
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+# The native readers need numpy and gemmi; importing the adapter must not.
+_lazy.attach(__name__, {"read_esmfold2_confidence": "confidence"}, ("confidence",))

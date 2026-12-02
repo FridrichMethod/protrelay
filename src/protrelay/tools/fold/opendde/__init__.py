@@ -2,7 +2,7 @@
 
 from protrelay import revisions
 
-from .. import _request
+from .. import _lazy, _request
 from ..protenix.input import native_job
 from ._opendde_driver import ADAPTER_API
 
@@ -69,10 +69,5 @@ def collect(invocation, member_id):
     return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))
 
 
-def __getattr__(name):
-    # The native readers need numpy and gemmi; importing the adapter must not.
-    if name == "read_opendde_native_confidence":
-        from .confidence import read_opendde_native_confidence
-
-        return read_opendde_native_confidence
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+# The native readers need numpy and gemmi; importing the adapter must not.
+_lazy.attach(__name__, {"read_opendde_native_confidence": "confidence"}, ("confidence",))

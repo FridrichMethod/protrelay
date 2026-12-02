@@ -129,6 +129,12 @@ reader key is an instance ID, and a string label that is not an instance ID is a
 molecular role, which `collect` and `read_confidence` check against the instance
 map.
 
+The per-format readers (`read_boltz_confidence`, `read_esmfold2_confidence`,
+`read_opendde_native_confidence`, `read_protenix_confidence`) and the `confidence`
+submodule are attributes of their adapter package. They load numpy and gemmi when
+first used, not when the package is imported. They are listed by `dir()`, resolve
+with `hasattr` and are delivered by a star import of the package.
+
 `describe_confidence(native)` applies the same definitions to the object of a
 per-format reader. It reports producer, variant and anything else the object does not
 establish as `unknown` or `None` and never infers the producer from a layout

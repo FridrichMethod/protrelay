@@ -8,7 +8,7 @@ from protrelay.tools.msa.colabfold import validate_a3m
 
 from protrelay.contracts import ToolResult
 
-from .. import _request
+from .. import _lazy, _request
 from .._pairing import boltz_msa_file, paired_rows
 
 
@@ -188,10 +188,5 @@ def collect(invocation, member_id):
     )
 
 
-def __getattr__(name):
-    # The native readers need numpy and gemmi; importing the adapter must not.
-    if name == "read_boltz_confidence":
-        from .confidence import read_boltz_confidence
-
-        return read_boltz_confidence
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+# The native readers need numpy and gemmi; importing the adapter must not.
+_lazy.attach(__name__, {"read_boltz_confidence": "confidence"}, ("confidence",))

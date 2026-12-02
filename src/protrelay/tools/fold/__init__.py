@@ -29,6 +29,10 @@ def __getattr__(name):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def __dir__():
+    return sorted({*globals(), *_CONFIDENCE_NAMES})
+
+
 def _declared_instances(instances: Molecule | Mapping[str, str]) -> dict[str, str]:
     if isinstance(instances, Molecule):
         return {c.instance_id: c.role for c in instances.components}

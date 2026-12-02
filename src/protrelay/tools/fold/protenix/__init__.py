@@ -1,6 +1,6 @@
 """Protenix offline prediction on local MSAs and native template features."""
 
-from .. import _request
+from .. import _lazy, _request
 from .input import native_job
 
 # adapter_api levels of the lock.json revisions that this adapter serves.
@@ -58,10 +58,5 @@ def collect(invocation, member_id):
     return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))
 
 
-def __getattr__(name):
-    # The native readers need numpy and gemmi; importing the adapter must not.
-    if name == "read_protenix_confidence":
-        from .confidence import read_protenix_confidence
-
-        return read_protenix_confidence
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+# The native readers need numpy and gemmi; importing the adapter must not.
+_lazy.attach(__name__, {"read_protenix_confidence": "confidence"}, ("confidence",))
