@@ -340,7 +340,9 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
   `roles` of the `return_checkpoint` list `structure_conversion` next to the sequence
   roles, `declared_roles("ligandmpnn", kind="sequence") +
   declared_roles("ligandmpnn", kind="document")`.
-- The draw plan of the result (`metadata["groups"]`) decides the files and draws. The
+- The draw plan of the result (`metadata["groups"]`) decides the files and draws. Each
+  entry needs integer `count` and `batches` of at least 1, a non-negative integer
+  `seed_offset` and a `temperature`; any other entry raises `ValueError`. The
   result must hold exactly the FASTA roles of that plan (`sequences` for one group,
   `sequences_0` ... for several) and each group must hold the draw IDs `1` to
   `count * batches` once. A wrong number of files, a duplicate, missing or surplus draw ID,

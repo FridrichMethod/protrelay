@@ -135,7 +135,10 @@ def _plan(result: ToolResult) -> list[dict[str, Any]]:
             offset, temperature = entry["seed_offset"], entry["temperature"]
         except (KeyError, TypeError):
             raise ValueError("A draw plan entry lacks count, seed_offset or temperature") from None
-        if any(type(v) is not int or v < 0 for v in (count, batches, offset)) or count < 1:
+        if (
+            any(type(v) is not int or v < 0 for v in (count, batches, offset))
+            or min(count, batches) < 1
+        ):
             raise ValueError(f"Invalid draw plan entry {entry!r}")
         plan.append(
             {"count": count, "batches": batches, "seed_offset": offset, "temperature": temperature}

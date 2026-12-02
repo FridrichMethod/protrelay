@@ -383,3 +383,42 @@ def test_the_record_must_be_the_one_the_result_names(tmp_path):
     metadata = dict(result.metadata, structure_conversion=summary)
     with pytest.raises(ValueError, match="differs from the one the result names"):
         sequence_view(dataclasses.replace(result, metadata=metadata))
+
+
+def with_plan(result, plan):
+    return dataclasses.replace(result, metadata={**result.metadata, "groups": plan})
+
+
+GOOD_ENTRY = {"count": 2, "batches": 1, "temperature": 0.1, "seed_offset": 0}
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {**GOOD_ENTRY, "count": 0},
+        {**GOOD_ENTRY, "count": -1},
+        {**GOOD_ENTRY, "batches": 0},
+        {**GOOD_ENTRY, "batches": -1},
+        {**GOOD_ENTRY, "seed_offset": -1},
+        {**GOOD_ENTRY, "count": True},
+        {**GOOD_ENTRY, "count": 2.0},
+        {**GOOD_ENTRY, "batches": "1"},
+        {k: v for k, v in GOOD_ENTRY.items() if k != "count"},
+        {k: v for k, v in GOOD_ENTRY.items() if k != "temperature"},
+        {k: v for k, v in GOOD_ENTRY.items() if k != "seed_offset"},
+        "not a mapping",
+        None,
+    ],
+)
+def test_a_draw_plan_entry_that_cannot_be_a_native_schedule_is_refused(tmp_path, entry):
+    _, result = collected(tmp_path)
+    with pytest.raises(ValueError, match="draw plan entry"):
+        sequence_view(with_plan(result, [entry, PLAN[1]]))
+    sequence_view(with_plan(result, [{**GOOD_ENTRY}, {**PLAN[1], "batches": 1}]))
+
+
+@pytest.mark.parametrize("plan", [[], None, "plan", {"count": 1}])
+def test_a_result_without_a_usable_draw_plan_is_refused(tmp_path, plan):
+    _, result = collected(tmp_path)
+    with pytest.raises(ValueError, match="carries no draw plan"):
+        sequence_view(with_plan(result, plan))
