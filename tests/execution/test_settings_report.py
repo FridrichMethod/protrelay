@@ -129,6 +129,22 @@ def test_a_metadata_observation_survives_a_partial_return(tmp_path):
     }
 
 
+def test_a_metadata_observation_without_a_result_is_not_run(tmp_path):
+    # rfd4 reports its precision in the result metadata; with no result nothing was run,
+    # which differs from a result that omits the field.
+    expected = {
+        "state": "unavailable",
+        "reason": "not_run",
+        "field": "metadata:precision",
+    }
+    assert row(settings_report("rfd4", {"dtype": "bf16"}))["observed"] == expected
+    cold = Run(0, "", "", {})
+    assert row(settings_report("rfd4", {"dtype": "bf16"}, run=cold))["observed"] == expected
+    silent = ToolResult("m", "rfd4", "complete")
+    absent = row(settings_report("rfd4", {"dtype": "bf16"}, result=silent))["observed"]
+    assert absent["reason"] == "not_reported"
+
+
 def test_boltzgen_capability_is_in_the_report(tmp_path):
     report = settings_report("boltzgen", {"dtype": "fp32", "settings": {"use_kernels": False}})
     assert row(report)["capability"]["result"] == "unsupported"
