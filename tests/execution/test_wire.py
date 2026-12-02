@@ -349,3 +349,34 @@ def test_a_null_optional_member_registers_like_an_absent_one(tmp_path, name):
         (assignment,) = coordinator.reserve([site])
         tasks.append(assignment.task_id)
     assert tasks[0] == tasks[1]
+
+
+CONSUMER_EXTRAS = {
+    "site": "sherlock",
+    "campaign": {"gen": 16, "ledger": "gen16.sqlite"},
+    "notes": ["free text"],
+    "tags": None,
+    "x_consumer_version": 3,
+}
+
+
+@pytest.mark.parametrize("tagged", [False, True], ids=["untagged", "tagged"])
+def test_a_consumer_shard_with_top_level_members_no_kind_declares_still_reads(tmp_path, tagged):
+    document = request(tmp_path, tagged=tagged) | CONSUMER_EXTRAS
+    assert members_of(document) == ["a"]
+    assert wire.check(document, "shard").tagged is tagged
+    coordinator = Coordinator(tmp_path / "coordinator.db")
+    coordinator.register(shard("A", ["m1"], tool="colabfold") | CONSUMER_EXTRAS)
+
+
+@pytest.mark.parametrize(
+    "owned", ["metadata", "state", "artifacts", "results", "outcomes", "task_id", "attempts"]
+)
+def test_an_untagged_shard_carrying_a_member_another_kind_declares_is_refused(owned):
+    document = request(Path("/tmp")) | CONSUMER_EXTRAS | {owned: {}}
+    with pytest.raises(WireError, match=f"field {owned}: member of .*, not of shard") as raised:
+        members_of(document)
+    assert raised.value.kind == "shard"
+    # The same document without that member reads, so the extras alone are not the cause.
+    del document[owned]
+    assert members_of(document) == ["a"]

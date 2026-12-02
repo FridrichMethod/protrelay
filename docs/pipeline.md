@@ -550,6 +550,13 @@ refuses `NaN`, both infinities and an integer beyond the float range with a `Wir
 documents the current writers produce never contain a non-finite value. `read_scores` then
 applies the finite-scalar rule of `ParentOutcome` to `measurements` when it builds the outcomes.
 
+Ownership applies to the top-level members of a document, tagged or not. The reader of a kind
+refuses a top-level member that another document kind declares and its own kind does not (a shard
+that carries `metadata`, `state`, `artifacts`, `results`, `outcomes`, `task_id` or `attempts`, for
+example). A top-level member that no document kind declares is accepted: the document kinds are
+open, so a consumer's shard keeps its own members (a site name, a campaign record), untagged or
+explicit. Only the closed rows named above refuse every member they do not declare.
+
 A reader may lead the tag and version errors with its own sentence (`refusal`), which the
 readers above use for their existing messages (`Unsupported score manifest schema`,
 `Unsupported staged parent schema`, `Unsupported worker result schema`, `Unsupported shard
