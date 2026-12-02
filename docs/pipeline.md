@@ -56,6 +56,70 @@ observation through JSON. Represent a missing observation with `value=None`.
 The returned object counts the entire registered population and reports its
 observed count separately.
 
+## Handoff conversion libraries
+
+These pure functions need no vendor environment and are not tied to a role or
+worker. Each reports the digests of the bytes it consumed and produced, and
+files are published atomically.
+
+`protrelay.tools.sequence.ligandmpnn._structure.convert_to_pdb(source, destination,
+model=1, altloc="highest-occupancy", chain_map=None)` writes a design-output
+mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
+`StructureConversion`.
+
+- Author chain IDs, author residue numbers, insertion codes and negative numbers
+  are kept; nothing is renumbered. Numbers outside -999..9999, residue names over
+  three characters, atom names over four, missing elements, non-finite or
+  overflowing coordinates, more than 99999 records and residues that share a
+  chain, number and insertion code raise `StructureConversionError`.
+- A chain ID that is not one letter or digit is replaced through a reversible
+  `chain_map` (source to PDB). Usable IDs keep their value and the others take the
+  first unused letter or digit in file order; with more than 62 chains no map
+  exists and the conversion fails. A `chain_map` argument pins assignments.
+- Model and conformer policy are explicit. `model` selects one 1-based model; the
+  conformer of each residue is chosen by `altloc` (`highest-occupancy`, ties to the
+  lowest identifier, or `first`). `model_policy`, `altloc_policy`, atoms read, atoms
+  written and atoms dropped by conformer selection are recorded.
+- HETATM residues, ligands and metals are kept. Within a chain, ATOM residues
+  precede a TER record and HETATM residues. A single-model PDB without conformers
+  whose chains are letters or digits is published unchanged (`converted` is False).
+- The rendered text is read back and compared residue by residue and atom by atom
+  (names, elements, charges, coordinates within 0.0005 A) before the file is
+  published. An existing destination with other bytes raises `FileExistsError`.
+- The result carries `input_sha256`, `output_sha256`, `provenance`, the numbering
+  table (`ResidueRecord`: author and label identifiers, residue kind, PDB chain,
+  number and insertion code) and `fasta_chain_order`, the sorted PDB chains with
+  protein residues, which is the chain order of every LigandMPNN FASTA record.
+  `to_pdb_selector` translates `fixed_residues` and `redesigned_residues` entries
+  written against the source (`A12`, `B-3`, `A12B`, or `chain:number` for
+  multi-character chains; `scheme="label"` takes `asym:seq_id`), `pdb_chains`
+  translates `chains_to_design`, and `to_source_selector` reverses a PDB
+  selector. `to_dict` and `from_dict` round-trip the record as JSON.
+
+`protrelay.tools.sequence.ligandmpnn._fasta.read_fasta(path, chain_order=...,
+designed_chains=..., expected_draws=..., seed=..., native_sequences=...)` reads one
+LigandMPNN FASTA file and `read_groups(paths, groups, seed=..., ...)` reads every
+file of a draw plan. The first record is the native record; each later record
+needs a unique `id`. Sequences are split by `:` along `chain_order`, designed
+chains are separated from fixed chains, and each fixed chain must equal the
+native record. Duplicate IDs, missing or surplus IDs (`first_id` selects zero-
+indexed output), chain-count and length mismatches, seed mismatches and native
+sequences that differ from the input structure raise `FastaError`. Chains with
+identical sequences remain separate entries.
+
+`protrelay.pipeline.objects.object_view(artifact, format=None, decompress=False,
+directory=None)` materializes a content-addressed checkpoint object
+(`objects/<sha256>`, no suffix) as a read-only file that readers can dispatch on.
+The object is verified before and after copying. The suffix comes from `format`
+(`cif`, `pdb`, `json`, `npz`, `fa`, `a3m`, or a literal such as `.cif`), else from
+the content, else from known roles (`a3m_*`, `sequences*`); an undecidable object
+raises `ValueError`. gzip, bzip2 and xz objects keep their bytes and a
+compression suffix (`.cif.gz`), or with `decompress=True` become a decompressed
+view with a bounded size, a new `sha256` and `converted` set; `source_sha256`
+always names the stored object. zstd needs a decoder in the environment.
+`ObjectView.artifact()` wraps the view for `stage_inputs`, and `close()` (or the
+context manager) removes the view and any directory the function created.
+
 ## Collect and resume
 
 `read_worker_results(path, relocated=...)` reads the shared worker's version 1
