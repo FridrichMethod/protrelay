@@ -49,7 +49,7 @@ declared input locators (see [execution](execution.md#validated-execution-mode))
 | RFD4 | `annotated_cif`, `source_spec`, `contract`, `source_spec.*.input`, each also under `members[]` |
 | BindCraft2 | `native`, `native.targets[].target_path` |
 | BoltzGen, PXDesign | `native` |
-| LigandMPNN | `backbone` |
+| LigandMPNN | `backbone` (`.pdb`, `.cif` or `.mmcif`) |
 | ColabFold | `chains[].a3m` |
 | BioEmu2 | `msa.*`, `chemistry_contract`, `reference_structure` |
 | Boltz | `msa.*.native`, `msa.*.paired`, `msa.*.unpaired`, `boltz_templates[].cif`, `boltz_templates[].pdb` |
@@ -139,7 +139,7 @@ The declared vocabulary is the emitted vocabulary. Per-draw fold roles carry the
 | BindCraft2 | `receipt`, `trajectories`, `state`, `campaign_metadata`, `backbone`\* (structure, raw native), `ranking`\*, `ranked_structure_{index}`\* (structure, raw native) |
 | BoltzGen | `protocol`, `native_structure` (structure, raw native), `placeholder`\* (the placeholder receipt, a document), `native_metadata`\*, `backbone` (structure, placeholder), `features`\*, `projection`\* |
 | PXDesign | `native_structure` (structure, raw native), `backbone` (structure, placeholder), `placeholder` (receipt) |
-| LigandMPNN | `sequences`, `sequences_{group}` (sequence, raw native) |
+| LigandMPNN | `sequences`, `sequences_{group}` (sequence, raw native), `structure_conversion`\* (document, derived; only for an mmCIF backbone) |
 | ColabFold | `a3m_{chain}` (alignment, raw native), `provenance` |
 | BioEmu2 | `receipt`, `{seed}/coordinates.npz`, `{seed}/samples.xtc`, `{seed}/topology.cif`, `{seed}/atoms.json`, `{seed}/physicality.json` |
 | Boltz | `structure` (structure, folded), `confidence`, `plddt`, `pae` (confidence, raw native), each also as `draw_{draw}_...` |
@@ -151,6 +151,10 @@ The declared vocabulary is the emitted vocabulary. Per-draw fold roles carry the
 metadata flag `sequence_is_placeholder` tells whether it is the placeholder structure or,
 when BoltzGen replaced no residue, the native file itself under a second role with the same
 path and digest.
+
+LigandMPNN emits `structure_conversion` only when its backbone was an mmCIF file and
+converted; a PDB backbone is used as supplied and adds no role, setting or metadata (see
+[pipeline](pipeline.md#structure-and-sequence-handoff)).
 
 Declarations are data. They never enter a task, prediction, score or result identity or the
 digest of an existing result.

@@ -14,7 +14,8 @@ file per named input, or `select_artifact` (see [interfaces](interfaces.md#selec
 to pick one by declared content kind, mode or dimension. For sequence design, supply a native backbone to
 LigandMPNN's `backbone` argument. For folding, supply the exact sequence and
 component instances. For analysis, supply the structure and native confidence
-roles consumed by that model's reader. The stages have ordinary Python
+roles consumed by that model's reader. A design adapter's mmCIF backbone is accepted
+as it is (see [Structure and sequence handoff](#structure-and-sequence-handoff)). The stages have ordinary Python
 entry points and a researcher can start at any of them.
 
 ```python
@@ -125,6 +126,156 @@ contradicts them; `reuse=True` accepts an existing view of the right digest in
 the context manager) removes the view and any directory the function created. The
 readers of [Read transported artifacts](#read-transported-artifacts) apply it to whole
 checkpoints and returns.
+
+## Structure and sequence handoff
+
+A design result hands its backbone to sequence design. Design adapters write mmCIF while
+LigandMPNN reads PDB, and the structure they call `backbone` is not the same object for
+every producer. This section describes how a structure reaches LigandMPNN and how the
+files on the way are traced. ProtRelay verifies and reports; the consuming repository
+decides which structure a step uses, which chains are designed and which residues are
+fixed.
+
+### Structure input of LigandMPNN
+
+Which file is the backbone depends on the producer:
+
+| Producer | Role | Mode | Content |
+| --- | --- | --- | --- |
+| RFD4 | `backbone` | raw native | the designed trajectory geometry |
+| BindCraft2 | `ranked_structure_{index}` | raw native | one ranked complex |
+| BoltzGen | `backbone` | placeholder | the native file with free `UNK` residues renamed `ALA`; when no residue was replaced it is the native file itself (`sequence_is_placeholder` false) |
+| BoltzGen | `native_structure` | raw native | the native file, which keeps the `UNK` residues |
+| PXDesign | `backbone` | placeholder | the native file with `xpb` residues renamed `GLY`, always |
+| PXDesign | `native_structure` | raw native | the native file with `xpb` residues |
+
+`select_artifact(result, kind="structure", mode="raw_native")` or `role=` picks one (see
+[interfaces](interfaces.md#selecting-an-artifact)). `protrelay.pipeline.handoff.backbone_input(selected,
+tool=None, modes=None)` turns the verified selection into the specification entries below;
+`modes` lists the modes the call accepts and a selection of another mode raises.
+`origin_of(selected, tool=None)` returns the `backbone_origin` mapping alone and
+`require_modes(selected_or_origin, modes, step=...)` the mode check. The effective mode of a
+BoltzGen `backbone` that no residue replaced is `raw_native`; its declared mode stays
+`placeholder`.
+
+```python
+from protrelay.pipeline import select_artifact
+from protrelay.pipeline.handoff import backbone_input
+from protrelay.tools.sequence import ligandmpnn
+
+selected = select_artifact(design, kind="structure", mode="placeholder")
+prepared = ligandmpnn.prepare({
+    **backbone_input(selected, tool=design.tool),
+    "chains_to_design": ["A"], "fixed_residues": ["B-1", "TT:2"], "seed": 12,
+    "structure": {"chain_map": {"TT": "T"}},
+    "runtime": {"source_dir": "/opt/LigandMPNN",
+                "assets": {"checkpoint": "/models/ligandmpnn.pt"}},
+}, Path("sequence"))
+record = ligandmpnn.read_conversion(prepared)
+```
+
+Specification entries of `ligandmpnn.prepare`:
+
+| Key | Meaning |
+| --- | --- |
+| `backbone` | A `.pdb`, `.cif` or `.mmcif` file. A PDB file is used as supplied: it is neither parsed nor rewritten, and the request, settings and artifacts of the call stay as they are for PDB input. An mmCIF file is converted into `<workdir>/backbone/<stem>.pdb`, and the native FASTA is named after that stem. A compressed object needs a decompressed view first (`view_result(..., decompress=...)`). |
+| `backbone_origin` | Optional mapping `role`, `tool`, `kind`, `declared_mode`, `mode` and `sha256` that states what the file is. `mode` and `declared_mode` are one of the output modes or `unknown` (the default). A stated `sha256` must equal the file's digest. |
+| `backbone_modes` | Optional list of modes this call accepts; the effective mode of the backbone must be in it. |
+| `structure` | Conversion parameters of an mmCIF backbone (an error for a PDB backbone): `model`, `altloc`, `chain_map` and `selectors`. |
+
+`structure` parameters:
+
+- `model` (1-based) and `altloc` (`highest-occupancy` or `first`) are required when the file
+  has several models or alternate locations, and the call raises otherwise. For a
+  single-model file without alternate locations they are not choices; the record marks
+  them as not explicit.
+- `chain_map` maps a source author chain to the PDB chain. Every author chain that is not
+  one letter or digit needs an entry naming a letter or digit; a chain that already is one
+  keeps its ID. The map must be one-to-one. More than 62 chains cannot be represented and
+  are rejected.
+- `selectors` is `auth` (default) or `label`. In the `auth` scheme `chains_to_design`,
+  `fixed_residues` and `redesigned_residues` are written in author terms: chain, author
+  sequence ID and insertion code as `A12`, `B-3`, `A12B`, or `chain:number` (`TT:2`) for
+  multi-character chains and whenever the plain form is ambiguous. In the `label` scheme
+  residues are `label_asym_id:label_seq_id`. The selectors LigandMPNN reads are
+  `<pdb chain><number><insertion code>`. Author numbers and insertion codes are never
+  renumbered.
+
+A selector that is ambiguous, names no residue, names a residue that is not a protein
+residue (a ligand, an ion, water), repeats a residue, or names a chain without protein
+residues raises `ValueError` naming it.
+
+The converted file is read back before `prepare` returns. Against the source structure it
+must hold the same residues (chain translated, number and insertion code unchanged, same
+residue name), the same atoms (names and elements), coordinates within 0.0005 A of a source
+conformer (half of the 0.001 A PDB grid) and the same count of protein heavy atoms, ligand
+heavy atoms, metal ions, water and hydrogens. Every selector is located again directly in
+the source structure and must name the same residue and CA position in the PDB. Anything
+the PDB cannot hold is rejected and nothing is truncated: residue numbers outside
+-999..9999, residue names over three characters, atom names over four, missing elements,
+coordinates that overflow their columns, more than 99999 records, residues that share a
+chain, number and insertion code, and unmappable chains. A failed call leaves no converted
+file and no record.
+
+### Conversion record
+
+A converted call writes `<workdir>/structure_conversion.json` and carries
+`settings["structure_conversion"] = {"sidecar", "sha256"}`. `collect` adds the file as the
+declared optional role `structure_conversion` and
+`metadata["structure_conversion"]` (source role and mode, source, output and numbering
+digests, record digest). `ligandmpnn.read_conversion(source)` returns a `HandoffRecord` from
+an invocation, a result, an `Artifact` or a path, and verifies the digests; a call with a
+PDB backbone has no record.
+
+The record is a document of `kind` `protrelay.structure-handoff` and `schema_version` 1
+without absolute paths, so its bytes depend only on the inputs and the stated policies:
+
+| Field | Content |
+| --- | --- |
+| `source` | `role`, `tool`, `declared_mode`, `mode`, `file`, `format` and `sha256` of the structure handed over |
+| `output` | `file` and `sha256` of the converted PDB |
+| `policies` | `model`, `altloc` (value, whether the caller set it, models in the input, whether conformers were present), `chain_map` (explicit entries and the applied map) and `selectors` (scheme) |
+| `numbering_sha256` and `conversion.numbering` | the bidirectional table: author and label chain, number and insertion code, residue name and kind, PDB chain, number and insertion code of every residue |
+| `selectors` | each `chains_to_design`, `fixed_residues` and `redesigned_residues` entry as given and as applied, with residue name and author and label identifiers |
+| `verification` | residue count, selector count, the coordinate tolerance and the largest shift, atom counts per category in the source and in the PDB, and the hetero residues |
+| `flags` | `placeholder_backbone`, `predicted_backbone`, `unknown_mode`, `nonstandard_protein_residue:<name>=<count>` and `unrecognized_polymer_residue:<name>=<count>` |
+| `conversion` | the `StructureConversion` of the [conversion library](#handoff-conversion-libraries): chain map, FASTA chain order, protein sequences and policies |
+
+`HandoffRecord.to_pdb_selector(selector)` translates a further selector under the recorded
+scheme, `fasta_chain_order` and `chain_sequences` of `conversion` give the chain order and
+native sequences of the LigandMPNN FASTA.
+
+### Raw native, placeholder and converted PDB
+
+`protrelay.pipeline.handoff.read_placeholder_receipt(receipt, native=None, placeholder=None)`
+reads the `placeholder.json` of BoltzGen (`boltzgen-atom14-UNK`) or PXDesign
+(`pxdesign-xpb-backbone`), selects the producer from its `native_format`, rejects another
+format or schema version, and compares the digests of the files it is given with those the
+receipt names. It returns a `PlaceholderTrace`.
+
+`structure_lineage(result, record)` joins a design `ToolResult` with a conversion record.
+The record's source must be an artifact of the result (role and digest) and the mode the
+record states must equal the effective mode of that role in the result; a placeholder
+recorded as native, or the reverse, raises. A placeholder needs the receipt and
+`native_structure` of the result. The returned `StructureLineage` gives the digests of the
+raw native structure, the placeholder (when the handed file is one) and the PDB, the roles
+that share the handed file's digest, and the steps `derive_placeholder` and
+`convert_to_pdb` with their source and result digests. A structure whose mode is `folded` or
+`unknown` has no raw native digest.
+
+A step that needs native coordinates passes `modes=["raw_native"]`; a step that needs a
+sequence-ready placeholder passes `modes=["placeholder"]`. `export_backbones` takes native
+coordinates only (see [Score where the prediction lives](#score-where-the-prediction-lives)).
+
+### Fixture evidence
+
+The offline tests build the four producers' results on CPU: BoltzGen and PXDesign run their
+real `prepare` and `collect` on a synthetic native output directory, RFD4 and BindCraft2
+results carry their declared raw native role. The fixtures cover multi-character chains,
+negative author numbers, insertion codes, several chains with one sequence, fixed and
+redesigned selectors, a ligand and magnesium, and BoltzGen with and without replaced
+residues. They show that the stages connect and that the digests agree; no native tool ran
+and they say nothing about model behavior.
 
 ## Collect and resume
 
