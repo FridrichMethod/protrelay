@@ -521,7 +521,7 @@ def boltzgen(root: Path, logical: Logical) -> dict:
 def accepted_states() -> dict:
     """Result and attempt states that the readers of the installed build accept.
 
-    Acceptance is probed against a fixed list of plausible state names, so a state added later
+    Acceptance is probed against a fixed list of plausible state names, so a state added
     under one of those names changes the snapshot.
     """
     from protrelay.contracts import Observation

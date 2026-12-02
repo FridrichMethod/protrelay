@@ -58,7 +58,7 @@ def test_old_install_rewrites_and_installed_build_rereads(support, tmp_path):
     support.Sample(out).verify_files()
     _replay_all(support, out, tmp_path)
     committed = json.loads((HERE / "legacy" / "manifest.json").read_text())["expected"]
-    # An install that wrote the committed samples also writes the same identities now.
+    # An install that wrote the committed samples also writes the same identities.
     for key in ("task_id", "protocol_id", "prediction_ids", "score_ids", "score_receipt_sha256"):
         assert manifest["expected"][key] == committed[key], key
 

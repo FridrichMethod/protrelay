@@ -20,7 +20,7 @@ def make(value=1.5, **change):
     return Measurement(**{**fields, **change})
 
 
-def test_the_six_field_construction_of_earlier_builds_still_works():
+def test_the_six_field_construction_reads_as_measured_or_unavailable():
     measured = make(0.0)
     assert (measured.value, measured.availability, measured.reason) == (0.0, "measured", "")
     missing = make(None)

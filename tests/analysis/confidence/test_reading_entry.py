@@ -12,7 +12,7 @@ from protrelay.analysis.measurement import project_confidence
 from protrelay.contracts import Component, Molecule
 from protrelay.tools.fold import NativeConfidence, describe_confidence, esmfold2, read_confidence
 
-# Outputs of the array entry captured before the reading entry existed.
+# Reference outputs of the array entry.
 GOLDEN = json.loads((Path(__file__).parent / "golden_array_entry.json").read_text())
 ENVELOPE = {
     "evaluator",
@@ -625,7 +625,7 @@ def test_repeated_roles_of_a_collected_draw_are_scored_by_instance(tmp_path):
 
 @pytest.mark.parametrize("name", [n for n, spec in CASES.items() if spec.get("plddt", True)])
 def test_measurements_keep_every_golden_scalar_and_its_type(name):
-    """Each scalar of the earlier array entry is one measurement with the same value."""
+    """Each scalar of the array entry is one measurement with the same value."""
     rows = {row.name: row for row in project_confidence(new_entry(CASES[name]))}
     scalars = {key: value for key, value in GOLDEN[name].items() if key in rows}
     assert len(rows) == len(scalars) == 18

@@ -85,7 +85,7 @@ def test_worker_follows_the_form_of_its_request(tmp_path):
     # A restarted worker finds its member records and returns the same document.
     assert run_worker(legacy_manifest) == first
     assert run_worker(tagged_manifest) == second
-    # The earlier form of the bytes: untagged exactly the keys earlier builds wrote.
+    # The untagged form holds exactly the keys of untagged version 1.
     assert sorted(first) == [
         "attempt",
         "protocol_id",

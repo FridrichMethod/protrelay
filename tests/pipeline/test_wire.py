@@ -261,7 +261,7 @@ def test_the_other_members_of_a_score_stay_non_null(tmp_path, field):
         read_scores(path)
 
 
-def test_frozen_writers_keep_the_bytes_of_earlier_builds(tmp_path):
+def test_frozen_writers_keep_the_untagged_version_1_bytes(tmp_path):
     legacy = LEGACY / "scores" / "scores.json"
     rows = read_scores(legacy)
     rewritten = tmp_path / "scores.json"
