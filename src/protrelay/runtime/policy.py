@@ -26,6 +26,7 @@ never fails.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -174,24 +175,60 @@ def declared_capabilities(binding: dict) -> Capabilities:
 
 @dataclass(frozen=True)
 class SourceState:
-    """The git state of a vendor checkout: HEAD, tracked changes and untracked files."""
+    """The git state of a vendor checkout: HEAD, tracked changes and untracked files.
+
+    ``hidden`` lists tracked paths that carry an assume-unchanged or skip-worktree flag. Git
+    does not compare those files with HEAD, so a checkout that has any cannot be proven clean.
+    """
 
     head: str
     modified: tuple[str, ...]
     untracked: tuple[str, ...]
+    hidden: tuple[str, ...] = ()
+
+
+def _git_environment() -> dict[str, str]:
+    """The caller's environment without ``GIT_*`` variables, and without optional index locks."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env["GIT_OPTIONAL_LOCKS"] = "0"
+    return env
 
 
 def source_state(checkout: str | Path) -> SourceState:
-    """Read HEAD, the tracked changes (staged or not) and the untracked, unignored files."""
+    """Read HEAD, the tracked changes (staged or not), the untracked, unignored files and the
+    paths hidden from git's comparison.
+
+    The checkout is only read: git runs without optional locks, so the index is never refreshed
+    or rewritten, and without the checkout's ``core.fsmonitor`` command, so nothing the checkout
+    configures is executed. Inherited ``GIT_*`` variables do not redirect the repository.
+    """
 
     def git(*args):
-        return subprocess.check_output(["git", "-C", str(checkout), *args], text=True, timeout=30)
+        return subprocess.check_output(
+            [
+                "git",
+                "--no-optional-locks",
+                "-c",
+                "core.fsmonitor=false",
+                "-C",
+                str(checkout),
+                *args,
+            ],
+            text=True,
+            timeout=30,
+            env=_git_environment(),
+        )
 
     head = git("rev-parse", "HEAD").strip()
     modified, untracked = [], []
     for line in git("status", "--porcelain", "--untracked-files=all").splitlines():
         (untracked if line.startswith("??") else modified).append(line[3:])
-    return SourceState(head, tuple(modified), tuple(untracked))
+    hidden = []
+    for entry in git("ls-files", "-v", "-z").split("\0"):
+        tag, _, path = entry.partition(" ")
+        if path and (tag.islower() or tag == "S"):  # assume-unchanged, or skip-worktree
+            hidden.append(path)
+    return SourceState(head, tuple(modified), tuple(untracked), tuple(hidden))
 
 
 def check_policy(tool: str, binding: dict, profile: str | None = None) -> dict[str, str]:
@@ -225,7 +262,8 @@ def check_policy(tool: str, binding: dict, profile: str | None = None) -> dict[s
             raise ValueError(f"Source checkout has tracked changes: {list(state.modified)[:5]}")
         if wanted.clean == "all" and state.untracked:
             raise ValueError(f"Source checkout has untracked files: {list(state.untracked)[:5]}")
-        report["clean"] = "verified"
+        # Git does not compare a hidden file with HEAD, so cleanliness is the binding's word.
+        report["clean"] = "unverifiable" if state.hidden else "verified"
     for name, value, guarded in (
         ("imports", wanted.imports, guards.imports),
         ("assets", wanted.assets, guards.assets),

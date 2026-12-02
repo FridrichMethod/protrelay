@@ -198,7 +198,7 @@ network modes (`msa` for ColabFold). A binding states what its installation guar
 
 | Key | Meaning |
 | --- | --- |
-| `clean` | `tracked`: no modified or staged tracked file at HEAD. `all`: additionally no untracked file that git does not ignore. Needs `source.checkout`. |
+| `clean` | `tracked`: no modified or staged tracked file at HEAD. `all`: additionally no untracked file that git does not ignore. Needs `source.checkout`. The host reads the checkout with git's optional locks and `core.fsmonitor` disabled and without inherited `GIT_*` variables, so the check never rewrites the index or runs a command the checkout configures. A checkout with an assume-unchanged or skip-worktree tracked file is reported `unverifiable`, because git does not compare those files with HEAD. |
 | `imports` | `checkout`: the vendor package is imported from the bound checkout. |
 | `assets` | `consumed`: the native process reads exactly the bound asset files. |
 | `offline` | The installation holds every file the run needs. A tool with a network mode (ColabFold) also needs `native.offline` true, its cache-only option. |
@@ -207,7 +207,7 @@ network modes (`msa` for ColabFold). A binding states what its installation guar
 
 `protrelay.runtime.policy.check_policy(tool, binding, profile)` applies them. The legacy
 profile (`None`) checks nothing. A shard with `execution_mode` `validated` selects the
-`validated` profile: the worker verifies `clean` on the host and rejects contradictions
+`validated` profile: the worker verifies `clean` on the host (`verified`, or `unverifiable` for a checkout with hidden tracked files) and rejects contradictions
 before launch, and reports `imports`, `assets` and `offline` as `declared` where the tool's own guard
 (or, for `offline`, its checked cache-only option) covers them and `unverifiable` where
 nothing does. A capability the binding does not declare is `not declared` and never fails. A binding without capability declarations keeps its legacy behavior.

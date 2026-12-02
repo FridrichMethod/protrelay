@@ -6,9 +6,11 @@ repositories created by the test; no vendor process starts.
 
 import contextlib
 import json
+import os
 import re
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -257,6 +259,56 @@ def test_source_state_separates_tracked_untracked_and_ignored(checkout):
     assert policy.source_state(checkout).modified == ("tracked.py",)
     git(checkout, "add", "tracked.py")
     assert policy.source_state(checkout).modified == ("tracked.py",)
+
+
+def hide(root, flag):
+    git(root, "update-index", flag, "tracked.py")
+    (root / "tracked.py").write_text("x = 2\n")
+
+
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_a_modified_file_hidden_from_status_is_reported_not_verified(checkout, flag):
+    hide(checkout, flag)
+    assert policy.source_state(checkout).modified == ()
+    assert policy.source_state(checkout).hidden == ("tracked.py",)
+    report = policy.check_policy("opendde", binding(checkout, clean="tracked"), "validated")
+    assert report["clean"] == "unverifiable"
+
+
+def test_a_clean_checkout_has_no_hidden_entries(checkout):
+    assert policy.source_state(checkout).hidden == ()
+
+
+def test_source_state_never_runs_the_checkouts_fsmonitor(checkout, tmp_path):
+    marker = tmp_path / "ran"
+    hook = tmp_path / "hook.sh"
+    hook.write_text(f"#!/bin/sh\ntouch {marker}\nprintf '\\0'\n")
+    hook.chmod(0o755)
+    git(checkout, "config", "core.fsmonitor", str(hook))
+    (checkout / "tracked.py").write_text("x = 3\n")
+    assert policy.source_state(checkout).modified == ("tracked.py",)
+    assert not marker.exists()
+
+
+def test_source_state_does_not_touch_the_index(checkout):
+    index = checkout / ".git" / "index"
+    # Stale the stat cache so that a plain `git status` would refresh and rewrite the index.
+    os.utime(checkout / "tracked.py", (1, 1))
+    before = (index.read_bytes(), index.stat().st_mtime_ns)
+    time.sleep(0.05)
+    policy.source_state(checkout)
+    policy.check_policy("opendde", binding(checkout, clean="all"), "validated")
+    assert (index.read_bytes(), index.stat().st_mtime_ns) == before
+
+
+def test_source_state_ignores_inherited_git_environment(checkout, tmp_path, monkeypatch):
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-q")
+    expected = policy.SourceState(head(checkout), (), ())
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(other / "index"))
+    assert policy.source_state(checkout) == expected
 
 
 # Declared capabilities
