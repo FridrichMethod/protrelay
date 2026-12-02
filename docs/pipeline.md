@@ -283,7 +283,7 @@ and they say nothing about model behavior.
 `protrelay.pipeline.sequences.sequence_view(result, *, chain_order=None, designed_chains=None,
 record=None, seed=None)` reads the FASTA artifacts of a collected LigandMPNN result and
 returns an immutable `SequenceView`. It is computed when called: nothing is stored into the
-result, its files or its metadata, and results written earlier read the same way. The module
+result, its files or its metadata, and every collected result reads the same way. The module
 is not exported from `protrelay.pipeline`.
 
 Each file is selected with `select_artifact`, so a file that changed since collection
@@ -478,7 +478,7 @@ kind)` returns the explicit form.
 
 ### Inventory
 
-| Kind | Document | Written by | Read by | Tag today |
+| Kind | Document | Written by | Read by | Tag |
 | --- | --- | --- | --- | --- |
 | `shard` | Registered shard, worker `request.json`, `Coordinator` shard row | the consumer, `Coordinator.register` | `members_of`, `run_worker`, `Coordinator` | `schema_version` 1; `kind` only in the explicit form |
 | `worker_result` | Worker `results.json`, `partial_return`, checkpoint `return.json`, Kit return, local failure envelope | worker, `checkpoint_return`, `collect_returns`, local backend | `read_worker_results`, `read_checkpoint`, `Coordinator.accept_return` | `schema_version` 1; `kind` when the worker's request is explicit (Kit and local failure envelopes are untagged) |
@@ -486,7 +486,7 @@ kind)` returns the explicit form.
 | `score_batch` | Score receipt | `write_scores` | `read_scores` | `schema_version` 1; `kind` with `tagged=True` |
 | `staged_parents` | Staged bundle `manifest.json` | `stage_parents`, `export_backbones` | `read_staged_parents` | `schema_version` 1; `kind` with `tagged=True` |
 | `observation_summary` | Observation denominators | `observation_summary` | `read_observation_summary` | `schema_version` 1; `kind` with `tagged=True` |
-| `measurement_set` | Sidecar of Measurement records | `measurement_document` | `read_measurement_document` | `kind` always (a new document; an untagged one is refused) |
+| `measurement_set` | Sidecar of Measurement records | `measurement_document` | `read_measurement_document` | `kind` always (an untagged one is refused) |
 | `result_manifest` | `ResultStore` result and attempt manifest | `ResultStore.ingest` | `ResultStore.manifest`, `view` | `schema_version` 1; `kind` only in `view` |
 
 Documents outside these kinds keep their own readers. Prepared records
@@ -548,4 +548,4 @@ the caller chooses for it:
 New provenance belongs in such a view or in an independent file next to the document, never in a
 terminal row that was already published. A repeated ingest of the same evidence leaves the stored
 bytes alone, and different artifact bytes, roles or scientific metadata for the same member and
-protocol still raise `Conflicting terminal results`.
+protocol raise `Conflicting terminal results`.

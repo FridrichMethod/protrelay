@@ -1,7 +1,7 @@
 # Compatibility gate
 
 `tests/compat` compares the installed distribution with the bytes and documents
-written by an earlier build. It runs inside `make check` on CPU fixtures. It
+written by the legacy writer. It runs inside `make check` on CPU fixtures. It
 shows that identities, frozen files and archived documents have not moved. It
 does not qualify native or GPU execution.
 
@@ -44,7 +44,7 @@ state or lock file differs.
 | Area | Difference | Effect on a legacy input |
 | --- | --- | --- |
 | `revisions.py`, every `lock.json` | The tool locks use schema 2: a list of registered revisions selected by the full source SHA | A legacy revision stays registered with the same models, environment profiles and guarded hashes |
-| `execution/worker.py`, `execution/protocol.py` | The worker calls `check_source_revision` after `check_binding` | A binding without `source.checkout` or `source.revision` runs as before. A checkout at an unregistered revision, or a binding whose `source.revision` and `native.source_sha` (or the two model names) disagree, is refused before preparation |
+| `execution/worker.py`, `execution/protocol.py` | The worker calls `check_source_revision` after `check_binding` | A binding without `source.checkout` or `source.revision` runs unchanged. A checkout at an unregistered revision, or a binding whose `source.revision` and `native.source_sha` (or the two model names) disagree, is refused before preparation |
 | `tools/design/boltzgen` | The vendor hashes in the controls come from the guarded files of the selected revision instead of an in-code table | The hashes and the controls bytes are the same |
 | `tools/*/__init__.py`, `ADAPTER_API` | Adapters name the registry levels they serve and select a revision, by `runtime.source_sha` or as the only registered one | A spec without `source_sha` selects the legacy revision only while it is the sole registered revision; with two revisions it must declare `source_sha` |
 | `provision.py`, `cli.py` | `install_plan` lists the registered revisions and `install_runtime` requires the checkout at a registered revision that declares the profile | `locked_profiles` and the resolution directories are unchanged; the plan carries `revisions` instead of `source_sha` |

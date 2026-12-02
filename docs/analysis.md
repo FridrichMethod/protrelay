@@ -132,7 +132,7 @@ holds the map of `cluster_foldseek` under `assignments` and the record of the ru
 | `inputs` | One row for each member in member order: `member`, structure `sha256`, `chain` and the `author_residues` extracted in order |
 | `input_set_digest` | The identity digest of the `inputs` rows, independent of the order the caller listed the members |
 
-`cluster_foldseek` returns the plain map as before and neither hashes nor probes the
+`cluster_foldseek` returns the plain map unchanged and neither hashes nor probes the
 executable. The report is a separate record; store it next to the clustering result, not
 inside a published row.
 

@@ -210,6 +210,5 @@ profile (`None`) checks nothing. A shard with `execution_mode` `validated` selec
 `validated` profile: the worker verifies `clean` on the host and rejects contradictions
 before launch, and reports `imports`, `assets` and `offline` as `declared` where the tool's own guard
 (or, for `offline`, its checked cache-only option) covers them and `unverifiable` where
-nothing does. A capability the binding does not declare
-is `not declared` and never fails. Existing bindings carry none, so they behave as they did.
-`Binding.check_source` still compares HEAD only.
+nothing does. A capability the binding does not declare is `not declared` and never fails. A binding without capability declarations keeps its legacy behavior.
+`Binding.check_source` compares HEAD only.

@@ -69,7 +69,7 @@ different digests are rejected.
 
 `Coordinator.register`, `task_identity`, `protrelay worker` and the worker's preparation
 step each enforce the binding, and the worker prepares the canonical specification.
-Direct calls to an adapter's `prepare` still accept local filesystem paths.
+Direct calls to an adapter's `prepare` accept local filesystem paths.
 
 `protrelay.execution.protocol.input_evidence(shard)` reports the declared slots of a
 shard with their state (`bound`, `inline` or `unbound`), role and digest. A validated
@@ -165,7 +165,7 @@ setting yields `producer_cannot_observe`, not consistency.
 
 ## Direct preparation
 
-An adapter's `prepare` still accepts local paths and needs no binding or protocol. The
+An adapter's `prepare` accepts local paths and needs no binding or protocol. The
 alignment runs only in validated mode. A legacy shard that names a bare file or a directory
 keeps its identity and runs, and `input_evidence` labels it `no content-verification
 evidence`.

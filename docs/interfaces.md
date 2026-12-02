@@ -253,4 +253,3 @@ The suite does not prove:
 - scheduler behavior of any site.
 
 Real hardware coverage is a separate qualification record.
-
