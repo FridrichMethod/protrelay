@@ -180,8 +180,12 @@ without verification. `tool` is an execution label and defaults to the result's 
 - Two roles on one physical file are two artifacts. BoltzGen without placeholder residues
   emits `native_structure` and `backbone` with one path and digest: `role=` selects either,
   `kind="structure", mode="raw_native"` selects `native_structure` and `mode="placeholder"`
-  selects `backbone`. `Selected.is_placeholder` is true for a `placeholder` role unless the
-  result's `sequence_is_placeholder` is false.
+  selects `backbone`. `Selected.is_placeholder` is true for a `placeholder` role unless two
+  things agree: the result's `sequence_is_placeholder` is false and the file has the digest of
+  the result's raw native structure (`Selected.native_sha256`). The flag alone never makes a
+  file native, so a PXDesign `backbone`, whose residues are always replaced, and a BoltzGen
+  `backbone` that differs from its `native_structure` stay placeholders whatever the metadata
+  says, and a result without a `native_structure` cannot show that its `backbone` is native.
 - `declared_roles(tool, kind=None, mode=None)` lists the declared role names and templates
   of a content class. A `return_checkpoint` role list accepts exact names and these
   templates (see [execution](execution.md)).

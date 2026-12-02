@@ -44,7 +44,8 @@ class Selected:
     ``dimensions`` the values the role name carries (``{"draw": "1"}``), ``mode`` and
     ``kind`` the declared ones, and ``path`` the verified local file. ``placeholder_flag``
     is the result's ``sequence_is_placeholder`` metadata when the selection came from a
-    ``ToolResult`` that has it.
+    ``ToolResult`` that has it, and ``native_sha256`` the digest of the one raw native
+    structure of that result (``None`` when it has none or several).
     """
 
     artifact: Artifact
@@ -52,6 +53,7 @@ class Selected:
     dimensions: dict[str, str] = field(default_factory=dict)
     path: Path | None = None
     placeholder_flag: bool | None = None
+    native_sha256: str | None = None
 
     @property
     def role(self) -> str:
@@ -69,11 +71,29 @@ class Selected:
     def is_placeholder(self) -> bool:
         """True when the file is a sequence-ready placeholder rather than native coordinates.
 
-        A role of mode ``placeholder`` holds a placeholder unless the result says that no
-        residue was replaced (``sequence_is_placeholder`` is false); the file is then the
-        native file itself.
+        A role of mode ``placeholder`` holds a placeholder unless two things agree: the result
+        says that no residue was replaced (``sequence_is_placeholder`` is false) and the file
+        has the digest of the result's raw native structure, so it is that file under a second
+        role. The flag alone, which a metadata edit can change, never makes a file native.
         """
-        return self.mode == "placeholder" and self.placeholder_flag is not False
+        if self.mode != "placeholder":
+            return False
+        return not (self.placeholder_flag is False and self.native_sha256 == self.artifact.sha256)
+
+
+def _native_digest(declaration, artifacts: Iterable[Artifact]) -> str | None:
+    """The digest of the one artifact that the declaration lists as a raw native structure."""
+    if declaration is None:
+        return None
+    digests = set()
+    for artifact in artifacts:
+        try:
+            output, _ = declaration.output(artifact.role)
+        except KeyError:
+            continue
+        if (output.kind, output.mode) == ("structure", "raw_native"):
+            digests.add(artifact.sha256)
+    return digests.pop() if len(digests) == 1 else None
 
 
 def _describe(role, kind, mode, dimensions, alias_format):
@@ -115,6 +135,7 @@ def select_artifacts(
     else:
         artifacts, flag = tuple(source), None
     declaration = _declaration(tool)
+    native = _native_digest(declaration, artifacts)
     wanted = {k: str(v) for k, v in dimensions.items()}
     if (kind or mode or wanted or alias_format) and declaration is None:
         raise ValueError(f"Selecting by declared purpose needs a known tool, not {tool!r}")
@@ -150,7 +171,7 @@ def select_artifacts(
             continue
         if any(values.get(k) != v for k, v in wanted.items()):
             continue
-        found.append(Selected(artifact, output, values, None, flag))
+        found.append(Selected(artifact, output, values, None, flag, native))
     return found
 
 
@@ -194,7 +215,12 @@ def select_artifact(
     artifacts = source.artifacts if isinstance(source, ToolResult) else source
     path = stage_inputs(artifacts, [chosen.artifact.role])[chosen.artifact.role]
     return Selected(
-        chosen.artifact, chosen.output, chosen.dimensions, path, chosen.placeholder_flag
+        chosen.artifact,
+        chosen.output,
+        chosen.dimensions,
+        path,
+        chosen.placeholder_flag,
+        chosen.native_sha256,
     )
 
 

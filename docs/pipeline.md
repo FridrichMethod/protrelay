@@ -167,7 +167,7 @@ Which file is the backbone depends on the producer:
 | --- | --- | --- | --- |
 | RFD4 | `backbone` | raw native | the designed trajectory geometry |
 | BindCraft2 | `ranked_structure_{index}` | raw native | one ranked complex |
-| BoltzGen | `backbone` | placeholder | the native file with free `UNK` residues renamed `ALA`; when no residue was replaced it is the native file itself (`sequence_is_placeholder` false) |
+| BoltzGen | `backbone` | placeholder | the native file with free `UNK` residues renamed `ALA`; when no residue was replaced it is the native file itself, which the result shows by `sequence_is_placeholder` false and a `backbone` digest equal to that of `native_structure` |
 | BoltzGen | `native_structure` | raw native | the native file, which keeps the `UNK` residues |
 | PXDesign | `backbone` | placeholder | the native file with `xpb` residues renamed `GLY`, always |
 | PXDesign | `native_structure` | raw native | the native file with `xpb` residues |
@@ -179,7 +179,10 @@ modes=None)` turns the verified selection into the specification entries below;
 `origin_of(selected, tool=None)` returns the `backbone_origin` mapping alone and
 `require_modes(selected_or_origin, modes, step=...)` the mode check. The effective mode of a
 BoltzGen `backbone` that no residue replaced is `raw_native`; its declared mode stays
-`placeholder`.
+`placeholder`. The effective mode follows the files of the result: a `placeholder` role is
+`raw_native` only when `sequence_is_placeholder` is false and the file has the digest of the
+result's `native_structure`, so editing the metadata flag cannot turn a placeholder into a raw
+native structure (a PXDesign `backbone` never is one).
 
 ```python
 from protrelay.pipeline import backbone_input, select_artifact
