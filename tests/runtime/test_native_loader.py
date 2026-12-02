@@ -223,26 +223,44 @@ def test_a_member_that_raises_ends_the_interpreter_and_the_rest_run_in_a_new_one
 
 
 def test_partial_return_publishes_each_member_before_the_batch_ends(tmp_path):
+    # A member that follows another waits until the parent has published the earlier one. A
+    # publication deferred to the end of the batch, or of the group that crashed, is never seen.
     module = tmp_path / "_partial.py"
     module.write_text(
-        "import os\n"
+        "import os, time\n"
         "class Adapter:\n"
         "    def __init__(self, request): pass\n"
         "    def predict(self, request):\n"
-        "        if request['settings'].get('crash'): os._exit(9)\n"
-        "        return {}\n"
+        "        settings = request['settings']\n"
+        "        if settings.get('crash'): os._exit(9)\n"
+        "        marker = settings.get('after')\n"
+        "        if marker is None: return {}\n"
+        "        deadline = time.monotonic() + 5\n"
+        "        while not os.path.exists(marker) and time.monotonic() < deadline:\n"
+        "            time.sleep(0.01)\n"
+        "        return {'published_before_start': os.path.exists(marker)}\n"
     )
+
+    def marker(index):
+        return str(tmp_path / f"published-{index}")
+
     members = [
         member(tmp_path, module, 1),
-        member(tmp_path, module, 2),
+        member(tmp_path, module, 2, after=marker(0)),
         member(tmp_path, module, 3, crash=True),
-        member(tmp_path, module, 4),
+        member(tmp_path, module, 4, after=marker(2)),
     ]
     seen = []
-    run_resident(
-        BINDING, members, timeout=20, on_result=lambda i, r: seen.append((i, r.returncode))
-    )
+
+    def publish(index, run):
+        seen.append((index, run.returncode))
+        Path(marker(index)).write_text("")
+
+    runs = run_resident(BINDING, members, timeout=60, on_result=publish)
     assert seen == [(0, 0), (1, 0), (2, 9), (3, 0)]
+    assert [r.returncode for r in runs] == [0, 0, 9, 0]
+    for index in (1, 3):
+        assert runs[index].provenance["resident"]["metrics"] == {"published_before_start": True}
 
 
 def test_pxdesign_entry_loads_its_resident_module_through_the_shared_loader(tmp_path):

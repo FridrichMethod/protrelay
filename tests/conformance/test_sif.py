@@ -4,6 +4,7 @@ A stand-in image file takes the place of a SIF; nothing runs, apptainer is never
 """
 
 import hashlib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -85,3 +86,53 @@ def test_an_input_outside_every_mount_is_refused(recorded, tmp_path):
     )
     with pytest.raises(ValueError, match="no SIF mount"):
         command(binding, outside)
+
+
+# The vendor and site locations a fixture names are outside the working root. A deployment
+# mounts them; each prepared invocation then translates into the container view.
+MOUNTED = ("bindcraft2", "saprotdg")
+
+
+def relocated(invocation, root, tmp_path):
+    """The invocation with every vendor path that does not exist replaced by a stand-in."""
+    vendor, argv = [], []
+    for word in invocation.argv:
+        if outside(word, root):
+            path = Path(word)
+            if not path.exists():
+                path = tmp_path / "vendor" / word.lstrip("/")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch() if path.suffix else path.mkdir(exist_ok=True)
+            vendor.append(str(path))
+            word = str(path)
+        argv.append(word)
+    return replace(invocation, argv=tuple(argv)), vendor
+
+
+@pytest.mark.parametrize("label", MOUNTED)
+def test_vendor_paths_translate_through_the_mounts_a_deployment_declares(
+    label, recorded, tmp_path
+):
+    root = common_root(recorded)
+    bare = sif(tmp_path, root)
+    for original in recorded[label]["prepared"]:
+        invocation, vendor = relocated(original, root, tmp_path)
+        assert vendor, label
+        with pytest.raises(ValueError, match="no SIF mount"):
+            command(bare, invocation)
+        guests = {path: f"/vendor/{n}" for n, path in enumerate(dict.fromkeys(vendor))}
+        mounts = tuple(Mount(path, guest) for path, guest in guests.items())
+        binding = replace(bare, mounts=(*bare.mounts, *mounts))
+        check_writable(binding, invocation)
+        argv = command(binding, invocation)
+        assert argv[:2] == ["apptainer", "exec"]
+        binds = [argv[i + 1] for i, word in enumerate(argv) if word == "--bind"]
+        tail = argv[argv.index(binding.image) + 1 :]
+        for path, guest in guests.items():
+            assert f"{path}:{guest}:ro" in binds
+            assert guest in tail and path not in tail
+        # The packaged driver is reached through the read-only resource mount.
+        assert f"{PACKAGE}:/opt/protrelay-resources:ro" in binds
+        (driver,) = [w for w in invocation.argv if w.startswith(str(PACKAGE))]
+        assert str("/opt/protrelay-resources" / Path(driver).relative_to(PACKAGE)) in tail
+        assert not any(str(PACKAGE) in word for word in tail), tail

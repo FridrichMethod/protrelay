@@ -28,17 +28,42 @@ def test_fourteen_execution_labels_cover_twelve_adapter_packages():
     assert set(contract.PACKAGES) == {m.rsplit(".", 1)[1] for m in tools.TOOLS.values()}
 
 
+def exported(source):
+    """Names a module defines, imports or assigns at its top level."""
+    names = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names.update((a.asname or a.name).split(".")[0] for a in node.names)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names.update(t.id for t in targets if isinstance(t, ast.Name))
+    return names
+
+
+@pytest.mark.parametrize(
+    ("source", "admitted"),
+    [
+        ("def prepare(spec, workdir): ...\ndef collect(inv, member): ...\n", True),
+        ("from ._impl import prepare, collect\n", True),
+        ("from ._impl import prepare as prepare, build as collect\n", True),
+        ("from . import _impl\nprepare = _impl.prepare\ncollect = _impl.collect\n", True),
+        ("from ._impl import prepare\n", False),
+        ("from ._impl import _prepare as helper, collect_all\n", False),
+        ("DECLARATION = None\n", False),
+    ],
+)
+def test_the_admission_scan_sees_defined_and_re_exported_entry_points(source, admitted):
+    assert ({"prepare", "collect"} <= exported(source)) is admitted
+
+
 def test_a_new_adapter_package_is_admitted_only_when_every_table_names_it():
     """Scan the installed tool tree for packages that export prepare and collect."""
     root = Path(tools.__file__).resolve().parent
     found = set()
     for init in root.glob("*/*/__init__.py"):
-        names = {
-            n.name
-            for n in ast.parse(init.read_text(encoding="utf-8")).body
-            if isinstance(n, ast.FunctionDef)
-        }
-        if {"prepare", "collect"} <= names:
+        if {"prepare", "collect"} <= exported(init.read_text(encoding="utf-8")):
             found.add(init.parent.name)
     assert found == set(contract.PACKAGES)
     for package in found:
