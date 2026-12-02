@@ -108,19 +108,18 @@ def _check_asym_ids(tokens):
 
 
 def _check_role_labels(tokens, roles):
-    """A role label on a token must be the key that `roles` assigns to the token's chain.
+    """Every token carries a role label, and the label agrees with `roles`.
 
     `roles` maps reader keys to chain IDs. A label that is a key must map to the chain
     of its token, so exchanged labels are refused. Repeated roles are addressed by
     instance ID (every key equals its chain); a label that is not a key is then a
     molecular role, which the instance map of `read_confidence` and `collect` checks.
-    A token without a label is accepted.
+    A label that is absent, null, not a string or empty is refused in both modes: a
+    token without a role would silently drop out of every role selection.
     """
     by_instance = all(key == chain for key, chain in roles.items())
     for token in tokens:
         label = token.get("role")
-        if label is None:
-            continue
         if not isinstance(label, str) or not label:
             known = False
         elif label in roles:

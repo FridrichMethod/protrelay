@@ -132,6 +132,7 @@ def test_charged_chiral_readback_per_instance(tmp_path, adapter):
             tokens.append(
                 {
                     "chain": chain,
+                    "role": "lig",
                     "ccd": residue,
                     "native_token_index": index,
                     "polymer": "ligand",

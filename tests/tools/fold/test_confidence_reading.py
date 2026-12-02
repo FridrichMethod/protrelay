@@ -152,15 +152,34 @@ def test_esmfold2_reader_itself_refuses_exchanged_or_unknown_role_labels(tmp_pat
     Path(inv.expected["confidence"]).write_text(json.dumps(esmfold2_sidecar(roles=("B", "A"))))
     with pytest.raises(ValueError, match="role label"):
         esmfold2_reader(inv, {"A": "A", "B": "B"})
-    for label in ("", None, 3):
+    for label in ("", None, 3, True, 1.5, {"role": "enzyme"}):
         Path(inv.expected["confidence"]).write_text(
             json.dumps(esmfold2_sidecar(roles=("enzyme", label)))
         )
-        if label is None:
-            assert len(esmfold2_reader(inv, {"A": "A", "B": "B"}).tokens) == 2
+        with pytest.raises(ValueError, match="role label"):
+            esmfold2_reader(inv, {"A": "A", "B": "B"})
+
+
+@pytest.mark.parametrize("mode", ["role", "instance"])
+@pytest.mark.parametrize("which", [(0,), (1,), (0, 1)], ids=["first", "second", "all"])
+@pytest.mark.parametrize("label", ["null", "absent", "empty", "integer", "list"])
+def test_esmfold2_reader_requires_a_string_label_on_every_token(tmp_path, mode, which, label):
+    molecule = two_proteins() if mode == "role" else two_proteins("enzyme", "enzyme")
+    keys = ("binder", "target") if mode == "role" else ("enzyme", "enzyme")
+    roles = {"binder": "A", "target": "B"} if mode == "role" else {"A": "A", "B": "B"}
+    sidecar = esmfold2_sidecar(roles=keys)
+    for index in which:
+        token = sidecar["tokens"][index]
+        if label == "absent":
+            del token["role"]
         else:
-            with pytest.raises(ValueError, match="role label"):
-                esmfold2_reader(inv, {"A": "A", "B": "B"})
+            token["role"] = {"null": None, "empty": "", "integer": 3, "list": ["x"]}[label]
+    inv = esmfold2_group(tmp_path, molecule, sidecar)
+    with pytest.raises(ValueError, match="role label"):
+        esmfold2_reader(inv, roles)
+    result = esmfold2.collect(inv, "m")
+    assert result.state == "failed"
+    assert result.metadata["draws"][0]["error"]
 
 
 def test_esmfold2_native_asym_ids_name_one_chain_each(tmp_path):
@@ -275,13 +294,26 @@ def test_exchanged_role_is_rejected_by_read_confidence_even_on_a_forged_result(t
         read_confidence(result, 0, instances=two_proteins())
 
 
-def test_missing_role_labels_are_rebuilt_from_the_instance_map(tmp_path):
+def test_a_sidecar_without_role_labels_is_not_read(tmp_path):
+    inv = esmfold2_group(tmp_path, two_proteins())
+    result = esmfold2.collect(inv, "m")
+    assert result.state == "complete"
     sidecar = esmfold2_sidecar()
     for token in sidecar["tokens"]:
         del token["role"]
-    inv = esmfold2_group(tmp_path, two_proteins(), sidecar)
-    reading = read_confidence(esmfold2.collect(inv, "m"), 0, instances=two_proteins())
-    assert [t["role"] for t in reading.native.tokens] == ["binder", "target"]
+    Path(inv.expected["confidence"]).write_text(json.dumps(sidecar))
+    failed = esmfold2.collect(inv, "m")
+    assert failed.state == "failed"
+    assert "role label" in failed.metadata["draws"][0]["error"]
+    forged = ToolResult(
+        result.member_id,
+        result.tool,
+        "complete",
+        tuple(type(a).from_path(a.role, Path(a.path)) for a in result.artifacts),
+        result.metadata,
+    )
+    with pytest.raises(ValueError, match="role label"):
+        read_confidence(forged, 0, instances=two_proteins())
 
 
 def test_repeated_protein_roles_are_addressed_by_instance(tmp_path):
