@@ -32,9 +32,12 @@ NO_EVIDENCE = "no content-verification evidence"
 VERIFIED = "declared file slots bound to input digests"
 # Suffixes that mark a string inside an inline document as a reference to a scientific file.
 FILE_SUFFIXES = frozenset(
-    (".cif", ".mmcif", ".pdb", ".ent", ".a3m", ".sto", ".hhr", ".fasta", ".fa")
-    + (".yaml", ".yml", ".json", ".csv", ".npz", ".pt", ".ckpt")
+    (".cif", ".mmcif", ".pdb", ".ent", ".a3m", ".a2m", ".sto", ".hhr", ".fasta", ".fa", ".faa")
+    + (".sdf", ".mol2", ".yaml", ".yml", ".json", ".csv", ".tsv", ".txt")
+    + (".npy", ".npz", ".pt", ".pth", ".pkl", ".pickle", ".ckpt", ".safetensors")
 )
+# A compression suffix after one of FILE_SUFFIXES marks the same file (``model.a3m.gz``).
+COMPRESSION_SUFFIXES = frozenset((".gz", ".bz2", ".xz", ".zst"))
 
 
 def execution_mode(shard):
@@ -86,7 +89,13 @@ def _slots(tool):
 
 
 def _looks_like_path(text):
-    return text.startswith(("/", "./", "../", "~")) or Path(text).suffix.lower() in FILE_SUFFIXES
+    """Decide by form: a path prefix, or a file suffix with an optional compression suffix."""
+    if text.startswith(("/", "./", "../", "~")):
+        return True
+    path = Path(text)
+    if path.suffix.lower() in COMPRESSION_SUFFIXES:
+        path = path.with_suffix("")
+    return path.suffix.lower() in FILE_SUFFIXES
 
 
 def _check_inline_paths(value, by_path, where):

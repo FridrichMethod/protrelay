@@ -61,8 +61,12 @@ slot must be present, and an inline mapping or list is accepted only for slots t
 declare `inline`. A locator is canonicalized to its `$artifact` reference, so the task ID
 depends on role, digest and the canonical specification, not on where the file lives.
 A string inside an accepted inline mapping or list is checked as well: a value that starts
-with `/`, `./`, `../` or `~`, or ends in a structure, alignment, YAML, JSON or array
-suffix, must be an `$artifact` reference or equal the `path` of a declared input.
+with `/`, `./`, `../` or `~`, or ends in a structure, alignment, sequence, molecule, YAML,
+JSON, table, text, array or checkpoint suffix (`protocol.FILE_SUFFIXES`, optionally followed
+by `.gz`, `.bz2`, `.xz` or `.zst`), must be an `$artifact` reference or equal the `path` of
+a declared input. Inline path detection is by form, not by existence: a string that merely
+contains `/` is not refused, and a file named by a string of another form is not part of the
+task identity. Declare every file the task reads as an input.
 One physical path declared under two roles is ambiguous: write explicit `$artifact`
 references, which give the same ID for any input order. Two roles at one path with
 different digests are rejected.

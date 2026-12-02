@@ -291,6 +291,31 @@ def test_validated_rejects_a_path_nested_in_an_inline_document(tool, locator):
         task_identity(design(tool, NESTED[tool](locator)))
 
 
+UNDECLARED_NAMES = (
+    "t.sdf t.mol2 w.npy w.npz w.pth w.pt w.pkl w.pickle m.a2m m.a3m s.faa s.fa s.fasta "
+    "x.tsv x.csv x.txt x.json x.yaml x.yml w.ckpt w.safetensors T.PDB"
+).split()
+
+
+@pytest.mark.parametrize("name", UNDECLARED_NAMES)
+def test_inline_path_detection_covers_common_scientific_suffixes(name):
+    with pytest.raises(ValueError, match="Unbound scientific file input"):
+        task_identity(design("boltzgen", NESTED["boltzgen"](name)))
+
+
+@pytest.mark.parametrize("compression", [".gz", ".bz2", ".xz", ".zst", ".GZ"])
+@pytest.mark.parametrize("name", ["t.cif", "m.a3m", "w.npz", "x.json", "t.sdf"])
+def test_inline_path_detection_sees_through_compression_suffixes(name, compression):
+    with pytest.raises(ValueError, match="Unbound scientific file input"):
+        task_identity(design("boltzgen", NESTED["boltzgen"](name + compression)))
+
+
+@pytest.mark.parametrize("value", ["sub/name", "A1-5/10-20", "model.gz", "v1.2", "tool/x", "1.5"])
+def test_inline_path_detection_is_by_form_not_by_slash(value):
+    spec = {"native": {"entities": [{"protein": {"id": value, "sequence": "80..140"}}]}}
+    assert task_identity(design("boltzgen", spec))
+
+
 @pytest.mark.parametrize("tool", sorted(NESTED))
 def test_nested_document_paths_bind_to_declared_inputs(tool):
     declared = [item("target", "/staged/t.cif", b"one")]
