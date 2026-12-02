@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import numbers
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -132,7 +133,24 @@ class Measurement:
     reason: str = ""
 
     def __post_init__(self):
+        self._normalize()
+
+    def __setstate__(self, state):
+        # A record pickled with the six original fields has no availability or reason; the
+        # class defaults stand in for them and _normalize derives the availability.
+        self.__dict__.update(state)
+        self._normalize()
+
+    def _normalize(self):
         value = self.value
+        # Integral and Real include the numpy integer and floating scalars. They are stored
+        # as int and float, so a record compares and serializes like one built from Python
+        # numbers. A bool, NaN and infinity are not values.
+        if value is not None and not isinstance(value, bool):
+            if isinstance(value, numbers.Integral):
+                value = int(value)
+            elif isinstance(value, numbers.Real):
+                value = float(value)
         if value is not None and not is_number(value):
             raise ValueError(f"Measurement {self.name!r} needs a finite number or None")
         state = self.availability or ("measured" if value is not None else "unavailable")
@@ -143,4 +161,5 @@ class Measurement:
                 f"Measurement {self.name!r} is {state} and must "
                 + ("have a value" if state == "measured" else "have no value")
             )
+        object.__setattr__(self, "value", value)
         object.__setattr__(self, "availability", state)

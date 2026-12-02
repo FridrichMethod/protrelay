@@ -168,6 +168,21 @@ selects no row for the direction; both leave the record in the denominator as `u
 A record built from six fields reads as `measured` for a value and as
 `unavailable` for `None`.
 
+A `Measurement` validates when it is built. A value is `None` or a finite integer or
+floating-point number; numpy integer and floating scalars (`np.int64`, `np.float32`,
+`np.float64`) are accepted and stored as Python `int` and `float`, so a numpy value and the
+Python number it stands for give equal records, equal documents and equal identities. A
+`bool` (including `np.bool_`), NaN and infinity are refused, and so is an integer beyond the
+float range. The availability must agree with the value, so
+`dataclasses.replace(record, value=None)` of a measured record raises; change the value and
+the `availability` together. A record pickled with the six original fields (no `availability`
+or `reason`) unpickles as `measured` for a value and `unavailable` for `None`, with an empty
+reason; a pickled state that is not a valid record is refused. `dataclasses.asdict` of a
+record has eight members (`name`, `value`, `units`, `evaluator`, `parameters`, `inputs`,
+`availability`, `reason`). A record whose digest or identity is persisted uses the wire
+document form of `measurement_document`, which carries the same eight members and the
+explicit `kind` and `schema_version`, not the output of `asdict`.
+
 Units are `dimensionless`, `fraction` (0 to 1), `plddt_0_100`, `angstrom` and `count`.
 A value outside the closed range of its unit is an error. A projection always returns
 one record for each declared scalar, whatever its state, so a missing observation stays in
