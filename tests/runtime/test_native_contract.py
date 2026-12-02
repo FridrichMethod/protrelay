@@ -34,6 +34,43 @@ RESIDENT = sorted(p for p, f in contract.RESIDENT.items() if f)
 NATIVE_LOCK = sorted(p for p, f in contract.LOAD.items() if f.native_lock)
 
 
+# The parametrized tests below are derived from the contract tables, so a removed table entry
+# would silently remove its test. These literals fail instead.
+EXPECTED_PACKAGED = {
+    "absolute_stability",
+    "bindcraft2",
+    "bioemu2",
+    "boltzgen",
+    "colabfold",
+    "pxdesign",
+    "rfd4",
+}
+EXPECTED_RESIDENT = {
+    "absolute_stability",
+    "bindcraft2",
+    "bioemu2",
+    "boltz",
+    "boltzgen",
+    "esmfold2",
+    "ligandmpnn",
+    "opendde",
+    "protenix",
+    "pxdesign",
+}
+EXPECTED_NATIVE_LOCK = {"bioemu2", "ligandmpnn", "opendde"}
+
+
+def test_the_derived_parametrizations_match_their_literal_expectations():
+    assert set(PACKAGED) == EXPECTED_PACKAGED
+    assert set(RESIDENT) == EXPECTED_RESIDENT
+    assert set(NATIVE_LOCK) == EXPECTED_NATIVE_LOCK
+    assert set(contract.PACKAGES) == EXPECTED_PACKAGED | EXPECTED_RESIDENT | {"ligandmpnn"}
+    assert {p for p, f in contract.COLD.items() if f.entry == "vendor"} == {"ligandmpnn"}
+    assert {p for p, f in contract.COLD.items() if f.entry == "none"} == (
+        set(contract.PACKAGES) - EXPECTED_PACKAGED - {"ligandmpnn"}
+    )
+
+
 def directory(package):
     return TOOLS_DIR.joinpath(*tools.TOOLS[LABELS[package]].split(".")[2:])
 
