@@ -4,10 +4,12 @@ Fixture evidence only: prepare runs on CPU and no native process starts.
 """
 
 import json
+from dataclasses import replace
 
 import pytest
 
 from protrelay import revisions, tools
+from protrelay.contracts.roles import Capability
 from protrelay.execution import alignment
 
 
@@ -348,3 +350,114 @@ def test_a_protocol_dtype_is_unsupported_exactly_where_the_adapter_applies_none(
         if d.code == "setting_unsupported"
     }
     assert found == ({"dtype"} if label in NO_DTYPE else set())
+
+
+# -- negative: each diagnostic fires on a real prepared request --------------------------------
+
+
+def found(diagnostics, code):
+    return [d for d in diagnostics if d.code == code]
+
+
+def prepared_protenix(tmp_path, **settings):
+    spec = fold({"dtype": "fp32", **settings}, model="protenix_base_default_v1.0.0")
+    return spec, tools.adapter("protenix").prepare(spec, tmp_path / "work")
+
+
+def test_a_selected_setting_that_prepare_did_not_carry_is_a_rewrite(tmp_path):
+    spec, inv = prepared_protenix(tmp_path, num_steps=20)
+    protocol = {"dtype": "fp32", "seed": 5}
+    assert found(alignment.align("protenix", spec, protocol, {}, inv), "setting_rewritten") == []
+    chosen = {**spec, "settings": {**spec["settings"], "num_steps": 30}}
+    (rewrite,) = found(alignment.align("protenix", chosen, protocol, {}, inv), "setting_rewritten")
+    assert (rewrite.severity, rewrite.subject) == ("error", "num_steps")
+    assert "30" in rewrite.message and "20" in rewrite.message
+    # The protocol does not state the setting, so the rewrite is the only finding about it.
+    assert [d.code for d in alignment.align("protenix", chosen, protocol, {}, inv)] == [
+        "setting_rewritten"
+    ]
+    with pytest.raises(ValueError, match="num_steps"):
+        alignment.check_aligned("protenix", chosen, protocol, {}, inv)
+
+
+def test_a_selected_model_that_prepare_did_not_carry_is_a_rewrite(tmp_path):
+    spec, inv = prepared_protenix(tmp_path)
+    protocol = {"dtype": "fp32", "seed": 5}
+    assert found(alignment.align("protenix", spec, protocol, {}, inv), "model_rewritten") == []
+    chosen = {**spec, "model": "protenix-v2"}
+    (rewrite,) = found(alignment.align("protenix", chosen, protocol, {}, inv), "model_rewritten")
+    assert (rewrite.severity, rewrite.subject) == ("error", "model name")
+    assert "protenix-v2" in rewrite.message and "protenix_base_default_v1.0.0" in rewrite.message
+    assert [d.code for d in alignment.align("protenix", chosen, protocol, {}, inv)] == [
+        "model_rewritten"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("label", "setting", "bad", "good"),
+    [
+        ("protenix", "use_kernels", "never", "auto"),
+        ("protenix", "dtype", "fp16", "fp32"),
+        ("bindcraft2", "endpoint", "everything", "ranked"),
+    ],
+)
+def test_a_value_outside_the_accepted_set_is_unsupported(label, setting, bad, good, tmp_path):
+    spec, protocol = traces(tmp_path)[label]
+
+    def protocol_with(value):
+        stated = {**protocol, "settings": {**protocol.get("settings", {}), setting: value}}
+        stated.pop(setting, None)
+        return stated
+
+    ok = alignment.align(label, spec, protocol_with(good), {})
+    assert found(ok, "value_unsupported") == []
+    (refusal,) = found(alignment.align(label, spec, protocol_with(bad), {}), "value_unsupported")
+    assert (refusal.severity, refusal.subject) == ("error", setting)
+    assert repr(bad) in refusal.message
+    # The prepared request is compared the same way.
+    if label == "protenix":
+        inv = tools.adapter(label).prepare(spec, tmp_path / "work")
+        assert (
+            found(alignment.align(label, spec, protocol_with(good), {}, inv), "value_unsupported")
+            == []
+        )
+        assert found(alignment.align(label, spec, protocol_with(bad), {}, inv), "value_unsupported")
+
+
+def test_a_protocol_that_states_a_setting_twice_differently_conflicts_with_itself(tmp_path):
+    spec, protocol = traces(tmp_path)["protenix"]
+    assert found(alignment.align("protenix", spec, protocol, {}), "protocol_conflict") == []
+    for name, nested, top in (("dtype", "bf16", "fp32"), ("num_steps", 30, 20)):
+        stated = {**protocol, name: top, "settings": {**protocol["settings"], name: nested}}
+        conflicts = found(alignment.align("protenix", spec, stated, {}), "protocol_conflict")
+        assert {(d.severity, d.subject) for d in conflicts} == {("error", name)}
+        assert all(repr(top) in d.message and repr(nested) in d.message for d in conflicts)
+        _, problems = alignment.requested_settings(stated, tools.declaration("protenix"))
+        assert {p.code for p in problems} == {"protocol_conflict"}
+    # Two spellings of one precision are not a conflict.
+    same = {
+        **protocol,
+        "dtype": "fp32",
+        "settings": {**protocol["settings"], "dtype": "torch.float32"},
+    }
+    assert found(alignment.align("protenix", spec, same, {}), "protocol_conflict") == []
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_the_most_specific_capability_rule_applies_whatever_the_order(order):
+    declaration = tools.declaration("boltzgen")
+    general = Capability("dtype", "fp32", "unsupported", "general")
+    specific = Capability(
+        "dtype", "fp32", "supported", "specific", given=(("use_kernels", "auto"),)
+    )
+    rules = (general, specific)[::order]
+    synthetic = replace(declaration, capabilities=rules)
+    assert alignment.capability(synthetic, "dtype", "fp32", {"use_kernels": "auto"}) == (
+        "supported",
+        "specific",
+    )
+    # A request the specific rule does not cover falls back to the general one.
+    assert alignment.capability(synthetic, "dtype", "fp32", {"use_kernels": False}) == (
+        "unsupported",
+        "general",
+    )
