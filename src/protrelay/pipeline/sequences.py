@@ -18,13 +18,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from protrelay.contracts import Molecule, ToolResult
-from protrelay.tools.sequence.ligandmpnn import HandoffRecord, read_conversion
-from protrelay.tools.sequence.ligandmpnn._fasta import GroupSequences, read_fasta, read_groups
 
 from .selection import select_artifact, select_artifacts
+
+# The LigandMPNN readers load gemmi; they are imported where a view is built, so that
+# importing `protrelay.pipeline` does not load the adapter package.
+if TYPE_CHECKING:
+    from protrelay.tools.sequence.ligandmpnn import HandoffRecord
+    from protrelay.tools.sequence.ligandmpnn._fasta import GroupSequences
 
 #: The residues a designed or fixed chain may contain; anything else (X, B, U, ...) is unknown.
 STANDARD_RESIDUES = frozenset("ACDEFGHIKLMNPQRSTVWY")
@@ -144,6 +148,8 @@ def _same(name: str, given: Sequence[str] | None, recorded: Sequence[str]) -> tu
 
 
 def _record(result: ToolResult, record: HandoffRecord | None) -> HandoffRecord | None:
+    from protrelay.tools.sequence.ligandmpnn import read_conversion
+
     if record is None:
         if not any(a.role == _RECORD_ROLE for a in result.artifacts):
             if "structure_conversion" in result.metadata:
@@ -198,6 +204,8 @@ def sequence_view(
     surplus draw IDs, a wrong chain count, a changed fixed chain or length, an unknown
     residue, or draws that differ from the result's `draws` metadata.
     """
+    from protrelay.tools.sequence.ligandmpnn._fasta import read_fasta, read_groups
+
     if result.tool != "ligandmpnn":
         raise ValueError(f"A sequence view needs a ligandmpnn result, not {result.tool!r}")
     if result.state != "complete":

@@ -1,8 +1,13 @@
 """The handoff surface is exported from `protrelay.pipeline` and the docs list the same names."""
 
 import importlib
+import json
 import re
+import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 from protrelay import pipeline
 
@@ -66,3 +71,45 @@ def test_the_interface_guide_names_the_sequence_view_objects():
     for name in ("sequence_view", "apply_draw", "SequenceView", "GroupView", "DrawView"):
         assert name in text
         assert getattr(pipeline, name) is getattr(sequences, name)
+
+
+ADAPTER = "protrelay.tools.sequence.ligandmpnn"
+PROBE = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import {module}
+print(json.dumps(sorted(sys.modules)))
+"""
+
+
+def loaded_by(module):
+    root = str(Path(pipeline.__file__).resolve().parents[2])
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", PROBE.format(module=module), root],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return set(json.loads(done.stdout))
+
+
+def test_importing_the_pipeline_loads_neither_the_adapter_nor_gemmi():
+    loaded = loaded_by("protrelay.pipeline")
+    assert {"gemmi", "unittest.mock"} & loaded == set()
+    assert {name for name in loaded if name.startswith(ADAPTER)} == set()
+    # the names are still served, and serving them loads the readers on first use
+    from protrelay.pipeline import sequence_view
+
+    assert callable(sequence_view)
+
+
+def test_importing_the_ligandmpnn_package_does_not_load_the_vendor_side_module():
+    loaded = loaded_by(ADAPTER)
+    assert f"{ADAPTER}._resident_ligandmpnn" not in loaded
+    assert "unittest.mock" not in loaded
+    from protrelay.tools.sequence import ligandmpnn
+
+    assert ligandmpnn.ADAPTER_API == frozenset({1})
+    assert ligandmpnn.ADAPTER_API is ligandmpnn.ADAPTER_API
+    with pytest.raises(AttributeError):
+        ligandmpnn.NOT_THERE  # noqa: B018

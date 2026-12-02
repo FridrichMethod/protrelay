@@ -10,7 +10,19 @@ from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_dig
 
 from ._handoff import HandoffRecord as HandoffRecord
 from ._handoff import check_suffix, prepare_backbone, read_conversion, recorded_artifact
-from ._resident_ligandmpnn import ADAPTER_API as ADAPTER_API
+
+
+def __getattr__(name: str):
+    """`ADAPTER_API` is read from the vendor-side resident module on first use.
+
+    That module runs inside the vendor process and imports `unittest.mock`, which an import
+    of this package must not load.
+    """
+    if name == "ADAPTER_API":
+        from ._resident_ligandmpnn import ADAPTER_API
+
+        return ADAPTER_API
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _check_pdb_names(chains, fixed, designed):
