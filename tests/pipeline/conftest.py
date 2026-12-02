@@ -6,8 +6,10 @@ adapters emit. RFD4 and BindCraft2 results carry the declared raw native role of
 file. No native tool ran: this is fixture evidence for the connections, not model output.
 """
 
+import importlib.util
 import json
 import shutil
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -111,3 +113,20 @@ class Producers:
 @pytest.fixture
 def producers(tmp_path):
     return Producers(tmp_path)
+
+
+def _load(name):
+    qualified = f"protrelay_pipeline_{name}"
+    if qualified in sys.modules:
+        return sys.modules[qualified]
+    spec = importlib.util.spec_from_file_location(qualified, Path(__file__).parent / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[qualified] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="session")
+def support():
+    """Stand-in native outputs for the handoff chain (`handoff_support.py`)."""
+    return _load("handoff_support")
