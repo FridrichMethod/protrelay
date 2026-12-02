@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from math import isfinite
 from pathlib import Path
 
-from protrelay.contracts import Artifact, Molecule, identity
+from protrelay.contracts import Artifact, Molecule, identity, wire
 
 
 def stage_inputs(artifacts: Iterable[Artifact], required_roles: Iterable[str]) -> dict[str, Path]:
@@ -53,8 +53,14 @@ class Observation:
     value: float | None
 
 
-def observation_summary(molecule: Molecule, observations: Iterable[Observation]) -> dict:
-    """Keep each registered observation in the denominator through JSON readback."""
+def observation_summary(
+    molecule: Molecule, observations: Iterable[Observation], *, tagged: bool = False
+) -> dict:
+    """Keep each registered observation in the denominator through JSON readback.
+
+    The summary is untagged version 1, as earlier builds wrote it, unless ``tagged`` adds the
+    explicit ``kind``.
+    """
     instances = {component.instance_id for component in molecule.components}
     rows = []
     keys = set()
@@ -68,10 +74,52 @@ def observation_summary(molecule: Molecule, observations: Iterable[Observation])
             raise ValueError("Use None for missing observations")
         keys.add(key)
         rows.append({"role": entry.role, "instances": list(entry.instances), "value": entry.value})
-    return {
+    summary = {
         "schema_version": 1,
         "molecule": molecule.to_dict(),
         "observations": rows,
         "total": len(rows),
         "observed": sum(row["value"] is not None for row in rows),
     }
+    return wire.tag(summary, "observation_summary") if tagged else summary
+
+
+def read_observation_summary(source: Path | Mapping) -> dict:
+    """Read an observation summary, untagged or explicit, and check its denominators.
+
+    ``source`` is a JSON file or an already parsed document. The registered molecule, the
+    total and the observed count must agree with the rows, and every row must name known
+    instances once. A kind, version, member or type mismatch is a ``WireError``.
+    """
+    if isinstance(source, Mapping):
+        document = dict(source)
+        info = wire.check(document, "observation_summary")
+    else:
+        document = wire.loads(Path(source).read_bytes(), "observation_summary")
+        info = wire.check(document, "observation_summary")
+    try:
+        molecule = Molecule.from_dict(document["molecule"])
+    except (TypeError, KeyError, ValueError) as exc:
+        raise wire.WireError(
+            info.kind, info.version, "molecule", f"invalid molecule: {exc}"
+        ) from exc
+    instances = {component.instance_id for component in molecule.components}
+    keys = set()
+    for row in document["observations"]:
+        key = (row["role"], tuple(row["instances"]))
+        if not row["role"] or not key[1] or not set(key[1]) <= instances:
+            raise ValueError("Observation must reference known molecular instances")
+        if key in keys:
+            raise ValueError(f"Duplicate observation {key}")
+        keys.add(key)
+    rows = document["observations"]
+    if document["total"] != len(rows):
+        raise wire.WireError(
+            info.kind, info.version, "total", f"{document['total']} != {len(rows)} rows"
+        )
+    observed = sum(row["value"] is not None for row in rows)
+    if document["observed"] != observed:
+        raise wire.WireError(
+            info.kind, info.version, "observed", f"{document['observed']} != {observed} values"
+        )
+    return document

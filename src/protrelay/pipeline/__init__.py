@@ -1,6 +1,12 @@
 """Join adapter outputs, retain lineage, and transfer campaign-selected artifacts."""
 
-from .lineage import Observation, observation_summary, prediction_id, stage_inputs
+from .lineage import (
+    Observation,
+    observation_summary,
+    prediction_id,
+    read_observation_summary,
+    stage_inputs,
+)
 from .manifests import ResultStore, read_worker_results
 from .selection import (
     BACKBONE_ROLE,
@@ -38,6 +44,7 @@ __all__ = [
     "observation_summary",
     "prediction_id",
     "read_checkpoint",
+    "read_observation_summary",
     "read_scores",
     "read_staged_parents",
     "read_worker_results",

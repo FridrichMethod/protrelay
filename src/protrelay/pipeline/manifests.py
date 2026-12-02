@@ -9,7 +9,7 @@ from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 
-from protrelay.contracts import Artifact, ToolResult, identity
+from protrelay.contracts import Artifact, ToolResult, identity, wire
 
 _STATES = {"complete", "rejected", "failed", "missing"}
 
@@ -28,9 +28,9 @@ def read_worker_results(
     Relocated files may be supplied by SHA-256 after a verified transport.
     Return the attempt envelope separately from its per-member results.
     """
-    document = json.loads(Path(path).read_text())
-    if document.get("schema_version") != 1:
-        raise ValueError("Unsupported worker result schema")
+    document = wire.loads(
+        Path(path).read_text(), "worker_result", refusal="Unsupported worker result schema"
+    )
     provenance = {key: document[key] for key in ("shard_id", "protocol_id", "task_id", "attempt")}
     results = []
     members = set()
@@ -170,7 +170,7 @@ class ResultStore:
             row = db.execute("SELECT manifest FROM result WHERE id=?", (result_id,)).fetchone()
             if row is None:
                 raise KeyError(result_id)
-            manifest = json.loads(row[0])
+            manifest = wire.loads(row[0], "result_manifest")
             manifest["parent_ids"] = [
                 r[0]
                 for r in db.execute(
@@ -178,9 +178,27 @@ class ResultStore:
                 )
             ]
             manifest["attempts"] = [
-                json.loads(r[0])
+                wire.loads(r[0], "result_manifest")
                 for r in db.execute(
                     "SELECT manifest FROM attempt WHERE id=? ORDER BY attempt_id", (result_id,)
                 )
             ]
         return manifest
+
+    def view(self, result_id: str) -> dict:
+        """The stored manifest in its explicit form, computed when it is read.
+
+        The result carries ``kind`` and ``schema_version`` whether or not the stored row has a
+        tag, and a ``wire`` member that reports the stored form. Nothing is written back, so
+        the rows of a database from an earlier build, the content digests and the conflict
+        rules stay as they are.
+        """
+        manifest = self.manifest(result_id)
+        stored = wire.check(manifest, "result_manifest")
+        return wire.tag(manifest, "result_manifest") | {
+            "wire": {
+                "kind": stored.kind,
+                "version": stored.version,
+                "stored_tagged": stored.tagged,
+            }
+        }

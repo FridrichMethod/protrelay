@@ -299,3 +299,18 @@ def test_module_needs_only_the_standard_library():
         line.split()[1].split(".")[0] for line in text.splitlines() if line.startswith("from ")
     }
     assert imports <= {"__future__", "json", "math", "collections", "dataclasses", "typing"}
+
+
+def test_a_reader_can_lead_tag_and_version_errors_with_its_own_sentence():
+    document = scores() | {"schema_version": 2}
+    with pytest.raises(WireError) as raised:
+        wire.check(document, "score_batch", refusal="Unsupported score manifest schema")
+    assert str(raised.value) == (
+        "score_batch (version 2): field schema_version: "
+        "Unsupported score manifest schema (unsupported version 2)"
+    )
+    with pytest.raises(WireError, match=r"field kind: Unknown thing \(document is tagged"):
+        wire.check(scores() | {"kind": "shard"}, "score_batch", refusal="Unknown thing")
+    # Member and type errors are not rephrased.
+    with pytest.raises(WireError, match="expected list"):
+        wire.loads(json.dumps(scores() | {"outcomes": {}}), "score_batch", refusal="Unknown thing")

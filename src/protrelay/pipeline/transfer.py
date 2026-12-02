@@ -11,7 +11,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from protrelay.contracts import Artifact, file_digest, identity
+from protrelay.contracts import Artifact, file_digest, identity, wire
 
 from .selection import BACKBONE_ROLE, Selected
 
@@ -85,11 +85,21 @@ def _atomic_publish(payload: bytes, path: Path) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def write_scores(outcomes: Iterable[ParentOutcome], path: Path) -> Artifact:
-    """Publish a complete score batch, including negatives and missing measurements."""
+def write_scores(
+    outcomes: Iterable[ParentOutcome], path: Path, *, tagged: bool = False
+) -> Artifact:
+    """Publish a complete score batch, including negatives and missing measurements.
+
+    The receipt is untagged version 1, byte for byte what earlier builds wrote, unless
+    ``tagged`` adds the explicit ``kind``. An explicit receipt is another file: write it to
+    its own path.
+    """
     indexed = _outcome_index(outcomes)
     rows = [{"score_id": key, **asdict(indexed[key])} for key in sorted(indexed)]
-    encoded = json.dumps({"schema_version": 1, "outcomes": rows}, sort_keys=True, allow_nan=False)
+    document = {"schema_version": 1, "outcomes": rows}
+    if tagged:
+        document = wire.tag(document, "score_batch")
+    encoded = json.dumps(document, sort_keys=True, allow_nan=False)
     _atomic_publish((encoded + "\n").encode(), Path(path))
     return Artifact.from_path("scores", path)
 
@@ -97,9 +107,9 @@ def write_scores(outcomes: Iterable[ParentOutcome], path: Path) -> Artifact:
 def read_scores(path: Path | Artifact) -> list[ParentOutcome]:
     """Validate evaluator-bound identity and read the compact returned decisions."""
     local = path.verify() if isinstance(path, Artifact) else Path(path)
-    data = json.loads(local.read_bytes())
-    if data.get("schema_version") != 1:
-        raise ValueError("Unsupported score manifest schema")
+    data = wire.loads(
+        local.read_bytes(), "score_batch", refusal="Unsupported score manifest schema"
+    )
     rows = []
     for row in data["outcomes"]:
         score_id = row.pop("score_id")
@@ -112,7 +122,9 @@ def read_scores(path: Path | Artifact) -> list[ParentOutcome]:
     return rows
 
 
-def _stage(assets: Mapping[str, Artifact], destination: Path) -> dict[str, Artifact]:
+def _stage(
+    assets: Mapping[str, Artifact], destination: Path, *, tagged: bool = False
+) -> dict[str, Artifact]:
     """Build a checksummed, immutable directory, atomically visible to another site."""
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -135,7 +147,10 @@ def _stage(assets: Mapping[str, Artifact], destination: Path) -> dict[str, Artif
                     raise ValueError(f"Source changed during staging for {parent}")
             members[parent] = {"role": artifact.role, "path": name, "sha256": artifact.sha256}
             staged[parent] = Artifact(artifact.role, str(destination / name), artifact.sha256)
-        document = json.dumps({"schema_version": 1, "members": members}, sort_keys=True)
+        listing = {"schema_version": 1, "members": members}
+        document = json.dumps(
+            wire.tag(listing, "staged_parents") if tagged else listing, sort_keys=True
+        )
         manifest = bundle / "manifest.json"
         manifest.write_text(document + "\n")
         try:
@@ -163,9 +178,11 @@ def read_staged_parents(destination: Path, *, views: Path | None = None) -> dict
     the same bytes, so its role and digest are unchanged.
     """
     root = Path(destination)
-    document = json.loads((root / "manifest.json").read_bytes())
-    if document.get("schema_version") != 1:
-        raise ValueError("Unsupported staged parent schema")
+    document = wire.loads(
+        (root / "manifest.json").read_bytes(),
+        "staged_parents",
+        refusal="Unsupported staged parent schema",
+    )
     assets = {}
     for parent, metadata in document["members"].items():
         name = metadata["path"]
@@ -184,9 +201,16 @@ def read_staged_parents(destination: Path, *, views: Path | None = None) -> dict
     return assets
 
 
-def stage_parents(parents: Mapping[str, Artifact], destination: Path) -> dict[str, Artifact]:
-    """Stage the declared lossless parent structures at the scoring site."""
-    return _stage(parents, destination)
+def stage_parents(
+    parents: Mapping[str, Artifact], destination: Path, *, tagged: bool = False
+) -> dict[str, Artifact]:
+    """Stage the declared lossless parent structures at the scoring site.
+
+    The manifest is untagged version 1 unless ``tagged`` adds the explicit ``kind``; a bundle
+    at an existing destination must match the manifest bytes, so an explicit bundle needs its
+    own destination.
+    """
+    return _stage(parents, destination, tagged=tagged)
 
 
 def _native_backbone(entry: Selected) -> Artifact:
@@ -210,6 +234,8 @@ def export_backbones(
     outcomes: Iterable[ParentOutcome],
     backbones: Mapping[str, Artifact | Selected],
     destination: Path,
+    *,
+    tagged: bool = False,
 ) -> dict[str, Artifact]:
     """Fetch only positively selected native binder backbones at the generation site.
 
@@ -238,4 +264,4 @@ def export_backbones(
             if outcome.inputs.get("parent_backbone", artifact.sha256) != artifact.sha256:
                 raise ValueError("Returned backbone does not match scored parent")
             selected[outcome.parent_id] = artifact
-    return _stage(selected, destination)
+    return _stage(selected, destination, tagged=tagged)

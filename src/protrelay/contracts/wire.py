@@ -282,22 +282,28 @@ def _describe(value: Any) -> str:
 class _Context:
     """The kind a reader expects and the version its document declares, for error text."""
 
-    def __init__(self, kind: str, version: Any = None):
+    def __init__(self, kind: str, version: Any = None, refusal: str | None = None):
         self.kind = kind
         self.version = version
+        self.refusal = refusal
 
     def error(self, field: str, reason: str) -> WireError:
         return WireError(self.kind, self.version, field, reason)
 
+    def refuse(self, field: str, reason: str) -> WireError:
+        """An error about the tag or version, phrased as the reader's own refusal if it has one."""
+        return self.error(field, f"{self.refusal} ({reason})" if self.refusal else reason)
 
-def check(document: Any, kind: str) -> Wire:
+
+def check(document: Any, kind: str, *, refusal: str | None = None) -> Wire:
     """Validate ``document`` as the document kind ``kind`` and report what was accepted.
 
     Raises ``WireError`` (a ``ValueError``) when the tag, version, members, member types or
-    uniqueness rules are violated.
+    uniqueness rules are violated. ``refusal`` is a reader's own sentence for a document whose
+    tag or version it cannot read; it leads the reason of that error.
     """
     spec = KINDS[kind]
-    ctx = _Context(kind)
+    ctx = _Context(kind, refusal=refusal)
     if not isinstance(document, Mapping) or not isinstance(document, dict):
         raise ctx.error("<document>", f"expected an object, found {_describe(document)}")
     if spec.nested:
@@ -306,22 +312,22 @@ def check(document: Any, kind: str) -> Wire:
     version = document.get(VERSION)
     ctx.version = version if isinstance(version, (int, str, float, bool)) else None
     if VERSION not in document:
-        raise ctx.error(VERSION, "required member is missing")
+        raise ctx.refuse(VERSION, "required member is missing")
     if not _is(version, "int"):
-        raise ctx.error(VERSION, f"expected int, found {_describe(version)}")
+        raise ctx.refuse(VERSION, f"expected int, found {_describe(version)}")
     tagged = TAG in document
     if tagged:
         tag = document[TAG]
         if not isinstance(tag, str):
-            raise ctx.error(TAG, f"expected str, found {_describe(tag)}")
+            raise ctx.refuse(TAG, f"expected str, found {_describe(tag)}")
         if tag not in DOCUMENTS:
-            raise ctx.error(TAG, f"unknown kind {tag!r}")
+            raise ctx.refuse(TAG, f"unknown kind {tag!r}")
         if tag != kind:
-            raise ctx.error(TAG, f"document is tagged {tag!r}")
+            raise ctx.refuse(TAG, f"document is tagged {tag!r}")
         if version not in spec.versions:
-            raise ctx.error(VERSION, f"unsupported version {version}")
+            raise ctx.refuse(VERSION, f"unsupported version {version}")
     elif version != CURRENT:
-        raise ctx.error(VERSION, f"unsupported version {version}")
+        raise ctx.refuse(VERSION, f"unsupported version {version}")
     for name in document:
         if name not in spec.fields and name not in (TAG, VERSION) and name in _OWNERS:
             owners = sorted(_OWNERS[name])
@@ -343,7 +349,7 @@ class _Duplicate(Exception):
     pass
 
 
-def loads(data: str | bytes, kind: str) -> dict:
+def loads(data: str | bytes, kind: str, *, refusal: str | None = None) -> dict:
     """Parse JSON text strictly and validate it as ``kind``; a duplicate member is an error."""
     try:
         document = json.loads(data, object_pairs_hook=_no_duplicates)
@@ -351,7 +357,7 @@ def loads(data: str | bytes, kind: str) -> dict:
         raise WireError(kind, None, str(exc.args[0]), "duplicate member") from None
     except json.JSONDecodeError as exc:
         raise WireError(kind, None, "<document>", f"not JSON: {exc.msg}") from None
-    check(document, kind)
+    check(document, kind, refusal=refusal)
     return document
 
 

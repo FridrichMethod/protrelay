@@ -15,12 +15,11 @@ reported in a ``Conversion`` record that keeps the digest of the stored object.
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Collection
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from protrelay.contracts import Artifact, ToolResult
+from protrelay.contracts import Artifact, ToolResult, wire
 from protrelay.contracts.roles import role_matches
 
 from .objects import ObjectView, _compression, object_view
@@ -197,7 +196,7 @@ def read_checkpoint(directory: Path, *, views: Path | None = None) -> tuple[dict
     sums = _sums(root)
     if "return.json" not in sums:
         raise ValueError("Checkpoint lacks return.json")
-    for row in json.loads((root / "return.json").read_bytes())["results"]:
+    for row in wire.loads((root / "return.json").read_bytes(), "worker_result")["results"]:
         for artifact in row["artifacts"]:
             name = object_locator(artifact["sha256"])
             if artifact["path"] != name or sums.get(name) != artifact["sha256"]:
