@@ -1,0 +1,129 @@
+from pathlib import Path
+
+import pytest
+
+from protrelay.tools.sequence.ligandmpnn._fasta import FastaError, read_fasta, read_groups
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "handoff" / "fasta"
+PLAN = [
+    {"count": 2, "batches": 1, "temperature": 0.1, "seed_offset": 0},
+    {"count": 3, "batches": 1, "temperature": 0.5, "seed_offset": 1},
+]
+COMMON = {"chain_order": ["P", "Q"], "designed_chains": ["P"]}
+
+
+def header(draw=None, seed=111):
+    ident = "" if draw is None else f" id={draw},"
+    return f">design,{ident} T=0.1, seed={seed}, x=1\n"
+
+
+def write(tmp_path, *records, name="x.fa"):
+    path = tmp_path / name
+    path.write_text("".join(records))
+    return path
+
+
+def test_groups_separate_designed_and_fixed_chains_by_draw_id():
+    groups = read_groups(
+        [FIXTURES / "group0.fa", FIXTURES / "group1.fa"],
+        PLAN,
+        seed=111,
+        native_sequences={"P": "AGS", "Q": "VL"},
+        **COMMON,
+    )
+    assert [g.group for g in groups] == [0, 1]
+    assert [d.draw_id for d in groups[0].draws] == [1, 2]
+    assert [d.draw_id for d in groups[1].draws] == [1, 2, 3]
+    assert groups[0].native == (("P", "AGS"), ("Q", "VL"))
+    first = groups[0].draws[0]
+    assert first.designed == (("P", "AAT"),) and first.fixed == (("Q", "VL"),)
+    assert first.sequences == {"P": "AAT", "Q": "VL"} and first.seed == 111
+    assert groups[1].draws[2].designed == (("P", "AGD"),) and groups[1].draws[2].seed == 112
+    assert groups[1].draws[0].group == 1
+
+
+def test_wrong_chain_order_is_caught_by_the_input_sequences():
+    with pytest.raises(FastaError, match="native chain Q differs"):
+        read_fasta(
+            FIXTURES / "group0.fa",
+            chain_order=["Q", "P"],
+            designed_chains=["Q"],
+            native_sequences={"P": "AGS", "Q": "VL"},
+        )
+
+
+def test_identical_chains_remain_separate_entries(tmp_path):
+    path = write(tmp_path, header() + "AG:AG\n", header(1) + "SG:AG\n", header(2) + "GG:AG\n")
+    result = read_fasta(path, chain_order=["A", "B"], designed_chains=["A"], expected_draws=2)
+    assert result.draws[1].chains == (("A", "GG"), ("B", "AG"))
+    assert result.native == (("A", "AG"), ("B", "AG"))
+
+
+def test_all_chains_can_be_designed(tmp_path):
+    path = write(tmp_path, header() + "AG:AG\n", header(1) + "SG:TT\n")
+    result = read_fasta(path, chain_order=["A", "B"], designed_chains=["A", "B"])
+    assert result.draws[0].fixed == () and result.draws[0].designed == (("A", "SG"), ("B", "TT"))
+
+
+@pytest.mark.parametrize(
+    ("records", "message"),
+    [
+        (
+            (header() + "AG:AG\n", header(1) + "SG:AG\n", header(1) + "SG:AG\n"),
+            "duplicate draw id 1",
+        ),
+        ((header() + "AG:AG\n", header(1) + "SG:AG\n"), "missing \\[2\\]"),
+        (
+            (header() + "AG:AG\n", header(1) + "SG:AG\n", header(3) + "SG:AG\n"),
+            "unexpected \\[3\\]",
+        ),
+        ((header() + "AG:AG\n", header(1) + "SG\n", header(2) + "SG:AG\n"), "1 chain\\(s\\) but 2"),
+        ((header() + "AG:AG:AG\n", header(1) + "SG:AG\n"), "3 chain\\(s\\) but 2"),
+        ((header() + "AG:AG\n", header(1) + "SG:TT\n", header(2) + "SG:AG\n"), "fixed chain B"),
+        ((header() + "AG:AG\n", header(1) + "SGG:AG\n", header(2) + "SG:AG\n"), "length differs"),
+        ((header() + "AG::AG\n", header(1) + "SG:AG\n"), "invalid sequence"),
+        ((header(1) + "SG:AG\n", header(2) + "SG:AG\n"), "native record is missing"),
+        ((header() + "AG:AG\n", ">design, T=0.1\nSG:AG\n", header(2) + "SG:AG\n"), "no id"),
+        ((header() + "AG:AG\n", header(1, seed=9) + "SG:AG\n", header(2) + "SG:AG\n"), "seed 9"),
+        ((header() + "AG:AG\n",), "missing \\[1, 2\\]"),
+        ((), "no FASTA records"),
+    ],
+)
+def test_incomplete_or_inconsistent_outputs_are_errors(tmp_path, records, message):
+    path = write(tmp_path, *records)
+    with pytest.raises(FastaError, match=message):
+        read_fasta(
+            path,
+            chain_order=["A", "B"],
+            designed_chains=["A"],
+            expected_draws=2,
+            seed=111,
+        )
+
+
+def test_native_sequence_and_group_count_mismatches_are_errors(tmp_path):
+    with pytest.raises(FastaError, match="differs from the input structure"):
+        read_fasta(FIXTURES / "group0.fa", native_sequences={"P": "AGT", "Q": "VL"}, **COMMON)
+    with pytest.raises(FastaError, match="1 FASTA file"):
+        read_groups([FIXTURES / "group0.fa"], PLAN, seed=111, **COMMON)
+    with pytest.raises(FastaError, match="designed chains"):
+        read_fasta(FIXTURES / "group0.fa", chain_order=["P", "Q"], designed_chains=["Z"])
+    with pytest.raises(FastaError, match="seed 111 differs from native seed 110"):
+        read_groups([FIXTURES / "group0.fa", FIXTURES / "group1.fa"], PLAN, seed=110, **COMMON)
+
+
+def test_zero_indexed_draw_ids(tmp_path):
+    path = write(tmp_path, header() + "AG:AG\n", header(0) + "SG:AG\n", header(1) + "GG:AG\n")
+    result = read_fasta(
+        path, chain_order=["A", "B"], designed_chains=["A"], expected_draws=2, first_id=0
+    )
+    assert [d.draw_id for d in result.draws] == [0, 1]
+    with pytest.raises(FastaError, match="missing \\[2\\]"):
+        read_fasta(path, chain_order=["A", "B"], designed_chains=["A"], expected_draws=2)
+
+
+def test_a_file_with_only_the_native_record_has_no_draws_when_the_count_is_open(tmp_path):
+    with pytest.raises(FastaError, match="no draw records"):
+        read_fasta(
+            write(tmp_path, header() + "AG:AG\n"), chain_order=["A", "B"], designed_chains=["A"]
+        )
