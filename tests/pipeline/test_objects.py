@@ -3,6 +3,7 @@ import gzip
 import hashlib
 import io
 import lzma
+import os
 import tarfile
 from pathlib import Path
 
@@ -371,8 +372,43 @@ def test_the_bytes_that_are_materialized_are_the_bytes_that_were_verified(tmp_pa
     plain = stored(tmp_path, CIF, "plain")
     with monkeypatch.context() as patch:
         swap_during(patch, Path(plain.path), PDB, CIF)
-        with pytest.raises(ValueError, match="changed while materializing"):
+        with pytest.raises(ValueError, match="Object plain changed while materializing"):
             object_view(plain, directory=folder)
     assert list(folder.iterdir()) == []
     with object_view(artifact, decompress=True, format=".cif", directory=folder) as view:
         assert view.path.read_bytes() == CIF
+
+
+def corrupt_the_written_file(monkeypatch, wrong=b"\0"):
+    """Copy and hash correctly, then damage the first written byte as a failing disk would."""
+    from protrelay.pipeline import objects
+
+    original = objects._copy_digest
+
+    def wrapped(source, target, limit):
+        result = original(source, target, limit)
+        target.flush()
+        target.seek(0)
+        target.write(wrong)
+        return result
+
+    monkeypatch.setattr(objects, "_copy_digest", wrapped)
+
+
+@pytest.mark.parametrize("data", [CIF, gzip.compress(CIF)])
+def test_the_written_file_is_read_back_and_checked_before_it_is_made_read_only(
+    tmp_path, monkeypatch, data
+):
+    artifact = stored(tmp_path, data, "plain" if data == CIF else "packed")
+    folder = tmp_path / "views"
+    modes = []
+    real_fchmod = os.fchmod
+    monkeypatch.setattr(os, "fchmod", lambda fd, mode: (modes.append(mode), real_fchmod(fd, mode)))
+    with monkeypatch.context() as patch:
+        corrupt_the_written_file(patch)
+        with pytest.raises(ValueError, match="View of .* changed while materializing"):
+            object_view(artifact, decompress=True, format=".cif", directory=folder)
+    assert modes == [] and list(folder.iterdir()) == []
+    with object_view(artifact, decompress=True, format=".cif", directory=folder) as view:
+        assert modes == [0o444] and view.path.read_bytes() == CIF
+        assert view.verify() == view.path
