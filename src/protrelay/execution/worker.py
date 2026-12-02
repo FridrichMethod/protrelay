@@ -13,6 +13,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, identity
+from .alignment import check_aligned, check_observation
 from .checkpoints import checkpoint_return
 from .protocol import (
     VALIDATED,
@@ -146,8 +147,11 @@ def _prepare(module, spec, inputs, binding, workdir, protocol, *, validated_tool
         raise ValueError(
             "Adapter runtime option conflicts with the bound native installation"
         )
-    inv = module.prepare(spec | {"runtime": native | supplied}, workdir)
+    prepared = spec | {"runtime": native | supplied}
+    inv = module.prepare(prepared, workdir)
     check_invocation(inv, protocol, binding)
+    if validated_tool is not None:
+        check_aligned(validated_tool, prepared, protocol, binding, inv)
     return inv
 
 
@@ -157,10 +161,14 @@ def _failure(tool, member, exc):
     )
 
 
-def _collected(module, inv, member, run, tool, protocol, *, partial=False):
+def _collected(
+    module, inv, member, run, tool, protocol, *, partial=False, validated_tool=None
+):
     try:
         result = module.collect(inv, member)
         check_observed(result, run, protocol)
+        if validated_tool is not None:
+            check_observation(validated_tool, result, run, protocol)
         if result.member_id != member or result.tool != inv.tool:
             raise ValueError("Adapter returned another tool or member")
         if (
@@ -325,6 +333,7 @@ def _run(shard):
                             shard["tool"],
                             shard["protocol"],
                             partial=True,
+                            validated_tool=validated,
                         )
                     )
             except errors as exc:
@@ -366,6 +375,7 @@ def _run(shard):
                                     run,
                                     shard["tool"],
                                     shard["protocol"],
+                                    validated_tool=validated,
                                 )
                             )
 
@@ -419,6 +429,7 @@ def partial_return(directory: Path) -> dict:
                 shard["tool"],
                 shard["protocol"],
                 partial=True,
+                validated_tool=(shard["tool"] if execution_mode(shard) == VALIDATED else None),
             )
         else:
             result = ToolResult(
