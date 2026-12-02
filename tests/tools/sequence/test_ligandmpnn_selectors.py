@@ -1,0 +1,284 @@
+"""Selectors in author and label terms, and the re-read of the PDB against the CIF."""
+
+import dataclasses
+from pathlib import Path
+
+import pytest
+
+from protrelay.tools.sequence import ligandmpnn
+from protrelay.tools.sequence.ligandmpnn._handoff import verify_conversion
+from protrelay.tools.sequence.ligandmpnn._structure import (
+    COORDINATE_TOLERANCE,
+    StructureConversionError,
+    convert_to_pdb,
+)
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "handoff"
+MAP = {"AA": "B", "BB": "C"}
+
+
+def prepare(tmp_path, name, workdir="run", **extra):
+    spec = {
+        "backbone": str(FIXTURES / name),
+        "seed": 12,
+        "chains_to_design": ["A"],
+        "runtime": {"source_dir": str(tmp_path / "source"), "assets": {"checkpoint": "weights"}},
+        **extra,
+    }
+    return ligandmpnn.prepare(spec, tmp_path / workdir)
+
+
+def argument(invocation, flag):
+    return invocation.argv[invocation.argv.index(flag) + 1]
+
+
+def test_author_selectors_are_translated_to_the_pdb_terms(tmp_path):
+    invocation = prepare(
+        tmp_path,
+        "multichar_chains.cif",
+        chains_to_design=["AA", "BB"],
+        fixed_residues=["AA:1", "A2", "BB:2"],
+        structure={"chain_map": MAP},
+    )
+    assert argument(invocation, "--chains_to_design") == "B,C"
+    assert argument(invocation, "--fixed_residues") == "B1 A2 C2"
+    record = ligandmpnn.read_conversion(invocation)
+    assert [
+        (s["given"], s["pdb"], s["residue_name"]) for s in record.selectors["fixed_residues"]
+    ] == [
+        ("AA:1", "B1", "ALA"),
+        ("A2", "A2", "LEU"),
+        ("BB:2", "C2", "ASP"),
+    ]
+    assert record.selectors["fixed_residues"][0]["label"] == "A:1"
+    assert record.selectors["chains_to_design"] == [
+        {"given": "AA", "pdb": "B"},
+        {"given": "BB", "pdb": "C"},
+    ]
+
+
+def test_label_selectors_are_translated_and_not_confused_with_author_chains(tmp_path):
+    kwargs = {"chains_to_design": ["AA"], "structure": {"chain_map": MAP, "selectors": "label"}}
+    invocation = prepare(
+        tmp_path, "multichar_chains.cif", redesigned_residues=["A:2", "B:2"], **kwargs
+    )
+    # Label asym A is author chain AA; label asym B is author chain A.
+    assert argument(invocation, "--redesigned_residues") == "B2 A2"
+    record = ligandmpnn.read_conversion(invocation)
+    assert record.policies["selectors"] == "label"
+    assert [s["auth"] for s in record.selectors["redesigned_residues"]] == ["AA:2", "A:2"]
+    with pytest.raises(ValueError, match="asym:seq"):
+        prepare(
+            tmp_path, "multichar_chains.cif", workdir="bad", redesigned_residues=["A2"], **kwargs
+        )
+
+
+def test_author_numbers_are_not_label_sequence_ids(tmp_path):
+    invocation = prepare(
+        tmp_path,
+        "label_auth.cif",
+        chains_to_design=["P"],
+        fixed_residues=["Q21", "Q:20"],
+        structure={"model": 1},
+    )
+    assert argument(invocation, "--fixed_residues") == "Q21 Q20"
+    with pytest.raises(ValueError, match="'Q2'"):
+        prepare(
+            tmp_path,
+            "label_auth.cif",
+            workdir="bad",
+            chains_to_design=["P"],
+            fixed_residues=["Q2"],
+        )
+    labeled = prepare(
+        tmp_path,
+        "label_auth.cif",
+        workdir="label",
+        chains_to_design=["P"],
+        fixed_residues=["B:2", "A:1"],
+        structure={"selectors": "label"},
+    )
+    assert argument(labeled, "--fixed_residues") == "Q21 P10"
+
+
+def test_negative_numbers_and_insertion_codes_are_selected_exactly(tmp_path):
+    invocation = prepare(
+        tmp_path,
+        "negative_insertion.cif",
+        redesigned_residues=["A-2", "A1", "A1A", "A:1B"],
+    )
+    assert argument(invocation, "--redesigned_residues") == "A-2 A1 A1A A1B"
+    record = ligandmpnn.read_conversion(invocation)
+    assert [s["label"] for s in record.selectors["redesigned_residues"]] == [
+        "A:1",
+        "A:4",
+        "A:5",
+        "A:6",
+    ]
+    with pytest.raises(ValueError, match="'A1C'"):
+        prepare(tmp_path, "negative_insertion.cif", workdir="bad", fixed_residues=["A1C"])
+
+
+def edit_cif(text, change):
+    """Rewrite the whitespace-separated tokens of every atom row with `change(tokens)`."""
+    lines = []
+    for line in text.splitlines():
+        if line.startswith(("ATOM", "HETATM")):
+            tokens = line.split()
+            change(tokens)
+            line = " ".join(tokens)
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def written(tmp_path, name, change):
+    path = tmp_path / name
+    path.write_text(edit_cif((FIXTURES / "identical_chains.cif").read_text(), change))
+    return path
+
+
+def own_spec(tmp_path, path, **extra):
+    return {
+        "backbone": str(path),
+        "seed": 12,
+        "chains_to_design": ["1"],
+        "runtime": {"source_dir": str(tmp_path), "assets": {"checkpoint": "weights"}},
+        **extra,
+    }
+
+
+def test_an_ambiguous_plain_selector_must_use_the_explicit_form(tmp_path):
+    chains = {"A": "1", "B": "11"}
+
+    def rename(tokens):
+        tokens[-3] = chains[tokens[-3]]
+
+    path = written(tmp_path, "digits.cif", rename)
+    spec = own_spec(tmp_path, path, structure={"chain_map": {"11": "B"}})
+    with pytest.raises(ValueError, match="Ambiguous selector '111'"):
+        ligandmpnn.prepare({**spec, "fixed_residues": ["111"]}, tmp_path / "run")
+    invocation = ligandmpnn.prepare({**spec, "fixed_residues": ["11:1", "1:1"]}, tmp_path / "ok")
+    assert argument(invocation, "--fixed_residues") == "B1 11"
+
+
+def test_ligand_and_metal_selectors_are_refused_by_name(tmp_path):
+    for selector, name in (("A101", "ACT"), ("A102", "MG")):
+        with pytest.raises(ValueError, match=f"'{selector}'.*{name}.*not a protein residue"):
+            prepare(tmp_path, "ligand_mg.cif", workdir=selector, fixed_residues=[selector])
+    ok = prepare(tmp_path, "ligand_mg.cif", fixed_residues=["A1", "A2"])
+    record = ligandmpnn.read_conversion(ok)
+    assert (
+        record.verification["atoms"]["source"]
+        == record.verification["atoms"]["pdb"]
+        == {
+            "hydrogen": 0,
+            "ligand_heavy": 4,
+            "metal": 1,
+            "nucleic_heavy": 0,
+            "protein_heavy": 8,
+            "water": 0,
+        }
+    )
+    assert record.verification["hetero"] == [
+        {"auth": "A:101", "name": "ACT", "atoms": 4, "category": "ligand_heavy"},
+        {"auth": "A:102", "name": "MG", "atoms": 1, "category": "metal"},
+    ]
+    assert record.verification["selectors"] == 2
+    assert record.verification["max_coordinate_shift"] == 0.0
+
+
+def test_a_residue_selected_twice_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="selected twice"):
+        prepare(tmp_path, "identical_chains.cif", fixed_residues=["A1", "A:1"])
+
+
+@pytest.mark.parametrize("number", ["10000", "-1000"])
+def test_residues_the_pdb_cannot_carry_are_rejected_with_the_residue_named(tmp_path, number):
+    def renumber(tokens):
+        if tokens[-3] == "A" and tokens[-5] == "1":
+            tokens[-5] = number
+
+    path = written(tmp_path, "far.cif", renumber)
+    spec = own_spec(tmp_path, path, chains_to_design=["A"])
+    with pytest.raises(ValueError, match=rf"'A' {number} ALA is outside the PDB range|{number}"):
+        ligandmpnn.prepare(spec, tmp_path / "run")
+    assert not (tmp_path / "run" / "backbone").exists()
+    assert not (tmp_path / "run" / "structure_conversion.json").exists()
+
+
+@pytest.fixture
+def converted(tmp_path):
+    directory = tmp_path / "pdb"
+    directory.mkdir()
+    return convert_to_pdb(FIXTURES / "ligand_mg.cif", directory / "ligand_mg.pdb")
+
+
+def verify(converted, selections=()):
+    return verify_conversion(
+        FIXTURES / "ligand_mg.cif", converted, model=1, selections=list(selections)
+    )
+
+
+def edited(converted, edit):
+    path = Path(converted.output_path)
+    lines = path.read_text().splitlines()
+    path.write_text("\n".join(edit(lines)) + "\n")
+
+
+def test_the_untouched_conversion_verifies(converted):
+    figures = verify(converted, [("A1", "auth", converted.residue("A1"))])
+    assert figures["residues"] == 4 and figures["selectors"] == 1
+    assert figures["coordinate_tolerance"] == COORDINATE_TOLERANCE
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        (
+            lambda lines: [
+                line.replace("   3.800", "   3.802")
+                if line[12:16] == " CA " and "GLY" in line
+                else line
+                for line in lines
+            ],
+            "precision",
+        ),
+        (
+            lambda lines: [line for line in lines if line[12:16] != " O  " or "ALA" not in line],
+            "Atoms",
+        ),
+        (lambda lines: [line.replace("GLY", "ALA") for line in lines], "not the same"),
+        (lambda lines: [line for line in lines if "MG" not in line[12:16]], "Residue count"),
+        (
+            lambda lines: [
+                line[:76] + "ZN" + line[78:]
+                if line.startswith("HETATM") and line[76:78] == "MG"
+                else line
+                for line in lines
+            ],
+            "precision",
+        ),
+    ],
+)
+def test_a_changed_pdb_fails_verification(converted, edit, message):
+    edited(converted, edit)
+    with pytest.raises(StructureConversionError, match=message):
+        verify(converted)
+
+
+def test_a_selector_that_names_another_residue_fails_verification(converted):
+    row = converted.residue("A2")
+    wrong = dataclasses.replace(row, pdb_number=1)
+    with pytest.raises(StructureConversionError, match="does not name the same residue"):
+        verify(converted, [("A2", "auth", wrong)])
+    with pytest.raises(StructureConversionError, match="not in the source"):
+        verify(converted, [("A9", "auth", row)])
+    with pytest.raises(StructureConversionError, match="no chain"):
+        verify(converted, [("Z1", "auth", row)])
+
+
+def test_a_renumbered_table_fails_verification(converted):
+    rows = list(converted.numbering)
+    rows[1] = dataclasses.replace(rows[1], pdb_number=7)
+    with pytest.raises(StructureConversionError):
+        verify(dataclasses.replace(converted, numbering=tuple(rows)))

@@ -112,7 +112,7 @@ def test_an_input_digest_error_is_reported():
 
 def test_an_input_with_a_suffix_the_slot_does_not_read_is_a_warning():
     spec = {"backbone": {"$artifact": "a"}, "seed": 4, "chains_to_design": ["A"]}
-    inputs = [{"role": "a", "path": "/staged/a.cif", "sha256": SHA}]
+    inputs = [{"role": "a", "path": "/staged/a.xyz", "sha256": SHA}]
     found = preflight(shard("ligandmpnn", spec, inputs=inputs, execution_mode="validated"))
     assert errors(found) == [] and "format" in codes(found, "warning")
 

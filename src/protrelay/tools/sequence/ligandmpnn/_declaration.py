@@ -6,7 +6,8 @@ from protrelay.contracts.roles import Declaration, FileSlot, ModelField, OutputR
 # applies no precision, so a protocol dtype is reported as unsupported.
 DECLARATION = Declaration(
     "ligandmpnn",
-    inputs=(FileSlot("backbone", "structure", (".pdb",)),),
+    # A PDB backbone is read as it is; an mmCIF backbone is converted into the member workdir.
+    inputs=(FileSlot("backbone", "structure", (".pdb", ".cif", ".mmcif")),),
     model=(
         ModelField(
             applied=("resident.request.model_type", "resident.compatibility.model"),
@@ -49,6 +50,10 @@ DECLARATION = Declaration(
             cardinality="many",
             dimensions=("group",),
             formats=(".fa",),
+        ),
+        # The record of an mmCIF backbone conversion; a PDB backbone has none.
+        OutputRole(
+            "structure_conversion", "document", "derived", optional=True, formats=(".json",)
         ),
     ),
 )

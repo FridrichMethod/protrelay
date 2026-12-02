@@ -1,0 +1,293 @@
+"""The structure input side of LigandMPNN: CIF and PDB backbones, policies, selectors, record."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from protrelay.contracts import Artifact, file_digest
+from protrelay.tools.sequence import ligandmpnn
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "handoff"
+
+
+def spec(tmp_path, backbone, **extra):
+    return {
+        "backbone": str(backbone),
+        "seed": 12,
+        "chains_to_design": ["A"],
+        "runtime": {"source_dir": str(tmp_path / "source"), "assets": {"checkpoint": "weights"}},
+        **extra,
+    }
+
+
+def prepare(tmp_path, name, workdir="run", **extra):
+    return ligandmpnn.prepare(spec(tmp_path, FIXTURES / name, **extra), tmp_path / workdir)
+
+
+def request(invocation):
+    return invocation.settings["resident"]["request"]
+
+
+def test_pdb_backbone_keeps_its_request_and_writes_no_conversion(tmp_path):
+    invocation = prepare(tmp_path, "design_clean.pdb", fixed_residues=["A1"])
+    assert request(invocation)["input"] == str((FIXTURES / "design_clean.pdb").resolve())
+    assert "structure_conversion" not in invocation.settings
+    assert sorted(p.name for p in (tmp_path / "run").iterdir()) == []
+    assert invocation.settings["backbone_sha256"] == file_digest(FIXTURES / "design_clean.pdb")
+    assert request(invocation)["fixed_residues"] == "A1"
+    assert list(invocation.expected.values()) == [
+        str(tmp_path / "run" / "native" / "seqs" / "design_clean.fa")
+    ]
+
+
+def test_cif_backbone_is_converted_into_the_member_workdir(tmp_path):
+    invocation = prepare(tmp_path, "identical_chains.cif")
+    converted = tmp_path / "run" / "backbone" / "identical_chains.pdb"
+    assert converted.is_file()
+    assert request(invocation)["input"] == str(converted)
+    assert invocation.argv[invocation.argv.index("--pdb_path") + 1] == str(converted)
+    assert invocation.settings["backbone_sha256"] == file_digest(converted)
+    assert Path(invocation.expected["sequences"]).name == "identical_chains.fa"
+    sidecar = tmp_path / "run" / "structure_conversion.json"
+    assert invocation.settings["structure_conversion"] == {
+        "sidecar": str(sidecar),
+        "sha256": file_digest(sidecar),
+    }
+
+
+def test_conversion_record_names_source_output_policies_and_numbering(tmp_path):
+    origin = {
+        "role": "backbone",
+        "tool": "rfd4",
+        "declared_mode": "raw_native",
+        "mode": "raw_native",
+        "sha256": file_digest(FIXTURES / "identical_chains.cif"),
+    }
+    invocation = prepare(tmp_path, "identical_chains.cif", backbone_origin=origin)
+    record = ligandmpnn.read_conversion(invocation)
+    data = record.to_dict()
+    assert data["kind"] == "protrelay.structure-handoff" and data["schema_version"] == 1
+    assert data["source"] == {
+        "role": "backbone",
+        "tool": "rfd4",
+        "declared_mode": "raw_native",
+        "mode": "raw_native",
+        "file": "identical_chains.cif",
+        "format": "mmcif",
+        "sha256": file_digest(FIXTURES / "identical_chains.cif"),
+    }
+    assert data["output"] == {
+        "file": "identical_chains.pdb",
+        "sha256": file_digest(tmp_path / "run" / "backbone" / "identical_chains.pdb"),
+    }
+    assert data["policies"]["model"] == {"value": 1, "explicit": False, "models_in_input": 1}
+    assert data["policies"]["altloc"] == {
+        "value": "highest-occupancy",
+        "explicit": False,
+        "conformers_present": False,
+    }
+    assert data["policies"]["chain_map"] == {"explicit": {}, "applied": [["A", "A"], ["B", "B"]]}
+    assert data["policies"]["selectors"] == "auth"
+    assert len(data["numbering_sha256"]) == 64
+    assert record.numbering_sha256 == data["numbering_sha256"]
+    assert record.conversion.fasta_chain_order == ("A", "B")
+    assert str(tmp_path) not in json.dumps(data)
+
+
+def test_record_without_origin_declares_the_mode_unknown(tmp_path):
+    record = ligandmpnn.read_conversion(prepare(tmp_path, "identical_chains.cif"))
+    assert record.source["role"] is None
+    assert record.source["mode"] == record.source["declared_mode"] == "unknown"
+
+
+def test_record_bytes_do_not_depend_on_the_workdir(tmp_path):
+    first = prepare(tmp_path, "ligand_mg.cif", workdir="one")
+    second = prepare(tmp_path, "ligand_mg.cif", workdir="two")
+    assert (
+        first.settings["structure_conversion"]["sha256"]
+        == (second.settings["structure_conversion"]["sha256"])
+    )
+    again = prepare(tmp_path, "ligand_mg.cif", workdir="one")
+    assert again.settings == first.settings
+
+
+def test_a_different_conversion_in_the_same_workdir_is_refused(tmp_path):
+    prepare(tmp_path, "ligand_mg.cif", workdir="one")
+    with pytest.raises(FileExistsError):
+        prepare(tmp_path, "ligand_mg.cif", workdir="one", structure={"altloc": "first"})
+
+
+def test_collect_publishes_the_record_for_cif_calls_only(tmp_path):
+    invocation = prepare(tmp_path, "identical_chains.cif")
+    fasta = Path(invocation.expected["sequences"])
+    fasta.parent.mkdir(parents=True)
+    fasta.write_text(
+        ">identical_chains, seed=12\nAGS:AGS\n>identical_chains, id=1, seed=12\nAGS:ASS\n"
+    )
+    result = ligandmpnn.collect(invocation, "m")
+    assert result.state == "complete", result.metadata
+    assert [a.role for a in result.artifacts] == ["sequences", "structure_conversion"]
+    summary = result.metadata["structure_conversion"]
+    record = ligandmpnn.read_conversion(result)
+    assert summary["source_sha256"] == record.source["sha256"]
+    assert summary["output_sha256"] == record.output["sha256"] == result.metadata["backbone_sha256"]
+    assert summary["numbering_sha256"] == record.numbering_sha256
+    assert ligandmpnn.read_conversion(invocation).to_dict() == record.to_dict()
+
+    plain = prepare(tmp_path, "design_clean.pdb", workdir="plain")
+    fasta = Path(plain.expected["sequences"])
+    fasta.parent.mkdir(parents=True)
+    fasta.write_text(">design_clean, seed=12\nAGS:AGS\n>design_clean, id=1, seed=12\nAGS:ASS\n")
+    result = ligandmpnn.collect(plain, "m")
+    assert [a.role for a in result.artifacts] == ["sequences"]
+    assert set(result.metadata) == {"draws", "groups", "backbone_sha256"}
+
+
+def test_a_changed_record_fails_collection(tmp_path):
+    invocation = prepare(tmp_path, "identical_chains.cif")
+    fasta = Path(invocation.expected["sequences"])
+    fasta.parent.mkdir(parents=True)
+    fasta.write_text(">x, seed=12\nAGS:AGS\n>x, id=1, seed=12\nAGS:ASS\n")
+    (tmp_path / "run" / "structure_conversion.json").write_text("{}")
+    assert ligandmpnn.collect(invocation, "m").state == "failed"
+
+
+def test_read_conversion_accepts_a_path_an_artifact_and_rejects_other_documents(tmp_path):
+    invocation = prepare(tmp_path, "identical_chains.cif")
+    sidecar = Path(invocation.settings["structure_conversion"]["sidecar"])
+    expected = ligandmpnn.read_conversion(invocation).to_dict()
+    assert ligandmpnn.read_conversion(sidecar).to_dict() == expected
+    assert ligandmpnn.read_conversion(
+        Artifact.from_path("structure_conversion", sidecar)
+    ).to_dict() == (expected)
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"kind": "other", "schema_version": 1}))
+    with pytest.raises(ValueError, match="structure handoff"):
+        ligandmpnn.read_conversion(other)
+    tampered = json.loads(sidecar.read_text())
+    tampered["conversion"]["numbering"][0]["auth_number"] = 9
+    other.write_text(json.dumps(tampered))
+    with pytest.raises(ValueError, match="numbering"):
+        ligandmpnn.read_conversion(other)
+    with pytest.raises(ValueError, match="no structure conversion"):
+        ligandmpnn.read_conversion(prepare(tmp_path, "design_clean.pdb", workdir="plain"))
+
+
+@pytest.mark.parametrize("name", ["backbone.txt", "backbone.cif.bak", "backbone"])
+def test_other_formats_are_refused(tmp_path, name):
+    path = tmp_path / name
+    path.write_text("data_x\n")
+    with pytest.raises(ValueError, match="PDB or mmCIF"):
+        ligandmpnn.prepare(spec(tmp_path, path), tmp_path / "run")
+
+
+def test_conversion_parameters_need_a_cif(tmp_path):
+    for extra in (
+        {"structure": {"altloc": "first"}},
+        {"structure": {}},
+    ):
+        with pytest.raises(ValueError, match="mmCIF"):
+            prepare(tmp_path, "design_clean.pdb", **extra)
+
+
+def test_unknown_conversion_parameters_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="structure"):
+        prepare(tmp_path, "identical_chains.cif", structure={"models": 1})
+    with pytest.raises(ValueError, match="selectors"):
+        prepare(tmp_path, "identical_chains.cif", structure={"selectors": "pdb"})
+    with pytest.raises(ValueError, match="altloc"):
+        prepare(tmp_path, "identical_chains.cif", structure={"altloc": "last"})
+    with pytest.raises(ValueError, match="model"):
+        prepare(tmp_path, "identical_chains.cif", structure={"model": True})
+    with pytest.raises(ValueError, match="model"):
+        prepare(tmp_path, "identical_chains.cif", structure={"model": 2})
+    assert not (tmp_path / "run" / "backbone").exists()
+
+
+def test_model_and_altloc_must_be_chosen_when_the_file_needs_a_choice(tmp_path):
+    chains = {"chains_to_design": ["A"]}
+    with pytest.raises(ValueError, match="2 models"):
+        prepare(tmp_path, "altloc_models.cif", structure={"altloc": "first"}, **chains)
+    with pytest.raises(ValueError, match="alternate locations"):
+        prepare(tmp_path, "altloc_models.cif", structure={"model": 1}, **chains)
+    assert not (tmp_path / "run" / "backbone").exists()
+    invocation = prepare(
+        tmp_path, "altloc_models.cif", structure={"model": 2, "altloc": "first"}, **chains
+    )
+    data = ligandmpnn.read_conversion(invocation).to_dict()
+    assert data["policies"]["model"] == {"value": 2, "explicit": True, "models_in_input": 2}
+    assert data["policies"]["altloc"] == {
+        "value": "first",
+        "explicit": True,
+        "conformers_present": True,
+    }
+    assert data["conversion"]["model_policy"] == "model 2 of 2"
+
+
+def test_multicharacter_chains_need_an_explicit_reversible_map(tmp_path):
+    with pytest.raises(ValueError, match=r"AA.*BB|BB.*AA") as error:
+        prepare(tmp_path, "multichar_chains.cif", chains_to_design=["AA"])
+    assert "chain_map" in str(error.value)
+    assert not (tmp_path / "run" / "backbone").exists()
+    with pytest.raises(ValueError, match="BB"):
+        prepare(
+            tmp_path,
+            "multichar_chains.cif",
+            chains_to_design=["AA"],
+            structure={"chain_map": {"AA": "B"}},
+        )
+    invocation = prepare(
+        tmp_path,
+        "multichar_chains.cif",
+        chains_to_design=["AA", "BB"],
+        structure={"chain_map": {"AA": "B", "BB": "C"}},
+    )
+    assert invocation.argv[invocation.argv.index("--chains_to_design") + 1] == "B,C"
+    data = ligandmpnn.read_conversion(invocation).to_dict()
+    assert data["policies"]["chain_map"] == {
+        "explicit": {"AA": "B", "BB": "C"},
+        "applied": [["AA", "B"], ["A", "A"], ["BB", "C"]],
+    }
+
+
+def test_a_map_that_collides_with_a_kept_chain_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="one-to-one"):
+        prepare(
+            tmp_path,
+            "multichar_chains.cif",
+            chains_to_design=["A"],
+            structure={"chain_map": {"AA": "A", "BB": "C"}},
+        )
+
+
+def test_single_character_chains_keep_their_ids(tmp_path):
+    invocation = prepare(tmp_path, "identical_chains.cif", chains_to_design=["B"])
+    assert invocation.argv[invocation.argv.index("--chains_to_design") + 1] == "B"
+    record = ligandmpnn.read_conversion(invocation)
+    assert record.conversion.chain_map == (("A", "A"), ("B", "B"))
+
+
+def test_chains_to_design_must_name_protein_chains_of_the_source(tmp_path):
+    with pytest.raises(ValueError, match="'Z'"):
+        prepare(tmp_path, "identical_chains.cif", chains_to_design=["Z"])
+    with pytest.raises(ValueError, match="chain identifiers"):
+        prepare(tmp_path, "identical_chains.cif", chains_to_design=[])
+    with pytest.raises(ValueError, match="twice"):
+        prepare(tmp_path, "identical_chains.cif", chains_to_design=["A", "A"])
+    with pytest.raises(ValueError, match="protein"):
+        prepare(
+            tmp_path,
+            "label_auth.cif",
+            chains_to_design=["P"],
+            structure={"model": 1},
+            redesigned_residues=["P:300"],
+        )
+
+
+def test_the_native_checks_still_apply_to_a_cif(tmp_path):
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        prepare(tmp_path, "identical_chains.cif", fixed_residues=["A1"], redesigned_residues=["B1"])
+    with pytest.raises(ValueError, match="seed"):
+        prepare(tmp_path, "identical_chains.cif", seed=0)
+    assert not (tmp_path / "run" / "backbone").exists()

@@ -138,6 +138,10 @@ class StructureConversion:
         """Translate a `chains_to_design` list written against the source chains."""
         return [self.pdb_chain(chain) for chain in source_chains]
 
+    def residue(self, selector: str, *, scheme: str = "auth") -> ResidueRecord:
+        """The numbering row a source selector names (see `to_pdb_selector` for the forms)."""
+        return self._resolve(selector, scheme)
+
     def to_pdb_selector(self, selector: str, *, scheme: str = "auth") -> str:
         """Translate a source residue selector to the form LigandMPNN reads.
 
@@ -367,6 +371,28 @@ def _read_models(text: str) -> tuple[str, list[list[_Residue]]]:
                 )
         models.append(residues)
     return fmt, models
+
+
+@dataclass(frozen=True)
+class StructureInspection:
+    """What a structure file offers before a policy picks from it."""
+
+    input_format: str  # "mmcif" or "pdb"
+    models: int
+    conformers: bool  # some atom of some model carries an alternate location
+    chains_by_model: tuple[tuple[str, ...], ...]  # source author chains, in file order
+
+
+def inspect_structure(source: Path | str) -> StructureInspection:
+    """Count the models and report alternate locations and chains without converting."""
+    text, _ = _decode(Path(source).read_bytes())
+    fmt, models = _read_models(text)
+    return StructureInspection(
+        fmt,
+        len(models),
+        any(altloc != "\0" for entries in models for _, atoms in entries for altloc, _ in atoms),
+        tuple(tuple(dict.fromkeys(residue.chain for residue, _ in entries)) for entries in models),
+    )
 
 
 def _resolve_altlocs(

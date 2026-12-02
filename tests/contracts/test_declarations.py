@@ -83,7 +83,7 @@ EXPECTED = {
     ),
     "boltzgen": (("native", "document", (".yaml", ".yml", ".json"), "one", False, True),),
     "pxdesign": (("native", "document", (".json",), "one", False, True),),
-    "ligandmpnn": (("backbone", "structure", (".pdb",), "one", False, False),),
+    "ligandmpnn": (("backbone", "structure", (".pdb", ".cif", ".mmcif"), "one", False, False),),
     "colabfold": (("chains[].a3m", "alignment", (".a3m",), "many", True, False),),
     "esmfold2": (
         ("msa.*.paired", "alignment", (".a3m",), "many", True, False),

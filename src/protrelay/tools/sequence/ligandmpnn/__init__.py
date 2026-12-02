@@ -8,15 +8,28 @@ from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
 
+from ._handoff import HandoffRecord as HandoffRecord
+from ._handoff import check_suffix, prepare_backbone, read_conversion, recorded_artifact
 from ._resident_ligandmpnn import ADAPTER_API as ADAPTER_API
+
+
+def _check_pdb_names(chains, fixed, designed):
+    if any(not isinstance(c, str) or not re.fullmatch(r"[A-Za-z0-9]", c) for c in chains):
+        raise ValueError("Supply explicit PDB chain identifiers")
+    if any(
+        not isinstance(r, str) or not re.fullmatch(r"[A-Za-z0-9]-?[0-9]+[A-Za-z]?", r)
+        for r in (*fixed, *designed)
+    ):
+        raise ValueError(
+            "Residue selectors require PDB chain, author number and optional insertion code"
+        )
 
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     directory = workdir.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     backbone = Path(spec["backbone"]).resolve(strict=True)
-    if backbone.suffix.lower() != ".pdb":
-        raise ValueError("LigandMPNN requires a supplied PDB backbone")
+    check_suffix(backbone)
     runtime = spec.get("runtime", {})
     source = Path(runtime.get("source_dir") or spec["source_dir"]).resolve()
     checkpoint = Path(
@@ -35,19 +48,11 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
             "Native fixed and redesigned residue selectors are mutually exclusive"
         )
     chains = spec["chains_to_design"]
-    if (
-        not isinstance(chains, list)
-        or not chains
-        or any(not re.fullmatch(r"[A-Za-z0-9]", c) for c in chains)
-    ):
+    if not isinstance(chains, list) or not chains:
         raise ValueError("Supply explicit PDB chain identifiers")
-    if any(
-        not re.fullmatch(r"[A-Za-z0-9]-?[0-9]+[A-Za-z]?", r)
-        for r in (*fixed, *designed)
-    ):
-        raise ValueError(
-            "Residue selectors require PDB chain, author number and optional insertion code"
-        )
+    converting = backbone.suffix.lower() != ".pdb"
+    if not converting:
+        _check_pdb_names(chains, fixed, designed)
     omit = spec.get("omit_AA", "")
     if set(omit) - set("ACDEFGHIKLMNPQRSTVWY"):
         raise ValueError("Invalid omitted amino acids")
@@ -78,6 +83,15 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         for g in groups
     ):
         raise ValueError("Invalid LigandMPNN native draw schedule")
+    handoff = prepare_backbone(spec, backbone, directory, chains, fixed, designed)
+    backbone, chains, fixed, designed = (
+        handoff.path,
+        handoff.chains,
+        handoff.fixed,
+        handoff.redesigned,
+    )
+    if converting:
+        _check_pdb_names(chains, fixed, designed)
     output = directory / "native"
     request = {
         "input": str(backbone),
@@ -150,6 +164,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
             "request": request,
             "engine": "torch",
         },
+        **handoff.settings,
     }
     return NativeInvocation(
         "ligandmpnn", tuple(argv), str(directory), expected, settings
@@ -159,6 +174,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
 def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
     artifacts = []
     draws = []
+    recorded = read = None
     try:
         for (role, name), group in zip(
             invocation.expected.items(), invocation.settings["groups"], strict=True
@@ -188,6 +204,10 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
                     ids.add(identifier[1])
                     draws.append(sequence)
             artifacts.append(Artifact.from_path(role, path))
+        recorded = recorded_artifact(invocation)
+        if recorded is not None:
+            artifacts.append(recorded)
+            read = read_conversion(recorded)
     except FileNotFoundError as error:
         return ToolResult(
             member_id, invocation.tool, "missing", metadata={"reason": str(error)}
@@ -196,14 +216,11 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
         return ToolResult(
             member_id, invocation.tool, "failed", metadata={"reason": str(error)}
         )
-    return ToolResult(
-        member_id,
-        invocation.tool,
-        "complete",
-        tuple(artifacts),
-        {
-            "draws": draws,
-            "groups": invocation.settings["groups"],
-            "backbone_sha256": invocation.settings["backbone_sha256"],
-        },
-    )
+    metadata = {
+        "draws": draws,
+        "groups": invocation.settings["groups"],
+        "backbone_sha256": invocation.settings["backbone_sha256"],
+    }
+    if recorded is not None:
+        metadata["structure_conversion"] = read.summary()
+    return ToolResult(member_id, invocation.tool, "complete", tuple(artifacts), metadata)
