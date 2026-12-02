@@ -42,6 +42,13 @@ class _Variant:
         return getattr(self.module, key)
 
 
+def declaration(name: str):
+    """Return the adapter's declared inputs; only the declaration module is imported."""
+    if name not in TOOLS:
+        raise ValueError(f"Unknown tool {name!r}")
+    return import_module(f"{TOOLS[name]}._declaration").DECLARATION
+
+
 def adapter(name: str):
     """Import just the selected adapter, without importing its GPU environment."""
     if name not in TOOLS:
