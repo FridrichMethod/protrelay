@@ -86,6 +86,45 @@ def test_missing_duplicate_and_ambiguous_selections_raise(tmp_path):
         select_artifact(clash, kind="structure", mode="raw_native")
 
 
+def test_the_native_digest_is_the_one_digest_of_the_raw_native_structures(tmp_path):
+    result = boltzgen_result(tmp_path, placeholder=False)
+    backbone = select_artifact(result, role="backbone")
+    assert backbone.native_sha256 == backbone.artifact.sha256
+    assert backbone.is_placeholder is False
+    # the same native file listed twice is still one digest
+    twin = Artifact("native_structure", result.artifacts[1].path, result.artifacts[1].sha256)
+    again = ToolResult("m", "boltzgen", "complete", (*result.artifacts, twin), result.metadata)
+    assert select_artifact(again, role="backbone", verify=False).native_sha256 == (
+        backbone.artifact.sha256
+    )
+
+
+@pytest.mark.parametrize("which", [0, 1])
+def test_a_backbone_is_not_native_when_the_native_structures_disagree_or_are_missing(
+    tmp_path, which
+):
+    result = boltzgen_result(tmp_path, placeholder=False)
+    native, other = result.artifacts[1], artifact(tmp_path, "native_structure", "other", "o.cif")
+    # two raw native structures with different digests: none of them is the native file, so
+    # the flag and a matching digest cannot make the backbone native
+    chosen = (native, other)[which]
+    backbone = Artifact("backbone", chosen.path, chosen.sha256)
+    clash = ToolResult(
+        "m",
+        "boltzgen",
+        "complete",
+        (native, other, backbone),
+        {"sequence_is_placeholder": False},
+    )
+    selected = select_artifact(clash, role="backbone", verify=False)
+    assert selected.placeholder_flag is False and selected.native_sha256 is None
+    assert selected.is_placeholder is True
+    # no raw native structure at all
+    bare = ToolResult("m", "boltzgen", "complete", (backbone,), {"sequence_is_placeholder": False})
+    selected = select_artifact(bare, role="backbone", verify=False)
+    assert selected.native_sha256 is None and selected.is_placeholder is True
+
+
 def test_changed_content_is_refused_unless_verification_is_off(tmp_path):
     result = boltzgen_result(tmp_path, placeholder=True)
     Path(select_artifact(result, role="backbone").artifact.path).write_text("tampered")
