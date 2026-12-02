@@ -207,10 +207,11 @@ residues raises `ValueError` naming it.
 
 The converted file is read back before `prepare` returns. Against the source structure it
 must hold the same residues (chain translated, number and insertion code unchanged, same
-residue name), the same atoms (names and elements), coordinates within 0.0005 A of a source
-conformer (half of the 0.001 A PDB grid) and the same count of protein heavy atoms, ligand
-heavy atoms, metal ions, water and hydrogens. Every selector is located again directly in
-the source structure and must name the same residue and CA position in the PDB. Anything
+residue name, and the chain map sending each author chain to the PDB chain of its rows), the
+same atoms (names and elements), coordinates within 0.0005 A (half of the 0.001 A PDB grid)
+of the source conformer the recorded `altloc` policy selects, and the same count of protein
+heavy atoms, ligand heavy atoms, metal ions, water and hydrogens. Every selector is located
+again directly in the source structure and must name the same residue in the PDB. Anything
 the PDB cannot hold is rejected and nothing is truncated: residue numbers outside
 -999..9999, residue names over three characters, atom names over four, missing elements,
 coordinates that overflow their columns, more than 99999 records, residues that share a

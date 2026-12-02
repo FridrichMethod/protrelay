@@ -282,3 +282,37 @@ def test_a_renumbered_table_fails_verification(converted):
     rows[1] = dataclasses.replace(rows[1], pdb_number=7)
     with pytest.raises(StructureConversionError):
         verify(dataclasses.replace(converted, numbering=tuple(rows)))
+
+
+def test_a_chain_map_that_disagrees_with_the_numbering_table_fails_verification(tmp_path):
+    # Two chains with one sequence: only the chain map tells them apart.
+    source = FIXTURES / "identical_chains.cif"
+    done = convert_to_pdb(source, tmp_path / "pdb" / "identical_chains.pdb")
+    assert dict(done.chain_map) == {"A": "A", "B": "B"}
+    swapped = dataclasses.replace(done, chain_map=(("A", "B"), ("B", "A")))
+    with pytest.raises(StructureConversionError, match="chain map"):
+        verify_conversion(source, swapped, model=1, selections=[])
+
+
+def test_a_selector_row_in_the_wrong_chain_fails_verification(tmp_path):
+    source = FIXTURES / "identical_chains.cif"
+    done = convert_to_pdb(source, tmp_path / "pdb" / "identical_chains.pdb")
+    row = done.residue("A2")
+    assert verify_conversion(source, done, model=1, selections=[("A2", "auth", row)])
+    # B2 is the same residue name at the same number, so only the chain tells them apart.
+    wrong = dataclasses.replace(row, pdb_chain="B")
+    with pytest.raises(StructureConversionError, match="does not name the same residue"):
+        verify_conversion(source, done, model=1, selections=[("A2", "auth", wrong)])
+
+
+@pytest.mark.parametrize("policy", ["highest-occupancy", "first"])
+def test_the_pdb_must_hold_the_conformer_the_policy_selects(tmp_path, policy):
+    source = FIXTURES / "altloc_models.cif"
+    done = convert_to_pdb(source, tmp_path / "a" / "pick.pdb", altloc=policy)
+    assert verify_conversion(source, done, model=1, selections=[])
+    # The conformer the policy did not pick is also in the source, but it is not what was asked.
+    rival = "first" if policy == "highest-occupancy" else "highest-occupancy"
+    wrong = convert_to_pdb(source, tmp_path / "b" / "pick.pdb", altloc=rival)
+    Path(done.output_path).write_bytes(Path(wrong.output_path).read_bytes())
+    with pytest.raises(StructureConversionError, match="conformer"):
+        verify_conversion(source, done, model=1, selections=[])

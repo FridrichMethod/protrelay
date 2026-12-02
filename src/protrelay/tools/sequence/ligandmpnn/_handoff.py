@@ -349,10 +349,36 @@ def _locate(model, given: str, scheme: str):
     return found
 
 
-def _source_atoms(residues) -> dict[str, list[tuple[str, tuple[float, float, float]]]]:
+def _chosen_conformer(residues, policy: str) -> str:
+    """The alternate location the conformer policy keeps for the residues of one identity.
+
+    `first` takes the first identifier in file order and `highest-occupancy` the one with the
+    largest summed occupancy (ties to the lowest identifier); `"\0"` when no atom has one.
+    """
+    ids: list[str] = []
+    weight: dict[str, float] = {}
+    for residue in residues:
+        for atom in residue:
+            if atom.altloc != "\0":
+                if atom.altloc not in weight:
+                    ids.append(atom.altloc)
+                weight[atom.altloc] = weight.get(atom.altloc, 0.0) + atom.occ
+    if not ids:
+        return "\0"
+    if policy == "first":
+        return ids[0]
+    return min(ids, key=lambda a: (-weight[a], a))
+
+
+def _source_atoms(
+    residues, chosen: str | None = None
+) -> dict[str, list[tuple[str, tuple[float, float, float]]]]:
+    """Atoms by name; with `chosen`, only the atoms without an alternate location and those of it."""
     atoms: dict[str, list] = {}
     for residue in residues:
         for atom in residue:
+            if chosen is not None and atom.altloc not in ("\0", chosen):
+                continue
             atoms.setdefault(atom.name, []).append(
                 (atom.element.name, (atom.pos.x, atom.pos.y, atom.pos.z))
             )
@@ -370,12 +396,13 @@ def verify_conversion(
 
     Every row of the numbering table must name the same residue (chain translated, author
     number and insertion code unchanged, same residue name), carry the same atoms (names and
-    elements) and place each of them within `COORDINATE_TOLERANCE` of a source conformer
-    (half the PDB coordinate grid). The atoms of each category (protein heavy atoms, ligand
-    heavy atoms, metal ions, water, hydrogens) must add up to the same count in the source
-    and in the PDB. Each selector in `selections` (`given` text, scheme and resolved row) is
+    elements) and place each of them within `COORDINATE_TOLERANCE` of the source atom of the
+    conformer the recorded `altloc_policy` selects (half the PDB coordinate grid). The chain
+    map must send each row's author chain to its PDB chain. The atoms of each category
+    (protein heavy atoms, ligand heavy atoms, metal ions, water, hydrogens) must add up to
+    the same count in the source and in the PDB. Each selector in `selections` (`given` text, scheme and resolved row) is
     located again directly in the source structure and must land on the residue the PDB
-    selector reads, with the same residue name and CA position. Raises
+    selector reads, with the same residue name. Raises
     `StructureConversionError` on the first difference and returns the figures otherwise.
     """
     original = gemmi.read_structure(str(source), format=gemmi.CoorFormat.Mmcif)
@@ -414,7 +441,14 @@ def verify_conversion(
             raise StructureConversionError(f"Residue {where} is not the same in the PDB")
         if (row.pdb_number, row.pdb_icode) != (row.auth_number, row.auth_icode):
             raise StructureConversionError(f"Residue {where} was renumbered")
-        wanted = _source_atoms(group)
+        key = (row.auth_chain, row.auth_number, row.auth_icode)
+        if conversion.forward_chains.get(row.auth_chain) != row.pdb_chain:
+            raise StructureConversionError(
+                f"Residue {where} sits in PDB chain {row.pdb_chain!r} but the chain map "
+                f"sends {row.auth_chain!r} to {conversion.forward_chains.get(row.auth_chain)!r}"
+            )
+        chosen = _chosen_conformer(in_source[key], conversion.altloc_policy)
+        wanted = _source_atoms(group, chosen)
         names = [atom.name for atom in read]
         if len(names) != len(set(names)) or set(names) != set(wanted):
             raise StructureConversionError(f"Atoms of residue {where} differ in the PDB")
@@ -427,7 +461,8 @@ def verify_conversion(
                 best = moved if best is None else min(best, moved)
             if best is None or best > COORDINATE_TOLERANCE:
                 raise StructureConversionError(
-                    f"Atom {atom.name} of residue {where} is not within the PDB precision"
+                    f"Atom {atom.name} of residue {where} is not within the PDB precision of "
+                    f"the conformer the {conversion.altloc_policy!r} policy selects"
                 )
             shift = max(shift, best)
         pairs = {a.name: a.element.name for a in read}
@@ -465,17 +500,6 @@ def verify_conversion(
             raise StructureConversionError(
                 f"Selector {given!r} does not name the same residue in the CIF and the PDB"
             )
-        anchors = [xyz for _, xyz in _source_atoms(r for _, r in located).get("CA", [])]
-        if anchors and "CA" in [a.name for a in read]:
-            ca = read["CA"][0].pos
-            nearest = min(
-                max(abs(a - b) for a, b in zip(xyz, (ca.x, ca.y, ca.z), strict=True))
-                for xyz in anchors
-            )
-            if nearest > COORDINATE_TOLERANCE:
-                raise StructureConversionError(
-                    f"Selector {given!r} reads a different CA position in the PDB"
-                )
     return {
         "residues": len(conversion.numbering),
         "selectors": len(selections),
