@@ -6,6 +6,8 @@ from collections.abc import Mapping, Sequence
 
 import numpy as np
 
+PLDDT_SCALES = ("0-1", "0-100", "unknown")
+
 
 def _selection(cutoff, comparison, frame_policy):
     if not np.isfinite(cutoff) or cutoff < 0:
@@ -63,6 +65,12 @@ def directional_ipsae(
     return score, n0
 
 
+def _plddt_availability(plddt, plddt_scale):
+    if plddt is None:
+        return "unavailable"
+    return "unknown_scale" if plddt_scale == "unknown" else "available"
+
+
 def _pair_metrics(pae, direction, rows, columns, cutoff, comparison, frames):
     block = None if pae is None else pae[np.ix_(rows, columns)]
     if block is not None:
@@ -103,10 +111,11 @@ def confidence_metrics(
 
     The first role supplies the optional interface residue mask. Rows give alignment
     frames. Both directed PAE means, quantiles and coverage use the selected rows.
-    pLDDT and PAE can be supplied independently.
+    pLDDT and PAE can be supplied independently. `plddt_scale` declares the units
+    of `plddt`: "0-1", "0-100", or "unknown", which reports no pLDDT measurement.
     """
     _selection(pae_cutoff, comparison, frame_policy)
-    if plddt_scale not in ("0-1", "0-100") or not 0 <= low_confidence_threshold <= 100:
+    if plddt_scale not in PLDDT_SCALES or not 0 <= low_confidence_threshold <= 100:
         raise ValueError("Invalid confidence scale or low-confidence threshold")
     proteins = np.asarray([t.get("polymer") == "protein" for t in tokens], dtype=bool)
     identities = [
@@ -147,19 +156,21 @@ def confidence_metrics(
     binder_mean = target_mean = low_fraction = interface_mean = None
     if plddt is not None:
         values = np.asarray(plddt, dtype=float)
-        maximum = 1.0 if plddt_scale == "0-1" else 100.0
         if values.shape != (size,) or not np.isfinite(values[proteins]).all():
             raise ValueError("Invalid protein confidence or confidence axes")
-        if np.any((values[proteins] < 0) | (values[proteins] > maximum)):
-            raise ValueError("Protein confidence outside the declared scale")
-        scaled = values * (100.0 / maximum)
-        binder_mean, target_mean = (
-            float(scaled[first].mean()),
-            float(scaled[second].mean()),
-        )
-        low_fraction = float((scaled[first] < low_confidence_threshold).mean())
-        if interface.any():
-            interface_mean = float(scaled[interface].mean())
+        # An undeclared scale is never guessed: no pLDDT measurement is reported.
+        if plddt_scale != "unknown":
+            maximum = 1.0 if plddt_scale == "0-1" else 100.0
+            if np.any((values[proteins] < 0) | (values[proteins] > maximum)):
+                raise ValueError("Protein confidence outside the declared scale")
+            scaled = values * (100.0 / maximum)
+            binder_mean, target_mean = (
+                float(scaled[first].mean()),
+                float(scaled[second].mean()),
+            )
+            low_fraction = float((scaled[first] < low_confidence_threshold).mean())
+            if interface.any():
+                interface_mean = float(scaled[interface].mean())
     errors = None if pae is None else np.asarray(pae, dtype=float)
     if errors is not None and errors.shape != (size, size):
         raise ValueError("PAE dimensions do not match the token map")
@@ -192,14 +203,14 @@ def confidence_metrics(
         "binder_low_confidence_fraction": low_fraction,
         "binder_low_confidence_threshold": low_confidence_threshold,
         "raw_plddt_units": plddt_scale,
-        "plddt_units": "0-100",
+        "plddt_units": None if plddt_scale == "unknown" else "0-100",
         "pae_units": "angstrom",
         "ipsae_formula": "dunbrack-d0res-min-v1",
         "ipsae_pae_cutoff_A": pae_cutoff,
         "ipsae_comparison": comparison,
         "ipsae_frame_policy": frame_policy,
         "availability": {
-            "plddt": "available" if plddt is not None else "unavailable",
+            "plddt": _plddt_availability(plddt, plddt_scale),
             "interface_plddt": "available"
             if interface_mean is not None
             else "unavailable",

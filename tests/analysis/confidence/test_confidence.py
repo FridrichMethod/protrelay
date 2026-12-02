@@ -76,3 +76,60 @@ def test_missing_values_and_invalid_mask():
         _measure(frames=[2, 0, 1], frame_policy="valid_rows")
     with pytest.raises(ValueError, match="nonnegative"):
         directional_ipsae([[float("nan")]], 10)
+
+
+def _default_scale_measure():
+    tokens = [
+        {"polymer": "protein", "role": "probe", "chain": "U", "residue": i} for i in (1, 2)
+    ] + [{"polymer": "protein", "role": "site", "chain": "V", "residue": 1}]
+    return confidence_metrics(
+        None, (0.9, 0.8, 0.9), tokens, binder_role="probe", target_role="site"
+    )
+
+
+def test_default_scale_is_declared_in_the_output_not_inferred():
+    # A 0-1 value that reaches the array entry without a declared scale is read as
+    # 0-100. The declaration is echoed so a consumer can see what was assumed.
+    default = _default_scale_measure()
+    assert default["raw_plddt_units"] == "0-100"
+    assert default["binder_plddt"] == pytest.approx(0.85)
+    declared = _measure(plddt=(0.9, 0.8, 0.9))
+    assert declared["raw_plddt_units"] == "0-1"
+    assert declared["binder_plddt"] == pytest.approx(85.0)
+
+
+def test_unknown_scale_is_labeled_and_never_guessed():
+    tokens = [
+        {"polymer": "protein", "role": "probe", "chain": "U", "residue": 1},
+        {"polymer": "protein", "role": "site", "chain": "V", "residue": 1},
+    ]
+    result = confidence_metrics(
+        [[0.0, 1.0], [2.0, 0.0]],
+        (0.9, 0.5),
+        tokens,
+        binder_role="probe",
+        target_role="site",
+        plddt_scale="unknown",
+        interface_residues=[1],
+    )
+    assert result["raw_plddt_units"] == "unknown"
+    assert result["plddt_units"] is None
+    for key in (
+        "binder_plddt",
+        "target_plddt",
+        "binder_interface_plddt",
+        "binder_low_confidence_fraction",
+    ):
+        assert result[key] is None
+    assert result["availability"]["plddt"] == "unknown_scale"
+    assert result["availability"]["interface_plddt"] == "unavailable"
+    assert result["availability"]["pae"] == "available"
+    assert result["ipsae_forward"] is not None
+    with pytest.raises(ValueError, match="confidence axes"):
+        confidence_metrics(
+            None, (0.9,), tokens, binder_role="probe", target_role="site", plddt_scale="unknown"
+        )
+    with pytest.raises(ValueError, match="scale"):
+        confidence_metrics(
+            None, (0.9, 0.5), tokens, binder_role="probe", target_role="site", plddt_scale="1"
+        )
