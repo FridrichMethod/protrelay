@@ -10,14 +10,11 @@ from protrelay.contracts import NativeInvocation
 from .bindings import Binding, Mount, conda_activate, observed_digest
 
 
-def sif_argv(
-    binding: Binding, invocation: NativeInvocation, additional: tuple[Mount, ...] = ()
-) -> list[str]:
-    image = Path(binding.image)
-    if observed_digest(image) != binding.image_sha256:
-        raise ValueError(f"Changed SIF image: {image}")
+def _namespace(
+    binding: Binding, cwd: Path, additional: tuple[Mount, ...] = ()
+) -> list[Mount]:
+    """Merge the binding's mounts with the wheel resources, the working path and the assets."""
     package = Path(__file__).resolve().parent.parent
-    cwd = Path(invocation.cwd).absolute()
     mounts = list(binding.mounts)
     for mount in [
         *additional,
@@ -36,6 +33,50 @@ def sif_argv(
     for path in binding.assets.values():
         if all(not Path(path).is_relative_to(m.host) for m in mounts):
             mounts.append(Mount(path, path))
+    return mounts
+
+
+def _check_outputs(mounts: list[Mount], cwd: Path, expected: dict[str, str]) -> None:
+    """Require the innermost mount of every expected output to be writable."""
+    for role, output in expected.items():
+        path = Path(output)
+        if not path.is_absolute():
+            path = cwd / path
+        covering = [m for m in mounts if path.is_relative_to(m.host)]
+        if not covering:
+            raise ValueError(f"Expected output {role!r} needs a writable mount")
+        innermost = max(covering, key=lambda m: len(Path(m.host).parts))
+        if not innermost.writable:
+            raise ValueError(
+                f"Expected output {role!r} needs a writable mount; "
+                f"{innermost.host} is mounted read-only"
+            )
+
+
+def check_writable(
+    binding: Binding, invocation: NativeInvocation, additional: tuple[Mount, ...] = ()
+) -> None:
+    """Check one member's working and output paths in the container view, without launching.
+
+    The view is the one `sif_argv` builds: the binding's mounts, the wheel resources, the
+    member's working path and the bound assets. Raises ValueError when the working path sits
+    in a read-only mount, or when the innermost mount of an expected output is read-only
+    (a read-only mount nested below a writable one) or absent. Other kinds are not checked.
+    """
+    if binding.kind != "sif":
+        return
+    cwd = Path(invocation.cwd).absolute()
+    _check_outputs(_namespace(binding, cwd, additional), cwd, invocation.expected)
+
+
+def sif_argv(
+    binding: Binding, invocation: NativeInvocation, additional: tuple[Mount, ...] = ()
+) -> list[str]:
+    image = Path(binding.image)
+    if observed_digest(image) != binding.image_sha256:
+        raise ValueError(f"Changed SIF image: {image}")
+    cwd = Path(invocation.cwd).absolute()
+    mounts = _namespace(binding, cwd, additional)
 
     def translate(value: str) -> str:
         if not os.path.isabs(value):
@@ -54,16 +95,7 @@ def sif_argv(
             else translate(value)
         )
 
-    for role, output in invocation.expected.items():
-        path = Path(output)
-        if not path.is_absolute():
-            path = cwd / path
-        covering = [m for m in mounts if path.is_relative_to(m.host)]
-        if (
-            not covering
-            or not max(covering, key=lambda m: len(Path(m.host).parts)).writable
-        ):
-            raise ValueError(f"Expected output {role!r} needs a writable mount")
+    _check_outputs(mounts, cwd, invocation.expected)
     # Native JSON/YAML can itself reference absolute paths. Preserve those locators
     # explicitly in addition to the translated argv, without rewriting scientific inputs.
     targets: dict[str, tuple[str, bool]] = {}

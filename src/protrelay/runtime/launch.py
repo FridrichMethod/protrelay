@@ -20,7 +20,7 @@ from typing import Any
 from protrelay.contracts import NativeInvocation, identity
 
 from .bindings import Binding, Mount, conda_activate, environment
-from .container import sif_argv
+from .container import check_writable, sif_argv
 
 NATIVE = Path(__file__).resolve().with_name("native")
 
@@ -207,7 +207,11 @@ def _launch(binding, invocation, timeout):
 def launch(
     binding: Binding | dict, invocation: NativeInvocation, *, timeout: float
 ) -> Run:
-    return run_resident(binding, [invocation], timeout=timeout)[0]
+    run = run_resident(binding, [invocation], timeout=timeout)[0]
+    if run.provenance.get("refusal"):
+        # A single invocation has no other member to continue with.
+        raise ValueError(run.stderr)
+    return run
 
 
 def _key(inv):
@@ -345,32 +349,60 @@ def run_resident(
     observed_assets = binding.check_assets()
     observed_revision = binding.check_source()
 
+    # A member whose working or output paths are not writable in the container view is
+    # refused before launch; the other members run.
+    refused = {}
+    for index, inv in enumerate(invocations):
+        try:
+            check_writable(binding, inv)
+        except ValueError as error:
+            refused[index] = str(error)
+    live = [i for i in range(len(invocations)) if i not in refused]
+    runs = {}
+
     def publish(index, result):
         result.provenance["asset_digests"] = observed_assets
         result.provenance["source_revision"] = observed_revision
+        runs[index] = result
         if on_result is not None:
             on_result(index, result)
 
+    for index, reason in refused.items():
+        publish(
+            index,
+            Run(
+                1,
+                "",
+                reason,
+                {
+                    "binding_kind": binding.kind,
+                    "binding_identity": identity(asdict(binding)),
+                    "launched": False,
+                    "refusal": "container_write_check",
+                },
+            ),
+        )
+    members = [invocations[i] for i in live]
     results = []
-    while len(results) < len(invocations):
+    while len(results) < len(members):
         start = len(results)
-        first = invocations[start]
+        first = members[start]
         if "resident" not in first.settings:
             result = _launch(binding, first, timeout)
-            publish(start, result)
+            publish(live[start], result)
             results.append(result)
             continue
         end = start + 1
         group_key = _key(first)
         while (
-            end < len(invocations)
-            and "resident" in invocations[end].settings
-            and _key(invocations[end]) == group_key
+            end < len(members)
+            and "resident" in members[end].settings
+            and _key(members[end]) == group_key
         ):
             end += 1
 
         def publish_member(index, result, offset=start):
-            publish(offset + index, result)
+            publish(live[offset + index], result)
 
-        results.extend(_group(binding, invocations[start:end], timeout, publish_member))
-    return results
+        results.extend(_group(binding, members[start:end], timeout, publish_member))
+    return [runs[i] for i in range(len(invocations))]

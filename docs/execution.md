@@ -81,6 +81,9 @@ bytes but not the files they name; the report lists those slots under
 file as an `$artifact` reference, to bind the files it names.
 
 Members are prepared separately and compatible resident requests run together.
+A member whose working path or expected outputs are not writable in an Apptainer
+binding's container view fails alone, before launch, with the reason in its record;
+the remaining members run ([runtime bindings](environments.md)).
 Set `unit_spec` to an RFD4 native request to execute a frozen multi-member RNG
 unit. Its ordered `members`, `batch_size` and `seed` are retained even when
 handoff admits only a subset. An interrupted attempt can retain verified

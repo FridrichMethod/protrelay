@@ -29,7 +29,15 @@ directories, weights and caches explicitly. An argv path must resolve through
 a mount. The runtime mounts the wheel's driver resources and native work
 directories, translates path arguments and flag=value paths, and retains
 same-path aliases for paths embedded in native input documents. It checks
-writability for declared expected outputs. GPU visibility follows the allocation.
+writability for declared expected outputs. `run_resident` repeats that check for every
+member before launching it, in the container view built from the binding's mounts, the wheel
+resources, the member's working path and the bound assets. A working path inside a read-only
+mount, an expected output outside every mount, or an expected output whose innermost mount
+is read-only (a read-only mount nested below a writable one) refuses that member: it
+returns a failed `Run` (`returncode` 1, the reason in `stderr`, `provenance["launched"]`
+false) and the other members run. `launch` of a single invocation raises `ValueError`
+instead. `protrelay.runtime.container.check_writable(binding, invocation)` runs the same
+check without launching. GPU visibility follows the allocation.
 A profile can override the apptainer command with a site-specific executable.
 
 ```python
