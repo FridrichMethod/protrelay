@@ -49,6 +49,8 @@ ROLE_SUFFIXES = (
     (re.compile(r"sequences(_[0-9]+)?$"), ".fa"),
 )
 _SUFFIX = re.compile(r"\.[A-Za-z0-9]+(\.[A-Za-z0-9]+)?")
+# Sequence text that content sniffing cannot tell apart; a declaration decides among them.
+_SEQUENCE_TEXT = {".fa", ".a3m"}
 
 
 def _decoder(compression: str) -> Callable[[BinaryIO], BinaryIO]:
@@ -138,6 +140,17 @@ def _role_suffix(role: str) -> str | None:
     return None
 
 
+def _choose(sniffed: str | None, formats: tuple[str, ...], role: str) -> str | None:
+    """The suffix for sniffed content under the suffixes a declaration accepts."""
+    if not formats or sniffed in formats:
+        return sniffed
+    if sniffed is None or (sniffed in _SEQUENCE_TEXT and formats[0] in _SEQUENCE_TEXT):
+        return formats[0]
+    raise ValueError(
+        f"Content of {role} looks like {sniffed} but its declaration accepts {formats}"
+    )
+
+
 def _copy_digest(source: BinaryIO, target: BinaryIO, limit: int | None) -> tuple[str, int]:
     digest = hashlib.sha256()
     size = 0
@@ -197,6 +210,8 @@ def object_view(
     directory: Path | None = None,
     expected_view_sha256: str | None = None,
     max_decompressed_bytes: int | None = DEFAULT_MAX_DECOMPRESSED_BYTES,
+    formats: tuple[str, ...] = (),
+    reuse: bool = False,
 ) -> ObjectView:
     """Materialize `artifact` (an `objects/<sha>` file) under a name readers can dispatch on.
 
@@ -209,6 +224,12 @@ def object_view(
     knows it. gzip, bzip2 and xz are always readable; zstd needs a decoder. The view
     is read only and lives in `directory` (created and removed with the view when
     omitted).
+
+    `formats` are the suffixes a declaration accepts for the role. Content that sniffs
+    to one of them keeps it, content that cannot be sniffed (or sequence text) takes the
+    first, and any other content raises. `reuse` accepts an existing file of the view's
+    name in `directory` when its digest is right, so two roles with the same digest share
+    one file; a reused file is never removed by this view.
     """
     source = Path(artifact.path)
     if file_digest(source) != artifact.sha256:
@@ -218,13 +239,15 @@ def object_view(
         head = stream.read(512)
     compression = _compression(head)
     if compression is None:
-        suffix = declared or _sniff(head) or _role_suffix(artifact.role)
+        suffix = declared or _choose(_sniff(head), formats, artifact.role)
+        suffix = suffix or _role_suffix(artifact.role)
         inner = suffix
     else:
         inner = declared
         if inner is None:
             with source.open("rb") as raw, _decoder(compression)(raw) as plain:
-                inner = _sniff(plain.read(512)) or _role_suffix(artifact.role)
+                inner = _choose(_sniff(plain.read(512)), formats, artifact.role)
+                inner = inner or _role_suffix(artifact.role)
         suffix = inner
     if suffix is None:
         raise ValueError(
@@ -248,7 +271,20 @@ def object_view(
             suffix = inner if inner.endswith(ending) else inner + ending
         target = folder / (artifact.sha256 + suffix)
         if target.exists():
-            raise FileExistsError(target)
+            known = expected_view_sha256 if converted else artifact.sha256
+            if not reuse or known is None or file_digest(target) != known:
+                raise FileExistsError(target)
+            return ObjectView(
+                role=artifact.role,
+                object_path=source,
+                source_sha256=artifact.sha256,
+                path=target,
+                sha256=known,
+                suffix=suffix,
+                compression=None if converted else compression,
+                converted=converted,
+                _cleanup=[],
+            )
         created.insert(0, target)
         if converted:
             with (

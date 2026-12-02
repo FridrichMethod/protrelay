@@ -10,7 +10,7 @@ from protrelay.contracts import identity
 from protrelay.execution.checkpoints import checkpoint_return as checkpoint_return
 from protrelay.execution.checkpoints import object_locator
 from protrelay.execution.coordinator import Assignment
-from protrelay.pipeline import read_worker_results
+from protrelay.pipeline import read_worker_results, view_result
 
 from .client import KitClient, KitRefusal
 
@@ -60,9 +60,18 @@ def _never_started(assignment: Assignment, index: int, count: int) -> bool:
 
 
 def collect_returns(
-    client: KitClient, assignment: Assignment, location: ReturnLocation
+    client: KitClient,
+    assignment: Assignment,
+    location: ReturnLocation,
+    *,
+    views: Path | None = None,
 ) -> dict:
-    """Pull every array snapshot, verify local bytes and combine disjoint rows."""
+    """Pull every array snapshot, verify local bytes and combine disjoint rows.
+
+    Returned artifacts are the pulled ``objects/<sha256>`` files, which carry no suffix.
+    When ``views`` names a directory each is replaced by a suffixed view of the same bytes
+    (same role, same digest) that tools can read.
+    """
     head = {
         "schema_version": 1,
         "attempt": assignment.token,
@@ -103,5 +112,7 @@ def collect_returns(
                 or result.tool != assignment.shard["tool"]
             ):
                 raise ValueError("Returned member was owned by another element or tool")
+            if views is not None:
+                result = view_result(result, views).result
             rows.append(asdict(result))
     return head | {"results": rows}

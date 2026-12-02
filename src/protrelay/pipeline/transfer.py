@@ -155,8 +155,13 @@ def _stage(assets: Mapping[str, Artifact], destination: Path) -> dict[str, Artif
     return staged
 
 
-def read_staged_parents(destination: Path) -> dict[str, Artifact]:
-    """Resolve a transferred bundle relative to its new root and verify every file."""
+def read_staged_parents(destination: Path, *, views: Path | None = None) -> dict[str, Artifact]:
+    """Resolve a transferred bundle relative to its new root and verify every file.
+
+    A staged file already carries its suffix. A member stored without one (an object of a
+    return checkpoint) is replaced, when ``views`` names a directory, by a suffixed view of
+    the same bytes, so its role and digest are unchanged.
+    """
     root = Path(destination)
     document = json.loads((root / "manifest.json").read_bytes())
     if document.get("schema_version") != 1:
@@ -172,6 +177,10 @@ def read_staged_parents(destination: Path) -> dict[str, Artifact]:
         artifact = Artifact(metadata["role"], str(path), metadata["sha256"])
         artifact.verify()
         assets[parent] = artifact
+    if views is not None:
+        from .transport import view_artifact
+
+        assets = {p: view_artifact(a, directory=views).artifact() for p, a in assets.items()}
     return assets
 
 

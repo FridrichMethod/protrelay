@@ -17,9 +17,18 @@ from .transfer import (
     stage_parents,
     write_scores,
 )
+from .transport import (
+    ConsumableResult,
+    Conversion,
+    read_checkpoint,
+    view_artifact,
+    view_result,
+)
 
 __all__ = [
     "BACKBONE_ROLE",
+    "ConsumableResult",
+    "Conversion",
     "Observation",
     "ParentOutcome",
     "ResultStore",
@@ -28,6 +37,7 @@ __all__ = [
     "export_backbones",
     "observation_summary",
     "prediction_id",
+    "read_checkpoint",
     "read_scores",
     "read_staged_parents",
     "read_worker_results",
@@ -35,5 +45,7 @@ __all__ = [
     "select_artifacts",
     "stage_inputs",
     "stage_parents",
+    "view_artifact",
+    "view_result",
     "write_scores",
 ]

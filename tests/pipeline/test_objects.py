@@ -165,3 +165,52 @@ def test_view_artifact_feeds_exact_one_stage_inputs(tmp_path):
     with object_view(artifact, decompress=True) as view:
         staged = stage_inputs([view.artifact()], ["native_structure"])
         assert staged["native_structure"].suffix == ".cif"
+
+
+def test_declared_formats_pick_or_check_the_suffix(tmp_path):
+    fasta = stored(tmp_path, b">x\nAG\n", "a3m_A")
+    with object_view(fasta, formats=(".a3m",)) as view:
+        assert view.suffix == ".a3m"
+    with object_view(fasta, formats=(".fa", ".a3m")) as view:
+        assert view.suffix == ".fa"
+    blob = stored(tmp_path, b"\x00\x01 binary", "traj")
+    with object_view(blob, formats=(".xtc",)) as view:
+        assert view.suffix == ".xtc"
+    with pytest.raises(ValueError, match="declaration accepts"):
+        object_view(stored(tmp_path, PDB, "model"), formats=(".cif",))
+    packed = stored(tmp_path, gzip.compress(CIF), "model")
+    with object_view(packed, formats=(".cif",)) as view:
+        assert view.suffix == ".cif.gz"
+    with pytest.raises(ValueError, match="declaration accepts"):
+        object_view(packed, formats=(".pdb",))
+
+
+def test_reuse_accepts_only_an_existing_view_with_the_right_digest(tmp_path):
+    artifact = stored(tmp_path, CIF)
+    folder = tmp_path / "views"
+    first = object_view(artifact, directory=folder)
+    with pytest.raises(FileExistsError):
+        object_view(artifact, directory=folder)
+    second = object_view(artifact, directory=folder, reuse=True)
+    assert second.path == first.path and second.sha256 == artifact.sha256
+    second.close()
+    assert first.path.exists()
+    first.close()
+    assert not first.path.exists()
+    first.path.write_bytes(b"foreign")
+    with pytest.raises(FileExistsError):
+        object_view(artifact, directory=folder, reuse=True)
+    first.path.unlink()
+    # A decompressed view can be reused only against a digest the caller states.
+    packed = stored(tmp_path, gzip.compress(CIF), "model")
+    plain = object_view(packed, decompress=True, directory=folder)
+    with pytest.raises(FileExistsError):
+        object_view(packed, decompress=True, directory=folder, reuse=True)
+    again = object_view(
+        packed,
+        decompress=True,
+        directory=folder,
+        reuse=True,
+        expected_view_sha256=digest(CIF),
+    )
+    assert again.path == plain.path and again.converted and again.sha256 == digest(CIF)
