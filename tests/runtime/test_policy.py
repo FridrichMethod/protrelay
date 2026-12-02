@@ -1,0 +1,388 @@
+"""Tool capability facts, and the source and offline policy a binding declares.
+
+Fixture evidence only: kernel selection is run against a fake ``torch``; git runs on
+repositories created by the test; no vendor process starts.
+"""
+
+import json
+import re
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+from protrelay import tools
+from protrelay.runtime import policy
+from protrelay.runtime.native import capability, contract
+
+TOOLS_DIR = Path(tools.__file__).resolve().parent
+LABELS = {}
+for _label, _module in tools.TOOLS.items():
+    LABELS.setdefault(_module.rsplit(".", 1)[1], _label)
+
+
+def sources(package):
+    root = TOOLS_DIR.joinpath(*tools.TOOLS[LABELS[package]].split(".")[2:])
+    return {p.name: p.read_text(encoding="utf-8") for p in root.glob("*.py")}
+
+
+def git(root, *args):
+    subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.fixture
+def checkout(tmp_path):
+    root = tmp_path / "vendor"
+    root.mkdir()
+    git(root, "init", "-q")
+    (root / "tracked.py").write_text("x = 1\n")
+    (root / ".gitignore").write_text("ignored.txt\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "base")
+    return root
+
+
+def head(root):
+    return subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+
+
+def binding(root, **capabilities):
+    return {
+        "kind": "executable",
+        "entrypoint": sys.executable,
+        "source": {"checkout": str(root), "revision": head(root), "capabilities": capabilities},
+    }
+
+
+# Kernel facts against the shared policy
+
+
+def fake_torch(cc):
+    cuda = types.SimpleNamespace(
+        is_available=lambda: True,
+        device_count=lambda: 1,
+        get_device_properties=lambda _: types.SimpleNamespace(
+            name="stand-in", uuid="u", total_memory=2**30
+        ),
+        get_device_capability=lambda _: cc,
+    )
+    return types.SimpleNamespace(
+        cuda=cuda, version=types.SimpleNamespace(cuda="12"), __version__="0"
+    )
+
+
+SHARED = sorted(p for p, f in capability.KERNELS.items() if f.policy == "shared")
+
+
+@pytest.mark.parametrize("package", SHARED)
+@pytest.mark.parametrize("cc", [(7, 5), (8, 0)])
+def test_kernel_facts_equal_the_shared_decision(package, cc, tmp_path, monkeypatch):
+    from protrelay.runtime.native import _kernel_policy
+
+    facts = capability.KERNELS[package]
+    monkeypatch.setitem(sys.modules, "torch", fake_torch(cc))
+    monkeypatch.setattr(_kernel_policy, "_isolated_probe", lambda *a, **k: None)
+    decision = _kernel_policy.decision(LABELS[package], "bf16", tmp_path / "receipt.json")
+    assert decision["optional_path_applicable"] is (
+        facts.policy == "shared" and package not in {"ligandmpnn", "rfd4"}
+    )
+    assert decision["selected_dtype"] == ("fp32" if cc[0] == 7 and facts.fp32_on_cc7 else "bf16")
+
+
+def test_optional_family_is_probed_exactly_for_the_tools_that_declare_one():
+    from protrelay.runtime.native import _kernel_policy
+
+    source = Path(_kernel_policy.__file__).read_text()
+    probed = {
+        name
+        for name in ("boltz", "boltzgen", "protenix", "opendde", "pxdesign", "esmfold2")
+        if re.search(rf'"{name}"|startswith\("{name}"\)', source)
+    }
+    declared = {p for p, f in capability.KERNELS.items() if f.optional}
+    assert probed == declared
+
+
+@pytest.mark.parametrize("package", sorted(LABELS))
+def test_a_tool_asks_the_shared_policy_exactly_when_its_facts_say_so(package):
+    uses = any(
+        re.search(r"(?<![A-Za-z0-9])_kernel_policy", text) for text in sources(package).values()
+    )
+    assert bool(uses) is (capability.KERNELS[package].policy == "shared")
+
+
+def test_driver_and_declaration_agree_on_which_tools_take_use_kernels():
+    for label in tools.TOOLS:
+        facts = policy.kernel_policy_facts(label)
+        declared = bool(facts.values)
+        assert declared is (facts.driver.policy in ("shared", "own") or label == "ligandmpnn")
+
+
+def test_unsupported_kernel_value_is_a_declared_rule():
+    facts = policy.kernel_policy_facts("bindcraft2")
+    assert [(r.value, r.result) for r in facts.rules] == [(True, "unsupported")]
+    assert facts.driver.policy == "own"
+
+
+# Precision facts
+
+
+def test_precision_facts_come_from_the_declaration():
+    for label in tools.TOOLS:
+        facts = policy.precision_facts(label)
+        assert facts.declared is (
+            label not in {"bindcraft2", "ligandmpnn", "colabfold", "esm3dg", "saprotdg"}
+        )
+        if facts.declared:
+            assert facts.default in facts.values
+            assert facts.result(facts.default)[0] in {"supported", "unverifiable"}
+        else:
+            assert facts.result("bf16")[0] == "unsupported"
+
+
+def test_observed_precision_is_declared_only_where_a_receipt_reports_it():
+    observed = {label for label in tools.TOOLS if policy.precision_facts(label).observed}
+    assert observed == {"rfd4", "protenix", "opendde", "bioemu2"}
+
+
+def test_boltzgen_precision_rules_follow_the_kernel_selection():
+    facts = policy.precision_facts("boltzgen")
+    assert facts.result("fp32", use_kernels="auto")[0] == "supported"
+    assert facts.result("bf16", use_kernels="auto")[0] == "unverifiable"
+    assert facts.result("fp32", use_kernels=False)[0] == "unsupported"
+    assert facts.result("bf16", use_kernels=True)[0] == "unverifiable"
+    assert facts.result("bf16")[0] == "unverifiable"
+
+
+# Guard facts against the native sources
+
+
+@pytest.mark.parametrize("package", sorted(LABELS))
+def test_guard_facts_match_the_native_sources(package):
+    facts = capability.GUARDS[package]
+    text = "\n".join(sources(package).values())
+    cleanliness = bool(re.search(r"diff\", \"--quiet|--porcelain", text))
+    assert cleanliness is (facts.clean == "tracked")
+    assert ("is_relative_to(source)" in text) is facts.imports
+    markers = {
+        "env": "HF_HUB_OFFLINE",
+        "hook": "forbidden" if package == "opendde" else None,
+        "protocol": "downloads_allowed",
+        "precheck": "missing local Protenix asset",
+    }
+    if markers.get(facts.download):
+        assert markers[facts.download] in text
+    if facts.download == "none":
+        assert not re.search(r"HF_HUB_OFFLINE|downloads_allowed|refuse_download", text)
+    assert ("offline" in text and "msa" in text.lower()) or not facts.network
+
+
+def test_every_guard_and_kernel_row_names_an_adapter_package():
+    assert set(capability.KERNELS) == set(capability.GUARDS) == set(contract.PACKAGES)
+    assert capability.guard_facts("esmfold2-fast") is capability.GUARDS["esmfold2"]
+    assert capability.kernel_facts("saprotdg") is capability.KERNELS["absolute_stability"]
+
+
+# Source state
+
+
+def test_source_state_separates_tracked_untracked_and_ignored(checkout):
+    clean = policy.source_state(checkout)
+    assert clean == policy.SourceState(head(checkout), (), ())
+    (checkout / "ignored.txt").write_text("x")
+    assert policy.source_state(checkout).untracked == ()
+    (checkout / "new.py").write_text("y")
+    assert policy.source_state(checkout).untracked == ("new.py",)
+    (checkout / "tracked.py").write_text("x = 2\n")
+    assert policy.source_state(checkout).modified == ("tracked.py",)
+    git(checkout, "add", "tracked.py")
+    assert policy.source_state(checkout).modified == ("tracked.py",)
+
+
+# Declared capabilities
+
+
+def test_a_binding_without_capabilities_declares_nothing():
+    assert policy.declared_capabilities({"source": {"checkout": "/x"}}) == policy.Capabilities()
+    assert not policy.declared_capabilities({}).declared
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        [],
+        {"clean": "yes"},
+        {"clean": True},
+        {"imports": "site"},
+        {"offline": "true"},
+        {"caches": "ccd"},
+        {"caches": ["ccd", "ccd"]},
+        {"network": ["web"]},
+        {"unknown": 1},
+    ],
+)
+def test_malformed_capabilities_are_refused(raw):
+    with pytest.raises(ValueError, match="capabilities"):
+        policy.declared_capabilities({"source": {"capabilities": raw}})
+
+
+def test_capabilities_round_trip_through_json():
+    raw = {
+        "clean": "all",
+        "imports": "checkout",
+        "assets": "consumed",
+        "offline": True,
+        "caches": ["ccd"],
+    }
+    found = policy.declared_capabilities(json.loads(json.dumps({"source": {"capabilities": raw}})))
+    assert found == policy.Capabilities("all", "checkout", "consumed", True, ("ccd",), ())
+
+
+# The profile
+
+
+def test_the_legacy_profile_never_checks(checkout):
+    (checkout / "tracked.py").write_text("x = 2\n")
+    assert policy.check_policy("opendde", binding(checkout, clean="all")) == {}
+
+
+def test_an_unknown_profile_is_refused(checkout):
+    with pytest.raises(ValueError, match="profile"):
+        policy.check_policy("opendde", binding(checkout), "strict")
+
+
+def test_validated_profile_verifies_cleanliness_by_policy(checkout):
+    report = policy.check_policy("opendde", binding(checkout, clean="all"), "validated")
+    assert report["clean"] == "verified"
+    (checkout / "new.py").write_text("y")
+    assert (
+        policy.check_policy("opendde", binding(checkout, clean="tracked"), "validated")["clean"]
+        == "verified"
+    )
+    with pytest.raises(ValueError, match="untracked"):
+        policy.check_policy("opendde", binding(checkout, clean="all"), "validated")
+    (checkout / "tracked.py").write_text("x = 2\n")
+    with pytest.raises(ValueError, match="tracked changes"):
+        policy.check_policy("opendde", binding(checkout, clean="tracked"), "validated")
+
+
+def test_validated_profile_reports_what_it_cannot_prove(checkout):
+    report = policy.check_policy(
+        "boltz", binding(checkout, imports="checkout", assets="consumed"), "validated"
+    )
+    assert (report["imports"], report["assets"]) == ("unverifiable", "unverifiable")
+    report = policy.check_policy(
+        "opendde", binding(checkout, imports="checkout", assets="consumed"), "validated"
+    )
+    assert (report["imports"], report["assets"]) == ("declared", "declared")
+
+
+def test_validated_profile_without_declarations_adds_no_requirement(checkout):
+    report = policy.check_policy("boltz", binding(checkout), "validated")
+    assert set(report.values()) == {"not declared"}
+
+
+def test_a_moved_head_fails_the_declared_cleanliness(checkout):
+    pinned = binding(checkout, clean="tracked")
+    (checkout / "tracked.py").write_text("x = 2\n")
+    git(checkout, "commit", "-qam", "next")
+    with pytest.raises(ValueError, match="revision changed"):
+        policy.check_policy("opendde", pinned, "validated")
+
+
+def test_clean_needs_a_checkout():
+    with pytest.raises(ValueError, match="checkout"):
+        policy.check_policy(
+            "opendde", {"source": {"capabilities": {"clean": "tracked"}}}, "validated"
+        )
+
+
+def test_the_msa_network_mode_is_intentional_and_exclusive_with_offline():
+    msa = {"source": {"capabilities": {"network": ["msa"]}}}
+    assert policy.check_policy("colabfold", msa, "validated")["network"] == "declared"
+    with pytest.raises(ValueError, match="no network mode"):
+        policy.check_policy("boltz", msa, "validated")
+    both = {"source": {"capabilities": {"network": ["msa"], "offline": True}}}
+    with pytest.raises(ValueError, match="not both"):
+        policy.check_policy("colabfold", both, "validated")
+
+
+def test_an_offline_msa_binding_sets_the_cache_only_option():
+    offline = {"source": {"capabilities": {"offline": True}}}
+    with pytest.raises(ValueError, match="native.offline"):
+        policy.check_policy("colabfold", offline, "validated")
+    ready = offline | {"native": {"offline": True}}
+    assert policy.check_policy("colabfold", ready, "validated")["offline"] == "declared"
+
+
+def test_offline_caches_must_be_provided_by_the_binding():
+    spec = {"source": {"capabilities": {"offline": True, "caches": ["ccd", "mols"]}}}
+    with pytest.raises(ValueError, match=r"\['mols'\]"):
+        policy.check_policy("boltz", spec | {"assets": {"ccd": "/c"}}, "validated")
+    assert (
+        policy.check_policy(
+            "boltz", spec | {"assets": {"ccd": "/c"}, "native": {"mols": 1}}, "validated"
+        )["offline"]
+        == "declared"
+    )
+
+
+# Profile selection through the worker
+
+
+def shard(tmp_path, root, mode, **capabilities):
+    spec = {
+        "schema_version": 1,
+        "shard_id": f"msa-{mode}",
+        "tool": "colabfold",
+        "protocol": {"dtype": "cpu"},
+        "members": [
+            {
+                "member_id": "a",
+                "spec": {"mode": "query-only", "chains": [{"id": "E", "sequence": "AGT"}]},
+            }
+        ],
+        "requirements": {"size": 3, "stageable_sites": ["local"]},
+        "output_dir": str(tmp_path / mode),
+        "timeout": 20,
+        "attempt": "one",
+        "binding": binding(root, **capabilities),
+    }
+    if mode == "validated":
+        spec["execution_mode"] = "validated"
+    manifest = tmp_path / f"{mode}.json"
+    manifest.write_text(json.dumps(spec))
+    return manifest
+
+
+def test_a_declared_capability_binds_only_the_validated_profile(tmp_path, checkout):
+    from protrelay.execution import run_worker
+
+    (checkout / "tracked.py").write_text("x = 2\n")
+    legacy = run_worker(shard(tmp_path, checkout, "legacy", clean="tracked"))
+    assert [r["state"] for r in legacy["results"]] == ["complete"]
+    with pytest.raises(ValueError, match="tracked changes"):
+        run_worker(shard(tmp_path, checkout, "validated", clean="tracked"))
+
+
+def test_a_binding_without_capabilities_runs_in_both_profiles_with_a_dirty_checkout(
+    tmp_path, checkout
+):
+    from protrelay.execution import run_worker
+
+    (checkout / "tracked.py").write_text("x = 2\n")
+    for mode in ("legacy", "validated"):
+        done = run_worker(shard(tmp_path, checkout, mode))
+        assert [r["state"] for r in done["results"]] == ["complete"], mode
+
+
+def test_a_clean_checkout_satisfies_the_validated_profile(tmp_path, checkout):
+    from protrelay.execution import run_worker
+
+    done = run_worker(shard(tmp_path, checkout, "validated", clean="all"))
+    assert [r["state"] for r in done["results"]] == ["complete"]

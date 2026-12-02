@@ -225,6 +225,7 @@ def run_worker(path: Path) -> dict:
 
 def _run(shard):
     from protrelay.runtime import launch, run_resident
+    from protrelay.runtime.policy import VALIDATED as PROFILE, check_policy
     from protrelay.tools import adapter
 
     task_id = task_identity(shard)
@@ -278,6 +279,8 @@ def _run(shard):
         binding = shard["binding"]
         check_binding(binding, shard["protocol"], deployed=True)
         check_source_revision(shard["tool"], binding, getattr(module, "ADAPTER_API", None))
+        if validated:
+            check_policy(shard["tool"], binding, PROFILE)
         journal = directory / "prepared"
 
         def checkpoint():
