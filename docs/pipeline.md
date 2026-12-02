@@ -122,7 +122,7 @@ always names the stored object. zstd needs a decoder in the environment.
 `formats` (the suffixes a declaration accepts) keeps sniffed content that agrees with
 them, gives content that cannot be sniffed the first one and rejects content that
 contradicts them; `reuse=True` accepts an existing view of the right digest in
-`directory`. `ObjectView.artifact()` wraps the view for `stage_inputs`, and `close()` (or
+`directory` (for a decompressed view, the digest of the decompressed object). `ObjectView.artifact()` wraps the view for `stage_inputs`, and `close()` (or
 the context manager) removes the view and any directory the function created. The
 readers of [Read transported artifacts](#read-transported-artifacts) apply it to whole
 checkpoints and returns.
@@ -448,7 +448,10 @@ digest as the stored object, so identities, lineage and digest checks agree on t
 direct path, from a checkpoint and from a Kit return. The suffix comes from the
 artifact's declared `formats`, else from its content, else from its role; content that
 contradicts the declaration raises. gzip, bzip2 and xz objects keep their bytes and a
-compression suffix (`.cif.gz`). Roles that share one object share one view.
+compression suffix (`.cif.gz`). Roles that share one object share one view, and roles that
+share one compressed object share one decompressed view when it is converted. Views
+share a file in a given `views` or `directory`; without one, each view has its own
+temporary directory.
 
 `view_result(result, directory=None, decompress=False)` applies the same views to any
 `ToolResult` and returns a `ConsumableResult`. Decompression is a conversion:

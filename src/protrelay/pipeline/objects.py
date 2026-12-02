@@ -163,6 +163,17 @@ def _copy_digest(source: BinaryIO, target: BinaryIO, limit: int | None) -> tuple
     return digest.hexdigest(), size
 
 
+class _Discard:
+    def write(self, chunk: bytes) -> None:
+        pass
+
+
+def _decompressed_digest(source: Path, compression: str, limit: int | None) -> str:
+    """The SHA-256 of the decompressed bytes of ``source``, read without storing them."""
+    with source.open("rb") as raw, _decoder(compression)(raw) as plain:
+        return _copy_digest(plain, _Discard(), limit)[0]
+
+
 @dataclass
 class ObjectView:
     """A verified physical file for one checkpoint object; release it with `close`."""
@@ -229,7 +240,9 @@ def object_view(
     to one of them keeps it, content that cannot be sniffed (or sequence text) takes the
     first, and any other content raises. `reuse` accepts an existing file of the view's
     name in `directory` when its digest is right, so two roles with the same digest share
-    one file; a reused file is never removed by this view.
+    one file; a reused file is never removed by this view. The right digest of a
+    decompressed view is `expected_view_sha256` when given and otherwise the digest of the
+    decompressed object, which is read again without being stored.
     """
     source = Path(artifact.path)
     if file_digest(source) != artifact.sha256:
@@ -271,8 +284,15 @@ def object_view(
             suffix = inner if inner.endswith(ending) else inner + ending
         target = folder / (artifact.sha256 + suffix)
         if target.exists():
-            known = expected_view_sha256 if converted else artifact.sha256
-            if not reuse or known is None or file_digest(target) != known:
+            if not reuse:
+                raise FileExistsError(target)
+            if not converted:
+                known = artifact.sha256
+            elif expected_view_sha256 is not None:
+                known = expected_view_sha256
+            else:
+                known = _decompressed_digest(source, compression, max_decompressed_bytes)
+            if file_digest(target) != known:
                 raise FileExistsError(target)
             return ObjectView(
                 role=artifact.role,

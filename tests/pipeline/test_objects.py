@@ -201,11 +201,14 @@ def test_reuse_accepts_only_an_existing_view_with_the_right_digest(tmp_path):
     with pytest.raises(FileExistsError):
         object_view(artifact, directory=folder, reuse=True)
     first.path.unlink()
-    # A decompressed view can be reused only against a digest the caller states.
+    # A decompressed view is reused against the decompressed object, or a stated digest.
     packed = stored(tmp_path, gzip.compress(CIF), "model")
     plain = object_view(packed, decompress=True, directory=folder)
-    with pytest.raises(FileExistsError):
-        object_view(packed, decompress=True, directory=folder, reuse=True)
+    shared = object_view(packed, decompress=True, directory=folder, reuse=True)
+    assert shared.path == plain.path and shared.converted and shared.sha256 == digest(CIF)
+    assert shared.source_sha256 == packed.sha256 != shared.sha256
+    shared.close()
+    assert plain.path.exists()
     again = object_view(
         packed,
         decompress=True,
@@ -214,3 +217,9 @@ def test_reuse_accepts_only_an_existing_view_with_the_right_digest(tmp_path):
         expected_view_sha256=digest(CIF),
     )
     assert again.path == plain.path and again.converted and again.sha256 == digest(CIF)
+    plain.path.unlink()
+    plain.path.write_bytes(b"foreign")
+    with pytest.raises(FileExistsError):
+        object_view(packed, decompress=True, directory=folder, reuse=True)
+    with pytest.raises(FileExistsError):
+        object_view(packed, decompress=True, directory=folder)

@@ -228,3 +228,51 @@ def test_two_roles_on_one_file_share_one_view(tmp_path):
     assert first.path == second.path and first.path.suffix == ".cif"
     assert len(list((tmp_path / "views").iterdir())) == 1
     assert first.artifact.sha256 == second.artifact.sha256 == native_artifact.sha256
+
+
+def shared_gzip_result(tmp_path):
+    packed = tmp_path / "native.cif.gz"
+    packed.write_bytes(gzip.compress(CIF))
+    native = Artifact.from_path("native_structure", packed)
+    result = ToolResult(
+        "m",
+        "boltzgen",
+        "complete",
+        (native, Artifact("backbone", native.path, native.sha256)),
+        {"sequence_is_placeholder": False},
+    )
+    _, (stored,) = read_checkpoint(checkpoint(tmp_path, result))
+    assert len(list((tmp_path / "ck" / "objects").iterdir())) == 1
+    return stored
+
+
+def test_two_roles_on_one_compressed_object_share_one_decompressed_view(tmp_path):
+    stored = shared_gzip_result(tmp_path)
+    views = tmp_path / "views"
+    converted = view_result(stored, views, decompress=True)
+    first, second = converted.result.artifacts
+    assert (first.role, second.role) == ("native_structure", "backbone")
+    assert first.path == second.path and Path(first.path).name.endswith(".cif")
+    assert first.sha256 == second.sha256 == sha256(CIF).hexdigest()
+    assert Path(first.path).read_bytes() == CIF
+    assert len(list(views.iterdir())) == 1
+    # Each role reports its conversion from the one stored object.
+    assert [c.role for c in converted.conversions] == ["native_structure", "backbone"]
+    assert {c.source_sha256 for c in converted.conversions} == {stored.artifacts[0].sha256}
+    assert {c.sha256 for c in converted.conversions} == {sha256(CIF).hexdigest()}
+    # Closing the call removes the one file once; the second view owns nothing.
+    converted.close()
+    assert list(views.iterdir()) == []
+
+
+def test_a_shared_decompressed_view_is_verified_against_the_decompressed_object(tmp_path):
+    stored = shared_gzip_result(tmp_path)
+    views = tmp_path / "views"
+    view_result(stored, views, decompress=True)
+    (existing,) = views.iterdir()
+    # A foreign file under the name of the view is refused, never adopted.
+    existing.chmod(0o644)
+    existing.write_bytes(CIF + b"# changed\n")
+    with pytest.raises(FileExistsError):
+        view_result(stored, views, decompress=True)
+    assert existing.read_bytes() == CIF + b"# changed\n"
