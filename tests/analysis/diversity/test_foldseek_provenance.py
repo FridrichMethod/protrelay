@@ -169,3 +169,27 @@ def test_validation_and_failures_are_those_of_the_plain_call(setup):
             cluster_foldseek_report(inputs, executable=binary(), **KEYS, **bad)
     with pytest.raises(ValueError, match="Missing selected protein chain"):
         cluster_foldseek_report({"first": (source, "Z")}, executable=binary(), **KEYS)
+
+
+def test_the_native_options_are_the_recorded_parameters(setup):
+    source, _, binary, calls = setup
+    cluster_foldseek(
+        {"first": (source, "U")},
+        executable=binary(),
+        minimum_tm=0.5,
+        minimum_coverage=0.8,
+        threads=3,
+    )
+    (line,) = [c for c in calls() if c.startswith("easy-cluster")]
+    assert line.split()[4:] == [
+        "--alignment-type",
+        "1",
+        "--tmscore-threshold",
+        "0.5",
+        "-c",
+        "0.8",
+        "--cov-mode",
+        "0",
+        "--threads",
+        "3",
+    ]
