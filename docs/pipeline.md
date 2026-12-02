@@ -194,7 +194,14 @@ Specification entries of `ligandmpnn.prepare`:
 - `model` (1-based) and `altloc` (`highest-occupancy` or `first`) are required when the file
   has several models or alternate locations, and the call raises otherwise. For a
   single-model file without alternate locations they are not choices; the record marks
-  them as not explicit.
+  them as not explicit. A file with no model that holds atoms (an mmCIF `_atom_site` loop
+  without rows or without the `label_alt_id` column) raises and names the problem.
+- Several residue names at one residue identity are alternate conformers. With alternate
+  locations the `altloc` policy keeps one conformer and with it its residue name (`first`
+  the first listed, `highest-occupancy` the one with the larger summed occupancy); the
+  record does not flag the choice. Without alternate locations such residues are rejected
+  as sharing a chain, number and insertion code. A selector cannot name a residue of this
+  kind.
 - `chain_map` maps a source author chain to the PDB chain. Every author chain that is not
   one letter or digit needs an entry naming a letter or digit; a chain that already is one
   keeps its ID. The map must be one-to-one. More than 62 chains cannot be represented and
@@ -208,8 +215,9 @@ Specification entries of `ligandmpnn.prepare`:
   renumbered.
 
 A selector that is ambiguous, names no residue, names a residue that is not a protein
-residue (a ligand, an ion, water), repeats a residue, or names a chain without protein
-residues raises `ValueError` naming it.
+residue (a ligand, an ion, water), repeats a residue, names a residue whose insertion
+code is not a letter (the text `A5` plus code `1` would read as residue 51), or names a
+chain without protein residues raises `ValueError` naming it.
 
 The converted file is read back before `prepare` returns. Against the source structure it
 must hold the same residues (chain translated, number and insertion code unchanged, same
@@ -279,8 +287,8 @@ The offline tests build the four producers' results on CPU: BoltzGen and PXDesig
 real `prepare` and `collect` on a synthetic native output directory, RFD4 and BindCraft2
 results carry their declared raw native role. The fixtures cover multi-character chains,
 negative author numbers, insertion codes, several chains with one sequence, fixed and
-redesigned selectors, a ligand and magnesium, and BoltzGen with and without replaced
-residues. They show that the stages connect and that the digests agree; no native tool ran
+redesigned selectors, a ligand and magnesium, microheterogeneity, and BoltzGen with and
+without replaced residues. They show that the stages connect and that the digests agree; no native tool ran
 and they say nothing about model behavior.
 
 ### Sequence view of the designed draws
