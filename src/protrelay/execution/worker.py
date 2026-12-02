@@ -143,7 +143,13 @@ def _prepare(module, spec, inputs, binding, workdir, protocol, *, validated_tool
         # registered inventory. The launcher presents the records; the request keeps locators.
         from protrelay.runtime import Binding
 
-        Binding.parse(binding).asset_records()
+        try:
+            installation = Binding.parse(binding)
+        except (TypeError, ValueError):
+            # Not an installation binding; the launcher refuses it when it is used.
+            installation = None
+        if installation is not None:
+            installation.asset_records()
     if binding.get("assets"):
         native["assets"] = binding["assets"]
     if receipt := binding.get("source", {}).get("asset_receipt"):

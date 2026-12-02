@@ -3,6 +3,8 @@
 Fixture evidence only.
 """
 
+import pytest
+
 from protrelay import tools
 from protrelay.execution import preflight, task_identity
 from protrelay.execution.alignment import align
@@ -84,3 +86,21 @@ def test_a_legacy_shard_with_a_bare_path_runs_and_is_labeled_evidence_absent(tmp
     found = preflight(shard)
     assert not [d for d in found if d.severity == "error"]
     assert any(d.code == "evidence" and d.message == NO_EVIDENCE for d in found)
+
+
+MOLECULE = {"components": [{"instance_id": "A", "kind": "protein", "value": "A", "role": "e"}]}
+
+
+def test_a_partial_binding_is_not_an_installation_and_the_launcher_stays_the_authority(tmp_path):
+    # No kind and no entrypoint: Binding.parse cannot build an installation from it, and the
+    # early asset check must leave the refusal to the launcher.
+    binding = {"assets": {"a": "/x"}, "native": {"assets": {"a": "/x"}}}
+    spec = {"molecule": MOLECULE, "seed": 5, "settings": {"dtype": "fp32"}}
+    inv = _prepare(
+        tools.adapter("protenix"), spec, {}, binding, tmp_path / "work", {"dtype": "fp32"}
+    )
+    assert inv.settings["seed"] == 5
+    from protrelay.runtime import run_resident
+
+    with pytest.raises((TypeError, ValueError)):
+        run_resident(binding, [inv], timeout=5)
