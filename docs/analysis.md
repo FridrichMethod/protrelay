@@ -118,3 +118,94 @@ easy-cluster process group. It reports each input's representative, validates
 all members against the input aliases and uses Foldseek two-sided coverage.
 A missing executable raises FileNotFoundError. The consumer owns the choice
 of thresholds and the scientific interpretation.
+
+`cluster_foldseek_report` takes the same arguments and returns a JSON-ready mapping that
+holds the map of `cluster_foldseek` under `assignments` and the record of the run:
+
+| Member | Content |
+| --- | --- |
+| `evaluator` | `foldseek-easy-cluster-v1` |
+| `executed` | False for an empty input set, which runs nothing and needs no executable |
+| `executable_sha256` | SHA-256 of the resolved executable, `null` when nothing ran |
+| `software_version` | First line of `foldseek version`, `null` when the executable reports none or nothing ran |
+| `parameters` | `minimum_tm`, `minimum_coverage`, the fixed `alignment_type` 1 and `coverage_mode` 0, `threads` and `timeout_s` |
+| `inputs` | One row for each member in member order: `member`, structure `sha256`, `chain` and the `author_residues` extracted in order |
+| `input_set_digest` | The identity digest of the `inputs` rows, independent of the order the caller listed the members |
+
+`cluster_foldseek` returns the plain map as before and neither hashes nor probes the
+executable. The report is a separate record; store it next to the clustering result, not
+inside a published row.
+
+## Measurement projection
+
+`protrelay.analysis.measurement` turns persisted scalar results into
+`protrelay.contracts.Measurement` records. A projection reads a result and returns
+records; it changes neither the result nor any published document, so scores, receipts and
+identities keep their values.
+
+A `Measurement` has `name`, `value`, `units`, `evaluator`, `parameters`, `inputs`,
+`availability` and `reason`. `inputs` are `name=digest` strings. The `availability` is one
+of three states:
+
+| State | Meaning | Value |
+| --- | --- | --- |
+| `measured` | The evaluator produced the value | A finite number; zero and negative values are values; a boolean is refused |
+| `not_applicable` | The configuration makes the quantity undefined, for example an interface pLDDT without an interface selection | `None` |
+| `unavailable` | An input needed for the quantity is missing | `None` |
+
+`reason` says why a value is absent (`pae_unavailable`, `plddt_unknown_scale`,
+`plddt_unavailable`, `no_eligible_frame_rows`, `one_direction_unavailable`,
+`no_interface_selection`, `empty_interface_selection`, `missing_in_outcome`,
+`not_measured`). A record built from six fields reads as `measured` for a value and as
+`unavailable` for `None`.
+
+Units are `dimensionless`, `fraction` (0 to 1), `plddt_0_100`, `angstrom` and `count`.
+A value outside the closed range of its unit is an error. A projection always returns
+one record for each declared scalar, whatever its state, so a missing observation stays in
+the denominator and a negative observation stays a value.
+
+| Function | Source | Records |
+| --- | --- | --- |
+| `project_confidence(result)` | `confidence_metrics_from_reading` | The 18 scalars: `ipsae_forward`, `ipsae_reverse`, `ipsae_min`, `ipsae_n0_<direction>`, four `pair_pae_<direction>_*` for each direction, `binder_plddt`, `target_plddt`, `binder_interface_plddt`, `binder_interface_residue_count`, `binder_low_confidence_fraction` |
+| `confidence_measurements(reading, **arguments)` | A `ConfidenceReading` | Measures with `confidence_metrics_from_reading`, then projects |
+| `project_pair_geometry(record, inputs=...)` | `pair_geometry` | `min_distance_A`, `max_vdw_overlap_A`, `contact_atom_pairs`, `severe_overlap_atom_pairs` |
+| `project_tmalign(record)` | `tmalign` | `tm_score_left`, `tm_score_right`, `coverage_left`, `coverage_right`, `aligned_length` |
+| `project_rmsd(value, mode=..., inputs=...)` | `rmsd`, `fitted_pose_rmsd` | `rmsd_A` under `kabsch-rmsd-v1` (`aligned`), `fixed-frame-rmsd-v1` (`fixed`) or `fitted-pose-rmsd-v1` (`fitted_pose`) |
+| `project_outcome(outcome, units=...)` | A persisted `ParentOutcome` | One record for each key of `measurements`, in name order |
+
+The name of a confidence or geometry record is the key of the result it comes from, with
+the value of that key. The `parameters` of a record state what defines it: the roles of the
+direction (`row_role` supplies the frames and `column_role` the partners), `pae_cutoff_A`,
+`comparison`, `frame_policy`, `formula` and `pae_unit` for ipSAE, the cutoff and comparison for a
+PAE coverage, the frame policy for PAE statistics, and for pLDDT the `plddt_definition`, the
+declared scale `plddt_scale_declared`, the reported scale `plddt_scale_reported` and the
+low-confidence threshold. Every confidence record also names the producer, variant, model,
+revision, draw, native rank and the `content_verification` label of the reading. The input
+identity is `confidence_group_digest`; a reading without draw evidence has no input digest and
+says `no content-verification evidence`.
+
+The pLDDT scale comes from the reading. `project_confidence` refuses a result that carries no
+`confidence_source`, which is what a bare `confidence_metrics` call returns when it assumes
+the default `0-100` for a vector that is on the 0-1 scale, and a result whose
+`raw_plddt_units` differs from the scale of its reading. A 0-1 reading of 0.9 and a 0-100
+reading of 90 give the same `binder_plddt` of 90 in `plddt_0_100`. An unknown scale gives
+unavailable pLDDT records with the reason `plddt_unknown_scale`.
+
+An array, a mapping or categorical evidence keeps its own type
+and is not projected: token indices and the instance map of a confidence result, the
+`contact_residue_pairs` of `pair_geometry`, the `single_linkage` and `cluster_foldseek`
+membership maps, and boolean decisions such as `disposition`. `project_pair_geometry` and
+`project_rmsd` need the digests of the structures the caller read, because these functions see
+coordinates and not files; `project_outcome` takes its inputs from the outcome and adds the
+`parent_id` and `prediction_id`. `units` of `project_outcome` maps measurement names to the
+consumer's units; a name without one has the units `unspecified`, and a name that is not a
+measurement of the outcome is an error.
+
+### Sidecar document
+
+`measurement_document(measurements, source=None)` returns the explicit `measurement_set` document
+(`kind`, `schema_version` 1, `measurements`, optional `source`) of any records.
+`read_measurement_document(path_or_document_or_text)` reads it as a list of `Measurement`
+records, refuses an untagged document, a wrong kind or version, an unexpected member in a record
+and a record whose state contradicts its value. A consumer writes the serialized document next
+to the result it describes; a published score receipt or result row is never rewritten.
