@@ -314,3 +314,14 @@ def test_a_reader_can_lead_tag_and_version_errors_with_its_own_sentence():
     # Member and type errors are not rephrased.
     with pytest.raises(WireError, match="expected list"):
         wire.loads(json.dumps(scores() | {"outcomes": {}}), "score_batch", refusal="Unknown thing")
+
+
+def test_documents_built_in_memory_may_hold_tuples():
+    document = envelope()
+    document["results"] = tuple(document["results"])
+    document["results"][0]["artifacts"] = tuple(document["results"][0]["artifacts"])
+    assert wire.check(document, "worker_result").version == 1
+    with pytest.raises(WireError, match=r"results\[1\]\.member_id: duplicate"):
+        wire.check(
+            document | {"results": document["results"] + document["results"]}, "worker_result"
+        )

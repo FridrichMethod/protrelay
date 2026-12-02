@@ -12,7 +12,7 @@ import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
-from protrelay.contracts import Artifact, NativeInvocation, ToolResult, identity
+from protrelay.contracts import Artifact, NativeInvocation, ToolResult, identity, wire
 from .alignment import check_aligned, check_observation
 from .checkpoints import checkpoint_return
 from .protocol import (
@@ -65,8 +65,7 @@ def identifier(value: str) -> str:
 
 
 def members_of(shard: dict) -> list[str]:
-    if shard.get("schema_version") != 1:
-        raise ValueError("Unsupported shard schema")
+    wire.check(shard, "shard", refusal="Unsupported shard schema")
     identifier(shard["shard_id"])
     ids = [identifier(entry["member_id"]) for entry in shard["members"]]
     if not ids or len(ids) != len(set(ids)):
@@ -113,6 +112,7 @@ def task_identity(shard: dict) -> str:
 
 
 def read_result(row: dict) -> ToolResult:
+    wire.check(row, "tool_result")
     result = ToolResult(
         **(row | {"artifacts": tuple(Artifact(**a) for a in row["artifacts"])})
     )
@@ -203,7 +203,7 @@ def _collected(
 def run_worker(path: Path) -> dict:
     """Run a frozen worker document locally or inside its allocation."""
     path = Path(path)
-    shard = json.loads(path.read_text())
+    shard = wire.loads(path.read_text(), "shard", refusal="Unsupported shard schema")
     if not shard.get("local_lifecycle"):
         return _run(shard)
     from .local import process_identity
@@ -250,13 +250,17 @@ def _run(shard):
         if artifact.role in inputs:
             raise ValueError("Duplicate input artifact role")
         inputs[artifact.role] = str(artifact.verify().resolve())
-    meta = {
-        "schema_version": 1,
-        "shard_id": shard["shard_id"],
-        "attempt": attempt,
-        "protocol_id": identity(shard["protocol"]),
-        "task_id": task_id,
-    }
+    meta = wire.follow(
+        shard,
+        {
+            "schema_version": 1,
+            "shard_id": shard["shard_id"],
+            "attempt": attempt,
+            "protocol_id": identity(shard["protocol"]),
+            "task_id": task_id,
+        },
+        "worker_result",
+    )
     with (directory / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         frozen = directory / "request.json"
@@ -445,11 +449,15 @@ def partial_return(directory: Path) -> dict:
                 metadata={"reason": "No prepared invocation or member receipt"},
             )
         rows.append(json.loads(json.dumps(asdict(result))))
-    return {
-        "schema_version": 1,
-        "shard_id": shard["shard_id"],
-        "attempt": shard["attempt"],
-        "task_id": task_identity(shard),
-        "protocol_id": identity(shard["protocol"]),
-        "results": rows,
-    }
+    return wire.follow(
+        shard,
+        {
+            "schema_version": 1,
+            "shard_id": shard["shard_id"],
+            "attempt": shard["attempt"],
+            "task_id": task_identity(shard),
+            "protocol_id": identity(shard["protocol"]),
+            "results": rows,
+        },
+        "worker_result",
+    )

@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from protrelay.contracts import Assignment, Observation, identity
+from protrelay.contracts import Assignment, Observation, identity, wire
 
 from .worker import members_of, read_result, task_identity
 
@@ -461,8 +461,7 @@ class Coordinator:
 
     def accept_return(self, token: str, envelope: dict, *, reconciled: bool = False):
         """Verify returns, then release a terminal owner only after complete reconciliation."""
-        if envelope.get("schema_version") != 1:
-            raise ValueError("Unknown result manifest schema")
+        wire.check(envelope, "worker_result", refusal="Unknown result manifest schema")
         # All files must have arrived on the receiving filesystem before admission.
         results = [read_result(row) for row in envelope["results"]]
         ids = [r.member_id for r in results]

@@ -131,9 +131,9 @@ _KINDS = [
             "inputs": Field("list", required=False, items="shard_input"),
             "requirements": Field("dict", required=False),
             "unit_spec": Field("dict", required=False),
-            "max_attempts": Field("int", required=False),
+            "max_attempts": Field("any", required=False),
             "output_dir": Field("str", required=False),
-            "timeout": Field("number", required=False),
+            "timeout": Field("any", required=False),
             "local_lifecycle": Field("any", required=False),
             "return_checkpoint": Field("dict", required=False),
             "execution_mode": Field("str", required=False),
@@ -224,7 +224,8 @@ def _is(value: Any, type_: str) -> bool:
     if type_ == "bool":
         return isinstance(value, bool)
     if type_ == "list":
-        return isinstance(value, list)
+        # A document built in memory may hold tuples; parsed JSON holds lists.
+        return isinstance(value, (list, tuple))
     if type_ == "dict":
         return isinstance(value, dict)
     raise ValueError(f"Unknown wire type {type_}")
