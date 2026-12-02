@@ -370,6 +370,11 @@ def _read_models(text: str) -> tuple[str, list[list[_Residue]]]:
                     )
                 )
         models.append(residues)
+    if not models:
+        raise StructureConversionError(
+            f"The {fmt} structure has no model with atoms (an mmCIF atom_site loop needs rows "
+            "and the _atom_site.label_alt_id column to be read as a model)"
+        )
     return fmt, models
 
 

@@ -7,6 +7,11 @@ import pytest
 
 from protrelay.contracts import Artifact, file_digest
 from protrelay.tools.sequence import ligandmpnn
+from protrelay.tools.sequence.ligandmpnn._structure import (
+    StructureConversionError,
+    convert_to_pdb,
+    inspect_structure,
+)
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "handoff"
 
@@ -363,3 +368,36 @@ def test_a_selector_that_is_not_text_leaves_no_converted_file(tmp_path):
     with pytest.raises(ValueError, match="not text"):
         prepare(tmp_path, "identical_chains.cif", fixed_residues=[5])
     assert not (tmp_path / "run" / "backbone" / "identical_chains.pdb").exists()
+
+
+def _cif_without_models(kind):
+    """An mmCIF that gemmi reads as zero models: no atoms, or no `label_alt_id` column."""
+    text = (FIXTURES / "identical_chains.cif").read_text()
+    if kind == "no_atoms":
+        return "".join(line + "\n" for line in text.splitlines() if not line.startswith("ATOM"))
+    columns = [line for line in text.splitlines() if line.startswith("_atom_site.")]
+    drop = columns.index("_atom_site.label_alt_id")
+    lines = []
+    for line in text.splitlines():
+        if line == "_atom_site.label_alt_id":
+            continue
+        if line.startswith("ATOM"):
+            fields = line.split()
+            del fields[drop]
+            line = " ".join(fields)
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("kind", ["no_atoms", "no_alt_id_column"])
+def test_an_mmcif_without_a_readable_model_is_refused_by_name(tmp_path, kind):
+    source = tmp_path / "empty.cif"
+    source.write_text(_cif_without_models(kind))
+    with pytest.raises(StructureConversionError, match="no model with atoms"):
+        inspect_structure(source)
+    with pytest.raises(StructureConversionError, match="no model with atoms"):
+        convert_to_pdb(source, tmp_path / "out.pdb")
+    with pytest.raises(StructureConversionError, match="no model with atoms"):
+        ligandmpnn.prepare(spec(tmp_path, source), tmp_path / "run")
+    assert not (tmp_path / "run" / "backbone").exists()
+    assert not (tmp_path / "run" / "structure_conversion.json").exists()
