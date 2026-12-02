@@ -1,6 +1,8 @@
-"""Scientific file inputs of the Protenix adapter."""
+"""Declared inputs, model, settings and observations of the Protenix adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot
+from protrelay.contracts.roles import UNSET, Declaration, FileSlot, ModelField, ObservedField
+
+from .. import _declared as common
 
 # "msa" maps each protein instance ID to paired and unpaired A3M sources; "templates" maps
 # it to one native template file.
@@ -10,5 +12,25 @@ DECLARATION = Declaration(
         FileSlot("msa.*.paired", "alignment", (".a3m",), "many", optional=True),
         FileSlot("msa.*.unpaired", "alignment", (".a3m",), "many", optional=True),
         FileSlot("templates.*", "template", (".json", ".a3m", ".hhr"), "many", optional=True),
+    ),
+    # The adapter accepts the checkpoint names of its resident; the registry lists two of them.
+    model=(
+        ModelField(
+            applied=("resident.request.model.name",), spec=("model",), default="protenix-v2"
+        ),
+    ),
+    settings=(
+        common.dtype(),
+        common.setting("num_cycles", 10),
+        common.setting("num_steps", 200),
+        common.setting("samples_per_seed", 1),
+        common.setting("use_template", UNSET),
+        common.setting("use_msa", UNSET),
+        common.kernels(),
+        common.seed(),
+    ),
+    observed=(
+        ObservedField("dtype", "resident", "metrics.effective_dtype"),
+        ObservedField("samples_per_seed", "resident", "metrics.num_samples"),
     ),
 )

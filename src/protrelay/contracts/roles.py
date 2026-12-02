@@ -130,35 +130,210 @@ class OutputRole:
     kind: str | None = None
 
 
+class _Unset:
+    """Marks a setting whose default depends on other values of the specification."""
+
+    def __repr__(self) -> str:
+        return "UNSET"
+
+
+UNSET = _Unset()
+
+
+class _Absent:
+    """Marks a setting that ``prepare`` leaves out of the request unless a caller sets it."""
+
+    def __repr__(self) -> str:
+        return "ABSENT"
+
+
+ABSENT = _Absent()
+
+NORMALIZERS = ("", "dtype")
+MODEL_KINDS = ("name", "revision")
+OBSERVATION_SOURCES = ("resident", "metadata")
+CAPABILITY_RESULTS = ("supported", "unsupported", "unverifiable")
+
+_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
+_DOTTED = rf"{_NAME}(\.{_NAME})*"
+_CARRIER = re.compile(rf"(?:argv\[(\d+)\]:)?({_DOTTED})(?:\|(--{_NAME}|{_NAME}=))?")
+
+
+def check_carrier(locator: str) -> str:
+    """Validate a prepared-request locator and return it.
+
+    A locator names where a value sits in the prepared ``NativeInvocation``. ``a.b.c`` walks
+    the nested ``settings`` mapping. ``argv[N]:a.b`` walks the JSON document named by
+    ``argv[N]``. ``a.b|--flag`` is the list element after ``--flag`` in the list at ``a.b``
+    and ``a.b|key=`` the text after ``key=`` in the list element that starts with it.
+    """
+    if not isinstance(locator, str) or not _CARRIER.fullmatch(locator):
+        raise ValueError(f"Invalid prepared-request locator: {locator!r}")
+    return locator
+
+
+def carrier_parts(locator: str) -> tuple[int | None, str, str | None]:
+    """Split a validated locator into its argv index, dotted path and list selector."""
+    match = _CARRIER.fullmatch(check_carrier(locator))
+    index, path, _, selector = match.groups()
+    return (None if index is None else int(index)), path, selector
+
+
+@dataclass(frozen=True)
+class ModelField:
+    """How an adapter names the effective model or the source revision it runs.
+
+    ``kind`` is ``"name"`` or ``"revision"``. ``applied`` lists the prepared-request
+    locators that carry the value after ``prepare``. ``spec`` lists the specification paths
+    where a caller selects it and ``default`` the value ``prepare`` applies when none is
+    given. ``fixed`` is the only value an adapter applies when the caller cannot select
+    one; ``{label}`` stands for the execution label. ``equivalents`` groups the spellings
+    that name one model, such as the adapter's name and its registry identifier.
+    """
+
+    kind: Literal["name", "revision"] = "name"
+    applied: tuple[str, ...] = ()
+    spec: tuple[str, ...] = ()
+    default: str | None = None
+    fixed: str | None = None
+    equivalents: tuple[tuple[str, ...], ...] = ()
+
+    def __post_init__(self):
+        if self.kind not in MODEL_KINDS:
+            raise ValueError(f"Unknown model field kind {self.kind!r}")
+        for locator in self.applied:
+            check_carrier(locator)
+        for path in self.spec:
+            _segments(path)
+        if self.fixed is not None and (self.spec or self.default is not None):
+            raise ValueError("A fixed model has no specification path or default")
+        if any(len(group) < 2 for group in self.equivalents):
+            raise ValueError("An equivalence group names at least two spellings")
+
+
+@dataclass(frozen=True)
+class SettingField:
+    """One executable setting an adapter claims to support.
+
+    ``name`` is the canonical setting name; a protocol states the setting under that name,
+    at its top level or in its ``settings`` mapping. ``spec`` lists the specification paths
+    ``prepare`` reads, ``default`` the value ``prepare`` applies when none is given (``UNSET``
+    when the default depends on other fields, ``ABSENT`` when ``prepare`` then applies
+    nothing) and ``values`` the accepted values (empty when
+    unconstrained). ``applied`` lists every prepared-request locator that carries the value
+    ``prepare`` produced; they must agree. ``normalize`` names the spelling map used to
+    compare values: ``"dtype"`` equates ``bf16``, ``bf16-mixed`` and ``torch.bfloat16``.
+    """
+
+    name: str
+    spec: tuple[str, ...] = ()
+    default: Any = UNSET
+    values: tuple[Any, ...] = ()
+    applied: tuple[str, ...] = ()
+    normalize: Literal["", "dtype"] = ""
+
+    def __post_init__(self):
+        if not re.fullmatch(_NAME, self.name):
+            raise ValueError(f"Invalid setting name {self.name!r}")
+        if self.normalize not in NORMALIZERS:
+            raise ValueError(f"Unknown normalizer {self.normalize!r}")
+        for path in self.spec:
+            _segments(path)
+        for locator in self.applied:
+            check_carrier(locator)
+
+
+@dataclass(frozen=True)
+class ObservedField:
+    """One value a producer reports back about how a setting was executed.
+
+    ``source`` is ``"resident"`` for the member record of a resident run
+    (``run.provenance["resident"]``) and ``"metadata"`` for ``ToolResult.metadata``. ``path``
+    walks the nested mappings of that source.
+    """
+
+    setting: str
+    source: Literal["resident", "metadata"]
+    path: str
+
+    def __post_init__(self):
+        if self.source not in OBSERVATION_SOURCES:
+            raise ValueError(f"Unknown observation source {self.source!r}")
+        if not re.fullmatch(_DOTTED, self.path):
+            raise ValueError(f"Invalid observation path {self.path!r}")
+
+
+@dataclass(frozen=True)
+class Capability:
+    """Whether an adapter can execute a requested setting value.
+
+    The result is ``"supported"`` when ``prepare`` applies the value and a receipt can show
+    it, ``"unsupported"`` when no code path applies it and ``"unverifiable"`` when the code
+    cannot establish that the native process ran it. ``given`` restricts the rule to
+    requests whose other settings take the listed values. The most specific matching rule
+    applies; a value without a rule is supported when the setting is declared.
+    """
+
+    setting: str
+    value: Any
+    result: Literal["supported", "unsupported", "unverifiable"]
+    reason: str
+    given: tuple[tuple[str, Any], ...] = ()
+
+    def __post_init__(self):
+        if self.result not in CAPABILITY_RESULTS:
+            raise ValueError(f"Unknown capability result {self.result!r}")
+        if not self.reason:
+            raise ValueError("A capability result states its reason")
+
+
 @dataclass(frozen=True)
 class Declaration:
     """What one adapter package reads, controls and produces.
 
-    ``inputs`` lists the scientific file slots. ``model``, ``settings`` and ``observed``
-    reserve specification and result field paths for model identity, executable settings
-    and observable fields. ``outputs`` reserves the emitted artifact roles. The reserved
-    containers may be empty.
+    ``inputs`` lists the scientific file slots. ``model`` names the effective model and
+    revision fields, ``settings`` the executable settings with their prepared-request
+    carriers, ``observed`` the values a producer reports and ``capabilities`` the requests
+    whose execution the adapter cannot apply or prove. ``outputs`` reserves the emitted
+    artifact roles. The containers may be empty.
     """
 
     adapter: str
     inputs: tuple[FileSlot, ...] = ()
-    model: tuple[str, ...] = ()
-    settings: tuple[str, ...] = ()
-    observed: tuple[str, ...] = ()
+    model: tuple[ModelField, ...] = ()
+    settings: tuple[SettingField, ...] = ()
+    observed: tuple[ObservedField, ...] = ()
     outputs: tuple[OutputRole, ...] = ()
+    capabilities: tuple[Capability, ...] = ()
 
     def __post_init__(self):
         fields = [slot.field for slot in self.inputs]
         if len(set(fields)) != len(fields):
             raise ValueError("Duplicate file slot field")
-        for field in (*self.model, *self.settings, *self.observed):
-            _segments(field)
+        names = [setting.name for setting in self.settings]
+        if len(set(names)) != len(names):
+            raise ValueError("Duplicate setting name")
+        kinds = [field.kind for field in self.model]
+        if len(set(kinds)) != len(kinds):
+            raise ValueError("Duplicate model field kind")
+        for field in self.observed:
+            if field.setting not in names:
+                raise ValueError(f"Observed field for undeclared setting {field.setting!r}")
+        for rule in self.capabilities:
+            if rule.setting not in names or any(key not in names for key, _ in rule.given):
+                raise ValueError(f"Capability for undeclared setting {rule.setting!r}")
 
     def slot(self, field: str) -> FileSlot:
         for slot in self.inputs:
             if slot.field == field:
                 return slot
         raise KeyError(field)
+
+    def setting(self, name: str) -> SettingField:
+        for setting in self.settings:
+            if setting.name == name:
+                return setting
+        raise KeyError(name)
 
     def __iter__(self) -> Iterator[FileSlot]:
         return iter(self.inputs)

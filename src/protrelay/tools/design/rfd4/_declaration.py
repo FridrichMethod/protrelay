@@ -1,6 +1,12 @@
-"""Scientific file inputs of the RFD4 adapter."""
+"""Declared inputs, model, settings and observations of the RFD4 adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot
+from protrelay.contracts.roles import (
+    Declaration,
+    FileSlot,
+    ModelField,
+    ObservedField,
+    SettingField,
+)
 
 
 def _row(prefix, cardinality):
@@ -34,4 +40,40 @@ def _row(prefix, cardinality):
 
 # A member is a single row or an ordered list of rows under "members"; each row supplies
 # either an annotated CIF or a native source specification with its optional contract.
-DECLARATION = Declaration("rfd4", inputs=_row("", "one") + _row("members[].", "many"))
+DECLARATION = Declaration(
+    "rfd4",
+    inputs=_row("", "one") + _row("members[].", "many"),
+    # The replay unit records the model and the revision; the generation request file
+    # (the second argument of the command) records the requested precision and kernel policy.
+    model=(
+        ModelField(applied=("replay.model",), spec=("model_identity", "runtime.model_name")),
+        ModelField("revision", applied=("replay.source_revision",), spec=("runtime.source_sha",)),
+    ),
+    settings=(
+        SettingField(
+            "dtype",
+            spec=("dtype",),
+            default="bf16",
+            values=("bf16", "fp32"),
+            applied=("replay.requested_dtype", "argv[1]:dtype"),
+            normalize="dtype",
+        ),
+        SettingField("seed", spec=("seed",), applied=("replay.seed",)),
+        SettingField("batch_size", spec=("batch_size",), default=1, applied=("replay.batch_size",)),
+        SettingField(
+            "recycle_strategy",
+            spec=("recycle_strategy",),
+            default="medium/front_loaded",
+            applied=("replay.recycle_strategy",),
+        ),
+        SettingField(
+            "use_kernels",
+            spec=("use_kernels",),
+            default=None,
+            values=(None, False, True, "auto"),
+            applied=("argv[1]:use_kernels",),
+        ),
+    ),
+    # The native trainer reports its precision per batch; the adapter copies it into the result.
+    observed=(ObservedField("dtype", "metadata", "precision"),),
+)
