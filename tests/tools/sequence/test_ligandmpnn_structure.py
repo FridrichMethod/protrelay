@@ -16,6 +16,7 @@ from protrelay.tools.sequence.ligandmpnn._structure import (
     choose_altloc,
     convert_to_pdb,
     inspect_structure,
+    residue_kind,
 )
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "handoff"
@@ -239,6 +240,83 @@ def test_a_modified_residue_written_as_hetatm_stays_in_the_polymer_in_place(tmp_
     assert {(r.auth_number, r.residue_name, r.kind) for r in again.numbering} == {
         (r.auth_number, r.residue_name, r.kind) for r in result.numbering
     }
+
+
+def hetatm_pdb(*residues):
+    """A PDB with ALA, one HETATM residue per `residues` row (name, atom names) and GLY."""
+    lines = [pdb_atom(1, "CA", "ALA", "A", 1, 0.0)]
+    serial = 2
+    for number, (name, atom_names) in enumerate(residues, 2):
+        for atom in atom_names:
+            line = pdb_atom(serial, atom, name, "A", number, float(serial))
+            lines.append("HETATM" + line[6:])
+            serial += 1
+    lines.append(pdb_atom(serial, "CA", "GLY", "A", len(residues) + 2, float(serial)))
+    return "".join(lines) + "END\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "atom_names", "kind"),
+    [
+        ("MSE", ("N", "CA", "C"), "protein"),  # listed modified amino acid with a CA atom
+        ("MSE", ("N", "C"), "hetero"),  # listed, but no CA atom
+        ("ALA", ("N", "C"), "hetero"),  # standard name, HETATM, no CA atom
+        ("ALA", ("CA",), "protein"),
+        ("HYP", ("N", "CA", "C"), "hetero"),  # CA atom, but not a listed amino acid
+        ("MG", ("MG",), "hetero"),
+    ],
+)
+def test_a_hetatm_residue_is_protein_only_when_listed_and_it_has_a_ca_atom(
+    tmp_path, name, atom_names, kind
+):
+    assert residue_kind(name, True, atom_names) == kind
+    source = tmp_path / "het.pdb"
+    source.write_text(hetatm_pdb((name, atom_names)))
+    result = convert_to_pdb(source, tmp_path / "out.pdb")
+    assert [(r.residue_name, r.kind) for r in result.numbering][1] == (name, kind)
+    # a residue on ATOM records is classified by name alone, with or without a CA atom
+    assert residue_kind("ALA", False, ("N",)) == "protein"
+
+
+def test_the_first_altloc_policy_keeps_the_first_identifier_listed_in_the_file(tmp_path):
+    # Identifiers listed out of sorted order: B first. The file order decides, not the sort.
+    listed = {"B": [0.4, 0.4], "A": [0.6, 0.6]}
+    assert choose_altloc(listed, "first") == "B"
+    assert choose_altloc(listed, "highest-occupancy") == "A"
+    source = tmp_path / "order.pdb"
+    source.write_text(
+        models_pdb(
+            [
+                pdb_atom(1, "N", "ALA", "A", 1, 0.0),
+                pdb_atom(2, "CA", "ALA", "A", 1, 1.0, 0.4, "B"),
+                pdb_atom(3, "CA", "ALA", "A", 1, 2.0, 0.6, "A"),
+            ]
+        )
+    )
+    first = convert_to_pdb(source, tmp_path / "first.pdb", altloc="first")
+    xs = [float(x[30:38]) for x in output_lines(first) if x.startswith("ATOM")]
+    assert xs == [0.0, 1.0]  # the conformer B, listed first, although A sorts first
+    best = convert_to_pdb(source, tmp_path / "best.pdb")
+    xs = [float(x[30:38]) for x in output_lines(best) if x.startswith("ATOM")]
+    assert xs == [0.0, 2.0]
+    # the same rule for mmCIF: ARG (identifier B) is listed first, SER (identifier A) second
+    text = (FIXTURES / "altloc_size.cif").read_text()
+    swapped = "".join(_swap_alt(line) for line in text.splitlines(keepends=True))
+    cif = tmp_path / "swapped.cif"
+    cif.write_text(swapped)
+    first = convert_to_pdb(cif, tmp_path / "cif_first.pdb", altloc="first")
+    best = convert_to_pdb(cif, tmp_path / "cif_best.pdb")
+    assert first.chain_sequences == (("A", "GRG"),)
+    assert best.chain_sequences == (("A", "GSG"),)
+
+
+def _swap_alt(line):
+    """Exchange the alternate location identifiers of ARG (A) and SER (B) in a fixture row."""
+    fields = line.split()
+    if len(fields) > 5 and fields[0] == "ATOM" and fields[5] in ("ARG", "SER"):
+        fields[4] = {"A": "B", "B": "A"}[fields[4]]
+        return " ".join(fields) + "\n"
+    return line
 
 
 def test_coordinates_round_trip_within_pdb_precision(tmp_path):
