@@ -90,6 +90,83 @@ provenance. The worker atomically publishes member records and the final
 `<output_dir>/<attempt>/results.json`. Reentry to the same attempt verifies
 the immutable request and published artifacts before reuse.
 
+## Alignment of protocol, binding and prepared request
+
+The protocol states the model and the settings a result claims. In validated mode the
+worker compares them with the binding and with the invocation `prepare` returned, through
+the tool's declaration ([interfaces](interfaces.md#declared-models-settings-and-observations)).
+The legacy checks (`check_binding`, `check_invocation`, `check_observed`) stay as they are
+and run first. The alignment adds these checks and raises `ValueError` before any native
+launch:
+
+- The model name the protocol (`model`, string or `{"name": ...}`) and the binding
+  (`source.model_name`, `native.model_name`) state must equal the name the prepared request
+  carries, up to the spellings the declaration groups as equivalent. The same holds for the
+  revision (`source_revision`, `model.source_sha`, `source.revision`, `native.source_sha`).
+  A name that the prepared request does not carry is an error; a missing revision is a warning.
+- A setting stated under `settings`, or at the top level as `dtype`, `seed` or a declared
+  setting name, must reach every prepared-request place the declaration lists with the same
+  value. A missing place is a dropped setting, a different value a conflict, and two places
+  that disagree a carrier conflict, whatever the protocol states. A specification value
+  that the prepared request does not carry is a rewritten setting.
+- A setting under `settings` that the adapter does not declare is an error: it is reported
+  as unsupported and not applied. A top-level `dtype` or `seed` that the adapter does not
+  declare is a warning.
+- A requested value is checked against the declared capability rules. An `unsupported`
+  result is an error. An `unverifiable` result is a warning and never blocks the launch.
+- After each member, the values the producer reports (`ObservedField`) are compared with
+  the protocol. A conflicting value fails the member. A missing value, or a value such as
+  `mixed` that cannot be compared, does not.
+
+`protrelay.execution.alignment.align(tool, spec, protocol, binding=None, inv=None)` returns
+the `Diagnostic` list (`code`, `severity`, `subject`, `message`) behind these checks.
+Without `inv` it predicts from the specification and the adapter defaults.
+
+## Preflight
+
+`protrelay.execution.preflight(shard, binding=None)` returns the diagnostics a shard shows
+before submission, and `protrelay preflight SHARD [--binding FILE]` prints them as JSON and
+exits with status 1 when one is an error. It reads the shard, the adapter declarations, the
+packaged revision registry and the optional binding document. It opens no input file or
+asset, so no server-side file is needed. It checks:
+
+- the shard schema, the execution mode, the worker fields and the registration requirements;
+- the declared file slots, roles and digests (validated mode), or the unbound slots that
+  carry no content evidence (legacy mode), and input suffixes the slot does not read;
+- the protocol against the specification: model, revision, settings, unsupported settings
+  and capability results, by prediction from the specification and the adapter defaults;
+- with a binding, the protocol against the binding and the binding's revision against the
+  tool's registry.
+
+The result ends with one `not_checked` entry for each check only the host can make: input
+files and digests, mounts and the output directory, model asset files and the deployment
+receipt, the source checkout, the adapter's own validation of fields no declaration names,
+and the executable, container, scheduler and GPU.
+
+## Settings report
+
+`protrelay.execution.settings_report(tool, protocol, inv=None, result=None, run=None)`
+describes each protocol setting as a plain mapping. It is computed when read, from the
+prepared invocation and the producer's receipt; no terminal result or content digest
+contains it. For each setting it gives `requested`, `capability`, `applied` and `observed`:
+
+| Field | States |
+| --- | --- |
+| `applied.state` | `applied`, `conflict`, `dropped`, `unsupported`, `unavailable` (no prepared invocation) |
+| `observed.state` | `consistent`, `conflict`, `indeterminate` (a value such as `mixed`), `unavailable` |
+| `observed.reason` | `unsupported_setting`, `producer_cannot_observe`, `no_native_record` (a cold run), `recovered_after_interruption` (a partial return), `not_reported`, `not_run` |
+
+An observed value that conflicts with the protocol is a different state from an
+unavailable observation and from a consistent one. A producer that returns nothing for a
+setting yields `producer_cannot_observe`, not consistency.
+
+## Direct preparation
+
+An adapter's `prepare` still accepts local paths and needs no binding or protocol. The
+alignment runs only in validated mode. A legacy shard that names a bare file or a directory
+keeps its identity and runs, and `input_evidence` labels it `no content-verification
+evidence`.
+
 ## Coordinator
 
 Register the worker payload without an attempt, binding or admission subset.
