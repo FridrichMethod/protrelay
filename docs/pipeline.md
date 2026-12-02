@@ -467,6 +467,21 @@ share one compressed object share one decompressed view when it is converted. Vi
 share a file in a given `views` or `directory`; without one, each view has its own
 temporary directory.
 
+A view is created exclusively and read only, from bytes hashed as they are copied. An existing
+entry at the view name that is not a regular file (a symbolic link, dangling or not, or a directory)
+raises `FileExistsError`, also when `reuse` is set, and nothing is written or changed through it.
+A truncated or corrupt gzip, bzip2, xz or zstd object raises a `ValueError` that names the digest of
+the stored object, whether the object is to be decompressed or only inspected for its inner
+format. A decompressed view is built from the compressed bytes that were verified: the stream is
+hashed as the decoder consumes it, and a different stream raises `ValueError`.
+
+`read_checkpoint` requires `SHA256SUMS` to be UTF-8 text and to list `return.json`; an entry that
+is absolute, contains `..`, repeats a name or names a symbolic link is refused. It reads
+`return.json` once, checks those bytes against the listed digest and parses the document from the
+same bytes; `read_scores` does the same for an `Artifact`. `view_result` closes the views it made
+when a later artifact fails. A staged bundle names each member by its base name, and a member that
+is a symbolic link or not a regular file is refused.
+
 `view_result(result, directory=None, decompress=False)` applies the same views to any
 `ToolResult` and returns a `ConsumableResult`. Decompression is a conversion:
 `decompress` is true or a collection of roles or role templates, and each decompressed
