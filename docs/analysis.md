@@ -42,9 +42,40 @@ PAE matrix in angstroms, a pLDDT vector with declared scale and a token map
 with role, polymer, chain instance and residue ID. The adapter aligns native
 axes to this map before calling the measurement. The keyword arguments
 `binder_role` and `target_role` select the first and second protein roles.
-pLDDT output uses 0-100 units. Missing PAE and missing pLDDT give independently
-unavailable measurements. Invalid numeric values on the selected PAE/protein
-axes raise an error.
+`plddt_scale` declares the units of the input vector: `"0-1"`, `"0-100"` (the
+default) or `"unknown"`. pLDDT output uses 0-100 units and `raw_plddt_units`
+echoes the declaration. An unknown scale is never guessed: the entry validates
+the axes, reports no pLDDT measurement, sets `plddt_units` to `None` and marks
+`availability["plddt"]` as `"unknown_scale"`. Missing PAE and missing pLDDT give
+independently unavailable measurements. Invalid numeric values on the selected
+PAE/protein axes raise an error.
+
+`confidence_metrics_from_reading(reading, *, binder_role, target_role, pae_cutoff,
+low_confidence_threshold, interface_residues=None, comparison="<",
+frame_policy="ignore")` measures the `ConfidenceReading` returned by
+`protrelay.tools.fold.read_confidence`. Token map, PAE, pLDDT, frame mask and
+pLDDT scale come from the reading, so a 0-1 value of 0.9 is reported as 90 and no
+scale is assumed. The thresholds are required keyword arguments because the
+consumer owns them. Roles are token labels: role names when
+`reading.addressing == "role"`, instance IDs when it is `"instance"` (a repeated
+role is not an address). The reading is refused when it carries no instance map,
+when a token does not map to its declared instance, when a role is not a declared
+label, or when its PAE or frame mask contradicts the declared availability. A
+reading from `describe_confidence` has no instance map and cannot be measured.
+A missing PAE gives unavailable ipSAE and PAE statistics while pLDDT is still
+measured. A missing frame mask follows `frame_policy`: `"ignore"` scores every
+row and `"valid_rows"` gives a missing score.
+
+The result holds every key of `confidence_metrics` with the same values as the
+array entry on the same inputs. It adds `evaluator`, `producer`,
+`plddt_definition`, `parameters` (roles, cutoffs, comparison, frame policy,
+interface residues, formula), `inputs` (`confidence_group_digest`) and
+`confidence_source`, which echoes the evidence of the reading: producer, variant,
+model, revision, layout, pLDDT definition and scale, PAE unit and availability,
+pair ipTM and frame availability, global ipTM and pTM, draw, native rank, result
+state, group digest, addressing and the instance map. The consumer persists
+these fields with its measurement. A pLDDT of definition `native_token` and one
+of definition `atom_mean` are not comparable across producers.
 
 For each aligned residue, ipSAE retains partner residues satisfying the PAE
 cutoff. With partner count n, use d0 = max(1, 1.24 * (max(26,n)-15)^(1/3)-1.8).

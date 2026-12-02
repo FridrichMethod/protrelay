@@ -218,3 +218,134 @@ def confidence_metrics(
             "ipsae": "available" if None not in scores else "unavailable",
         },
     }
+
+
+EVALUATOR = "protrelay-confidence-metrics-v1"
+_SOURCE_FIELDS = (
+    "producer",
+    "variant",
+    "model",
+    "revision",
+    "layout",
+    "plddt_definition",
+    "plddt_scale",
+    "pae_unit",
+    "pae_availability",
+    "pair_iptm_availability",
+    "frame_availability",
+    "global_iptm",
+    "global_iptm_availability",
+    "global_ptm",
+    "global_ptm_availability",
+    "draw",
+    "native_rank",
+    "result_state",
+    "group_digest",
+    "addressing",
+)
+
+
+def _reading_labels(reading, tokens):
+    """Return the token labels of a reading after checking them against its instance map."""
+    instances = reading.instances
+    if reading.addressing not in ("role", "instance") or not instances:
+        raise ValueError(
+            "The confidence reading carries no instance map; obtain it from read_confidence"
+        )
+    by_role = reading.addressing == "role"
+    if by_role != (len(set(instances.values())) == len(instances)):
+        raise ValueError("Reading addressing contradicts its instance map")
+    for token in tokens:
+        instance = token.get("chain")
+        label = instances.get(instance) if by_role else instance
+        if instance not in instances or token.get("role") != label:
+            raise ValueError(f"Token on chain {instance!r} is not mapped to its instance")
+    return set(instances.values()) if by_role else set(instances)
+
+
+def _reading_arrays(reading):
+    native = reading.native
+    if reading.pae_availability == "present":
+        if native.pae is None or reading.pae_unit != "angstrom":
+            raise ValueError("Reading declares PAE present without PAE in angstrom")
+    elif native.pae is not None:
+        raise ValueError("Reading holds PAE that its availability does not declare")
+    if (native.has_frame is not None) != (reading.frame_availability == "present"):
+        raise ValueError("Reading frame mask differs from its declared frame availability")
+    return native.pae, native.has_frame
+
+
+def confidence_metrics_from_reading(
+    reading,
+    *,
+    binder_role: str,
+    target_role: str,
+    pae_cutoff: float,
+    low_confidence_threshold: float,
+    interface_residues=None,
+    comparison: str = "<",
+    frame_policy: str = "ignore",
+):
+    """Measure two directed protein interfaces of a `ConfidenceReading`.
+
+    `reading` comes from `protrelay.tools.fold.read_confidence`. The token map, PAE,
+    pLDDT, frame mask and pLDDT scale are those of the reading, so a scale is never
+    assumed: an unknown scale reports no pLDDT measurement. `binder_role` and
+    `target_role` are token labels: roles when `reading.addressing` is "role",
+    instance IDs when it is "instance". Every token must map to its declared
+    instance, otherwise the reading is refused. A missing PAE gives an unavailable
+    ipSAE; a missing frame mask follows `frame_policy`. The thresholds are required
+    because the consumer owns them. Every key of `confidence_metrics` keeps its meaning and
+    value. The envelope adds the evaluator, parameters, input digest, producer, pLDDT
+    definition and the full evidence of the reading under `confidence_source`.
+    """
+    missing = [n for n in ("native", "instances", *_SOURCE_FIELDS) if not hasattr(reading, n)]
+    if missing:
+        raise TypeError(f"Expected a ConfidenceReading; missing {missing}")
+    tokens = list(reading.native.tokens)
+    labels = _reading_labels(reading, tokens)
+    for role in (binder_role, target_role):
+        if role not in labels:
+            raise ValueError(
+                f"Unknown {reading.addressing} {role!r}; the reading addresses {sorted(labels)}"
+            )
+    pae, has_frame = _reading_arrays(reading)
+    result = confidence_metrics(
+        pae,
+        reading.native.plddt,
+        tokens,
+        binder_role=binder_role,
+        target_role=target_role,
+        plddt_scale=reading.plddt_scale,
+        pae_cutoff=pae_cutoff,
+        low_confidence_threshold=low_confidence_threshold,
+        interface_residues=interface_residues,
+        comparison=comparison,
+        frame_policy=frame_policy,
+        has_frame=has_frame,
+    )
+    result.update(
+        {
+            "evaluator": EVALUATOR,
+            "producer": reading.producer,
+            "plddt_definition": reading.plddt_definition,
+            "parameters": {
+                "binder_role": binder_role,
+                "target_role": target_role,
+                "pae_cutoff_A": pae_cutoff,
+                "low_confidence_threshold": low_confidence_threshold,
+                "comparison": comparison,
+                "frame_policy": frame_policy,
+                "interface_residues": None
+                if interface_residues is None
+                else [str(r) for r in interface_residues],
+                "ipsae_formula": result["ipsae_formula"],
+            },
+            "inputs": {"confidence_group_digest": reading.group_digest},
+            "confidence_source": {
+                **{name: getattr(reading, name) for name in _SOURCE_FIELDS},
+                "instances": dict(reading.instances),
+            },
+        }
+    )
+    return result
