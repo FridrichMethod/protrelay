@@ -42,6 +42,20 @@ def test_groups_separate_designed_and_fixed_chains_by_draw_id():
     assert groups[1].draws[0].group == 1
 
 
+def test_expected_draws_are_batch_size_times_batches(tmp_path):
+    plan = [{"count": 2, "batches": 3, "temperature": 0.1, "seed_offset": 0}]
+    records = [header() + "AG:VL\n"] + [header(i) + "SG:VL\n" for i in range(1, 7)]
+    complete = write(tmp_path, *records, name="complete.fa")
+    (group,) = read_groups([complete], plan, seed=111, **COMMON)
+    assert [d.draw_id for d in group.draws] == [1, 2, 3, 4, 5, 6]
+    short = write(tmp_path, *records[:-1], name="short.fa")
+    with pytest.raises(FastaError, match="draw ids differ from 1..6"):
+        read_groups([short], plan, seed=111, **COMMON)
+    surplus = write(tmp_path, *records, header(7) + "SG:VL\n", name="surplus.fa")
+    with pytest.raises(FastaError, match="draw ids differ from 1..6"):
+        read_groups([surplus], plan, seed=111, **COMMON)
+
+
 def test_wrong_chain_order_is_caught_by_the_input_sequences():
     with pytest.raises(FastaError, match="native chain Q differs"):
         read_fasta(

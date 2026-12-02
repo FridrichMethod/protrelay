@@ -313,24 +313,95 @@ def test_mmcif_without_author_identifiers_is_rejected(tmp_path):
         convert_to_pdb(write(tmp_path, text), tmp_path / "x.pdb")
 
 
-def test_readback_comparison_rejects_atom_loss_and_moved_coordinates(tmp_path, monkeypatch):
+def test_more_records_than_pdb_serial_numbers_write_nothing(tmp_path):
+    """One residue with 100001 uniquely named atoms overflows the 5-column atom serial."""
+    digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    rows = ["ATOM 1 C CA . ALA A 1 1 ? 0.000 0.000 0.000 1.00 20.00 1 A 1\n"]
+    for i in range(100_000):
+        name = "".join(digits[i // 36**k % 36] for k in (3, 2, 1, 0))
+        rows.append(f"ATOM {i + 2} C {name} . ALA A 1 1 ? 0.000 0.000 0.000 1.00 20.00 1 A 1\n")
+    source = write(tmp_path, CIF_HEADER + "".join(rows) + "#\n")
+    destination = tmp_path / "out" / "big.pdb"
+    with pytest.raises(StructureConversionError, match="atom serial"):
+        convert_to_pdb(source, destination)
+    assert not destination.exists()
+    assert not destination.parent.exists() or not list(destination.parent.iterdir())
+
+
+def _edit_lines(edit):
+    """A renderer wrapper that applies `edit` to every record line of the true rendering."""
     from protrelay.tools.sequence.ligandmpnn import _structure
 
     original = _structure._pdb_text
 
-    def dropping(residues, chain_map, remarks):
+    def render(residues, chain_map, remarks):
         text, count = original(residues, chain_map, remarks)
-        lines = [ln for ln in text.splitlines() if " O  " not in ln[:20]]
-        return "\n".join(lines) + "\n", count
+        return "\n".join(edit(text.splitlines())) + "\n", count
 
-    def shifting(residues, chain_map, remarks):
-        text, count = original(residues, chain_map, remarks)
-        return text.replace(
-            "   0.000   0.000   0.000  1.00", "   0.002   0.000   0.000  1.00"
-        ), count
+    return render
 
-    for broken, message in ((dropping, "Atom loss"), (shifting, "moved")):
-        monkeypatch.setattr(_structure, "_pdb_text", broken)
-        with pytest.raises(StructureConversionError, match=message):
-            convert_to_pdb(FIXTURES / "ligand_mg.cif", tmp_path / "x.pdb")
-        assert not (tmp_path / "x.pdb").exists()
+
+def _drop_atom(lines):
+    return [ln for ln in lines if " O  " not in ln[:20]]
+
+
+def _drop_residue(lines):
+    return [ln for ln in lines if not (ln.startswith(("ATOM", "TER")) and ln[22:26] == "   2")]
+
+
+def _blank_insertion_code(lines):
+    return [ln[:26] + " " + ln[27:] if ln.startswith("ATOM") else ln for ln in lines]
+
+
+def _rewrite_chain(lines):
+    return [
+        ln[:21] + "B" + ln[22:] if ln.startswith(("ATOM", "HETATM", "TER")) else ln for ln in lines
+    ]
+
+
+def _rename_residue(lines):
+    return [ln[:17] + "SER" + ln[20:] if ln.startswith("ATOM") else ln for ln in lines]
+
+
+def _change_element(lines):
+    return [
+        ln[:76] + " N" + ln[78:] if ln.startswith("ATOM") and " CA " in ln else ln for ln in lines
+    ]
+
+
+def _change_charge(lines):
+    return [ln[:78] + "1+" if ln.startswith("ATOM") and " CA " in ln else ln for ln in lines]
+
+
+def _move_atom(lines):
+    return [
+        ln.replace("   0.000   0.000   0.000  1.00", "   0.002   0.000   0.000  1.00")
+        for ln in lines
+    ]
+
+
+@pytest.mark.parametrize(
+    ("edit", "source", "message"),
+    [
+        (_drop_atom, "ligand_mg.cif", "Atom loss"),
+        (_move_atom, "ligand_mg.cif", "moved"),
+        (_drop_residue, "ligand_mg.cif", "Residue loss"),
+        (_blank_insertion_code, "negative_insertion.cif", "Residue changed"),
+        (_rewrite_chain, "ligand_mg.cif", "Residue changed"),
+        (_rename_residue, "ligand_mg.cif", "Residue changed"),
+        (_change_element, "ligand_mg.cif", "Atom identity changed"),
+        (_change_charge, "ligand_mg.cif", "Charge changed"),
+    ],
+    ids=lambda value: value.__name__.strip("_") if callable(value) else None,
+)
+def test_readback_comparison_rejects_every_kind_of_loss_or_change(
+    tmp_path, monkeypatch, edit, source, message
+):
+    from protrelay.tools.sequence.ligandmpnn import _structure
+
+    monkeypatch.setattr(_structure, "_pdb_text", _edit_lines(edit))
+    destination = tmp_path / "out" / "x.pdb"
+    with pytest.raises(StructureConversionError, match=message):
+        convert_to_pdb(FIXTURES / source, destination)
+    assert not destination.exists()
+    assert not destination.parent.exists() or not list(destination.parent.iterdir())
