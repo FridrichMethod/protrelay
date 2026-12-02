@@ -293,7 +293,10 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
   supplies the chain order (`fasta_chain_order`, the sorted PDB chains), the designed
   chains (`chains_to_design` as applied) and the native sequences each record must start
   with. A stated `chain_order` or `designed_chains` must agree with it. A PDB call has no
-  record, so both must be stated.
+  record, so both must be stated. A result whose metadata says it converted an mmCIF
+  backbone but whose artifacts lack the `structure_conversion` role raises `ValueError`
+  unless `record` is passed; a return checkpoint of such a result must keep that role
+  (`declared_roles("ligandmpnn", kind="sequence")` does not list it).
 - The draw plan of the result (`metadata["groups"]`) decides the files and draws. The
   result must hold exactly the FASTA roles of that plan (`sequences` for one group,
   `sequences_0` ... for several) and each group must hold the draw IDs `1` to

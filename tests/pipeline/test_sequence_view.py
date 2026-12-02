@@ -288,11 +288,23 @@ def test_an_unknown_residue_is_refused_and_named(tmp_path, letter):
         sequence_view(altered(result, tmp_path, sequences_0=text))
 
 
-def test_an_unknown_residue_of_a_fixed_chain_is_refused_too(tmp_path):
+def test_a_changed_fixed_chain_is_refused_before_its_residues_are_read(tmp_path):
     _, result = collected(tmp_path)
     text = first_group().replace("GGS:VL", "GGS:VX")
-    with pytest.raises(ValueError, match="fixed chain Q differs|unknown residue"):
+    with pytest.raises(ValueError, match="fixed chain Q differs from the native record"):
         sequence_view(altered(result, tmp_path, sequences_0=text))
+
+
+def test_an_unknown_residue_of_a_fixed_chain_is_refused_too(tmp_path):
+    invocation = prepare(
+        tmp_path, "design_clean.pdb", plan=PLAN[:1], chains_to_design=["A"], seed=111
+    )
+    text = header() + "AGS:AXS\n" + header(1) + "GGS:AXS\n" + header(2) + "SGS:AXS\n"
+    Path(invocation.expected["sequences"]).parent.mkdir(parents=True)
+    Path(invocation.expected["sequences"]).write_text(text)
+    result = ligandmpnn.collect(invocation, "m")
+    with pytest.raises(ValueError, match=r"unknown residue 'X' in chain B at position 2"):
+        sequence_view(result, chain_order=["A", "B"], designed_chains=["A"])
 
 
 def test_groups_must_share_one_base_seed(tmp_path):
@@ -323,4 +335,43 @@ def test_the_record_must_describe_the_pdb_that_ligandmpnn_read(tmp_path):
     _, result = collected(tmp_path)
     metadata = dict(result.metadata, backbone_sha256="0" * 64)
     with pytest.raises(ValueError, match="backbone"):
+        sequence_view(dataclasses.replace(result, metadata=metadata))
+
+
+def test_a_converted_result_without_its_record_artifact_is_refused(tmp_path):
+    chain_map = {"AA": "B", "BB": "C"}
+    invocation = prepare(
+        tmp_path,
+        "multichar_chains.cif",
+        plan=PLAN[:1],
+        chains_to_design=["AA"],
+        structure={"chain_map": chain_map},
+    )
+    Path(invocation.expected["sequences"]).parent.mkdir(parents=True)
+    Path(invocation.expected["sequences"]).write_text(
+        header() + "VL:AGS:KD\n" + header(1) + "VL:GGG:KD\n" + header(2) + "VL:AAA:KD\n"
+    )
+    result = ligandmpnn.collect(invocation, "m")
+    assert "structure_conversion" in result.metadata
+    stripped = dataclasses.replace(
+        result,
+        artifacts=tuple(a for a in result.artifacts if a.role != "structure_conversion"),
+    )
+    # Reading it as a PDB call would report the chains B and C as author chains B and C.
+    with pytest.raises(ValueError, match="carries no structure_conversion record"):
+        sequence_view(stripped)
+    with pytest.raises(ValueError, match="carries no structure_conversion record"):
+        sequence_view(stripped, chain_order=["A", "B", "C"], designed_chains=["B"])
+    # The record may be passed on instead of the artifact.
+    record = ligandmpnn.read_conversion(result)
+    view = sequence_view(stripped, record=record)
+    assert [view.source_chain(c) for c in view.chain_order] == ["A", "AA", "BB"]
+    assert view.record_sha256 == record.sha256
+
+
+def test_the_record_must_be_the_one_the_result_names(tmp_path):
+    _, result = collected(tmp_path)
+    summary = dict(result.metadata["structure_conversion"], record_sha256="0" * 64)
+    metadata = dict(result.metadata, structure_conversion=summary)
+    with pytest.raises(ValueError, match="differs from the one the result names"):
         sequence_view(dataclasses.replace(result, metadata=metadata))

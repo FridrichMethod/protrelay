@@ -146,6 +146,11 @@ def _same(name: str, given: Sequence[str] | None, recorded: Sequence[str]) -> tu
 def _record(result: ToolResult, record: HandoffRecord | None) -> HandoffRecord | None:
     if record is None:
         if not any(a.role == _RECORD_ROLE for a in result.artifacts):
+            if "structure_conversion" in result.metadata:
+                raise ValueError(
+                    "The result converted an mmCIF backbone but carries no structure_conversion "
+                    "record artifact; keep that role in the return or pass record="
+                )
             return None
         record = read_conversion(result)
     summary = result.metadata.get("structure_conversion")
