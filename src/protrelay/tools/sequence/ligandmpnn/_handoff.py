@@ -41,6 +41,7 @@ from ._structure import (
     StructureConversion,
     StructureConversionError,
     _publish,
+    choose_altloc,
     convert_to_pdb,
     inspect_structure,
 )
@@ -352,22 +353,14 @@ def _locate(model, given: str, scheme: str):
 def _chosen_conformer(residues, policy: str) -> str:
     """The alternate location the conformer policy keeps for the residues of one identity.
 
-    `first` takes the first identifier in file order and `highest-occupancy` the one with the
-    largest summed occupancy (ties to the lowest identifier); `"\0"` when no atom has one.
+    The rule is `choose_altloc`, the one the converter applies; `"\0"` when no atom has one.
     """
-    ids: list[str] = []
-    weight: dict[str, float] = {}
+    occupancies: dict[str, list[float]] = {}
     for residue in residues:
         for atom in residue:
             if atom.altloc != "\0":
-                if atom.altloc not in weight:
-                    ids.append(atom.altloc)
-                weight[atom.altloc] = weight.get(atom.altloc, 0.0) + atom.occ
-    if not ids:
-        return "\0"
-    if policy == "first":
-        return ids[0]
-    return min(ids, key=lambda a: (-weight[a], a))
+                occupancies.setdefault(atom.altloc, []).append(atom.occ)
+    return choose_altloc(occupancies, policy) or "\0"
 
 
 def _source_atoms(

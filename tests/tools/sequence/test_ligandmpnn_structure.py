@@ -13,6 +13,7 @@ from protrelay.tools.sequence.ligandmpnn._structure import (
     COORDINATE_TOLERANCE,
     StructureConversion,
     StructureConversionError,
+    choose_altloc,
     convert_to_pdb,
     inspect_structure,
 )
@@ -177,6 +178,31 @@ def test_model_and_altloc_policies_are_deterministic_and_reported(tmp_path):
     with pytest.raises(StructureConversionError, match="altloc"):
         convert_to_pdb(FIXTURES / "altloc_models.cif", tmp_path / "x.pdb", altloc="last")
     assert not (tmp_path / "x.pdb").exists()
+
+
+def test_highest_occupancy_ranks_conformers_by_the_mean_occupancy_of_their_atoms(tmp_path):
+    # Residue 2 is ARG (listed first, occupancy 0.40, 11 atoms) and SER (0.60, 6 atoms): the
+    # summed occupancy would favor ARG (4.4 against 3.6), the mean favors SER.
+    best = convert(tmp_path, "altloc_size.cif")
+    first = convert_to_pdb(FIXTURES / "altloc_size.cif", tmp_path / "first.pdb", altloc="first")
+    assert best.chain_sequences == (("A", "GSG"),)
+    assert first.chain_sequences == (("A", "GRG"),)
+    assert [r.residue_name for r in best.numbering] == ["GLY", "SER", "GLY"]
+    assert best.atoms_dropped_by_altloc == 11 and first.atoms_dropped_by_altloc == 6
+    assert best.atoms_in == first.atoms_in == 25
+
+
+def test_the_conformer_rule_is_one_function_with_stated_ties():
+    ranked = {"A": [0.4] * 11, "B": [0.6] * 6}
+    assert choose_altloc(ranked, "highest-occupancy") == "B"
+    assert choose_altloc(ranked, "first") == "A"
+    # equal means tie to the lowest identifier, however many atoms and whatever the file order
+    assert choose_altloc({"B": [0.3] * 3, "A": [0.3] * 2}, "highest-occupancy") == "A"
+    assert choose_altloc({"B": [0.5, 0.5], "A": [0.25, 0.75, 0.5]}, "highest-occupancy") == "A"
+    assert choose_altloc({"B": [0.5], "A": [0.5, 0.0]}, "highest-occupancy") == "B"
+    assert choose_altloc({}, "highest-occupancy") is None
+    with pytest.raises(StructureConversionError, match="altloc"):
+        choose_altloc(ranked, "last")
 
 
 def test_coordinates_round_trip_within_pdb_precision(tmp_path):

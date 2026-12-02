@@ -22,7 +22,7 @@ import os
 import re
 import tempfile
 import zlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -433,6 +433,27 @@ def inspect_structure(
     )
 
 
+def choose_altloc(occupancies: Mapping[str, Sequence[float]], policy: str) -> str | None:
+    """The alternate location a conformer policy keeps, or None when there is none.
+
+    `occupancies` maps each alternate location identifier, in the order the file lists them,
+    to the occupancies of the atoms that carry it. `first` keeps the first identifier listed.
+    `highest-occupancy` keeps the conformer whose atoms have the highest mean occupancy, so a
+    conformer is not favored for having more atoms; means are compared to six decimals, and
+    equal means go to the identifier that sorts first.
+    """
+    if policy not in ALTLOC_POLICIES:
+        raise StructureConversionError(f"altloc must be one of {ALTLOC_POLICIES}")
+    if not occupancies:
+        return None
+    if policy == "first":
+        return next(iter(occupancies))
+    return min(
+        occupancies,
+        key=lambda a: (-round(math.fsum(occupancies[a]) / len(occupancies[a]), 6), a),
+    )
+
+
 def _resolve_altlocs(
     entries: list[tuple[_Residue, list[tuple[str, _Atom]]]], policy: str
 ) -> tuple[list[_Residue], int, bool]:
@@ -445,26 +466,18 @@ def _resolve_altlocs(
     dropped = 0
     had_altloc = False
     for key, group in groups.items():
-        ids: list[str] = []
-        weight: dict[str, float] = {}
+        occupancies: dict[str, list[float]] = {}
         for _, atoms in group:
             for altloc, atom in atoms:
                 if altloc != "\0":
-                    if altloc not in weight:
-                        ids.append(altloc)
-                    weight[altloc] = weight.get(altloc, 0.0) + atom.occupancy
-        if not ids and len(group) > 1:
+                    occupancies.setdefault(altloc, []).append(atom.occupancy)
+        if not occupancies and len(group) > 1:
             names = ", ".join(sorted({entry[0].name for entry in group}))
             raise StructureConversionError(
                 f"Residue identity {key[0]!r} {key[1]}{key[2]} is used by several residues ({names})"
             )
-        chosen = None
-        if ids:
-            had_altloc = True
-            if policy == "first":
-                chosen = ids[0]
-            else:
-                chosen = min(ids, key=lambda a: (-weight[a], a))
+        chosen = choose_altloc(occupancies, policy)
+        had_altloc = had_altloc or chosen is not None
         survivors = []
         for residue, atoms in group:
             residue.atoms = [a for alt, a in atoms if alt == "\0" or alt == chosen]
@@ -687,8 +700,9 @@ def convert_to_pdb(
 
     `model` selects the 1-based model to keep; the rest are dropped and counted in
     `model_policy`. `altloc` selects one conformer per residue: `highest-occupancy`
-    keeps the alternate location with the largest summed occupancy (ties go to the
-    lowest identifier) and `first` keeps the first one listed in the file. Atoms
+    keeps the alternate location whose atoms have the highest mean occupancy (ties go
+    to the lowest identifier; see `choose_altloc`) and `first` keeps the first one listed
+    in the file. Atoms
     of other conformers are dropped and counted. A single-model, altloc-free PDB
     whose chains are letters or digits is published byte for byte (`converted` is
     False). `chain_map` pins source-to-PDB chain assignments; the remaining chains

@@ -85,9 +85,12 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   first unused letter or digit in file order; with more than 62 chains no map
   exists and the conversion fails. A `chain_map` argument pins assignments.
 - Model and conformer policy are explicit. `model` selects one 1-based model; the
-  conformer of each residue is chosen by `altloc` (`highest-occupancy`, ties to the
-  lowest identifier, or `first`). `model_policy`, `altloc_policy`, atoms read, atoms
-  written and atoms dropped by conformer selection are recorded.
+  conformer of each residue is chosen by `altloc`: `highest-occupancy` keeps the
+  alternate location whose atoms have the highest mean occupancy (compared to six
+  decimals, ties to the identifier that sorts first; `choose_altloc` is the one rule,
+  shared with the read-back verification) and `first` the first one listed.
+  `model_policy`, `altloc_policy`, atoms read, atoms written and atoms dropped by
+  conformer selection are recorded.
 - HETATM residues, ligands and metals are kept. Within a chain, ATOM residues
   precede a TER record and HETATM residues. A single-model PDB without conformers
   whose chains are letters or digits is published unchanged (`converted` is False).
@@ -204,10 +207,11 @@ Specification entries of `ligandmpnn.prepare`:
   without rows or without the `label_alt_id` column) raises and names the problem.
 - Several residue names at one residue identity are alternate conformers. With alternate
   locations the `altloc` policy keeps one conformer and with it its residue name (`first`
-  the first listed, `highest-occupancy` the one with the larger summed occupancy); the
-  record does not flag the choice. Without alternate locations such residues are rejected
-  as sharing a chain, number and insertion code. A selector cannot name a residue of this
-  kind.
+  the first listed, `highest-occupancy` the one whose atoms have the highest mean
+  occupancy, so a conformer with more atoms and a lower occupancy loses; equal means go
+  to the identifier that sorts first); the record does not flag the choice. Without
+  alternate locations such residues are rejected as sharing a chain, number and insertion
+  code. A selector cannot name a residue of this kind.
 - `chain_map` maps a source author chain to the PDB chain. Every author chain that is not
   one letter or digit needs an entry naming a letter or digit; a chain that already is one
   keeps its ID. The map must be one-to-one. More than 62 chains cannot be represented and

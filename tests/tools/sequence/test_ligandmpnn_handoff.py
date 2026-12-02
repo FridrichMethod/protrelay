@@ -469,6 +469,22 @@ def test_microheterogeneity_follows_the_conformer_policy(
     }
 
 
+@pytest.mark.parametrize(
+    ("policy", "name", "sequence", "dropped"),
+    [("highest-occupancy", "SER", "GSG", 11), ("first", "ARG", "GRG", 6)],
+)
+def test_a_larger_conformer_with_lower_occupancy_loses_under_highest_occupancy(
+    tmp_path, policy, name, sequence, dropped
+):
+    # ARG (conformer A, occupancy 0.40, 11 atoms) against SER (conformer B, 0.60, 6 atoms).
+    invocation = prepare(tmp_path, "altloc_size.cif", structure={"altloc": policy})
+    record = ligandmpnn.read_conversion(invocation)
+    assert [row.residue_name for row in record.conversion.numbering] == ["GLY", name, "GLY"]
+    assert record.conversion.chain_sequences == (("A", sequence),)
+    assert record.conversion.atoms_dropped_by_altloc == dropped
+    assert record.verification["residues"] == 3
+
+
 def test_microheterogeneity_needs_a_conformer_policy_and_cannot_be_selected(tmp_path):
     with pytest.raises(ValueError, match="alternate locations"):
         prepare(tmp_path, "microheterogeneity.cif")

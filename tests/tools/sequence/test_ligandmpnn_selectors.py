@@ -316,3 +316,16 @@ def test_the_pdb_must_hold_the_conformer_the_policy_selects(tmp_path, policy):
     Path(done.output_path).write_bytes(Path(wrong.output_path).read_bytes())
     with pytest.raises(StructureConversionError, match="conformer"):
         verify_conversion(source, done, model=1, selections=[])
+
+
+def test_the_verifier_applies_the_conformer_rule_of_the_converter(tmp_path):
+    # ARG (0.40, 11 atoms) is listed first and SER (0.60, 6 atoms) second: the mean occupancy
+    # keeps SER, `first` keeps ARG, and the summed occupancy would have kept ARG.
+    source = FIXTURES / "altloc_size.cif"
+    best = convert_to_pdb(source, tmp_path / "a" / "size.pdb")
+    assert verify_conversion(source, best, model=1, selections=[])["residues"] == 3
+    first = convert_to_pdb(source, tmp_path / "b" / "size.pdb", altloc="first")
+    assert verify_conversion(source, first, model=1, selections=[])["residues"] == 3
+    claimed = dataclasses.replace(first, altloc_policy="highest-occupancy")
+    with pytest.raises(StructureConversionError, match="differ in the PDB"):
+        verify_conversion(source, claimed, model=1, selections=[])
