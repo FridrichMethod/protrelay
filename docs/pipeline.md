@@ -343,7 +343,7 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
 | --- | --- |
 | `SequenceView` | `tool`, `member_id`, `chain_order`, `designed_chains`, `fixed_chains`, `source_chains` (FASTA chain and the chain name of the handed-over structure), `seed` (base seed), `backbone_sha256`, `record_sha256` (`None` for a PDB call) and `groups`. `draws` lists every draw in group and file order; `draw(group, draw_id)` returns one; `source_chain(chain)` the structure's chain name. |
 | `GroupView` | `group` (position in the draw plan), `role`, `sha256` of the FASTA, `expected_draws`, `seed`, `temperature`, `native` and `draws`. |
-| `DrawView` | `group`, `draw_id` (the native `id=` of the record), `index` (position over all groups, the position in `metadata["draws"]`), `seed`, `temperature` and `chains`, `designed` and `fixed` as `(chain, sequence)` tuples in FASTA order. `sequences` returns a new mapping. |
+| `DrawView` | `group`, `draw_id` (the native `id=` of the record), `index` (position over all groups, the position in `metadata["draws"]`), `seed`, `temperature` and `chains`, `designed` and `fixed` as `(chain, sequence)` tuples in FASTA order, and `native`, the native record of the group as `(chain, sequence)` (empty for a draw built by hand). `sequences` returns a new mapping. |
 
 A converted structure renames chains that are not one letter or digit: author chain `TT`
 mapped to PDB chain `T` is chain `T` in the FASTA, and `source_chain("T")` returns `TT`.
@@ -369,10 +369,15 @@ The map is the only link between chains and instances. Two chains with one seque
 told apart by the map and by nothing else: no chain is matched by sequence value or by
 name, so an instance whose ID equals a chain is still mapped explicitly. The map must name
 every chain of the draw, designed and fixed, and nothing else; each target must be a distinct
-protein instance of the molecule. A fixed chain must equal the sequence of its instance, and
-a designed chain must keep the length of its instance. An unmapped chain, an extra key, an
-unknown, non-protein or doubly claimed instance, a differing fixed sequence and a length
-change raise `ValueError`.
+protein instance of the molecule. A fixed chain must equal the sequence of its instance. A
+designed chain must keep the length of its instance, and the instance must hold the native
+sequence of that chain as the draw's `native` record states it, where an `X` of the record
+(a residue LigandMPNN does not know) matches any residue. Two designed chains of one length
+therefore cannot swap instances unless their native sequences are equal, and a molecule that
+already holds the result of an earlier draw is refused: apply each draw to the base molecule.
+An unmapped chain, an extra key, an unknown, non-protein or doubly claimed instance, a
+differing fixed sequence, a length change and a designed chain whose instance is not its
+native sequence raise `ValueError`.
 
 The consuming repository decides whether the system is binary or ternary, which nucleotide,
 ligand or ion it holds, and which MSA and template each instance uses. ProtRelay does not

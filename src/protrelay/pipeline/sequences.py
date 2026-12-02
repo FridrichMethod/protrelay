@@ -42,6 +42,9 @@ class DrawView:
     `draw_id` is the native `id=` of the draw inside its group's file and `index` its
     position over all groups, the position in the result's `draws` metadata. `chains` holds
     `(chain, sequence)` for every chain of the record; `designed` and `fixed` split it.
+    `native` is the native record of the draw's group, `(chain, sequence)` as LigandMPNN read
+    the input structure (`X` for a residue it does not know); a draw built by hand may leave
+    it empty.
     """
 
     group: int
@@ -52,6 +55,7 @@ class DrawView:
     chains: tuple[tuple[str, str], ...]
     designed: tuple[tuple[str, str], ...]
     fixed: tuple[tuple[str, str], ...]
+    native: tuple[tuple[str, str], ...] = ()
 
     @property
     def sequences(self) -> dict[str, str]:
@@ -265,6 +269,7 @@ def sequence_view(
                     draw.chains,
                     draw.designed,
                     draw.fixed,
+                    parsed.native,
                 )
             )
             index += 1
@@ -297,6 +302,17 @@ def sequence_view(
     )
 
 
+def _is_native(current: str, native: str) -> bool:
+    """`current` is the native sequence, an `X` of the native record standing for any residue."""
+    return len(current) == len(native) and all(
+        n in (c, "X") for c, n in zip(current, native, strict=True)
+    )
+
+
+def _clip(sequence: str, width: int = 40) -> str:
+    return sequence if len(sequence) <= width else f"{sequence[:width]}... ({len(sequence)})"
+
+
 def apply_draw(molecule: Molecule, draw: DrawView, instances: Mapping[str, str]) -> Molecule:
     """A new molecule whose designed protein instances carry the sequences of `draw`.
 
@@ -304,11 +320,15 @@ def apply_draw(molecule: Molecule, draw: DrawView, instances: Mapping[str, str])
     of a protein component of `molecule`, one chain per instance. The map is the only link
     between chains and instances: two chains with one sequence are told apart by it, and
     no chain is matched by sequence value or by name. A fixed chain must equal its
-    instance's sequence; a designed chain must keep its instance's length. Components that
+    instance's sequence; a designed chain must keep its instance's length and, when the draw
+    carries the native record, the instance must hold the native sequence of that chain (an
+    `X` of the record matches any residue), so a swapped map of two equally long designed
+    chains is refused. Start from the molecule that holds the designed structure's sequence,
+    not from the result of an earlier draw. Components that
     are not mapped (ligands, ions, nucleotides, further proteins) are returned as they are,
     and `molecule` is not changed. An unmapped chain, an extra key, an instance that does
-    not exist, is not a protein or is claimed twice, a differing fixed sequence and a
-    length change raise `ValueError`.
+    not exist, is not a protein or is claimed twice, a differing fixed sequence, a length
+    change and a designed chain whose instance is not its native sequence raise `ValueError`.
     """
     if not isinstance(molecule, Molecule):
         raise ValueError("apply_draw takes a Molecule")  # noqa: TRY004
@@ -336,6 +356,7 @@ def apply_draw(molecule: Molecule, draw: DrawView, instances: Mapping[str, str])
             )
         claimed[instance] = chain
     designed = dict(draw.designed)
+    native = dict(draw.native)
     values: dict[str, str] = {}
     for chain, instance in mapping.items():
         current, sequence = by_id[instance].value, chains[chain]
@@ -344,6 +365,11 @@ def apply_draw(molecule: Molecule, draw: DrawView, instances: Mapping[str, str])
                 raise ValueError(
                     f"Designed chain {chain} has {len(sequence)} residues but instance "
                     f"{instance!r} has {len(current)}"
+                )
+            if chain in native and not _is_native(current, native[chain]):
+                raise ValueError(
+                    f"Designed chain {chain} was designed from {_clip(native[chain])} but "
+                    f"instance {instance!r} holds {_clip(current)}"
                 )
             values[instance] = sequence
         elif current != sequence:
