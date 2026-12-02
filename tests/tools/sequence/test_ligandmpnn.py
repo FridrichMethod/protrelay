@@ -52,3 +52,40 @@ def test_conditioning_changes_native_model_group(tmp_path):
         ).settings["resident"]["compatibility"]
 
     assert key(True) != key(False)
+
+
+@pytest.fixture
+def pdb_spec(tmp_path):
+    pdb = tmp_path / "monomer.pdb"
+    pdb.write_text(
+        "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C\nEND\n"
+    )
+    return {
+        "backbone": str(pdb),
+        "source_dir": str(tmp_path),
+        "checkpoint": str(tmp_path / "checkpoint"),
+        "chains_to_design": ["A"],
+        "seed": 12,
+    }
+
+
+@pytest.mark.parametrize("chains", [[], "A", ["AA"], ["-"], ["A", 1], [None]])
+def test_a_pdb_backbone_needs_single_character_chain_identifiers(tmp_path, pdb_spec, chains):
+    with pytest.raises(ValueError, match="explicit PDB chain identifiers"):
+        ligandmpnn.prepare({**pdb_spec, "chains_to_design": chains}, tmp_path / "run")
+
+
+@pytest.mark.parametrize("key", ["fixed_residues", "redesigned_residues"])
+@pytest.mark.parametrize("selector", ["A1x1", "1", "AA1", "A", "A1-", "A 1", 5])
+def test_a_pdb_backbone_needs_chain_number_and_insertion_code_selectors(
+    tmp_path, pdb_spec, key, selector
+):
+    with pytest.raises(ValueError, match="Residue selectors require PDB chain"):
+        ligandmpnn.prepare({**pdb_spec, key: [selector]}, tmp_path / "run")
+
+
+@pytest.mark.parametrize("selector", ["A1", "A-3", "B12C"])
+def test_a_pdb_backbone_takes_native_selectors_unchanged(tmp_path, pdb_spec, selector):
+    invocation = ligandmpnn.prepare({**pdb_spec, "fixed_residues": [selector]}, tmp_path / "run")
+    assert invocation.argv[invocation.argv.index("--fixed_residues") + 1] == selector
+    assert "structure_conversion" not in invocation.settings
