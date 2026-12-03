@@ -57,7 +57,14 @@ def main():
         sys.argv[1],
     ]
     selection = config.get("kernel_selection")
-    if not selection and (
+    if selection:
+        import torch
+
+        policy = runpy.run_path(str(HERE.parents[2] / "runtime/native/_kernel_policy.py"))
+        provided = json.loads(Path(selection).read_text())
+        if provided["device"] != policy["allocated_device"](torch):
+            raise ValueError("RFD4 kernel_selection belongs to a different allocated device")
+    elif (
         config.get("use_kernels") == "auto" or config["dtype"] == "fp32"
     ):
         selection = str(directory / "kernel-selection.json")

@@ -65,7 +65,9 @@ OUTPUTS = (
 # either an annotated CIF or a native source specification with its optional contract.
 DECLARATION = Declaration(
     "rfd4",
-    inputs=_row("") + _row("members[]."),
+    inputs=_row("") + _row("members[].") + (
+        FileSlot("kernel_selection", "document", (".json",), optional=True, parse="json"),
+    ),
     # The replay unit records the model and the revision; the generation request file
     # (the second argument of the command) records the requested precision and kernel policy.
     model=(

@@ -18,7 +18,7 @@ from .._products import (
 )
 from ._boltzgen_protocol import validate_receipt
 from ._declaration import DECLARATION
-from ._yaml import load_yaml
+from ._yaml import load_yaml as load_yaml
 from .backbone import prepare_boltzgen_backbone
 from .controls import ADAPTER_API as ADAPTER_API
 from .controls import registered_revision, validate_output
@@ -60,6 +60,7 @@ def _design_document(source):
 
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
+    DECLARATION.validate_spec(spec)
     native = _design_document(spec["native"])
     seed, rt = seed_for(spec), spec["runtime"]
     # Every preparation names a registered revision, with or without controls.
@@ -106,6 +107,8 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "--use_kernels",
         "true" if kernels is True else "false",
     ]
+    if kernels == "auto":
+        args.extend(["--auto-kernel-dtype", spec.get("dtype", "bf16")])
     controls = spec.get("controls")
     if controls is not None:
         controls = {

@@ -377,3 +377,51 @@ def test_pxdesign_uses_registered_files_inside_available_caches(tmp_path, change
     path.write_bytes(b"x" * len(changed))
     with pytest.raises(ValueError, match="differs"):
         pxdesign.prepare(spec, tmp_path / "mismatch")
+
+
+def test_rfd4_cannot_override_bound_model_directory(tmp_path):
+    spec = {
+        "seed": 1, "member_id": "m", "annotated_cif": "/unused",
+        "runtime": {"bundle_dir": str(tmp_path / "bound")},
+        "model_snapshot": str(tmp_path / "other"),
+    }
+    with pytest.raises(ValueError, match="model_snapshot differs from runtime.bundle_dir"):
+        rfd4.prepare(spec, tmp_path / "run")
+
+
+def test_rfd4_captures_a_supplied_kernel_decision_in_the_attempt_and_replay(tmp_path):
+    from protrelay.contracts import file_digest
+
+    selection = tmp_path / "external.json"
+    decision = {
+        "device": {"uuid": "device"}, "requested_dtype": "bf16", "selected_dtype": "fp32",
+        "reference_smoke_ok": True, "selected_kernel_backend": "reference",
+    }
+    write(selection, decision)
+    spec = {
+        "member_id": "m", "seed": 7, "dtype": "bf16",
+        "annotated_cif": str(structure(tmp_path / "input.cif")),
+        "model_snapshot": str(tmp_path / "bound"), "kernel_selection": str(selection),
+    }
+    invocation = rfd4.prepare(spec, tmp_path / "first")
+    copied = Path(json.loads(Path(invocation.argv[1]).read_text())["kernel_selection"])
+    assert copied.parent == Path(invocation.cwd)
+    assert copied.read_bytes() == selection.read_bytes()
+    assert invocation.settings["replay"]["kernel_selection_sha256"] == file_digest(selection)
+    write(selection, {**decision, "device": {"uuid": "another-device"}})
+    another = rfd4.prepare(spec, tmp_path / "second")
+    assert another.settings["replay_id"] != invocation.settings["replay_id"]
+    write(selection, {**decision, "requested_dtype": "fp32"})
+    with pytest.raises(ValueError, match="requested dtype"):
+        rfd4.prepare(spec, tmp_path / "conflict")
+
+
+def test_rfd4_replay_identifies_requested_kernel_policy(tmp_path):
+    spec = {
+        "member_id": "m", "seed": 8, "dtype": "bf16",
+        "annotated_cif": str(structure(tmp_path / "input.cif")),
+        "model_snapshot": str(tmp_path),
+    }
+    native = rfd4.prepare(spec, tmp_path / "first")
+    automatic = rfd4.prepare({**spec, "use_kernels": "auto"}, tmp_path / "second")
+    assert native.settings["replay_id"] != automatic.settings["replay_id"]

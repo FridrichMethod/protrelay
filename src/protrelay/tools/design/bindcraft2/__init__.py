@@ -7,7 +7,7 @@ import re
 import gemmi
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, identity
-from ._declaration import overrides
+from ._declaration import DECLARATION, overrides
 from .._products import (
     chains,
     document,
@@ -35,7 +35,11 @@ def _inventory(rt):
 
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
-    settings = dict(document(spec["native"]))
+    DECLARATION.validate_spec(spec)
+    source = spec["native"]
+    source_dir = Path(source).absolute().parent if isinstance(source, (str, Path)) else Path.cwd()
+    settings = dict(document(source))
+    DECLARATION.slot("native").validate_document(settings)
     if (
         spec.get("required_ccds")
         or spec.get("motif_atoms")
@@ -44,9 +48,21 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         raise ValueError("BC2 supports protein constraints and residue templates")
     if settings.get("max_trajectories") != 1:
         raise ValueError("Each member must have exactly one bounded native trajectory")
+    for field in DECLARATION.inputs:
+        if not field.nullable:
+            continue
+        def scaffold_path(location, value):
+            if not isinstance(value, (str, Path)):
+                raise ValueError(f"{field.field} must name a scaffold file")
+            base = source_dir if field.field == "native.binder_scaffold" else Path.cwd()
+            return str(base / value)
+        settings = field.within("native").rewrite(settings, scaffold_path)
     targets = []
     for target in settings["targets"]:
-        path = path_value(target["target_path"])
+        path = target["target_path"]
+        if isinstance(path, (str, Path)):
+            path = source_dir / path
+        path = path_value(path)
         structure = gemmi.read_structure(path)
         if len(structure) != 1 or any(
             not gemmi.find_tabulated_residue(r.name).is_amino_acid()

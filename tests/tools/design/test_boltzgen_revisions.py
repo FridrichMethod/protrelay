@@ -308,3 +308,37 @@ def test_distinct_quoted_merge_key_and_yaml_merge_have_separate_meanings(tmp_pat
     path.write_text(document)
     invocation = boltzgen.prepare({**_spec(tmp_path), "native": path}, tmp_path / "work")
     assert yaml.safe_load((Path(invocation.cwd) / "input.yaml").read_text()) == yaml.safe_load(document)
+
+
+def test_cold_and_resident_apply_the_same_precision_and_keep_sampling_overrides(tmp_path, monkeypatch):
+    from protrelay.tools.design.boltzgen import _boltzgen_driver as driver
+
+    spec = {
+        **_spec(tmp_path, controls=False),
+        "dtype": "fp32", "use_kernels": "auto", "sampling_steps": 12, "recycling_steps": 2,
+    }
+    inv = boltzgen.prepare(spec, tmp_path / "attempt")
+    receipt = tmp_path / "kernel-selection.json"
+    calls = []
+
+    def decide(backend, dtype, path):
+        calls.append((backend, dtype, path))
+        record = {
+            "requested_dtype": dtype, "selected_dtype": dtype, "selected_kernel_backend": "reference",
+        }
+        path.write_text(json.dumps(record))
+        return record
+
+    monkeypatch.setattr(driver.runpy, "run_path", lambda path: {"decision": decide})
+    for given in (None, receipt):
+        args = list(inv.argv[1:])
+        dtype = args[args.index("--auto-kernel-dtype") + 1]
+        assert driver._select_kernels(args, given, dtype, tmp_path) == (receipt, False)
+        assert args[args.index("--use_kernels") + 1] == "false"
+        groups = [i for i, arg in enumerate(args) if arg == "--config"]
+        sampling, precision = groups
+        assert args[sampling + 1 : precision] == [
+            "design", "sampling_steps=12", "recycling_steps=2", "data.num_workers=0",
+        ]
+        assert args[precision + 1 :] == ["design", "trainer.precision=32-true"]
+    assert calls == [("boltzgen", "fp32", receipt)]

@@ -9,6 +9,28 @@ from pathlib import Path
 import sys
 
 
+def _select_kernels(argv, selection, requested_dtype, directory):
+    """Resolve the cold request or reuse the resident decision, then set native options."""
+    if selection is None:
+        if requested_dtype is None:
+            return None
+        selection = directory / "kernel-selection.json"
+        policy = runpy.run_path(
+            str(Path(__file__).resolve().parents[3] / "runtime/native/_kernel_policy.py")
+        )
+        decision = policy["decision"]("boltzgen", requested_dtype, selection)
+    else:
+        decision = json.loads(selection.read_text(encoding="utf-8"))
+        if decision["requested_dtype"] != requested_dtype:
+            raise ValueError("BoltzGen kernel decision differs from the requested dtype")
+    fused = decision["selected_kernel_backend"] == "fused"
+    argv[argv.index("--use_kernels") + 1] = str(fused).lower()
+    if decision["selected_dtype"] == "fp32":
+        # The pinned CLI appends overrides from each --config occurrence for a step.
+        argv.extend(["--config", "design", "trainer.precision=32-true"])
+    return selection, fused
+
+
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--seed", type=int, required=True)
@@ -16,6 +38,7 @@ def main():
     parser.add_argument("--controls-report", type=Path)
     parser.add_argument("--protocol-report", type=Path, required=True)
     parser.add_argument("--kernel-selection", type=Path)
+    parser.add_argument("--auto-kernel-dtype", choices=("bf16", "fp32"))
     args, remaining = parser.parse_known_args()
     from pytorch_lightning import seed_everything
 
@@ -37,22 +60,21 @@ def main():
     policy = importlib.util.module_from_spec(policy_spec)
     policy_spec.loader.exec_module(policy)
     policy.install_policy(native, args.protocol_report)
-    if args.kernel_selection is None:
+    resolved = _select_kernels(
+        remaining, args.kernel_selection, args.auto_kernel_dtype, args.protocol_report.parent,
+    )
+    if resolved is None:
         sys.argv = ["boltzgen", *remaining, "--no_subprocess"]
         native.main()
         return
-    selection = json.loads(args.kernel_selection.read_text(encoding="utf-8"))
-    fused = selection["selected_kernel_backend"] == "fused"
-    remaining[remaining.index("--use_kernels") + 1] = str(fused).lower()
-    if selection["selected_dtype"] == "fp32":
-        remaining += ["--config", "design", "trainer.precision=32-true"]
+    selection, fused = resolved
     from boltzgen.model.models.boltz import Boltz
 
     sys.argv = ["boltzgen", *remaining, "--no_subprocess"]
     trace_type = runpy.run_path(
         str(Path(__file__).resolve().parents[3] / "runtime/native/_native_compute.py")
     )["NativeCompute"]
-    with trace_type(args.kernel_selection.with_name("native-compute.json")) as trace:
+    with trace_type(selection.with_name("native-compute.json")) as trace:
         if fused:
             importlib.import_module("cuequivariance_torch.primitives.triangle")
             trace.watch_cueq()
