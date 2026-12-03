@@ -403,9 +403,11 @@ def _bind_spec(tool, spec, table, scope, evidence, files=None):
                             "document": role,
                         }
                     )
-                row["named_not_read"] = [
-                    {"field": _render((*path, *sub)), "named": _clip(text)} for sub, text in unread
-                ]
+                if unread:
+                    row["named_not_read"] = [
+                        {"field": _render((*path, *sub)), "named": _clip(text)}
+                        for sub, text in unread
+                    ]
             return {"$artifact": role}
 
         spec = slot.rewrite(spec, bind)

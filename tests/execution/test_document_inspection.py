@@ -509,3 +509,14 @@ def test_rfd4_collects_evidence_from_its_own_staging_not_from_beside_the_contrac
     # The staged directory holds no evidence until the native run writes it.
     assert not (staged.parent / "chemistry.json").exists()
     assert not (staged.parent / "materialization.json").exists()
+
+
+def test_a_document_row_lists_unread_names_only_when_there_are_some(bindcraft):
+    _, target, native, write, shard = bindcraft
+    clean = input_evidence(shard(native))["slots"]
+    (row,) = [r for r in clean if r["field"] == "native" and r["state"] == "bound"]
+    assert row["inspection"] == "inspected" and "named_not_read" not in row
+    path = write({"targets": [{"target_path": str(target)}], "out": "/scratch/out"}, "named.json")
+    noted = input_evidence(shard(path))["slots"]
+    (row,) = [r for r in noted if r["field"] == "native" and r["state"] == "bound"]
+    assert row["named_not_read"] == [{"field": "native.out", "named": "/scratch/out"}]
