@@ -93,7 +93,8 @@ def worker_result(tmp_path, monkeypatch, provenance, tool="esmfold2-fast"):
 
     monkeypatch.setattr(runtime, "run_resident", launch)
     shard = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": "fold",
         "attempt": "fold",
         "tool": tool,

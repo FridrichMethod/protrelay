@@ -121,7 +121,7 @@ def _spec_value(spec, paths):
 
 
 def _predicted(setting: SettingField, spec) -> Any:
-    value = _spec_value(spec, setting.spec)
+    value = setting.specified(spec, _MISSING)
     if value is not _MISSING:
         return value
     return _UNKNOWN if setting.default is UNSET else setting.default
@@ -307,7 +307,7 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
                 f"The prepared request carries {name} {x!r} at {a} and {y!r} at {b}",
             )
         )
-    selected = _spec_value(spec, setting.spec)
+    selected = setting.specified(spec, _MISSING)
     if inv is not None and present and selected is not _MISSING:
         anchor = present[0]
         if not same_value(selected, anchor[1], setting.normalize, textual=anchor[2]):
@@ -340,6 +340,13 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
             )
         )
     if requested is None:
+        if selected is not _MISSING and accepted(setting, selected):
+            state, reason = capability(declaration, name, selected, context)
+            if state == "unsupported":
+                out.append(Diagnostic(
+                    "capability_unsupported", ERROR, name,
+                    f"The adapter cannot apply {name}={selected!r}: {reason}",
+                ))
         return out
     if protocol_bad:
         out.append(

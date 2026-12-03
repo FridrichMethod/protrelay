@@ -9,18 +9,22 @@ from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
 
-from ._declaration import DECLARATION
+from ._declaration import DECLARATION, MODELS
+
 # adapter_api levels of the lock.json revisions that this adapter serves.
 ADAPTER_API = frozenset({1})
 
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     DECLARATION.validate_spec(spec)
-    backend = spec["variant"]
-    model = {"esm3dg": "esm3", "saprotdg": "saprot"}[backend]
-    ensemble = spec.get("ensemble", "augmented")
-    if ensemble not in {"augmented", "plain"}:
-        raise ValueError("Invalid checkpoint ensemble")
+    backend = spec.get("variant")
+    if backend not in MODELS:
+        raise ValueError(f"Unknown stability variant {backend!r}")
+    model = MODELS[backend][0]
+    ensemble = spec.get("ensemble", DECLARATION.setting("ensemble").default)
+    seed = spec.get("seed", DECLARATION.setting("seed").default)
+    if type(seed) is not int or seed < 0:
+        raise ValueError("seed must be a nonnegative integer")
     runtime = spec.get("runtime", {})
     structure = Path(spec["structure"]).resolve(strict=True)
     if structure.suffix.lower() not in {".pdb", ".cif"}:
@@ -34,6 +38,8 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     directory.mkdir(parents=True, exist_ok=True)
     out = directory / "native"
     complex_mode = spec.get("complex_mode", False)
+    if type(complex_mode) is not bool:
+        raise ValueError("complex_mode must be boolean")
     scoring = dict(
         chain=spec.get("chain"),
         complex_mode=complex_mode,
@@ -53,10 +59,14 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         str(out),
         "--weights-dir",
         weights,
+        "--cache",
+        native_rt["cache"],
         "--variant",
         ensemble,
         "--model",
         model,
+        "--seed",
+        str(seed),
     ]
     argv += (
         [
@@ -76,7 +86,8 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     request = dict(
         runtime=native_rt,
         backend=backend,
-        seed=spec.get("seed", 0),
+        model=model,
+        seed=seed,
         input=str(structure),
         out=str(out),
         ensemble=ensemble,

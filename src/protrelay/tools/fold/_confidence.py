@@ -193,6 +193,8 @@ class ConfidenceReading:
     instances: Mapping[str, str] = field(default_factory=dict)
     model_basis: str = UNKNOWN
     revision_basis: str = UNKNOWN
+    checkpoint_sha256: str | None = None
+    checkpoint_basis: str = UNKNOWN
 
 
 def _global_score(summary: Mapping[str, Any], key: str) -> float | None:

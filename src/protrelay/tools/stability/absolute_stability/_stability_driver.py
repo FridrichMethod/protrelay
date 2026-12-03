@@ -19,8 +19,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from contextlib import contextmanager
+import os
+import random
+from contextlib import chdir, contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -45,7 +48,10 @@ VARIANT_CKPTS = {
 
 
 def _scalar(x: object) -> float:
-    return float(np.asarray(x, dtype=float).reshape(-1)[0])
+    values = np.asarray(x, dtype=float)
+    if values.size != 1 or not np.isfinite(values).all():
+        raise ValueError("Expected one finite stability value per structure and checkpoint")
+    return float(values.item())
 
 
 def file_record(path):
@@ -187,7 +193,7 @@ class Ensemble:
         consumed["torch_loads"] = events
         if complex_mode:
             predictions = [
-                dict(zip(("dg_binder", "dg_target", "dg_AB"), map(_scalar, row)))
+                dict(zip(("dg_binder", "dg_target", "dg_AB"), map(_scalar, row), strict=True))
                 for row in returned
             ]
             means = {
@@ -232,11 +238,51 @@ class Ensemble:
         )
 
 
+def bind_cache(cache):
+    """Configure the selected offline snapshot cache before importing vendor modules."""
+    cache = Path(cache).resolve(strict=True)
+    if not cache.is_dir():
+        raise ValueError(f"Stability cache must be a directory: {cache}")
+    os.environ["HF_HOME"] = str(cache)
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    for key in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE", "TRANSFORMERS_CACHE"):
+        os.environ[key] = str(cache / "hub")
+
+
+def score_structure(ensemble, structure, directory, *, foldseek, **scoring):
+    """Pass stable local basenames to the native SaProt tokenizer."""
+    structure = Path(structure).resolve(strict=True)
+    if ensemble.model != "saprot":
+        return ensemble.score(structure, **scoring, foldseek=None)
+    if not foldseek:
+        raise ValueError("SaProt requires a bound Foldseek executable")
+    executable = Path(foldseek).resolve(strict=True)
+    if not executable.is_file() or not os.access(executable, os.X_OK):
+        raise ValueError(f"Invalid Foldseek executable: {executable}")
+    if structure.suffix.lower() not in {".pdb", ".cif"}:
+        raise ValueError("SaProt requires a PDB or CIF scoring structure")
+    with TemporaryDirectory(dir=directory) as scratch, chdir(scratch):
+        local = Path("input" + structure.suffix.lower())
+        local.symlink_to(structure)
+        Path("foldseek").symlink_to(executable)
+        return ensemble.score(local, **scoring, foldseek="./foldseek")
+
+
+def seed_prediction(seed):
+    import torch
+
+    random.seed(seed)
+    np.random.seed(seed % 2**32)
+    torch.manual_seed(seed)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True, help="structure file or directory")
     ap.add_argument("--out", required=True)
     ap.add_argument("--weights-dir", required=True)
+    ap.add_argument("--cache", required=True)
     ap.add_argument("--model", choices=("esm3", "saprot"), default="esm3")
     ap.add_argument("--variant", choices=("augmented", "plain"), default="augmented")
     ap.add_argument("--chain", default="A", help="monomer chain id")
@@ -246,11 +292,16 @@ def main() -> None:
     ap.add_argument("--binder-chain", default="A")
     ap.add_argument("--target-chain", default="B")
     ap.add_argument(
-        "--foldseek", default="foldseek", help="foldseek binary (SaProt only)"
+        "--foldseek", help="foldseek binary (SaProt only)"
     )
+    ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--limit", type=int, default=None, help="cap number of structures")
     args = ap.parse_args()
 
+    if args.seed < 0:
+        ap.error("seed must be a nonnegative integer")
+    bind_cache(args.cache)
+    seed_prediction(args.seed)
     ensemble = Ensemble(args.model, args.variant, args.weights_dir)
     inp = Path(args.input)
     if inp.is_dir():
@@ -275,12 +326,15 @@ def main() -> None:
             if inp.is_dir()
             else struct.stem
         )
-        record = ensemble.score(
+        seed_prediction(args.seed)
+        record = score_structure(
+            ensemble,
             struct,
-            chain=args.chain,
+            out,
+            chain=None if args.complex else args.chain,
             complex_mode=args.complex,
-            binder_chain=args.binder_chain,
-            target_chain=args.target_chain,
+            binder_chain=args.binder_chain if args.complex else None,
+            target_chain=args.target_chain if args.complex else None,
             foldseek=args.foldseek,
         )
         dest = out / f"{stem}_stability.json"

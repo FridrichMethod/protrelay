@@ -484,7 +484,8 @@ def same_reading(first, second):
 def transported(tmp_path, result):
     """A return checkpoint of the result, relocated, read back through suffixed views."""
     envelope = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "worker_result",
         "shard_id": "s",
         "attempt": "a",
         "task_id": "t",
@@ -853,14 +854,27 @@ def test_a_boltz_record_names_the_boltz_model_and_no_other(tmp_path):
             read_confidence(with_record(result, model), 0, instances=molecule)
 
 
-@pytest.mark.parametrize("adapter", [protenix, opendde], ids=["protenix", "opendde"])
-def test_a_model_that_the_caller_selects_is_not_cross_checked_against_the_adapter(
-    tmp_path, adapter
-):
-    # The model name of these adapters is a specification field, so the declaration of the
-    # adapter cannot tell which name is right; the record is read as the binding wrote it.
+def test_a_protenix_result_reads_the_model_name_from_the_binding(tmp_path):
     molecule = two_proteins()
-    result = adapter.collect(protenix_group(adapter, tmp_path, molecule), "m")
-    for model in ("protenix-v2", "opendde_v1", "a-model-the-adapter-never-heard-of"):
-        reading = read_confidence(with_record(result, model), 0, instances=molecule)
-        assert (reading.model, reading.model_basis) == (model, "binding")
+    result = protenix.collect(protenix_group(protenix, tmp_path, molecule), "m")
+    reading = read_confidence(with_record(result, "protenix-v2"), 0, instances=molecule)
+    assert (reading.model, reading.model_basis) == ("protenix-v2", "binding")
+
+
+def test_opendde_resolves_weight_identity_and_rejects_contradictory_evidence(tmp_path):
+    molecule = two_proteins()
+    result = opendde.collect(protenix_group(opendde, tmp_path, molecule), "m")
+    prepared = {"name": "opendde_v2", "source_sha": "b" * 40, "checkpoint_sha256": "c" * 64}
+    metadata = {**result.metadata, "resolved_model": prepared}
+    def read(observation=None):
+        execution = {"resident": {"ok": True, "metrics": {"resolved_model": observation or {}}}}
+        return read_confidence(
+            replace(result, metadata={**metadata, "execution": execution}), 0, instances=molecule,
+        )
+    assert read().checkpoint_basis == "declared"
+    reading = read(prepared)
+    assert (reading.model, reading.revision, reading.checkpoint_sha256) == tuple(prepared.values())
+    assert (reading.model_basis, reading.revision_basis, reading.checkpoint_basis) == ("observed",) * 3
+    for key, value in (("name", "opendde_v1"), ("source_sha", "c" * 40), ("checkpoint_sha256", "d" * 64)):
+        with pytest.raises(ValueError, match="contradicts"):
+            read({**prepared, key: value})

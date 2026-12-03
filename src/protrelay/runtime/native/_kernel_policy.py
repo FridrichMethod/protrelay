@@ -157,11 +157,7 @@ def _esm(torch: Any, dtype: Any) -> None:
             ("_fused_pair_bias", "pair_bias"),
         ):
             stack.enter_context(_observe(layers, symbol, dispatch, name))
-        # Up to v3.4.3 the fused transition is a module under _fused_swiglu; from
-        # v3.5.0 it is the bound method _fused_pre_w3 over an autograd function.
-        transition = block.pair_transition
-        swiglu = "_fused_swiglu" if hasattr(transition, "_fused_swiglu") else "_fused_pre_w3"
-        stack.enter_context(_observe(transition, swiglu, dispatch, "swiglu"))
+        stack.enter_context(_observe(block.pair_transition, "_fused_pre_w3", dispatch, "swiglu"))
         _validate(torch, block(pair, pair_mask), pair.shape)
         _validate(torch, attention(token, None, pair, attention_mask=mask), token.shape)
     if dispatch != {"triangle", "pair_bias", "swiglu"}:

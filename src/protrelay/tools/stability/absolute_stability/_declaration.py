@@ -1,6 +1,8 @@
 """Declared inputs, model and settings of the ESM3dG and SaProtdG stability adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot, ModelField, OutputRole, SettingField
+from protrelay.contracts.roles import Declaration, FileSlot, ModelField, ObservedField, OutputRole, SettingField
+
+MODELS = {"esm3dg": ("esm3", "ESM3dG"), "saprotdg": ("saprot", "SaProtdG")}
 
 DECLARATION = Declaration(
     "absolute_stability",
@@ -8,12 +10,9 @@ DECLARATION = Declaration(
     # The execution label selects the backend; the lock registers its two models.
     model=(
         ModelField(
-            applied=("model",),
+            applied=("model", "resident.request.model"),
             spec=("variant",),
-            equivalents=(
-                ("esm3", "esm3dg", "ESM3dG"),
-                ("saprot", "saprotdg", "SaProtdG"),
-            ),
+            equivalents=tuple((name, label, upstream) for label, (name, upstream) in MODELS.items()),
         ),
     ),
     settings=(
@@ -26,5 +25,6 @@ DECLARATION = Declaration(
             applied=("ensemble", "resident.request.ensemble"),
         ),
     ),
+    observed=(ObservedField("seed", "resident", "seed"), ObservedField("ensemble", "metadata", "variant")),
     outputs=(OutputRole("score", "score", "raw_native", formats=(".json",)),),
 )
