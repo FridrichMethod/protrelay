@@ -444,7 +444,7 @@ def sequence_and_stability(root: Path, logical: Logical) -> dict:
                 "weights": str(root / "weights"),
                 "cache": str(root / "cache"),
                 "chain": "C",
-                "foldseek": "/bin/true",
+                "foldseek": str(root / "foldseek"),
             },
             work,
         )
