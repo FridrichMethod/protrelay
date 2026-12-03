@@ -52,32 +52,62 @@ class Observation:
     value: float | None
 
 
+def _value_refusal(value) -> str | None:
+    """Why ``read_observation_summary`` would refuse ``value``, or ``None`` when it takes it."""
+    if value is None or wire.is_number(value):
+        return None
+    if isinstance(value, float):
+        return "Use None for missing observations"
+    if isinstance(value, int) and not isinstance(value, bool):
+        return (
+            "An observation value is an integer outside the float range; "
+            "use None for a missing observation"
+        )
+    kind = type(value)
+    module = "" if kind.__module__ == "builtins" else f"{kind.__module__}."
+    return (
+        f"An observation value is a finite number or None, not {value!r} (a {module}"
+        f"{kind.__qualname__}); convert a numeric scalar of numpy or another library with "
+        "float() before it is written"
+    )
+
+
 def observation_summary(
     molecule: Molecule, observations: Iterable[Observation], *, tagged: bool = False
 ) -> dict:
     """Keep each registered observation in the denominator through JSON readback.
 
-    The summary is untagged version 1 unless ``tagged`` adds the explicit ``kind``. A value is
-    a finite number or ``None``: the writer refuses anything ``read_observation_summary`` would
-    refuse, a boolean included, so what it returns always reads back.
+    The summary is untagged version 1 unless ``tagged`` adds the explicit ``kind``. A role is a
+    non-empty string, ``instances`` name registered instances (an iterator is read once) and a
+    value is a finite number or ``None``. The document is checked with
+    ``read_observation_summary`` before it is returned, so what the writer returns always reads
+    back and what the reader would refuse is a ``ValueError`` on write.
     """
     instances = {component.instance_id for component in molecule.components}
     rows = []
     keys = set()
     for entry in observations:
-        if not entry.role or not entry.instances or not set(entry.instances) <= instances:
+        try:
+            names = tuple(entry.instances)
+        except TypeError:  # not iterable: it names no instance
+            names = ()
+        if not isinstance(entry.role, str):
+            # ValueError like every other refusal here; the reader's WireError is one too.
+            raise ValueError(f"An observation role is a string, not {entry.role!r}")  # noqa: TRY004
+        if (
+            not entry.role
+            or not names
+            or not all(isinstance(name, str) for name in names)
+            or not set(names) <= instances
+        ):
             raise ValueError("Observation must reference known molecular instances")
-        key = (entry.role, tuple(entry.instances))
+        key = (entry.role, names)
         if key in keys:
             raise ValueError(f"Duplicate observation {key}")
-        if entry.value is not None and not wire.is_number(entry.value):
-            if isinstance(entry.value, (int, float)) and not isinstance(entry.value, bool):
-                raise ValueError("Use None for missing observations")
-            raise ValueError(
-                f"An observation value is a finite number or None, not {entry.value!r}"
-            )
+        if refusal := _value_refusal(entry.value):
+            raise ValueError(refusal)
         keys.add(key)
-        rows.append({"role": entry.role, "instances": list(entry.instances), "value": entry.value})
+        rows.append({"role": entry.role, "instances": list(names), "value": entry.value})
     summary = {
         "schema_version": 1,
         "molecule": molecule.to_dict(),
@@ -85,7 +115,9 @@ def observation_summary(
         "total": len(rows),
         "observed": sum(row["value"] is not None for row in rows),
     }
-    return wire.tag(summary, "observation_summary") if tagged else summary
+    document = wire.tag(summary, "observation_summary") if tagged else summary
+    read_observation_summary(document)
+    return document
 
 
 def read_observation_summary(source: Path | Mapping) -> dict:

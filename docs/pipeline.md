@@ -54,11 +54,15 @@ prediction to each parent's own design geometry.
 A `Molecule` retains an ordered set of distinct instance IDs. Copies of an
 identical protein or ligand keep separate IDs and can share a logical role.
 `observation_summary(molecule, observations)` carries the map and each declared
-observation through JSON. Represent a missing observation with `value=None`. A value is a
-finite number or `None`: the writer refuses a boolean, a string, a non-finite number or any other
-value that `read_observation_summary` refuses, in the untagged and the explicit form alike, so
-what it returns always reads back. The returned object counts the entire registered population
-and reports its observed count separately.
+observation through JSON. Represent a missing observation with `value=None`. A role is a
+non-empty string, `instances` name registered instances (an iterator is read once, so the
+instances written are the instances checked) and a value is a finite number or `None`. The
+writer applies `read_observation_summary` to the document it builds, in the untagged and the
+explicit form alike, and raises `ValueError` for anything that reader would refuse: a role that
+is not a string, a boolean, a string, a non-finite number or an integer outside the float range.
+A numpy scalar other than `float64` or a `Decimal` is refused with its type named; convert it
+with `float()`. What the writer returns therefore always reads back. The returned object counts
+the entire registered population and reports its observed count separately.
 
 ## Handoff conversion libraries
 
