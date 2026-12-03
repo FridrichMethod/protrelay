@@ -41,7 +41,7 @@ EXPECTED = {
                 "use_kernels",
                 ("use_kernels",),
                 None,
-                (None, False, True, "auto"),
+                (None, False, "auto"),
                 ("argv[1]:use_kernels",),
                 "",
             ),

@@ -36,7 +36,7 @@ def test_every_execution_label_has_a_declaration():
         declaration = tools.declaration(label)
         assert isinstance(declaration, Declaration)
         assert declaration.adapter == tools.TOOLS[label].rsplit(".", 1)[1]
-        assert declaration.inputs
+        assert bool(declaration.inputs) == (label != "esmfold2-fast")
         assert declaration.outputs
         assert {o.producer for o in declaration.outputs} == {declaration.adapter}
     assert tools.declaration("esm3dg") is tools.declaration("saprotdg")
@@ -386,14 +386,14 @@ def test_expected_table_covers_every_adapter_package():
     assert set(EXPECTED) == set(packages())
 
 
-@pytest.mark.parametrize("package", packages())
-def test_each_declaration_matches_its_golden_slots(package):
-    (label,) = [k for k, v in tools.TOOLS.items() if v.endswith("." + package)][:1]
+@pytest.mark.parametrize("label", sorted(tools.TOOLS))
+def test_each_declaration_matches_its_golden_slots(label):
+    package = tools.TOOLS[label].rsplit(".", 1)[1]
     observed = tuple(
         (s.field, s.kind, s.formats, s.cardinality, s.optional, s.inline)
         for s in tools.declaration(label).inputs
     )
-    assert observed == EXPECTED[package]
+    assert observed == (() if label == "esmfold2-fast" else EXPECTED[package])
 
 
 def leaf_spec(parts, leaf):

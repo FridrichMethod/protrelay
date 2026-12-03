@@ -29,9 +29,10 @@ _VARIANTS = {
 class _Variant:
     """Pin the native model variant when a caller selects its execution label."""
 
-    def __init__(self, module, variant):
+    def __init__(self, module, label):
         self.module = module
-        self.variant = variant
+        self.variant = _VARIANTS[label]
+        self.DECLARATION = declaration(label)
 
     def prepare(self, spec, workdir):
         if spec.get("variant", self.variant) != self.variant:
@@ -46,7 +47,8 @@ def declaration(name: str):
     """Return the adapter's declared inputs; only the declaration module is imported."""
     if name not in TOOLS:
         raise ValueError(f"Unknown tool {name!r}")
-    return import_module(f"{TOOLS[name]}._declaration").DECLARATION
+    module = import_module(f"{TOOLS[name]}._declaration")
+    return getattr(module, "BY_LABEL", {}).get(name, module.DECLARATION)
 
 
 def adapter(name: str):
@@ -54,4 +56,4 @@ def adapter(name: str):
     if name not in TOOLS:
         raise ValueError(f"Unknown tool {name!r}")
     module = import_module(TOOLS[name])
-    return _Variant(module, _VARIANTS[name]) if name in _VARIANTS else module
+    return _Variant(module, name) if name in _VARIANTS else module

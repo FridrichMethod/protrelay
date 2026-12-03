@@ -682,7 +682,8 @@ class Misplaced:
 
     ``field`` is the path the specification states the value at, ``expected`` the path the
     adapter reads instead (empty when no field of the adapter takes the value) and ``reason``
-    optional context. The value has no effect where it stands, so a validated shard that
+    optional context. A conditional entry names the input it requires for the adapter to
+    apply its value. The value has no effect where it stands, so a validated shard that
     states it there is refused. Every other spelling of a declared setting is derived from
     the setting's ``spec`` paths and need not be listed.
     """
@@ -690,16 +691,21 @@ class Misplaced:
     field: str
     expected: str = ""
     reason: str = ""
+    requires_input: str = ""
 
     def __post_init__(self):
         for path in (self.field, self.expected):
             if path and not re.fullmatch(_DOTTED, path):
                 raise ValueError(f"Invalid specification path {path!r}")
+        if self.requires_input and not re.fullmatch(_NAME, self.requires_input):
+            raise ValueError(f"Invalid required input name {self.requires_input!r}")
         if not self.field or self.field == self.expected:
             raise ValueError("A misplaced field differs from the path it belongs at")
 
 
     def message(self, adapter: str) -> str:
+        if self.requires_input:
+            return f"Specification field {self.field!r} requires a nonempty {self.requires_input!r} input"
         where = (
             f"state it at {self.expected!r}" if self.expected else f"no field of {adapter} takes it"
         )
@@ -775,6 +781,8 @@ class Declaration:
     def misplaced_values(self, spec: dict) -> Iterator[tuple[Misplaced, Any]]:
         """Yield fields whose values the native request would silently omit."""
         for entry in self.misplaced:
+            if entry.requires_input and spec.get(entry.requires_input):
+                continue
             leaves = []
             _find(spec, _segments(entry.field), (), leaves)
             for _, value in leaves:
