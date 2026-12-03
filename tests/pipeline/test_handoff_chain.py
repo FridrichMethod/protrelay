@@ -67,6 +67,8 @@ class Direct:
         spec = {"molecule": molecule, "name": "fold", "seed": 0, "settings": FOLD_SETTINGS}
         if label == "opendde" and self.opendde_binding:
             spec["runtime"] = self.opendde_binding["native"]
+        elif label == "esmfold2-full":
+            spec["runtime"] = self.support.esmfold2_full_runtime(self.root / "snapshots")
         invocation = adapter.prepare(spec, self.root / "fold")
         request = Path(invocation.settings["resident"]["request"]["input"]).read_text()
         self.support.native_stub(invocation)
@@ -113,6 +115,8 @@ class Worker:
 
     def shard(self, name, tool, spec, inputs=(), roles=None):
         binding = self.opendde_binding if tool == "opendde" else self.binding
+        if tool == "esmfold2-full":
+            binding = {"native": self.support.esmfold2_full_runtime(self.root / "snapshots")}
         protocol = {"dtype": "fp32"} if tool in self.support.FOLDS else {}
         if tool == "opendde":
             protocol["model_assets"] = model_asset_fingerprint(binding)

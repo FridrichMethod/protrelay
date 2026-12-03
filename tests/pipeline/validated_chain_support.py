@@ -251,6 +251,8 @@ class Chain:
             }
         )
         source = {"checkout": str(self.checkout), "capabilities": dict(CAPABILITIES)}
+        if tool == "esmfold2-full":
+            native = self.support.esmfold2_full_runtime(self.root / "snapshots")
         if tool == "opendde":
             site = self.opendde_binding
             return {
