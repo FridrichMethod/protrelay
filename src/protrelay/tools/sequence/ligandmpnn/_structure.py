@@ -314,6 +314,7 @@ class _Atom:
     occupancy: float
     b_factor: float
     charge: int
+    order: int = 0  # 1-based place among the atom records of a PDB read with `ordered`, else 0
 
 
 @dataclass
@@ -407,8 +408,49 @@ def _is_mmcif(text: str) -> bool:
     return False
 
 
-def _read_models(text: str) -> tuple[str, list[list[_Residue]]]:
-    """Parse text into one residue list per model; residues of a chain stay file-ordered."""
+_DIGITS36 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_SERIALS = 10**5 + 26 * 36**4  # atom serials of five characters: decimal, then upper-case hybrid-36
+
+
+def _serial(position: int) -> str:
+    """`position` (from 1) as the five characters of a PDB atom serial number."""
+    if position < 10**5:
+        return f"{position:5d}"
+    value, digits = position - 10**5 + 10 * 36**4, ""
+    for _ in range(5):
+        value, rest = divmod(value, 36)
+        digits = _DIGITS36[rest] + digits
+    return digits
+
+
+def _number_atoms(text: str) -> tuple[str, int]:
+    """PDB text whose atom records carry their place in the file as serial number, and their count.
+
+    gemmi keeps one residue for the blocks of one identity and one name and lists the others in
+    the order they start, so after parsing only the serial number of an atom (columns 7-11) says
+    where the file wrote it. Written serials need not be unique or increasing, so they are
+    replaced; nothing else of a line changes. gemmi takes a line as an atom record by its first
+    four letters, `ATOM` or `HETA` in any case.
+    """
+    lines = text.split("\n")
+    count = 0
+    for index, line in enumerate(lines):
+        if len(line) >= 11 and line[:4].upper() in ("ATOM", "HETA"):
+            count += 1
+            if count >= _SERIALS:
+                raise StructureConversionError(
+                    f"A PDB with {_SERIALS} atom records or more cannot be put in file order"
+                )
+            lines[index] = line[:6] + _serial(count) + line[11:]
+    return "\n".join(lines), count
+
+
+def _read_models(text: str, *, ordered: bool = False) -> tuple[str, list[list[_Residue]]]:
+    """Parse text into one residue list per model; residues of a chain stay file-ordered.
+
+    With `ordered`, a PDB's atoms carry their place in the file (`_Atom.order`); an mmCIF does not.
+    """
+    count = 0
     if _is_mmcif(text):
         try:
             block = gemmi.cif.read_string(text).sole_block()
@@ -423,10 +465,17 @@ def _read_models(text: str) -> tuple[str, list[list[_Residue]]]:
             raise StructureConversionError(f"Unreadable mmCIF: {error}") from None
         fmt = "mmcif"
     else:
+        numbered, count = _number_atoms(text) if ordered else (text, 0)
         try:
-            structure = gemmi.read_pdb_string(text)
+            structure = gemmi.read_pdb_string(numbered)
         except (RuntimeError, ValueError) as error:
-            raise StructureConversionError(f"Unreadable PDB: {error}") from None
+            reason: Exception = error
+            if ordered:  # the message names the file as written, not the numbered text
+                try:
+                    gemmi.read_pdb_string(text)
+                except (RuntimeError, ValueError) as original:
+                    reason = original
+            raise StructureConversionError(f"Unreadable PDB: {reason}") from None
         fmt = "pdb"
     models = []
     for model in structure:
@@ -435,6 +484,13 @@ def _read_models(text: str) -> tuple[str, list[list[_Residue]]]:
             for residue in chain:
                 atoms = []
                 for atom in residue:
+                    place = atom.serial if fmt == "pdb" and ordered else 0
+                    if place and not 1 <= place <= count:
+                        raise StructureConversionError(
+                            f"Atom {atom.name} of chain {chain.name!r} residue "
+                            f"{residue.seqid.num}{residue.seqid.icode.strip()} cannot be put in "
+                            "file order"
+                        )
                     atoms.append(
                         (
                             atom.altloc,
@@ -447,6 +503,7 @@ def _read_models(text: str) -> tuple[str, list[list[_Residue]]]:
                                 atom.occ,
                                 atom.b_iso,
                                 atom.charge,
+                                place,
                             ),
                         )
                     )
@@ -608,7 +665,43 @@ def _resolve_altlocs(
                 f"Duplicate atom names in residue {key[0]!r} {key[1]}{key[2]}"
             )
         kept.append(survivors[0])
-    return kept, dropped, had_altloc
+    return (_in_vendor_order(kept) if policy == VENDOR_ALTLOC else kept), dropped, had_altloc
+
+
+def _ca_atom(residue: _Residue) -> _Atom | None:
+    """The CA atom that makes a protein residue a position of a FASTA sequence, or None.
+
+    LigandMPNN lists one position per CA atom of occupancy above 0 of a residue ProDy selects as
+    protein; a protein residue without one (no CA, or CA occupancy 0) is no position.
+    """
+    if residue.kind != "protein":
+        return None
+    return next((atom for atom in residue.atoms if atom.name == "CA" and atom.occupancy > 0), None)
+
+
+def _in_vendor_order(residues: list[_Residue]) -> list[_Residue]:
+    """`residues` with the positions of each chain listed in the file order of their CA atoms.
+
+    ProDy lists one position per CA atom, in the order the file writes the atoms, whereas the
+    residues are listed by where their identity (chain, number, insertion code) first appears.
+    The two orders differ when a residue's CA atom is written after a later residue, for example
+    an `A` conformer written after the blank-location atoms of the next residues. The residues
+    that are positions (`_ca_atom`) are permuted among the places they hold, chain by chain, into
+    the file order of their CA atoms; every other residue keeps its place, so a table already in
+    that order is returned unchanged. An atom without a place (`_Atom.order` 0, an mmCIF) leaves
+    the order as it is.
+    """
+    places: dict[str, list[int]] = {}
+    file_place: dict[int, int] = {}
+    for index, residue in enumerate(residues):
+        if (atom := _ca_atom(residue)) is not None:
+            places.setdefault(residue.chain, []).append(index)
+            file_place[index] = atom.order
+    ordered = list(residues)
+    for held in places.values():
+        for index, source in zip(held, sorted(held, key=file_place.__getitem__), strict=True):
+            ordered[index] = residues[source]
+    return ordered
 
 
 def _chains_in_order(residues: Iterable[_Residue]) -> list[str]:
@@ -779,9 +872,7 @@ def _protein_sequences(
 ) -> tuple[tuple[str, str], ...]:
     sequences: dict[str, list[str]] = {}
     for residue in residues:
-        if residue.kind != "protein":
-            continue
-        if any(a.name == "CA" and a.occupancy > 0 for a in residue.atoms):
+        if _ca_atom(residue) is not None:
             sequences.setdefault(chain_map[residue.chain], []).append(
                 _ONE_LETTER.get(residue.name, "X")
             )
@@ -822,10 +913,12 @@ def read_numbering(
     written and the chain IDs are not checked against the PDB format. `altloc` is a
     conversion policy (`first`, `highest-occupancy`) or `prody`, which keeps the atoms ProDy
     keeps when LigandMPNN reads a PDB (`ALTLOCS_READ`): the rows and sequences are then the
-    vendor's whatever the file's alternate locations, which no conversion policy guarantees.
+    vendor's whatever the file's alternate locations, which no conversion policy guarantees,
+    and the protein residues of a chain are listed in the file order of their CA atoms
+    (`_in_vendor_order`; an mmCIF has no file order to follow).
     """
     text, _, _ = _read_text(Path(source), max_decompressed_bytes)
-    _, models = _read_models(text)
+    _, models = _read_models(text, ordered=altloc == VENDOR_ALTLOC)
     if not isinstance(model, int) or not 1 <= model <= len(models):
         raise StructureConversionError(f"Structure has {len(models)} model(s); requested {model}")
     residues, _, _ = _resolve_altlocs(models[model - 1], altloc)
@@ -885,7 +978,7 @@ def convert_to_pdb(
     if altloc not in ALTLOC_POLICIES:
         raise StructureConversionError(f"altloc must be one of {ALTLOC_POLICIES}")
     text, input_digest, compressed = _read_text(source, max_decompressed_bytes)
-    fmt, models = _read_models(text)
+    fmt, models = _read_models(text, ordered=True)
     if not isinstance(model, int) or not 1 <= model <= len(models):
         raise StructureConversionError(f"Structure has {len(models)} model(s); requested {model}")
     entries = models[model - 1]
@@ -897,11 +990,13 @@ def convert_to_pdb(
     chains = _chains_in_order(residues)
     mapping = _build_chain_map(chains, chain_map)
     identity = all(source_chain == pdb for source_chain, pdb in mapping.items())
+    verbatim = fmt == "pdb" and not compressed and identity and len(models) == 1 and not had_altloc
+    if verbatim:  # the published bytes are the file, which ProDy reads in the order it writes it
+        residues = _in_vendor_order(residues)
     sequences = _protein_sequences(residues, mapping)
     if not sequences:
         raise StructureConversionError("Structure has no protein residues with a CA atom")
 
-    verbatim = fmt == "pdb" and not compressed and identity and len(models) == 1 and not had_altloc
     model_policy = f"model {model} of {len(models)}"
     remarks = [
         f"{CONVERTER} v{CONVERTER_VERSION}",

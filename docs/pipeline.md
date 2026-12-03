@@ -112,7 +112,11 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   a HETATM residue of that kind (also a ligand or an ion) goes after the TER. A residue
   on ATOM records that is a nucleotide has kind `nucleic`. No residue is moved across the
   order the sequence readers see. A single-model PDB without conformers whose chains are
-  letters or digits is published unchanged (`converted` is False).
+  letters or digits is published unchanged (`converted` is False); its numbering table lists
+  the protein residues in the file order of their CA atoms, the order ProDy reads the
+  published bytes in, which differs from the order of the residues' first atoms only when a
+  residue's CA atom is written after a later residue. Every other conversion writes each
+  residue as one block, so its table order is the order of the published file.
 - The rendered text is read back and compared residue by residue and atom by atom
   (names, elements, charges, coordinates within 0.0005 A) before the file is
   published. An existing destination with other bytes raises `FileExistsError`.
@@ -135,10 +139,18 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   listed, whichever the file lists first. Several residue names that remain at one number are
   one residue when ProDy reads them as one: every kept name is one ProDy selects and exactly
   one of the residues has a CA atom of occupancy above 0 (a backbone on blank locations with a
-  side chain on `A` of another name), and the row takes the name of that CA atom. Any other
-  layout (two CA atoms, no CA, a name ProDy does not select, no alternate location to explain
-  the second name, a repeated atom name) raises `StructureConversionError`. A call with a PDB
-  backbone reads the input PDB this way, so its table is the vendor's reading of the file;
+  side chain on `A` of another name), and the row takes the name of that CA atom. The protein
+  residues of a chain are listed in the file order of their CA atoms, the order ProDy lists
+  them in, which is not the order of the residues' first atoms when a residue's CA atom is
+  written after a later residue (an `A` conformer written after the blank-location atoms of
+  the next residues, or the conformers of a whole chain written at the end of the file): the
+  residues that are positions are permuted among the rows they hold, chain by chain, into that
+  order, and every other row (a ligand, a water, a protein residue without a CA atom of
+  occupancy above 0) keeps its place, so a structure whose residues are already in that
+  order has the table it would have without the rule. An mmCIF has no such order and is
+  listed as it is converted. Any other layout (two CA atoms, no CA, a name ProDy does not
+  select, no alternate location to explain the second name, a repeated atom name) raises
+  `StructureConversionError`. A call with a PDB backbone reads the input PDB this way, so its table is the vendor's reading of the file;
   `convert_to_pdb` takes the two conversion policies only. `_positions.place` puts each
   position of a chain sequence on its residue and `fixed_positions` applies the native
   selector grammar to it ([Sequence view](#sequence-view-of-the-designed-draws)).
@@ -428,7 +440,8 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
   with `redesigned_residues`, only when that list names it. The view places every
   position of a chain a selector names on its residue (the `k`-th protein residue of the PDB
   chain in the numbering table is position `k`, and the residues must spell the native
-  sequence) and refuses a draw that changes a position that is not released. The error
+  sequence; the table lists them in the order the vendor does, the file order of their CA
+  atoms) and refuses a draw that changes a position that is not released. The error
   names the chain, the 1-based position, the residue (`B2, source AA:2` when the
   handed-over structure names it otherwise) and the two amino acids. A call with a
   conversion record is placed
@@ -454,8 +467,9 @@ than the PDB, leaves the chains unchecked at `collect` and `sequence_view` is th
 The sequence is the one LigandMPNN reads, so a residue ProDy does not select (UNK, HYP, PCA,
 ORN, DAL, and so on) is not a position on either route. LigandMPNN reads a PDB with ProDy
 2.4.1, which keeps the atoms with a blank or an `A` alternate location and then those of
-occupancy above 0, and the table of a PDB call follows that reading: a residue whose atoms
-all carry another alternate location (`B`, `1`) is no position, and a microheterogeneity
+occupancy above 0, and the table of a PDB call follows that reading: a residue is listed
+where the file writes its CA atom, a residue whose atoms all carry another alternate location
+(`B`, `1`) is no position, and a microheterogeneity
 (two residue names at one number) lists the residue on `A` atoms whichever comes first in
 the file. A residue whose kept atoms bear several names (a backbone on blank locations with
 a side chain on `A` of another name) is one position under the name of its CA atom. An mmCIF
@@ -465,16 +479,22 @@ which is what ProDy reads.
 A native record that does not spell the table leaves a PDB call unplaced: `collect` completes
 without the check and the result carries no `fixed_positions`, while an mmCIF call, whose
 record is at hand, fails. The causes known are a native record that is not LigandMPNN's
-reading of the input PDB (a FASTA of another structure or run, as a stand-in file is) and a
+reading of the input PDB (a FASTA of another structure or run, as a stand-in file is), a
 vendor environment whose ProDy is newer than 2.4.1, which also selects `ARN ASH GLH HISD HISE
-HISP LYN TYM` and writes `X` for them; a PDB layout that ProDy reads in another way than the
-table does would act in the same way, and none is known among alternate locations and
-occupancies. The unplaced state is not a failure, because published results and the
-conformance probes complete in it: an unplaced call with stated selectors is unchecked. A
-consumer that stated `fixed_residues` or `redesigned_residues` sees it as `fixed_positions`
-absent from `result.metadata` (and `fixed_positions == ()` on every `DrawView`); the same
-absence also holds when no stated selector names a residue of a designed chain that
-LigandMPNN reads, so the consumer tells the two apart by comparing the native record with
+HISP LYN TYM` and writes `X` for them, and a PDB whose atom records gemmi, which reads the
+table, and ProDy read in different ways: a record type that is not written as `ATOM  ` or
+`HETATM` in capitals (`atom  `, `ATOMXX`) is skipped by ProDy and read by gemmi, so the table
+holds a residue the native record lacks. A layout that gemmi and ProDy read in the same fields
+is listed as ProDy lists it (compared with ProDy 2.4.1: alternate locations, occupancies,
+insertion codes, several chains and models, and the order of the CA atoms in the file). A call
+is placed whenever the native record spells the table, so a record that spells it by
+coincidence (another structure of the same sequence) is placed on the table's residues. The
+unplaced state is not a failure, because published results and the conformance probes
+complete in it: an unplaced call with stated selectors is unchecked. A consumer that stated
+`fixed_residues` or `redesigned_residues` sees it as `fixed_positions` absent from
+`result.metadata` (and `fixed_positions == ()` on every `DrawView`); the same absence also
+holds when no stated selector names a residue of a designed chain that LigandMPNN reads, so
+the consumer tells the two apart by comparing the native record with
 `read_numbering(pdb, altloc="prody")`.
 
 A protein residue without a CA atom, or with a CA atom of occupancy 0 (or one on an alternate
@@ -487,9 +507,24 @@ no draw could change that. For a PDB call `prepare` reads the input file, which 
 changes, when `fixed_residues` or `redesigned_residues` is stated; the error reads "Residue
 selectors cannot be checked in the draws: <the reason `collect` would give> (the input PDB
 decides this, so the call is refused before the native run)". The same holds when the file
-cannot be read as a table (text that is not ASCII, a gzip stream that is not valid, an
-identity that is not one residue). A call without residue selectors is not read and is
-prepared as before.
+cannot be read as a table, which is refused by the numbering reader and not placed: a gzip
+stream that is not valid, text that is not ASCII, and an identity (chain, number, insertion
+code) that is not one residue. The identities that remain refused although ProDy reads them
+are a residue name ProDy does not select (UNK, HYP, ORN, a ligand or a water) at the number of
+a protein residue, an atom name repeated in the residue the conformers make (CB on the blank
+and the `A` location), two CA atoms of occupancy above 0 at one number, several names at one
+number of which none has a CA atom of occupancy above 0, a CA atom of occupancy 0 on blank
+locations beside a conformer of the same number, several residue names on blank locations
+without an alternate location to explain them, and a blank-location block of one residue name
+that the file writes again after another chain's run (gemmi keeps it as a second residue).
+The refusal names the identity; no layout in this list is placed.
+
+A PDB with a byte that is not ASCII, for example a UTF-8 character in a REMARK line, is
+refused once `fixed_residues` or `redesigned_residues` is stated: `prepare` raises the error
+above with "Structure text must be ASCII", and `collect` reads the file by the same rule. ProDy
+reads such a file when its bytes are UTF-8, and a call without residue selectors, which is not
+read, is prepared and completes with it. The numbering reader shares the ASCII rule with the
+PDB conversion, which republishes the bytes it read.
 
 Any other designed chain is decided by the selector grammar without residues: under
 `fixed_residues` it has no fixed position, and under `redesigned_residues` all its positions
