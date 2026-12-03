@@ -95,6 +95,8 @@ EXPECTED = {
         ("msa.*.unpaired", "alignment", (".a3m",), "many", True, False),
         ("boltz_templates[].cif", "template", (".cif",), "many", True, False),
         ("boltz_templates[].pdb", "template", (".pdb",), "many", True, False),
+        ("native.templates[].cif", "template", (".cif",), "many", True, False),
+        ("native.templates[].pdb", "template", (".pdb",), "many", True, False),
     ),
     "protenix": (
         ("msa.*.paired", "alignment", (".a3m",), "many", True, False),

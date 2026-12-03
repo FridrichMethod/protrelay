@@ -15,7 +15,8 @@ OUTPUTS = per_draw(
 )
 
 # "msa" maps each protein instance ID to either one native alignment or paired and
-# unpaired A3M sources.
+# unpaired A3M sources. "native" is the inline Boltz request; the templates it lists beyond
+# "boltz_templates" are read from the files they name.
 DECLARATION = Declaration(
     "boltz",
     inputs=(
@@ -24,6 +25,8 @@ DECLARATION = Declaration(
         FileSlot("msa.*.unpaired", "alignment", (".a3m",), "many", optional=True),
         FileSlot("boltz_templates[].cif", "template", (".cif",), "many", optional=True),
         FileSlot("boltz_templates[].pdb", "template", (".pdb",), "many", optional=True),
+        FileSlot("native.templates[].cif", "template", (".cif",), "many", optional=True),
+        FileSlot("native.templates[].pdb", "template", (".pdb",), "many", optional=True),
     ),
     model=(ModelField(applied=("resident.request.model.name",), fixed="boltz2_conf"),),
     settings=(

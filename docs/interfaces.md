@@ -56,7 +56,7 @@ declared input locators (see [execution](execution.md#validated-execution-mode))
 | LigandMPNN | `backbone` (`.pdb`, `.cif` or `.mmcif`) |
 | ColabFold | `chains[].a3m` |
 | BioEmu2 | `msa.*`, `chemistry_contract`, `reference_structure` |
-| Boltz | `msa.*.native`, `msa.*.paired`, `msa.*.unpaired`, `boltz_templates[].cif`, `boltz_templates[].pdb` |
+| Boltz | `msa.*.native`, `msa.*.paired`, `msa.*.unpaired`, `boltz_templates[].cif`, `boltz_templates[].pdb`, `native.templates[].cif`, `native.templates[].pdb` |
 | ESMFold2, OpenDDE | `msa.*.paired`, `msa.*.unpaired` |
 | Protenix | `msa.*.paired`, `msa.*.unpaired`, `templates.*` |
 | ESM3dG, SaProtdG | `structure` |
