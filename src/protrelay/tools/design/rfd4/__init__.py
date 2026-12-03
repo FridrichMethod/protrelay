@@ -1,6 +1,7 @@
 """Prepare, replay and read an ordered native RFD4-Proteina generation unit."""
 
 from pathlib import Path
+import shutil
 import json
 import re
 
@@ -24,6 +25,7 @@ from .._products import (
     write_json,
 )
 from . import _rfd4_driver
+from ._declaration import DECLARATION
 from .chemistry import verify_target_chemistry
 from .inventory import cif_block, source_inventory
 
@@ -88,6 +90,7 @@ def _member(row, index, workdir):
     source = Path(path_value(example["input"]))
     if "contract" in row:
         contract = document(row["contract"])
+        DECLARATION.slot("contract").validate_document(contract)
     else:
         contract = {
             "source_inventory": source_inventory(source),
@@ -117,6 +120,7 @@ def _member(row, index, workdir):
 
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
+    DECLARATION.validate_spec(spec)
     seed = seed_for(spec)
     width = spec.get("batch_size", 1)
     rows = spec.get("members", [spec])
@@ -137,6 +141,10 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     snapshot = path_value(
         spec["model_snapshot"] if "model_snapshot" in spec else runtime["bundle_dir"]
     )
+    if "bundle_dir" in runtime and Path(snapshot).resolve() != Path(runtime["bundle_dir"]).resolve():
+        raise ValueError("RFD4 model_snapshot differs from runtime.bundle_dir")
+    if "model_identity" in spec and "model_name" in runtime and spec["model_identity"] != runtime["model_name"]:
+        raise ValueError("RFD4 model_identity differs from runtime.model_name")
     preset = spec.get("recycle_strategy", "medium/front_loaded")
     if not re.fullmatch(r"[\w-]+/[\w-]+", preset):
         raise ValueError("Invalid native recycle preset")
@@ -154,6 +162,23 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
             for m in members
         ],
     }
+    selection = None
+    if "kernel_selection" in spec:
+        # The native trace is written beside the selection. Keep both in this attempt.
+        selection = workdir / "kernel-selection.json"
+        shutil.copyfile(path_value(spec["kernel_selection"]), selection)
+        declared = document(selection)
+        if (
+            not isinstance(declared, dict)
+            or declared.get("requested_dtype") != unit["requested_dtype"]
+            or declared.get("selected_dtype") not in {"bf16", "fp32"}
+            or declared.get("selected_kernel_backend") != "reference"
+            or declared.get("reference_smoke_ok") is not True
+            or not isinstance(declared.get("device"), dict)
+        ):
+            raise ValueError("kernel_selection must be a successful RFD4 reference decision for the requested dtype")
+        unit["kernel_selection_sha256"] = file_digest(selection)
+    unit["use_kernels"] = spec.get("use_kernels")
     input_list = [
         str(workdir / "inputs" / (member["example"] + ".cif")) for member in members
     ]
@@ -194,7 +219,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "members": members,
         "native_argv": argv,
         "ccd_mirror": runtime.get("ccd_mirror") or runtime.get("ccd_mirror_path"),
-        "kernel_selection": spec.get("kernel_selection"),
+        "kernel_selection": str(selection) if selection else None,
         "use_kernels": spec.get("use_kernels"),
         "dtype": spec.get("dtype", "bf16"),
     }

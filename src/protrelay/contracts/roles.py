@@ -311,6 +311,25 @@ class FileSlot:
         )
         return self.lists and len(path) == depth + 1
 
+    def validate_document(self, content: Any, field: str = "") -> None:
+        """Validate named presets, component codes and parameter mappings in a native document."""
+        from reprlib import repr as short_repr
+
+        def where(path):
+            return (field or self.field) + "".join(
+                f"[{part}]" if isinstance(part, int) else f".{part}" for part in path
+            )
+
+        for path, value in self.unmapped(content):
+            raise ValueError(f"{where(path)} is {short_repr(value)}, not a mapping")
+        for path, name in self.named(content):
+            if "/" in name or "\\" in name:
+                raise ValueError(
+                    f"{where(path)} names {name!r}, a path: give the bare name of a file the tool ships"
+                )
+        for path in self.parents(content):
+            raise ValueError(f"{where(path)} names '..', the parent directory: give a bare name")
+
     def named(self, content: Any) -> list[tuple[tuple, str]]:
         """Return ``(path, name)`` for every name that the document ``content`` states.
 

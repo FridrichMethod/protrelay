@@ -56,12 +56,12 @@ DECLARATION = Declaration(
         FileSlot(
             "native.binder_scaffold", "structure", (".pdb", ".cif"), optional=True, nullable=True
         ),
-        FileSlot(
-            "native.filters.*.params.scaffold",
-            "structure",
-            (".pdb", ".cif"),
-            optional=True,
-            nullable=True,
+        *(
+            FileSlot(
+                f"native.filters.{name}.params.scaffold", "structure", (".pdb", ".cif"),
+                optional=True, nullable=True,
+            )
+            for name in ("Scaffold_Framework_RMSD", "Scaffold_Sequence_Retained_Fraction")
         ),
     ),
     # The executed source revision; the native document names the models it runs.

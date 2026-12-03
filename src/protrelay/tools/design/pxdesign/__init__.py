@@ -15,6 +15,7 @@ from .._products import (
     workspace,
     write_json,
 )
+from ._declaration import DECLARATION
 from ._paths import native_assets
 from .backbone import prepare_px_backbone
 
@@ -25,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
+    DECLARATION.validate_spec(spec)
     native, seed = document(spec["native"]), seed_for(spec)
     if not isinstance(native, (dict, list)) or not native:
         raise ValueError("PXDesign requires a native design specification")

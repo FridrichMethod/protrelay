@@ -76,18 +76,15 @@ EXPECTED = {
         ("members[].source_spec", "document", (".json",), "many", True, True),
         ("members[].contract", "document", (".json",), "many", True, True),
         ("members[].source_spec.*.input", "structure", (".cif",), "many", True, False),
+        ("kernel_selection", "document", (".json",), "one", True, False),
     ),
     "bindcraft2": (
         ("native", "document", (".json",), "one", False, True),
         ("native.targets[].target_path", "structure", (".pdb", ".cif"), "many", True, False),
         ("native.binder_scaffold", "structure", (".pdb", ".cif"), "one", True, False),
-        (
-            "native.filters.*.params.scaffold",
-            "structure",
-            (".pdb", ".cif"),
-            "many",
-            True,
-            False,
+        *(
+            (f"native.filters.{name}.params.scaffold", "structure", (".pdb", ".cif"), "one", True, False)
+            for name in ("Scaffold_Framework_RMSD", "Scaffold_Sequence_Retained_Fraction")
         ),
     ),
     "boltzgen": (
@@ -147,9 +144,9 @@ EXPECTED = {
 
 # How each adapter reads its document files, whatever the suffix: json.load or yaml.safe_load.
 PARSE = {
-    "rfd4": {"source_spec": "json", "contract": "json"},
+    "rfd4": {"source_spec": "json", "contract": "json", "kernel_selection": "json"},
     "bindcraft2": {"native": "json"},
-    "boltzgen": {"native": "yaml"},
+    "boltzgen": {"native": "boltzgen_yaml"},
     "pxdesign": {"native": "json"},
     "bioemu2": {"chemistry_contract": "json"},
 }
@@ -284,7 +281,13 @@ def test_a_document_slot_states_names_by_field_path():
 
 # The optional slots at which a null or an empty string is no file, and the document fields the tool
 # takes as a mapping whenever they are present.
-NULLABLE = {"bindcraft2": ("native.binder_scaffold", "native.filters.*.params.scaffold")}
+NULLABLE = {
+    "bindcraft2": (
+        "native.binder_scaffold",
+        "native.filters.Scaffold_Framework_RMSD.params.scaffold",
+        "native.filters.Scaffold_Sequence_Retained_Fraction.params.scaffold",
+    ),
+}
 MAPPINGS = {"bindcraft2": {"native": ("filters.*", "filters.*.params")}}
 # The top-level keys of a finite document that the adapter sets itself before it writes it out.
 REPLACED = {"bindcraft2": {"native": ("campaign_seed", "project_folder")}}
