@@ -1,10 +1,13 @@
 """Find diagnosable shard errors before submission, from declarations alone.
 
 ``preflight`` reads the shard document, the adapter declarations, the packaged revision
-registry and, when supplied, a binding document. It opens no input file, mount or asset, and
-it starts no process, so a workstation can run it without any server-side file. The host
-that runs the job verifies files and mounts. Every call ends with one ``not_checked``
-diagnostic per check it did not make.
+registry and, when supplied, a binding document. It opens no mount or asset and starts no
+process. A validated shard whose settings document is bound to a file that the checking host
+holds with the declared digest is the one input file it reads, to list the files that document
+names; a host without the file proceeds on the declarations and the ``document_not_inspected``
+diagnostic says so, so a workstation can run it without any server-side file. The host that
+runs the job verifies files and mounts. Every call ends with one ``not_checked`` diagnostic per
+check it did not make.
 """
 
 from __future__ import annotations
