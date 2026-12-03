@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import statistics
@@ -83,6 +84,22 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         foldseek = str(Path(runtime.get("foldseek") or spec["foldseek"]).resolve())
         native_rt["foldseek"] = foldseek
         argv.extend(["--foldseek", foldseek])
+    observed_assets = {}
+    if assets := runtime.get("assets"):
+        from ._stability_driver import bound_paths
+
+        native_rt["assets"] = assets
+        paths = bound_paths(model, ensemble, native_rt)
+        inventory = runtime.get("asset_inventory", {})
+        for role, path in paths.items():
+            if role.startswith("ensemble/") or role in {"foldseek", "base/data/weights/esm3_sm_open_v1.pth"}:
+                item = inventory.get(role, assets[role])
+                digest = item.get("sha256") if isinstance(item, dict) else None
+                observed_assets[role] = digest or file_digest(path)
+        encoded = json.dumps(assets, sort_keys=True, indent=2).encode()
+        asset_binding = directory / ("asset-binding-" + hashlib.sha256(encoded).hexdigest() + ".json")
+        asset_binding.write_bytes(encoded)
+        argv.extend(["--asset-binding", str(asset_binding)])
     request = dict(
         runtime=native_rt,
         backend=backend,
@@ -95,6 +112,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     )
     settings = dict(
         structure_sha256=file_digest(structure),
+        bound_assets=observed_assets,
         model=model,
         ensemble=ensemble,
         scoring=scoring,
@@ -131,6 +149,19 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
             or record["consumed"]["structure"]["sha256"] != settings["structure_sha256"]
         ):
             raise ValueError("Native structure, checkpoint family or ensemble mismatch")
+        consumed = record["consumed"]
+        for role, expected in settings.get("bound_assets", {}).items():
+            if role.startswith("ensemble/"):
+                receipts = consumed["checkpoints"]
+                if len(receipts) != 3:
+                    raise ValueError("Native stability receipt must contain three checkpoints")
+                actual = receipts[int(role.removeprefix("ensemble/")) - 1]
+            elif role == "foldseek":
+                actual = consumed["foldseek"]
+            else:
+                actual = consumed["base_snapshot"]
+            if actual["sha256"] != expected:
+                raise ValueError(f"Native stability readback differs from bound asset {role}")
         values = record["checkpoint_predictions"]
         if len(values) != 3:
             raise ValueError("Missing checkpoint prediction")

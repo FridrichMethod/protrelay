@@ -5,7 +5,7 @@ from pathlib import Path
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult
 from protrelay.tools._precision import DTYPES
 
-from .._assets import verify_bound_assets
+from ..._assets import verify_bound_assets
 from .._products import (
     document,
     failure,

@@ -27,6 +27,11 @@ def prepare(spec, workdir):
             "Released ESMFold2 checkpoints do not support structural templates"
         )
     settings = _request.options(spec, DECLARATION)
+    runtime = spec.get("runtime", {})
+    if runtime.get("assets"):
+        from ._esmfold2_driver import snapshot_config
+
+        snapshot_config(runtime, variant)
     msa = _request.features(spec, mol, "msa")
     if msa and variant != "full":
         raise ValueError("MSAs require ESMFold2 Full")

@@ -14,3 +14,11 @@ the selected ensemble revision using the model records in lock.json. Access
 to ESM3 requires the owner's approval of its model terms. Run the prefix
 interpreter to check that ESM3dG and SaProtdG import. Bind the same paths for
 input, weights and cache inside an Apptainer image.
+
+Register the selected three ensemble checkpoints as `ensemble/1`, `ensemble/2`
+and `ensemble/3`, in prediction order. The native cache resolves the model's
+`base_revision` at `hub/models--<owner>--<repo>/refs/main` and `base/<filename>`
+inside that snapshot. Register the SaProt executable as `foldseek`. The adapter
+compares these paths with the bound assets before loading and checks the observed
+ensemble and Foldseek digests during collection. Both execution modes select
+the same offline cache and explicit seed.
