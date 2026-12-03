@@ -38,8 +38,8 @@ def declared(role, path):
 
 def validated(tool, spec, inputs=(), protocol=None):
     return {
-        "schema_version": 1,
-        "execution_mode": "validated",
+        "kind": "shard",
+        "schema_version": 2,
         "tool": tool,
         "shard_id": "indirect",
         "members": [{"member_id": "m", "spec": spec}],
@@ -57,13 +57,10 @@ def errors(found):
 
 def prepare(shard, workdir, binding=None):
     """Prepare the first canonical member the way the worker does, from the staged inputs."""
-    from protrelay.execution.protocol import bind_shard
-
-    members, _, _ = bind_shard(shard)
     staged = {i["role"]: str(Path(i["path"]).resolve()) for i in shard["inputs"]}
     return _prepare(
         adapter(shard["tool"]),
-        members[0],
+        shard["members"][0]["spec"],
         staged,
         binding or {},
         workdir,
@@ -184,14 +181,14 @@ def test_a_document_that_the_host_cannot_inspect_is_reported_as_declared_only(bi
     assert errors(preflight(shard)) == []
     report = input_evidence(shard)
     assert report["paths_named_inside_bound_documents_not_covered"] == [
-        {"scope": "members[0]", "field": "native", "reason": "absent"}
+        {"scope": "members[0].spec", "field": "native", "reason": "absent"}
     ]
     # A local file with other bytes is not the declared document either.
     native.write_text("{}")
     shard["inputs"][0]["path"] = str(native)
     assert errors(preflight(shard)) == []
     assert input_evidence(shard)["paths_named_inside_bound_documents_not_covered"] == [
-        {"scope": "members[0]", "field": "native", "reason": "digest_differs"}
+        {"scope": "members[0].spec", "field": "native", "reason": "digest_differs"}
     ]
 
 
@@ -234,7 +231,7 @@ def test_a_document_that_is_no_settings_document_is_refused_by_every_entry(bindc
     shard["inputs"][0]["path"] = str(root / "elsewhere" / "native.json")
     assert task_identity(shard)
     assert input_evidence(shard)["paths_named_inside_bound_documents_not_covered"] == [
-        {"scope": "members[0]", "field": "native", "reason": "absent"}
+        {"scope": "members[0].spec", "field": "native", "reason": "absent"}
     ]
 
 
@@ -282,23 +279,12 @@ def test_direct_preparation_keeps_accepting_local_paths(bindcraft):
     assert settings["targets"][0]["target_path"] == str(target)
 
 
-def test_legacy_shards_keep_their_label_and_listing(bindcraft):
-    _, native, _ = bindcraft
-    shard = bindcraft_shard(native) | {"execution_mode": "legacy"}
-    report = input_evidence(shard)
-    assert report["content_verification"] == "no content-verification evidence"
-    assert report["paths_named_inside_bound_documents_not_covered"] == [
-        {"scope": "members[0]", "field": "native"}
-    ]
-    assert task_identity(shard)
-
-
 def test_preflight_says_which_documents_it_did_not_inspect(bindcraft):
     root, native, _ = bindcraft
     shard = bindcraft_shard(native)
     shard["inputs"][0]["path"] = str(root / "remote" / "native.json")
     (note,) = [d for d in preflight(shard) if d.code == "document_not_inspected"]
-    assert (note.severity, note.subject) == ("info", "members[0] native")
+    assert (note.severity, note.subject) == ("info", "members[0].spec native")
     assert "absent" in note.message and "'native'" in note.message
     assert [
         d for d in preflight(bindcraft_shard(native)) if d.code == "document_not_inspected"

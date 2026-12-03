@@ -401,7 +401,7 @@ EXPECTED = {
             ("name", ("resident.request.model.name",), ("runtime.model_name",), None, None, ()),
             (
                 "revision",
-                ("resident.request.runtime.source_sha",),
+                ("resident.request.model.source_sha",),
                 ("runtime.source_sha",),
                 None,
                 None,
