@@ -120,14 +120,19 @@ layout has no PAE. Boltz pair ipTM is `unavailable` without a native-to-author
 chain map. ESMFold2 pair ipTM is `unavailable`. Missing PAE is never replaced by
 zero.
 
-Every token of an ESMFold2 sidecar carries a role label, and the labels must agree
-with the instance map. The per-format reader `read_esmfold2_confidence` refuses a
-token whose label is absent, null, not a string, empty or not the reader key of
-its chain (exchanged and unknown labels), so `collect`, `read_confidence` and
-direct calls share the check. With instance addressing (repeated roles) every
-reader key is an instance ID, and a string label that is not an instance ID is a
-molecular role, which `collect` and `read_confidence` check against the instance
-map.
+Every token of an ESMFold2 sidecar carries a role label: the biological role that the
+request gave the instance of the token. Instance IDs and biological roles are separate
+namespaces, so `collect` and `read_confidence` check each label against the
+`{instance_id: role}` map of the molecule. Chains `A` and `B` that both hold the role `B` are
+valid, and a role that is spelled like the instance ID of another chain is still a role. A
+label that is absent, null, not a string, empty, the role of another instance or only the
+instance ID of another chain is refused (exchanged and unknown labels). The per-format reader
+`read_esmfold2_confidence(structure, arrays, sidecar, roles, instance_roles=None)` takes that
+map as `instance_roles`. Without it the label is checked against the reader keys in `roles`
+alone: a label that is a key must map to the chain of its token, and with instance addressing
+(repeated roles) a string label that is not a key is a molecular role, which cannot be told
+from an instance ID that is spelled like it, so a repeated role that equals an instance ID is
+refused until `instance_roles` is given.
 
 The per-format readers (`read_boltz_confidence`, `read_esmfold2_confidence`,
 `read_opendde_native_confidence`, `read_protenix_confidence`) and the `confidence`

@@ -111,12 +111,22 @@ def read_draw(files, roles, components):
     from .confidence import read_esmfold2_confidence
 
     return read_esmfold2_confidence(
-        files["structure"], files["confidence_arrays"], files["confidence"], roles
+        files["structure"],
+        files["confidence_arrays"],
+        files["confidence"],
+        roles,
+        instance_roles=None if components is None else _instance_roles(components),
     )
 
 
+def _instance_roles(components):
+    """Map instance IDs to the biological roles of the request, the namespace of the labels."""
+    return {c["instance_id"]: c["role"] for c in components}
+
+
 def collect(invocation, member_id):
-    return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))
+    components = invocation.settings["molecule"]["components"]
+    return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, components))
 
 
 # The native readers need numpy and gemmi; importing the adapter must not.
