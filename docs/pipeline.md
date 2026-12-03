@@ -243,7 +243,7 @@ Specification entries of `ligandmpnn.prepare`:
 
 | Key | Meaning |
 | --- | --- |
-| `backbone` | A `.pdb`, `.cif` or `.mmcif` file. A PDB file is used as supplied: it is neither parsed nor rewritten, and the request, settings and artifacts of the call stay as they are for PDB input. An mmCIF file is converted into `<workdir>/backbone/<stem>.pdb`, and the native FASTA is named after that stem. A compressed object needs a decompressed view first (`view_result(..., decompress=...)`), and a stored checkpoint object (`objects/<sha256>`, no suffix) needs a suffixed view from `read_checkpoint(directory, views=...)` or `view_result`; the error for a file without a structure suffix names both. |
+| `backbone` | A `.pdb`, `.cif` or `.mmcif` file. A PDB file is used as supplied and never rewritten; `prepare` reads it only when the call states `fixed_residues` or `redesigned_residues`, to refuse selectors that cannot be placed (see [Sequence view](#sequence-view-of-the-designed-draws)). The request, settings and artifacts of the call stay as they are for PDB input. An mmCIF file is converted into `<workdir>/backbone/<stem>.pdb`, and the native FASTA is named after that stem. A compressed object needs a decompressed view first (`view_result(..., decompress=...)`), and a stored checkpoint object (`objects/<sha256>`, no suffix) needs a suffixed view from `read_checkpoint(directory, views=...)` or `view_result`; the error for a file without a structure suffix names both. |
 | `backbone_origin` | Optional mapping `role`, `tool`, `kind`, `declared_mode`, `mode` and `sha256` that states what the file is. `mode` and `declared_mode` are one of the output modes or `unknown` (the default). A stated `sha256` must equal the file's digest. |
 | `backbone_modes` | Optional list of modes this call accepts; the effective mode of the backbone must be in it. |
 | `structure` | Conversion parameters of an mmCIF backbone (an error for a PDB backbone): `model`, `altloc`, `chain_map` and `selectors`. |
@@ -434,8 +434,8 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
   conversion record is placed
   from the record's numbering table and applied selectors (the caller's fixed residues,
   the `added_fixed_residues` of a label chain that shares its author chain, and the
-  redesigned residues). A PDB call has no record: `collect` reads the input PDB when the
-  call fixes or redesigns residues and states the positions in
+  redesigned residues). A PDB call has no record: `prepare` and `collect` read the input PDB
+  when the call fixes or redesigns residues, and `collect` states the positions in
   `metadata["fixed_positions"]` (`{"A": [[0, "A1"], ...]}`, absent when none), which the
   view reads back; a result without it, as from a call without residue selectors, carries
   no positions to check. A shape that is not that mapping raises `ValueError`.
@@ -481,7 +481,16 @@ A protein residue without a CA atom, or with a CA atom of occupancy 0 (or one on
 location ProDy does not keep), is not in a FASTA sequence, so a chain that has one cannot be
 placed on residues. Only the chains the stated selectors need are placed. A designed chain
 that a selector names (the chain is the first character of its residue names) is placed, and a
-call that cannot place it is refused: an mmCIF call by `prepare` and a PDB call by `collect`.
+call that cannot place it is refused by `prepare`, before the native run: the numbering table
+comes from the input structure alone (the PDB as ProDy reads it, or the converted mmCIF), so
+no draw could change that. For a PDB call `prepare` reads the input file, which it never
+changes, when `fixed_residues` or `redesigned_residues` is stated; the error reads "Residue
+selectors cannot be checked in the draws: <the reason `collect` would give> (the input PDB
+decides this, so the call is refused before the native run)". The same holds when the file
+cannot be read as a table (text that is not ASCII, a gzip stream that is not valid, an
+identity that is not one residue). A call without residue selectors is not read and is
+prepared as before.
+
 Any other designed chain is decided by the selector grammar without residues: under
 `fixed_residues` it has no fixed position, and under `redesigned_residues` all its positions
 are fixed, named by their residues when the chain can be placed and labeled `not placed`

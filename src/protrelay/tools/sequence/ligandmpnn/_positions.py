@@ -294,12 +294,46 @@ def mask_from_record(record: Any) -> Mask:
     )
 
 
+def _read_pdb_call(
+    path: Path, designed: Sequence[str], fixed: Sequence[str], redesigned: Sequence[str]
+) -> tuple[tuple[tuple[str, str], ...], FixedPositions]:
+    """The sequences and the fixed positions of a PDB call, read the way LigandMPNN reads the PDB.
+
+    This is the one placement of a PDB call: `check_pdb_selectors` runs it before the native run
+    and `mask_from_request` after it, from the input PDB and the selectors alone.
+    """
+    numbering, sequences = read_numbering(path, altloc=VENDOR_ALTLOC)
+    return sequences, locate(numbering, sequences, designed, fixed, redesigned)
+
+
+def check_pdb_selectors(
+    path: Path, designed: Sequence[str], fixed: Sequence[str], redesigned: Sequence[str]
+) -> None:
+    """Refuse a PDB call whose stated selectors cannot be placed, before the native run.
+
+    The numbering table of a PDB call comes from the input PDB alone, so whether the selectors
+    can be placed on residues is known when the call is prepared: `collect` would refuse every
+    draw of a call that cannot (a selector names a chain with a protein residue that has no CA
+    atom of occupancy above 0, which LigandMPNN does not read, or the file cannot be read as a
+    table). Raises `ValueError` with the text `collect` would give, and says that the call is
+    refused before the run.
+    """
+    try:
+        _read_pdb_call(path, designed, fixed, redesigned)
+    except ValueError as error:
+        raise ValueError(
+            f"Residue selectors cannot be checked in the draws: {error} (the input PDB decides "
+            "this, so the call is refused before the native run)"
+        ) from None
+
+
 def mask_from_request(settings: Mapping[str, Any]) -> Mask | None:
     """The mask of a call without a record (a PDB backbone), or None when it has no selectors.
 
     A call that fixes or redesigns residues is read from its input PDB, whose digest must be
     the one `prepare` recorded, the way LigandMPNN reads it (`altloc="prody"`); a call without
-    residue selectors needs no placement.
+    residue selectors needs no placement. `check_pdb_selectors` refuses, at `prepare`, a call
+    whose file this cannot place.
     """
     resident = settings.get("resident")
     request = resident.get("request") if isinstance(resident, Mapping) else None
@@ -312,13 +346,10 @@ def mask_from_request(settings: Mapping[str, Any]) -> Mask | None:
     path = Path(request["input"])
     if file_digest(path) != settings.get("backbone_sha256"):
         raise PositionError("The input structure changed after preparation")
-    numbering, sequences = read_numbering(path, altloc=VENDOR_ALTLOC)
     designed = tuple(str(request["chains_to_design"]).split(","))
+    sequences, held = _read_pdb_call(path, designed, fixed, redesigned)
     return Mask(
-        tuple(sorted(chain for chain, _ in sequences)),
-        tuple(sorted(sequences)),
-        designed,
-        locate(numbering, sequences, designed, fixed, redesigned),
+        tuple(sorted(chain for chain, _ in sequences)), tuple(sorted(sequences)), designed, held
     )
 
 

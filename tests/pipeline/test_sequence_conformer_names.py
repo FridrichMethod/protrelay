@@ -215,6 +215,7 @@ MIXED = [
 
 @pytest.mark.parametrize("kind", MIXED)
 def test_a_layout_the_table_cannot_hold_as_one_residue_stays_refused(tmp_path, selection, kind):
+    """The table raises, so `prepare` refuses a call that states selectors before the native run."""
     items, error = mixed(selection, kind)
     path = selection.write_conformers(
         tmp_path / "s.pdb",
@@ -222,9 +223,10 @@ def test_a_layout_the_table_cannot_hold_as_one_residue_stays_refused(tmp_path, s
     )
     with pytest.raises(StructureConversionError, match=error):
         read_numbering(path, altloc=_structure.VENDOR_ALTLOC)
-    call = Call(selection, tmp_path, items, fixed_residues=["A1"])
-    result = call.collect("AGSVL", "AGSVL")
-    assert result.state == "failed" and re.search(error, result.metadata["reason"]), result.metadata
+    with pytest.raises(ValueError, match="cannot be checked in the draws") as refusal:
+        Call(selection, tmp_path, items, fixed_residues=["A1"])
+    assert re.search(error, str(refusal.value)), str(refusal.value)
+    assert "refused before the native run" in str(refusal.value)
 
 
 @pytest.mark.parametrize("kind", MIXED)

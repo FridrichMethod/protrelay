@@ -386,12 +386,6 @@ def test_a_residue_the_vendor_drops_in_a_designed_chain_still_cannot_be_placed(
     write = selection.write_pdb if kind == "pdb" else selection.write_cif
     path = write(tmp_path / f"holey.{'pdb' if kind == 'pdb' else 'cif'}", rows)
     selection.edit_ca(path, "A", 2, 0.0)
-    if kind == "cif":
-        with pytest.raises(ValueError, match="cannot be checked in the draws.*Chain A has 4"):
-            selection.prepare(tmp_path, str(path), plan=ONE, fixed_residues=["A4"])
-    else:
-        invocation = selection.prepare(tmp_path, str(path), plan=ONE, fixed_residues=["A4"])
-        refused(
-            selection.collect(invocation, "ASV", [["WSV"]], temperature=0.1),
-            "Chain A has 4 protein residues in the numbering table but 3 in the native sequence",
-        )
+    with pytest.raises(ValueError, match="cannot be checked in the draws.*Chain A has 4") as error:
+        selection.prepare(tmp_path, str(path), plan=ONE, fixed_residues=["A4"])
+    assert ("refused before the native run" in str(error.value)) == (kind == "pdb")

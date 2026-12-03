@@ -122,20 +122,20 @@ def test_microheterogeneity_is_read_from_the_a_conformer_whatever_the_file_order
 
 
 def test_a_ca_atom_on_another_altloc_leaves_a_residue_the_call_cannot_place(tmp_path, selection):
-    """The vendor reads no CA for A3, so it is no FASTA position and the table cannot place it."""
+    """The vendor reads no CA for A3, so it is no FASTA position and the table cannot place it.
+
+    The input PDB decides it, so `prepare` refuses the call before the native run.
+    """
     backbone = selection.conformer(" ", 1.0, ("N", "C", "O"))
     ca = selection.conformer("B", 1.0, ("CA",))
-    call = Call(
-        selection,
-        tmp_path,
-        "pdb",
-        {3: [residue(3, "SER", backbone[:1], ca, backbone[1:])]},
-        fixed_residues=["A1"],
-    )
-    refused(
-        call.collect("AGVL", "WGVL"),
+    items = {3: [residue(3, "SER", backbone[:1], ca, backbone[1:])]}
+    with pytest.raises(ValueError, match="cannot be checked in the draws") as error:
+        Call(selection, tmp_path, "pdb", items, fixed_residues=["A1"])
+    for fragment in (
         "Chain A has 5 protein residues in the numbering table but 4 in the native sequence",
-    )
+        "refused before the native run",
+    ):
+        assert fragment in str(error.value), str(error.value)
 
 
 def test_a_conformer_pair_on_a_and_b_is_read_from_a_in_either_order(tmp_path, selection):

@@ -32,7 +32,7 @@ import gemmi
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
 from protrelay.contracts.roles import OUTPUT_MODES
 
-from ._positions import locate
+from ._positions import check_pdb_selectors, locate
 from ._structure import (
     ALTLOC_POLICIES,
     CHAIN_CHARACTERS,
@@ -879,7 +879,9 @@ def prepare_backbone(
 ) -> PreparedBackbone:
     """The PDB LigandMPNN reads for `backbone` and the selectors in its terms.
 
-    A PDB backbone is returned as it is with the selectors unchanged. A CIF backbone is
+    A PDB backbone is returned as it is with the selectors unchanged; when it states residue
+    selectors the file is read, not changed, and a call whose selectors cannot be placed on the
+    residues LigandMPNN reads is refused (`check_pdb_selectors`). A CIF backbone is
     converted into `directory` under the `structure` policies of `spec`, its selectors are
     translated (`structure.selectors` names the author or label scheme) and the conversion
     record is written to `directory`. `backbone_origin` states what the file is and
@@ -892,6 +894,8 @@ def prepare_backbone(
     if not cif:
         if "structure" in spec:
             raise ValueError("The structure conversion parameters apply to an mmCIF backbone only")
+        if fixed or redesigned:
+            check_pdb_selectors(backbone, chains, fixed, redesigned)
         return PreparedBackbone(backbone, chains, fixed, redesigned, {})
     return _convert(backbone, directory, spec, origin, chains, fixed, redesigned)
 

@@ -133,20 +133,18 @@ def test_a_designed_chain_no_selector_names_is_fixed_whole_under_redesigned_resi
         (["A", "B"], {"redesigned_residues": ["A3", "B1"]}),
     ],
 )
-def test_a_selector_that_names_the_chain_with_a_missing_ca_is_still_refused(
+def test_a_selector_that_names_the_chain_with_a_missing_ca_is_refused_by_prepare(
     tmp_path, selection, kind, chains, selectors
 ):
-    """Positions of A cannot be placed on residues, and a selector needs them: refused as before."""
-    if kind == "cif":
-        with pytest.raises(
-            ValueError, match="Residue selectors cannot be checked in the draws"
-        ) as e:
-            Call(selection, tmp_path, kind, chains, **selectors)
-        assert COUNT in str(e.value)
-    else:
-        call = Call(selection, tmp_path, kind, chains, **selectors)
-        native = "ASV:LGW"
-        refused(call.collect(native), COUNT)
+    """Positions of A cannot be placed on residues and a selector needs them: `prepare` refuses.
+
+    The numbering table comes from the input structure, so a PDB call is refused before the
+    native run as an mmCIF call is; the text of a PDB call says so.
+    """
+    with pytest.raises(ValueError, match="Residue selectors cannot be checked in the draws") as e:
+        Call(selection, tmp_path, kind, chains, **selectors)
+    assert COUNT in str(e.value)
+    assert ("refused before the native run" in str(e.value)) == (kind == "pdb")
 
 
 def test_the_unnamed_chains_keep_their_residue_names_when_they_can_be_placed(
