@@ -421,7 +421,7 @@ def boltzgen(tmp_path):
         return document
 
     def shard(document, *roles, inline=None):
-        files = {"spec": nested, "a": structure}
+        files = {"spec": nested, "a": structure, "txt": tmp_path / "spec.txt"}
         spec = {
             "native": inline or {"$artifact": "doc"},
             "runtime": {},
@@ -484,21 +484,63 @@ def test_an_inline_document_follows_a_specification_it_references(boltzgen):
     assert [(r["field"], r["role"]) for r in rows] == [("native.entities[0].file.path>path", "a")]
 
 
-def test_every_element_of_a_list_is_followed_by_its_own_suffix(boltzgen):
+# parse_file (schema.py:1952-1966) opens ``random.choice(path)`` of a list as YAML whatever its
+# suffix, and takes the ``path`` of that document as the structure; a suffix test applies to a
+# plain string only.
+def test_every_element_of_a_list_is_a_specification_whatever_its_suffix(boltzgen):
     root, structure, write_nested, native, shard = boltzgen
-    document = native([str(write_nested(str(structure))), str(structure)])
-    agree(outcomes(shard(document, "spec", "a"), root), accepted=True)
-    rows = [r for r in input_evidence(shard(document, "spec", "a"))["slots"]]
-    assert [(r["field"], r["role"]) for r in rows if r.get("document") == "spec"] == [
-        ("native.entities[1].file.path[0]>path", "a")
-    ]
-    assert [r["field"] for r in rows if r.get("document") == "doc"] == [
-        "native.entities[1].file.path[0]",
-        "native.entities[1].file.path[1]",
-    ]
-    undeclared = shard(document, "spec")
-    found = outcomes(undeclared, root)
+    text = root / "spec.txt"
+    text.write_text(yaml.safe_dump({"path": str(structure)}))
+    for elements in ([str(text)], [str(write_nested(str(structure))), str(text)]):
+        document = native(elements)
+        found = outcomes(shard(document, "txt", "spec"), root)
+        agree(found, accepted=False)
+        assert all(
+            "Unbound scientific file input" in t and str(structure) in t for t in found.values()
+        ), found
+        both = shard(document, "txt", "spec", "a")
+        agree(outcomes(both, root), accepted=True)
+        rows = [r for r in input_evidence(both)["slots"] if r.get("document") in {"spec", "txt"}]
+        assert {(r["document"], r["role"], r["kind"]) for r in rows} == {
+            ("txt", "a", "structure"),
+            *({("spec", "a", "structure")} if len(elements) == 2 else set()),
+        }
+        assert [r["field"] for r in rows if r["document"] == "txt"] == [
+            f"native.entities[1].file.path[{len(elements) - 1}]>path"
+        ]
+        assert listed(both) == []
+
+
+def test_a_list_of_plain_structures_is_refused_as_the_vendor_fails_on_it(boltzgen):
+    """Every element is opened as YAML, so a structure file in a list is no specification."""
+    root, structure, write_nested, native, shard = boltzgen
+    for elements in ([str(structure)], [str(write_nested(str(structure))), str(structure)]):
+        found = outcomes(shard(native(elements), "spec", "a"), root)
+        agree(found, accepted=False)
+        assert all(
+            "unparseable" in text and "YAML specification" in text and "file.path[" in text
+            for text in found.values()
+        ), found
+
+
+def test_a_list_element_that_is_a_reference_is_followed_in_an_inline_document(boltzgen):
+    root, structure, _, _, shard = boltzgen
+    text = root / "spec.txt"
+    text.write_text(yaml.safe_dump({"path": str(structure)}))
+    inline = {"entities": [{"file": {"path": [{"$artifact": "txt"}]}}]}
+    found = outcomes(shard(None, "txt", inline=inline), root)
     agree(found, accepted=False)
+    assert all("entities[0].file.path[0]>path" in text for text in found.values()), found
+    agree(outcomes(shard(None, "txt", "a", inline=inline), root), accepted=True)
+
+
+def test_a_scalar_path_is_followed_by_its_suffix_only(boltzgen):
+    """A plain string is a specification exactly when it ends in .yaml or .yml (the vendor)."""
+    root, structure, _, native, shard = boltzgen
+    document = native(str(structure))
+    agree(outcomes(shard(document, "a"), root), accepted=True)
+    rows = input_evidence(shard(document, "a"))["slots"]
+    assert not [r for r in rows if r.get("document") == "a"]
 
 
 def test_the_files_a_specification_names_are_followed_once(boltzgen):

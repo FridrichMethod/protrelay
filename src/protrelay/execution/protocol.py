@@ -284,19 +284,29 @@ class _Named(NamedTuple):
     inspection: tuple | None = None
 
 
-def _followed(slot, path):
-    """Whether the file ``path`` bound at ``slot`` is a specification that the tool reads again."""
-    return slot.include is not None and Path(path).suffix.lower() in slot.include.suffixes
+def _followed(slot, file, located):
+    """Whether the file ``file`` bound at ``slot`` (located at ``located``) is a specification.
+
+    The tool reads a file again by its suffix, and every element of a list of files whatever its
+    suffix when the slot's ``Include.elements`` says so.
+    """
+    include = slot.include
+    if include is None:
+        return False
+    return (include.elements and slot.is_element(located)) or (
+        Path(file).suffix.lower() in include.suffixes
+    )
 
 
-def _inspect_included(slot, role, declared, show, *, strict):
+def _inspect_included(slot, role, declared, show, *, strict, element=False):
     """Read the included specification ``role`` of ``slot`` and list the file its root names.
 
     Returns ``((reason, unread), rows)``: ``reason`` is empty when the file was read (else see
     ``_read_document``), ``unread`` the strings of its content that nothing reads, and ``rows``
     the ``_Named`` file it names. All paths are relative to the specification file, behind
     ``INCLUDED``; ``show`` renders a path relative to the file's slot value in a message.
-    The tool follows an inclusion once, so the file it names is not read again.
+    The tool follows an inclusion once, so the file it names is not read again. ``element`` marks
+    an element of a list, which the tool opens as a YAML specification whatever its suffix.
     """
     file = declared.files[role]
     content, reason, detail = _read_document(file, declared.digests.get(role), "yaml")
@@ -304,6 +314,11 @@ def _inspect_included(slot, role, declared, show, *, strict):
         raise ValueError(
             f"Document {role!r} at {show(())} cannot be inspected: {reason}"
             + (f" ({detail})" if detail else "")
+            + (
+                "; the tool opens every element of a list as a YAML specification"
+                if element
+                else ""
+            )
         )
     if reason:
         return (reason, []), []
@@ -373,13 +388,14 @@ def _named_files(
             if isinstance(value, str):
                 role = owner(path, value)
                 found[path] = (slot.kind, role, None)
-                if follow and _followed(slot, declared.files[role]):
+                if follow and _followed(slot, declared.files[role], path):
                     inspected[path] = _inspect_included(
                         slot,
                         role,
                         declared,
                         lambda sub, path=path: show((*path, *sub)),
                         strict=strict,
+                        element=slot.is_element(path),
                     )
             elif _is_artifact(value):
                 # The adapter verifies the file against the digest this document states.
@@ -493,6 +509,7 @@ def _document_files(tool, slot, base, scope, role, path, digest, declared, *, st
             declared,
             lambda sub: f"{scope} {_render((*base, *sub))}",
             strict=strict,
+            element=slot.is_element(base),
         )
         return rows, unread, reason
     content, reason, detail = _read_document(
@@ -593,7 +610,7 @@ def _bind_spec(tool, spec, table, scope, evidence, files=None):
             }
             evidence.append(row)
             if files is not None and (
-                slot.kind == "document" or _followed(slot, files[role]["path"])
+                slot.kind == "document" or _followed(slot, files[role]["path"], path)
             ):
                 named, unread, reason = _document_files(
                     tool,
@@ -694,7 +711,7 @@ def check_bound_spec(tool, spec, roles):
                 role = value["$artifact"]
                 if not _declares(roles, role):
                     raise _undeclared_role(role, f"specification {_render(path)}", roles)
-                if slot.kind == "document" or _followed(slot, roles[role]):
+                if slot.kind == "document" or _followed(slot, roles[role], path):
                     declared = declared or _Declared({r: str(p) for r, p in roles.items()})
                     _document_files(
                         tool,

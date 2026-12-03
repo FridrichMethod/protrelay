@@ -502,27 +502,37 @@ def test_boltzgen_reads_a_file_or_a_list_of_files_from_each_entity(tmp_path):
 
     one = shard(document("one.yaml", str(first)), [declared("a", first)])
     agree(outcomes(one, tmp_path), accepted=True)
+    # The vendor opens every element of a list as a YAML specification (parse_file takes
+    # random.choice(path) through yaml.safe_load whatever its suffix), so a list names specifications
+    # and each one names its structure; a plain structure file in a list fails in the vendor.
+    spec_a, spec_b = tmp_path / "spec_a.yaml", tmp_path / "spec_b.txt"
+    for spec, target in ((spec_a, first), (spec_b, second)):
+        spec.write_text(yaml.safe_dump({"path": str(target)}))
+    listed_files = [str(spec_a), str(spec_b)]
+    everything = [declared("sa", spec_a), declared("sb", spec_b)]
     both = shard(
-        document("two.yaml", [str(first), str(second)]),
-        [declared("a", first), declared("b", second)],
+        document("two.yaml", listed_files),
+        [*everything, declared("a", first), declared("b", second)],
     )
     agree(outcomes(both, tmp_path), accepted=True)
-    rows = [r for r in input_evidence(both)["slots"] if r.get("document") == "doc"]
-    assert [(r["field"], r["role"]) for r in rows] == [
-        ("native.entities[1].file.path[0]", "a"),
-        ("native.entities[1].file.path[1]", "b"),
+    rows = [r for r in input_evidence(both)["slots"] if r.get("document") in {"doc", "sa", "sb"}]
+    assert sorted((r["document"], r["field"], r["role"]) for r in rows) == [
+        ("doc", "native.entities[1].file.path[0]", "sa"),
+        ("doc", "native.entities[1].file.path[1]", "sb"),
+        ("sa", "native.entities[1].file.path[0]>path", "a"),
+        ("sb", "native.entities[1].file.path[1]>path", "b"),
     ]
     second.write_text("data_b\n# changed\n")
     changed = shard(
-        document("two.yaml", [str(first), str(second)]),
-        [declared("a", first), declared("b", second)],
+        document("two.yaml", listed_files),
+        [*everything, declared("a", first), declared("b", second)],
     )
     assert task_identity(changed) != task_identity(both)
-    # An element no input declares is refused at its own index.
-    partial = shard(document("two.yaml", [str(first), str(second)]), [declared("a", first)])
+    # A specification whose structure no input declares is refused at its own index.
+    partial = shard(document("two.yaml", listed_files), [*everything, declared("a", first)])
     found = outcomes(partial, tmp_path)
     agree(found, accepted=False)
-    assert all("entities[1].file.path[1]" in t for t in found.values()), found
+    assert all("entities[1].file.path[1]>path" in t for t in found.values()), found
     assert [r["field"] for r in listed(both)] == ["native.note"]
 
 

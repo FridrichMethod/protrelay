@@ -155,7 +155,10 @@ the adapter reads: it is never refused, appears in `paths_named_inside_bound_doc
 with the reason `named_not_read`, and preflight reports one `path_named_not_read` info
 diagnostic per document (a contract that carries the path of its source at another site, a
 `project_folder` the adapter overwrites, a note such as `see paper.txt`). A BoltzGen `file.path`
-that ends in `.yaml` or `.yml` is a specification of its own, which the vendor parses once and
+that is one string ending in `.yaml` or `.yml`, and every element of a `file.path` that is a list
+whatever its suffix (the vendor opens each element of a list as YAML without a suffix test, so a
+plain structure file in a list fails there and is refused here as an unparseable specification),
+is a specification of its own, which the vendor parses once and
 whose `path` it takes as the structure. That file is read under the same rules (YAML, the size
 bound, the outcomes for a file the host does not hold) and the one file it names is a row
 of its own, in the field `native.entities[1].file.path>path`, bound by role and digest like the

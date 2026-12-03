@@ -31,7 +31,9 @@ DECLARATION = Declaration(
     # The design specification names its structures at entities[].file.path, one file or a
     # list of files, resolved against the staged copy of the document. A named file may itself
     # be a specification: parse_file (schema.py) reads it with yaml.safe_load and takes its
-    # ``path`` as the structure, once and no further, so that file is a read slot too.
+    # ``path`` as the structure, once and no further, so that file is a read slot too. It does so
+    # for a file whose suffix is .yaml or .yml and for every element of a list whatever its suffix
+    # (it opens ``random.choice(path)`` of a list as YAML without a suffix test).
     inputs=(
         FileSlot("native", "document", (".yaml", ".yml", ".json"), inline=True, parse="yaml"),
         FileSlot(
@@ -41,7 +43,7 @@ DECLARATION = Declaration(
             "many",
             optional=True,
             lists=True,
-            include=Include((".yaml", ".yml"), "path"),
+            include=Include((".yaml", ".yml"), "path", elements=True),
         ),
     ),
     model=(

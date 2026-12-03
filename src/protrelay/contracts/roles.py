@@ -104,11 +104,14 @@ class Include:
 
     A file of the slot whose suffix is in ``suffixes`` is a YAML document (``yaml.safe_load``)
     that the tool reads again: ``field`` of its root is a file of the slot's kind. That file is
-    read as a structure and not followed again, so the inclusion is one level deep.
+    read as a structure and not followed again, so the inclusion is one level deep. With
+    ``elements`` the tool reads every element of a list of files that way whatever its suffix
+    (it tests the suffix of a single file only).
     """
 
     suffixes: tuple[str, ...] = (".yaml", ".yml")
     field: str = "path"
+    elements: bool = False
 
     def __post_init__(self):
         if not self.suffixes or any(not re.fullmatch(r"\.[a-z0-9]+", f) for f in self.suffixes):
@@ -224,6 +227,13 @@ class FileSlot:
 
         self.rewrite(spec, collect)
         return found
+
+    def is_element(self, path: tuple) -> bool:
+        """Whether the located ``path`` is an element of a list of files (a ``lists`` slot)."""
+        depth = sum(
+            2 if part.endswith("[]") and part != "[]" else 1 for part in _segments(self.field)
+        )
+        return self.lists and len(path) == depth + 1
 
     def named(self, content: Any) -> list[tuple[tuple, str]]:
         """Return ``(path, name)`` for every name that the document ``content`` states.
