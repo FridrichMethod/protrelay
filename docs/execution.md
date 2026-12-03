@@ -88,7 +88,8 @@ the file with its declared `sha256` reads it as the adapter does (`FileSlot.pars
 BindCraft2, PXDesign, RFD4 and BioEmu2, whatever the suffix, and YAML for BoltzGen), at most
 `protocol.MAX_DOCUMENT_BYTES` (32 MiB; an RFD4 contract takes about 2 KB per residue). The
 authoritative set of files is what the adapter reads: the nested slots of its declaration,
-`native.targets[].target_path` of BindCraft2, `native.entities[].file.path` of BoltzGen (a
+`native.targets[].target_path`, `native.binder_scaffold` and the `scaffold` parameter of each
+filter (`native.filters.*.params.scaffold`) of BindCraft2, `native.entities[].file.path` of BoltzGen (a
 file or a list of files), `native[].condition.structure_file` of PXDesign and
 `source_spec.*.input` of RFD4. Each value there must equal the `path` of exactly one declared
 input, or be a `{role, path, sha256}` mapping that the adapter verifies against the digest the

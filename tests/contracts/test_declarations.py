@@ -80,6 +80,15 @@ EXPECTED = {
     "bindcraft2": (
         ("native", "document", (".json",), "one", False, True),
         ("native.targets[].target_path", "structure", (".pdb", ".cif"), "many", True, False),
+        ("native.binder_scaffold", "structure", (".pdb", ".cif"), "one", True, False),
+        (
+            "native.filters.*.params.scaffold",
+            "structure",
+            (".pdb", ".cif"),
+            "many",
+            True,
+            False,
+        ),
     ),
     "boltzgen": (
         ("native", "document", (".yaml", ".yml", ".json"), "one", False, True),

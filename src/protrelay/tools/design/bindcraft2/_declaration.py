@@ -9,13 +9,26 @@ from protrelay.contracts.roles import (
     SettingField,
 )
 
-# Targets are named inside the native settings object, which is a file or an inline document.
+# The native settings object is a file or an inline document. The vendor opens three kinds of
+# its fields as structure files: each target (settings.py read_settings and
+# resolve_prepared_states), the binder scaffold (BinderSettings, resolved against the settings
+# file) and the ``scaffold`` parameter of the two scaffold filters (filters.py
+# scaffold_framework_correspondence). Every other field is a number, a name, a chain or residue
+# selection, an output location the adapter overrides, or the name of a preset the vendor ships.
 DECLARATION = Declaration(
     "bindcraft2",
     inputs=(
         FileSlot("native", "document", (".json",), inline=True, parse="json"),
         FileSlot(
             "native.targets[].target_path",
+            "structure",
+            (".pdb", ".cif"),
+            "many",
+            optional=True,
+        ),
+        FileSlot("native.binder_scaffold", "structure", (".pdb", ".cif"), optional=True),
+        FileSlot(
+            "native.filters.*.params.scaffold",
             "structure",
             (".pdb", ".cif"),
             "many",
