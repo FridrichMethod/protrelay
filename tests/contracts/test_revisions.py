@@ -498,7 +498,7 @@ def test_a_broken_packaged_lock_fails_closed(monkeypatch, tmp_path, fresh_cache)
 def test_stdlib_only_registry_resolves_in_an_isolated_interpreter():
     """Selecting a revision needs neither numpy, gemmi, rdkit nor yaml, and no adapter package."""
     root = Path(revisions.__file__).resolve().parents[1]
-    sha = "9d0d9c975178074c1ce722d2d6eefac8b7057062"
+    sha = "c6e3cdb41795fed8948e68999991c8779a642131"
     child = """
 import json, sys
 for name in ("numpy", "gemmi", "rdkit", "yaml", "Bio", "scipy", "torch"):
@@ -528,7 +528,7 @@ print(json.dumps({
     assert done.returncode == 0, done.stderr
     record = json.loads(done.stdout)
     assert Path(record["origin"]).resolve() == Path(revisions.__file__).resolve()
-    assert record["opendde"] == ["v1.2.0", sha, ["opendde_v1"]]
+    assert record["opendde"] == ["v2.0.0-2-gc6e3cdb", sha, ["opendde_v2", "opendde_v1"]]
     assert record["bioemu2"] == "8d4a2b7238716a94543ceaf411dfe32f99c1ae7c"
     assert record["guarded"] == "src/boltzgen"
     assert record["colabfold"] is None
@@ -537,20 +537,20 @@ print(json.dumps({
 
 # Every registered revision, by (tool label, source sha): its id and the sha256 of its
 # canonical entry, json.dumps(entry, sort_keys=True, separators=(",", ":")). The table is
-# append-only and complete: registering a revision adds one row per tool label that reads the
-# lock, and no row is ever changed or removed.
+# complete: a revision has one row per tool label that reads its lock, a row is never edited,
+# and upgrading a tool replaces its rows.
 FROZEN_REVISIONS = {
-    ("rfd4", "834392d06fd78883edb2b4ef358abdbbc39f3dd6"): (
-        "v0.0.3-22-g834392d",
-        "dd6f3822f075f1d48b847c892409a27f91902b1a877f30f258f422fa4f205bd3",
+    ("rfd4", "db115afc6ebd9e00157e22151dda3dea94b8f183"): (
+        "v0.0.3-26-gdb115af",
+        "89ed4f4b16d9abe2b586fb120e52551de065ea7b130f35142a54ea7a80ba0b09",
     ),
-    ("bindcraft2", "8c1a858fdc1bfc94c60846ff11a0d01c9aa44136"): (
-        "v1.0.4-4-g8c1a858",
-        "eb91882c89f8a512cf95516539a4e8b49e86a5676e928675c15737a6f38fbd3e",
+    ("bindcraft2", "b972681f4910fd4e343f06b70d6b86cde0b22896"): (
+        "v1.0.4-5-gb972681",
+        "e34ddad3e8a3be08a0203c8f25426d55493799b8909732311d2aed6c819d4803",
     ),
-    ("boltzgen", "bbf7e8ff0011620d8d3529f3b931af2d7d7fc8ce"): (
-        "v0.3.2-150-gbbf7e8f",
-        "96ad2061a91e599addfe7a0f3ca602a89328ceb4edfe604ff5127c641c13d334",
+    ("boltzgen", "6472b44e8072187e6eaa51271ae6838245206013"): (
+        "v0.3.2-153-g6472b44",
+        "ccdc91c624ce837b01919386628481893918604628acd07257abefbaf5ca3ea5",
     ),
     ("pxdesign", "f788441313c84c3074fe9596ac2433f96b15c763"): (
         "gf788441",
@@ -560,13 +560,13 @@ FROZEN_REVISIONS = {
         "g26ec57a",
         "ef872a6c3d799adb6b91596236891a1ff29e41e81b39bf11562af6aba5ebd84a",
     ),
-    ("esmfold2-fast", "8f0834cbc350aeaf507f755475873f7c61fa44a1"): (
-        "v3.4.2",
-        "cf0cb0cc6b12841692b93ea3924a47a6b74bf20597d3f9977e9609a09c1b2d5e",
+    ("esmfold2-fast", "42fc6babbfe499aeb42beaba232376d4e811bd71"): (
+        "v3.5.0",
+        "c843423d4e40fdf77765327811464734f7b0184a394d6707b8ed5724219c2a0c",
     ),
-    ("esmfold2-full", "8f0834cbc350aeaf507f755475873f7c61fa44a1"): (
-        "v3.4.2",
-        "cf0cb0cc6b12841692b93ea3924a47a6b74bf20597d3f9977e9609a09c1b2d5e",
+    ("esmfold2-full", "42fc6babbfe499aeb42beaba232376d4e811bd71"): (
+        "v3.5.0",
+        "c843423d4e40fdf77765327811464734f7b0184a394d6707b8ed5724219c2a0c",
     ),
     ("boltz", "b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc"): (
         "v2.2.1-6-gb1ebfc4",
@@ -576,39 +576,39 @@ FROZEN_REVISIONS = {
         "v2.0.0-14-g85767b8",
         "a0fa005f69fe051cce2faef89007066bca7562a26aa68129161cf885906dfa61",
     ),
-    ("opendde", "9d0d9c975178074c1ce722d2d6eefac8b7057062"): (
-        "v1.2.0",
-        "31cd83000cad911407b41ad18abb7d531dad30377be738aae0d3c8e219afd30a",
+    ("opendde", "c6e3cdb41795fed8948e68999991c8779a642131"): (
+        "v2.0.0-2-gc6e3cdb",
+        "1f90fb840aca36d0961f027d37b36da75f7ed46da5d1a183b1050210d2e3cbdb",
     ),
     ("bioemu2", "8d4a2b7238716a94543ceaf411dfe32f99c1ae7c"): (
         "v0.1.0rc0-14-g8d4a2b7",
         "bfcd7163f2fb654afb7db070ce732835cb7166d788bc87450e7e7e130b156576",
     ),
-    ("esm3dg", "c55db530f67dcaefb083954750af66212e4da76b"): (
-        "gc55db53",
-        "2ed4e9429ce8d71f9fffe5ebee69cca439260e988a4c372f502e8e21d161a580",
+    ("esm3dg", "ace72f01697bb0cb841326f040e804a2811fd747"): (
+        "gace72f0",
+        "98f648cab7378a5eb1cc20922f026897151e5c0ef51efe1d92534e66b585c1a8",
     ),
-    ("saprotdg", "c55db530f67dcaefb083954750af66212e4da76b"): (
-        "gc55db53",
-        "2ed4e9429ce8d71f9fffe5ebee69cca439260e988a4c372f502e8e21d161a580",
+    ("saprotdg", "ace72f01697bb0cb841326f040e804a2811fd747"): (
+        "gace72f0",
+        "98f648cab7378a5eb1cc20922f026897151e5c0ef51efe1d92534e66b585c1a8",
     ),
 }
 
-# The first registered revision of each tool label. The tables below freeze its values.
+# The registered revision of each tool label. The tables below freeze its values.
 HISTORY = {
-    "rfd4": ("v0.0.3-22-g834392d", "834392d06fd78883edb2b4ef358abdbbc39f3dd6"),
-    "bindcraft2": ("v1.0.4-4-g8c1a858", "8c1a858fdc1bfc94c60846ff11a0d01c9aa44136"),
-    "boltzgen": ("v0.3.2-150-gbbf7e8f", "bbf7e8ff0011620d8d3529f3b931af2d7d7fc8ce"),
+    "rfd4": ("v0.0.3-26-gdb115af", "db115afc6ebd9e00157e22151dda3dea94b8f183"),
+    "bindcraft2": ("v1.0.4-5-gb972681", "b972681f4910fd4e343f06b70d6b86cde0b22896"),
+    "boltzgen": ("v0.3.2-153-g6472b44", "6472b44e8072187e6eaa51271ae6838245206013"),
     "pxdesign": ("gf788441", "f788441313c84c3074fe9596ac2433f96b15c763"),
     "ligandmpnn": ("g26ec57a", "26ec57ac976ade5379920dbd43c7f97a91cf82de"),
-    "esmfold2-fast": ("v3.4.2", "8f0834cbc350aeaf507f755475873f7c61fa44a1"),
-    "esmfold2-full": ("v3.4.2", "8f0834cbc350aeaf507f755475873f7c61fa44a1"),
+    "esmfold2-fast": ("v3.5.0", "42fc6babbfe499aeb42beaba232376d4e811bd71"),
+    "esmfold2-full": ("v3.5.0", "42fc6babbfe499aeb42beaba232376d4e811bd71"),
     "boltz": ("v2.2.1-6-gb1ebfc4", "b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc"),
     "protenix": ("v2.0.0-14-g85767b8", "85767b811c40ed46e73a9b39519cf6bfca8701ba"),
-    "opendde": ("v1.2.0", "9d0d9c975178074c1ce722d2d6eefac8b7057062"),
+    "opendde": ("v2.0.0-2-gc6e3cdb", "c6e3cdb41795fed8948e68999991c8779a642131"),
     "bioemu2": ("v0.1.0rc0-14-g8d4a2b7", "8d4a2b7238716a94543ceaf411dfe32f99c1ae7c"),
-    "esm3dg": ("gc55db53", "c55db530f67dcaefb083954750af66212e4da76b"),
-    "saprotdg": ("gc55db53", "c55db530f67dcaefb083954750af66212e4da76b"),
+    "esm3dg": ("gace72f0", "ace72f01697bb0cb841326f040e804a2811fd747"),
+    "saprotdg": ("gace72f0", "ace72f01697bb0cb841326f040e804a2811fd747"),
 }
 CHECKPOINTS = {
     ("opendde", "opendde.pt"): "7b826620390afad877ee2babc6a4d0df81b94d3a0be030959853d6a7da0807cc",
@@ -620,7 +620,7 @@ CHECKPOINTS = {
 BOLTZGEN_GUARDED = {
     "model/modules/utils.py": "4e495117a75f93a2d79b43e53a0192ae5d85946341201bd02fd2216e5d326bfc",
     "model/models/boltz.py": "349dd853fcf06d5816a44ec1b9f86c8f96f471d33a050d4ece1908dd7e2c0109",
-    "data/parse/schema.py": "5cc43df8eed3f6717f79581305d3c6f2c01cc63aededd346c351e808df2c0e0e",
+    "data/parse/schema.py": "d5ed97ccdbe0bf4125ec1c778e934be0882dbec22f0cf9f6ff5afde8ab5a75fb",
     "data/tokenize/tokenizer.py": (
         "1de1517cb927e7f4b10c4199dd25f90b948d0a136db0c16b01f9b000d16fa9b6"
     ),
@@ -643,30 +643,28 @@ BOLTZGEN_GUARDED = {
     "model/loss/diffusion.py": "91a175d7506ab7e435271a9061b3e54e624aa29388265a5ee068495f575409de",
 }
 LIGANDMPNN_DRIVER = "10c588aeb8eb7280289b317bbbc78caab98760c15cf19a4c09517dd8eeeb1bd1"
-ENVIRONMENTS = {"local-blackwell": "locks/local-blackwell", "sherlock-h100": "locks/sherlock-h100"}
+ENVIRONMENTS = {
+    tool: {profile: f"locks/{HISTORY[tool][0]}/{profile}" for profile in ("local-blackwell", "sherlock-h100")}
+    for tool in ("bindcraft2", "rfd4")
+}
 
-# sha256 of json.dumps(old, sort_keys=True, separators=(",", ":")) for the schema 1 file at
+# Tools whose registered revision is still their schema 1 revision. sha256 of
+# json.dumps(old, sort_keys=True, separators=(",", ":")) for the schema 1 file at
 # `git show 75cc0f72:src/protrelay/tools/<family>/<tool>/lock.json`. The schema 2 file minus its
 # schema_version and the per-revision id, adapter_api, guarded_files and environments keys,
 # with tool-level keys merged back into revisions[0], must reproduce exactly that document.
 SCHEMA1_DIGESTS = {
-    "rfd4": "eb2cbbcb15195ee76b6cc0dcc0ae7c8f4e1430d010ea96d28e38fceb41fd4ff2",
-    "bindcraft2": "2922be908260d92cfc0705df71add4212b712ea1452e4723c5ab9fbf79534951",
-    "boltzgen": "61a91c74cd2dc6413e86e415763597612682a1285deb5899401ecf1022437d99",
     "pxdesign": "180c06aa3558d303c86a6f68e448423304097b59919d537c097f021406c81fad",
     "ligandmpnn": "1f75064b41a7cd2a3bc61465c9c4ee5dbd3caba85730d420234a4638195989db",
-    "esmfold2-fast": "6fd00f81563c508f9c32ab26bbe9a1b9c7bcb6ac1098494d7b1522292942c2b0",
     "boltz": "1c6ac6e10b7554247ce4c9075f067395fed691144bbde5f3b2e095d83c759e8e",
     "protenix": "9d6a460c1d4dbfd9edd8d4b5b467d5a006cd45b2224b6fb2efe5d54abb2d3d78",
-    "opendde": "17152a3687e8d2970fbd83cb1790bb2d2ad95843c524baa4d13a12136a14bdf4",
     "bioemu2": "4428a2f503666f2294aff7d27e74dd95e66ee2eef1df707bcac67732dde98914",
-    "esm3dg": "966a67170334f23486544063e5c54746a4dce8e3417c6951279da8677a3d6626",
 }
 COLABFOLD_LOCK_SHA256 = "2346400328fcea5bcae4fc61be9aa17c6bcbf6eabd2e557584056dad325db4b4"
 ADDED_KEYS = {"id", "adapter_api", "guarded_files", "environments"}
 FROZEN_LOCK_FILES = {
     ("bindcraft2", "local-blackwell", "resolution.json"): (
-        "5cb51f1d213459bba4deec07807a90110d669dd919f5a595c77cf0d01a5566dd"
+        "a0e41a33fd17db12aec6ae3de046699ee173141c4dd4406d51324ae92033c129"
     ),
     ("bindcraft2", "local-blackwell", "requirements.txt"): (
         "358c1758e5da2422938f11a5bce293498fb6d6089b110d844c0a690f19dfa5be"
@@ -675,7 +673,7 @@ FROZEN_LOCK_FILES = {
         "ac5427d5d5f3f672f965b5c94809950436dfb8ed8bc1e81b9d0139a9060bca35"
     ),
     ("bindcraft2", "sherlock-h100", "resolution.json"): (
-        "107305b6bb120fbe2d041f05db23a45bb25f14672f25c0d35ab8994a2eaaece0"
+        "785e072b20d7fde840534523cb171f80fea9f9dbb0ee87874a41ed95e5da5a4b"
     ),
     ("bindcraft2", "sherlock-h100", "requirements.txt"): (
         "75defccbffa886ece51e61a1f5d075b1697302c9ec37962e1beac969f499b72f"
@@ -684,7 +682,7 @@ FROZEN_LOCK_FILES = {
         "ac5427d5d5f3f672f965b5c94809950436dfb8ed8bc1e81b9d0139a9060bca35"
     ),
     ("rfd4", "local-blackwell", "resolution.json"): (
-        "2e7a691372e5a952342476fe5ad73a2e2204f20d36b23b58bc6bb8effed2aba9"
+        "cba525267aec5c8a7c38d903eaad83a37908ecdf7ce964b7ddafdcc4cf3b7ccc"
     ),
     ("rfd4", "local-blackwell", "requirements.txt"): (
         "123c0cd2b386c8373db7b52b9f82a81dace7033aebb603fc1fe798d9e38be354"
@@ -693,7 +691,7 @@ FROZEN_LOCK_FILES = {
         "ac5427d5d5f3f672f965b5c94809950436dfb8ed8bc1e81b9d0139a9060bca35"
     ),
     ("rfd4", "sherlock-h100", "resolution.json"): (
-        "dc1aab8d7c5b50cf8ceadee809572efff90bee99e5bba123ecdfa2f4fbeddabe"
+        "b8e37350f68d39b62c1779b85349ad7f761e3923a7e9fa2656bc725f1877b2e1"
     ),
     ("rfd4", "sherlock-h100", "requirements.txt"): (
         "4aa4f815fe78e61bcbbe43f2c9437eb22d8d74c97ec791995299439bbb698fd0"
@@ -722,23 +720,23 @@ def registered_revisions():
 
 
 def test_every_registered_revision_is_frozen():
-    """A new revision fails here until its row is appended; an edited one fails for good."""
+    """The table equals the registry: a new, changed or removed revision fails until its row follows."""
     registered = registered_revisions()
     changed = {key for key in FROZEN_REVISIONS.keys() & registered.keys()
                if FROZEN_REVISIONS[key] != registered[key]}
     assert changed == set()
-    assert FROZEN_REVISIONS.keys() - registered.keys() == set(), "a revision was removed"
-    assert registered.keys() - FROZEN_REVISIONS.keys() == set(), "append a FROZEN_REVISIONS row"
+    assert FROZEN_REVISIONS.keys() - registered.keys() == set(), "a frozen row names a revision that is no longer registered; replace the row"
+    assert registered.keys() - FROZEN_REVISIONS.keys() == set(), "add a FROZEN_REVISIONS row for the new revision"
 
 
 @pytest.mark.parametrize("tool", HISTORY)
-def test_registered_history_is_append_only(tool):
+def test_registered_revisions_match_the_history_table(tool):
     identifier, sha = HISTORY[tool]
     registered = lock(tool)
     assert registered.revisions[0].sha == sha
     assert registered.select(sha).id == identifier
     assert registered.by_id(identifier).sha == sha
-    assert registered.select(sha).adapter_api == 1
+    assert registered.select(sha).adapter_api == (2 if tool == "opendde" else 1)
 
 
 def test_registered_checkpoint_digests_are_frozen():
@@ -823,7 +821,7 @@ def test_environment_directories_exist_and_match_their_revision():
                 resolution = json.loads((directory / "resolution.json").read_text())
                 assert resolution["source_sha"] == revision.sha, (tool, name)
     for tool in ("bindcraft2", "rfd4"):
-        assert lock(tool).select(HISTORY[tool][1]).environments == ENVIRONMENTS
+        assert lock(tool).select(HISTORY[tool][1]).environments == ENVIRONMENTS[tool]
 
 
 def test_frozen_environment_bytes_are_unchanged():

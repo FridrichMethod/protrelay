@@ -8,10 +8,17 @@ and a clean checkout at the locked revision.
 
 ```sh
 git clone https://github.com/aurekaresearch/OpenDDE.git "$source"
-git -C "$source" checkout --detach 9d0d9c975178074c1ce722d2d6eefac8b7057062
+git -C "$source" checkout --detach c6e3cdb41795fed8948e68999991c8779a642131
 uv venv --python 3.12 "$prefix"
-uv pip install --python "$prefix" --torch-backend cu126 -e "$source[gpu]"
+# the gpu extra installs opendde-kernel with torch 2.12 and cuEquivariance 0.13
+uv pip install --python "$prefix" -e "$source[gpu]"
 ```
+
+The environment needs Python 3.12 to 3.14 and a host NVIDIA driver that supports CUDA 13. Declare
+`runtime.model_name` to choose the weights: `opendde_v2` (the default when the name is omitted)
+takes `opendde_v2.pt` (general purpose) or `opendde_v2_co.pt` (design optimized), and `opendde_v1`
+takes `opendde.pt` and runs the v1 weights under the v2 code. The `opendde_v2` weights are under
+the OpenDDE-v2 Community License.
 
 Bind the editable checkout via source_dir and source_sha. The native assets mapping identifies checkpoint, ccd_components_file and ccd_components_rdkit_mol_file. Each entry records an absolute path, byte size and SHA256. The driver also accepts an asset_identity JSON receipt and separate absolute path strings per asset. It verifies each identity before importing runner.inference. Bind a git executable and readable checkout metadata inside containers.
 

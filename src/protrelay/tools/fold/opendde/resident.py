@@ -1,9 +1,14 @@
-"""Keep one pinned OpenDDE inference runner across offline, B=1 requests."""
+"""Keep one pinned OpenDDE inference runner across offline, B=1 requests.
+
+Every request runs the native ``run_jobs`` over the one job of its input JSON.
+OpenDDE-Kernel is not activated: ``opendde_kernel_inference_context`` belongs to the native
+``main``, which this resident does not call, so the triangle backend is the one the
+``use_kernels`` policy selects.
+"""
 
 from __future__ import annotations
 
 import importlib
-import os
 import shlex
 from contextlib import nullcontext
 from pathlib import Path
@@ -21,7 +26,6 @@ class Adapter:
         self.binding = _opendde_driver.asset_binding(request["runtime"])
         model_name = request["model"]["name"]
         source = _opendde_driver.verify_binding(self.binding, model_name=model_name)
-        os.environ["OPENDDE_RIGID_CONTACT"] = "off"
         self.native = _opendde_driver.offline_runner(source)
         self.native.init_logging()
         self.selection = None
@@ -65,15 +69,36 @@ class Adapter:
             raise RuntimeError(
                 f"OpenDDE initialized its checkpoint {load.call_count} times"
             )
-        if self.runner.device.type != "cuda" or self.runner.foldcp_config.enabled:
+        if self.runner.device.type != "cuda":
             raise RuntimeError("Resident OpenDDE requires a single CUDA device")
-        # init_env resolves runtime-dependent values once. Length-based mutations by
-        # infer_predict apply to a deep copy for each complex.
-        self.base = self.runner.configs.model_copy(deep=True)
+        if self.runner.model.configs is not self.runner.configs:
+            raise RuntimeError("OpenDDE model and runner no longer share one config object")
         self.initialization_timings = {
             "runner_class": type(self.runner).__name__,
             "checkpoint_loads": load.call_count,
         }
+
+    def _bind_request(self, request):
+        """Point the retained runner at one request and return the configs it runs with."""
+        # The model and featurizer share the runner's config object, so the request fields are
+        # written into it. Every request rewrites each of them, and the native predict sets the
+        # length-based skip_amp fields on every call.
+        configs = self.runner.configs
+        configs.input_json_path = request["input"]
+        configs.dump_dir = request["out"]
+        configs.seeds = [request["seed"]]
+        configs.sample_diffusion.N_sample = request["settings"]["samples_per_seed"]
+        configs.sample_diffusion.guidance["enable"] = request["guided"]
+        self.runner.dumper.base_dir = request["out"]
+        self.runner.error_dir = str(Path(request["out"]) / "ERR")
+        return configs
+
+    def _jobs(self, request):
+        """Return the one native job of a request."""
+        jobs = self.native.load_inference_jobs(request["input"])
+        if len(jobs) != 1:
+            raise RuntimeError(f"OpenDDE expected one job in the input, found {len(jobs)}")
+        return jobs
 
     def predict(self, request):
         """Run the native feature, seed, diffusion and output lifecycle for one owner."""
@@ -81,17 +106,7 @@ class Adapter:
             raise ValueError(
                 "OpenDDE source or asset binding changed in a resident session"
             )
-        configs = self.base.model_copy(deep=True)
-        configs.input_json_path = request["input"]
-        configs.dump_dir = request["out"]
-        configs.seeds = [request["seed"]]
-        configs.sample_diffusion.N_sample = request["settings"]["samples_per_seed"]
-        configs.sample_diffusion.guidance["enable"] = request["guided"]
-        self.runner.update_model_configs(configs)
-        self.runner.init_basics()
-        self.runner.init_dumper(
-            need_atom_confidence=True, sorted_by_ranking_score=False
-        )
+        configs = self._bind_request(request)
         trace = nullcontext(None)
         if self.selection is not None:
             _kernel_policy.bind_resident_selection(self.selection, Path(request["out"]))
@@ -106,17 +121,19 @@ class Adapter:
                 active.watch_forward(type(self.runner), "predict")
             native_forward = self.runner.predict
             features = []
+            jobs = self._jobs(request)
 
             def observed(data):
                 dimensions = {
                     key: int(data[key])
                     for key in ("N_asym", "N_token", "N_atom", "N_msa")
                 }
-                features.append({"sample_name": str(data["sample_name"]), **dimensions})
+                # Features carry no sample name; the one job names the sample.
+                features.append({"sample_name": str(jobs[0]["name"]), **dimensions})
                 return native_forward(data)
 
             with patch.object(self.runner, "predict", new=observed):
-                self.native.infer_predict(self.runner, configs)
+                self.runner.run_jobs(jobs)
             if len(features) != 1:
                 raise RuntimeError(
                     f"OpenDDE expected one complex forward, saw {len(features)}"
@@ -124,7 +141,7 @@ class Adapter:
         return {
             "input_json": configs.input_json_path,
             "native_features": features[0],
-            "dump_dir": self.runner.dump_dir,
+            "dump_dir": configs.dump_dir,
             "dtype": configs.dtype,
             "complex_batch_size": 1,
             "samples_per_seed": configs.sample_diffusion.N_sample,

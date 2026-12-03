@@ -8,10 +8,13 @@ and a clean checkout at the locked revision.
 
 ```sh
 git clone https://github.com/Biohub/esm.git "$source"
-git -C "$source" checkout --detach 8f0834cbc350aeaf507f755475873f7c61fa44a1
+git -C "$source" checkout --detach 42fc6babbfe499aeb42beaba232376d4e811bd71
 uv venv --python 3.12 "$prefix"
 uv pip install --python "$prefix" -e "$source"
 ```
+
+Revision v3.5.0 requires `transformers>=5.16.0` and `torch>=2.11.0` without an upper bound; install
+`torch==2.11.*` and `triton==3.6.*` explicitly to match the resolution the upstream lock file records.
 
 Bind native.model_snapshot to the directory for the requested Fast or Full checkpoint and native.esmc_snapshot to the associated ESMC snapshot. Bind a local model cache, chemical-component resources and HF_HUB_OFFLINE=1. The Full and Fast identifiers have separate lock entries.
 

@@ -9,28 +9,61 @@
   "entrypoint": "python",
   "revisions": [
     {
-      "id": "v1.2.0",
-      "adapter_api": 1,
+      "id": "v2.0.0-2-gc6e3cdb",
+      "adapter_api": 2,
       "source": {
         "url": "https://github.com/aurekaresearch/OpenDDE.git",
         "branch": "main",
-        "sha": "9d0d9c975178074c1ce722d2d6eefac8b7057062",
-        "provenance_url": "https://github.com/aurekaresearch/OpenDDE/commit/9d0d9c975178074c1ce722d2d6eefac8b7057062"
+        "sha": "c6e3cdb41795fed8948e68999991c8779a642131",
+        "provenance_url": "https://github.com/aurekaresearch/OpenDDE/commit/c6e3cdb41795fed8948e68999991c8779a642131"
       },
       "models": [
         {
-          "id": "opendde_v1"
+          "id": "opendde_v2",
+          "training_cutoff": "2025-06-30",
+          "license": "OpenDDE-v2 Community License"
+        },
+        {
+          "id": "opendde_v1",
+          "training_cutoff": "2021-09-30",
+          "license": "Apache-2.0"
         }
       ],
       "artifacts": [
         {
-          "id": "opendde.pt",
+          "id": "opendde_v2.pt",
           "kind": "hf_file",
+          "model": "opendde_v2",
           "repo_id": "aurekaresearch/OpenDDE",
           "repo_type": "model",
-          "revision": "eddd563ce96571f784012edd8f045181c8f8627d",
-          "filename": "opendde.pt",
+          "revision": "e37b53cd1a703bb96a51daa48981126721768369",
+          "filename": "checkpoints/v2/opendde_v2.pt",
+          "destination": "checkpoint/opendde_v2.pt",
+          "size": 2043703343,
+          "sha256": "7befb64c6007abc3c76bad105e9bb9ab44130eab937e82b85d4f65d4662fe492"
+        },
+        {
+          "id": "opendde_v2_co.pt",
+          "kind": "hf_file",
+          "model": "opendde_v2",
+          "repo_id": "aurekaresearch/OpenDDE",
+          "repo_type": "model",
+          "revision": "e37b53cd1a703bb96a51daa48981126721768369",
+          "filename": "checkpoints/v2/opendde_v2_co.pt",
+          "destination": "checkpoint/opendde_v2_co.pt",
+          "size": 2043716810,
+          "sha256": "230f9e30e3075ab31d8ccc8fabc27042b78f82d4c58202d435ddd5681c82c27d"
+        },
+        {
+          "id": "opendde.pt",
+          "kind": "hf_file",
+          "model": "opendde_v1",
+          "repo_id": "aurekaresearch/OpenDDE",
+          "repo_type": "model",
+          "revision": "e37b53cd1a703bb96a51daa48981126721768369",
+          "filename": "checkpoints/v1/opendde.pt",
           "destination": "checkpoint/opendde.pt",
+          "size": 2625249069,
           "sha256": "7b826620390afad877ee2babc6a4d0df81b94d3a0be030959853d6a7da0807cc"
         }
       ],

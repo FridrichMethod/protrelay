@@ -9,14 +9,14 @@
   ],
   "revisions": [
     {
-      "id": "v0.0.3-22-g834392d",
+      "id": "v0.0.3-26-gdb115af",
       "adapter_api": 1,
       "source": {
         "path": "vendor/rfd4-proteina",
         "url": "https://github.com/RosettaCommons/RFD4-Proteina.git",
         "ref": "audited-main",
-        "sha": "834392d06fd78883edb2b4ef358abdbbc39f3dd6",
-        "provenance_url": "https://github.com/RosettaCommons/RFD4-Proteina/commit/834392d06fd78883edb2b4ef358abdbbc39f3dd6",
+        "sha": "db115afc6ebd9e00157e22151dda3dea94b8f183",
+        "provenance_url": "https://github.com/RosettaCommons/RFD4-Proteina/commit/db115afc6ebd9e00157e22151dda3dea94b8f183",
         "branch": "main"
       },
       "code_license": "BSD-3-Clause",
@@ -78,8 +78,8 @@
         }
       ],
       "environments": {
-        "local-blackwell": "locks/local-blackwell",
-        "sherlock-h100": "locks/sherlock-h100"
+        "local-blackwell": "locks/v0.0.3-26-gdb115af/local-blackwell",
+        "sherlock-h100": "locks/v0.0.3-26-gdb115af/sherlock-h100"
       }
     }
   ]
