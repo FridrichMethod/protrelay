@@ -311,6 +311,63 @@ def test_a_json_document_the_adapter_reads_is_accepted_in_every_entry(bindcraft,
     agree(outcomes(shard(path, bound=False), root), accepted=True)
 
 
+# The refusal of a non-finite number names the number. The text is part of the refusal that every
+# entry reports, whichever way the number is found.
+NON_FINITE = {
+    b'{"x": NaN}': "the number NaN is not a finite JSON number",
+    b'{"x": [1, Infinity]}': "the number Infinity is not a finite JSON number",
+    b'{"x": {"y": -Infinity}}': "the number -Infinity is not a finite JSON number",
+    b'{"x": 1e999}': "the number 1e999 is out of range for a JSON float",
+    b'{"x": [[-1e999]]}': "the number -1e999 is out of range for a JSON float",
+    b'{"a": 1.5, "x": [2.5e400, NaN]}': "the number 2.5e400 is out of range for a JSON float",
+    b'{"a": NaN, "x": 1e999}': "the number NaN is not a finite JSON number",
+}
+FINITE = [
+    b'{"x": 1.7976931348623157e308, "y": [-1.5e-300, 0.0, -0.0, 1e-999]}',
+    b'{"x": "NaN", "y": ["Infinity", "1e999"], "NaN": 1}',
+    b'{"x": 12345678901234567890123456789012345678901234567890}',
+    b'{"x": [[[[[[[[[[1.5]]]]]]]]]]}',
+]
+
+
+@pytest.mark.parametrize("data", sorted(NON_FINITE))
+def test_a_non_finite_number_is_refused_with_the_text_that_names_it(tmp_path, data):
+    path = tmp_path / "doc.json"
+    path.write_bytes(data)
+    content, reason, detail = protocol_module._read_document(path, None, "json", finite=True)
+    assert (content, reason, detail) == (None, "unparseable", NON_FINITE[data])
+
+
+@pytest.mark.parametrize("data", FINITE)
+def test_a_finite_json_document_is_read_whole(tmp_path, data):
+    path = tmp_path / "doc.json"
+    path.write_bytes(data)
+    content, reason, detail = protocol_module._read_document(path, None, "json", finite=True)
+    assert (reason, detail) == ("", "")
+    assert content == json.loads(data)
+
+
+def test_a_finite_document_is_parsed_without_a_callback_per_number(tmp_path, monkeypatch):
+    """The C scanner reads the text with no hook; a hook runs only to name a refused number."""
+    calls = []
+    real = json.loads
+
+    def spy(text, **hooks):
+        calls.append(sorted(hooks))
+        return real(text, **hooks)
+
+    monkeypatch.setattr(protocol_module.json, "loads", spy)
+    clean = tmp_path / "clean.json"
+    clean.write_bytes(json.dumps({"x": [i / 7 for i in range(1000)], "y": {"z": 1e-5}}).encode())
+    assert protocol_module._read_document(clean, None, "json", finite=True)[1] == ""
+    assert calls == [[]]
+    calls.clear()
+    broken = tmp_path / "broken.json"
+    broken.write_bytes(b'{"x": [0.5, 1e999]}')
+    assert protocol_module._read_document(broken, None, "json", finite=True)[1] == "unparseable"
+    assert calls == [[], ["parse_constant", "parse_float"]]
+
+
 def test_a_pxdesign_document_may_be_an_array_but_not_a_scalar(tmp_path):
     def shard(data):
         path = tmp_path / "px.json"

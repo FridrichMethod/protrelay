@@ -103,7 +103,9 @@ root must be what the adapter takes: a mapping, or for PXDesign a mapping or a l
 BindCraft2, PXDesign and RFD4 write the document out again as JSON with `allow_nan=False`, so
 for them `NaN`, `Infinity` and a number beyond the float range (`FileSlot.finite`) are as
 unparseable as at the adapter; the BioEmu2 contract is read and not written out, and YAML takes
-`.nan`. The
+`.nan`. The JSON text is read by the C scanner of `json.loads` with no callback per number, the
+parsed document is checked for a NaN or an infinity in one C-speed pass, and only a document that
+holds one is read again with the hooks that name the first such number in the text. The
 authoritative set of files is what the adapter reads: the nested slots of its declaration,
 `native.targets[].target_path`, `native.binder_scaffold` and the `scaffold` parameter of each
 filter (`native.filters.*.params.scaffold`) of BindCraft2, `native.entities[].file.path` of BoltzGen (a

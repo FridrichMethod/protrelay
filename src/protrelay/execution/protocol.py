@@ -3,6 +3,7 @@
 import functools
 import hashlib
 import json
+import marshal
 import math
 import re
 from pathlib import Path
@@ -201,6 +202,38 @@ def _finite_float(text):
     return value
 
 
+# marshal writes a float as its eight bytes in little-endian order, so the infinities and the
+# NaN that the JSON decoder builds (a NaN with a clear sign bit) are these byte strings in the dump.
+_NON_FINITE_BYTES = tuple(b"\x00" * 6 + tail for tail in (b"\xf0\x7f", b"\xf0\xff", b"\xf8\x7f"))
+
+
+def _holds_non_finite(content):
+    """Whether a float of the parsed JSON ``content`` is a NaN or an infinity, at C speed.
+
+    A false answer is exact. A true answer may be wrong (some other value dumps to the same
+    eight bytes) or may mean that the content is too deeply nested to dump, so the caller
+    confirms it by parsing the text again with the hooks that name the number.
+    """
+    try:
+        dump = marshal.dumps(content)
+    except ValueError:
+        return True
+    return any(pattern in dump for pattern in _NON_FINITE_BYTES)
+
+
+def _json_finite(text):
+    """``json.loads(text)`` for text that holds no NaN, infinity or float beyond the range.
+
+    The C scanner reads the text without a callback per number, and a refusal is found in the
+    result; only a document that may hold one is read again with the hooks that raise the
+    ``ValueError`` naming the first such number in the text.
+    """
+    content = json.loads(text)
+    if _holds_non_finite(content):
+        return json.loads(text, parse_constant=_constant, parse_float=_finite_float)
+    return content
+
+
 def _describe(content):
     if isinstance(content, dict):
         return "a mapping"
@@ -226,7 +259,7 @@ def _load_document(path, size, mtime_ns, parse, finite, shape):
         if rule != "json":
             content = yaml.safe_load(text)
         elif finite:
-            content = json.loads(text, parse_constant=_constant, parse_float=_finite_float)
+            content = _json_finite(text)
         else:
             content = json.loads(text)
     except RecursionError:
