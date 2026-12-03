@@ -57,7 +57,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "seed": seed,
         "settings": settings,
         "model": {"name": "pxdesign_v0.1.0"},
-        "use_kernels": spec.get("use_kernels", False),
+        "use_kernels": spec.get("use_kernels", "auto"),
     }
     options = {
         "member_id": spec["member_id"],

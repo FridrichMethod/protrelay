@@ -1,5 +1,6 @@
 """OpenDDE reads its registered revisions from lock.json on the host and in the vendor process."""
 
+import contextlib
 import copy
 import hashlib
 import importlib
@@ -454,6 +455,9 @@ def native_package(monkeypatch):
     package.__path__ = [str(adapter_dir), str(adapter_dir.parents[2] / "runtime" / "native")]
     monkeypatch.setitem(sys.modules, package.__name__, package)
     monkeypatch.setenv("OPENDDE_RIGID_CONTACT", "on")
+    # The resident writes these for its own process; restore them after each test.
+    for name in ("OPENDDE_KERNEL", "LAYERNORM_TYPE", "LIFERNEL_FLASHPAIRFORMER_MEMBER"):
+        monkeypatch.delenv(name, raising=False)
     yield package
     for name in [n for n in sys.modules if n.startswith("_protrelay_native.")]:
         del sys.modules[name]
@@ -511,6 +515,7 @@ def test_resident_verifies_and_launches_the_requested_model(
             "model_name": name,
             "assets": assets,
         },
+        "settings": {"use_kernels": False},
     }
     request = request_model(spec, tmp_path / "prepared")["request"]
     adapter = resident.Adapter(request)
@@ -637,7 +642,9 @@ class FakeConfigs(types.SimpleNamespace):
         return self
 
 
-def v2_resident(tmp_path, native_package, monkeypatch, *, share_configs=True):
+def v2_resident(
+    tmp_path, native_package, monkeypatch, *, share_configs=True, use_kernels=False
+):
     resident = importlib.import_module("_protrelay_native.resident")
     native_driver = resident._opendde_driver
     seen = {}
@@ -670,6 +677,7 @@ def v2_resident(tmp_path, native_package, monkeypatch, *, share_configs=True):
         InferenceRunner=Runner,
         load_inference_jobs=lambda path: json.loads(Path(path).read_text()),
     )
+    seen["vendor"] = vendor
     monkeypatch.setattr(native_driver, "verify_binding", lambda binding, **kw: Path(tmp_path))
     monkeypatch.setattr(native_driver, "offline_runner", lambda source: vendor)
     assets = {role: {"path": f"/a/{role}", "sha256": "0" * 64, "size": 1} for role in ROLES}
@@ -682,6 +690,7 @@ def v2_resident(tmp_path, native_package, monkeypatch, *, share_configs=True):
             "model_name": "opendde_v2",
             "assets": assets,
         },
+        "settings": {"use_kernels": use_kernels},
     }
     request = request_model(spec, tmp_path / "prepared")["request"]
     return resident, seen, request
@@ -716,6 +725,146 @@ def test_resident_runs_native_guidance_defaults_and_rebinds_each_request(
         }
         assert metrics["dump_dir"] == again["out"] and metrics["seeds"] == [7 + index]
         assert metrics["samples_per_seed"] == again["settings"]["samples_per_seed"]
+
+
+@pytest.mark.parametrize(
+    ("route", "triangle", "switch"),
+    [
+        ("opendde_kernel", "cuequivariance", "1"),
+        ("cuequivariance", "cuequivariance", "0"),
+        ("reference", "torch", "0"),
+    ],
+)
+def test_resident_holds_the_native_kernel_context_only_on_its_route(
+    route, triangle, switch, tmp_path, native_package, monkeypatch
+):
+    resident, seen, request = v2_resident(
+        tmp_path, native_package, monkeypatch, use_kernels="auto"
+    )
+    assert request["use_kernels"] == "auto"
+    selection = {
+        "selected_route": route,
+        "selected_kernel_backend": "reference" if route == "reference" else "fused",
+        "selected_dtype": "bf16",
+        "device": {"cc": [9, 0]},
+    }
+    monkeypatch.setattr(resident._kernel_policy, "resident_decision", lambda request: selection)
+    cuda = types.SimpleNamespace(get_device_capability=lambda index: (9, 0))
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    order = []
+    vendor = seen["vendor"]
+    runner_type = vendor.InferenceRunner
+
+    class Runner(runner_type):
+        def __init__(self, configs):
+            order.append("runner")
+            super().__init__(configs)
+
+    @contextlib.contextmanager
+    def context(configs):
+        order.append(("context", os.environ["OPENDDE_KERNEL"]))
+        yield
+        order.append("released")
+
+    vendor.InferenceRunner = Runner
+    vendor.opendde_kernel_inference_context = context
+    adapter = resident.Adapter(request)
+    arguments = seen["arguments"]
+    assert arguments[arguments.index("--triangle_attention") + 1] == triangle
+    assert arguments[arguments.index("--triangle_multiplicative") + 1] == triangle
+    assert os.environ["OPENDDE_KERNEL"] == switch
+    assert os.environ["LAYERNORM_TYPE"] == "torch"
+    assert adapter.route == route
+    if route == "opendde_kernel":
+        # Entered before the runner exists, and still held once the adapter is built.
+        assert order == [("context", "1"), "runner"]
+        assert os.environ["LIFERNEL_FLASHPAIRFORMER_MEMBER"] == "sm90"
+    else:
+        assert order == ["runner"]
+        assert "LIFERNEL_FLASHPAIRFORMER_MEMBER" not in os.environ
+
+
+def stand_in_modules(monkeypatch, calls):
+    """Stub torch, cuEquivariance and OpenDDE-Kernel; the receipt writer is the real one."""
+
+    class Mode:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    cuda = types.SimpleNamespace(
+        get_device_capability=lambda index: (9, 0),
+        synchronize=lambda: None,
+        max_memory_allocated=lambda: 1,
+        max_memory_reserved=lambda: 2,
+    )
+    report = {
+        "families": {"flashpairformer": {"member": "sm90", "reason": "native", "rejected": []}},
+        "import_errors": {},
+    }
+    modules = {
+        "torch": types.SimpleNamespace(cuda=cuda, Tensor=type("Tensor", (), {})),
+        "torch.utils": types.ModuleType("torch.utils"),
+        "torch.utils._python_dispatch": types.SimpleNamespace(TorchDispatchMode=Mode),
+        "cuequivariance_torch.primitives.triangle": types.ModuleType("triangle"),
+        "opendde_kernel": types.SimpleNamespace(arch=types.SimpleNamespace(report=lambda i: report)),
+        "opendde_kernel.ops": types.ModuleType("opendde_kernel.ops"),
+        "opendde_kernel.ops.flashpairformer_attention": types.SimpleNamespace(
+            flashpairformer_attention_calls=lambda: dict(calls)
+        ),
+    }
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+
+
+def test_resident_writes_the_opendde_kernel_dispatch_into_the_compute_receipt(
+    tmp_path, native_package, monkeypatch
+):
+    resident, seen, request = v2_resident(
+        tmp_path, native_package, monkeypatch, use_kernels="auto"
+    )
+    calls = {"inference": 0}
+    stand_in_modules(monkeypatch, calls)
+    selection = {
+        "selected_route": "opendde_kernel",
+        "selected_kernel_backend": "fused",
+        "selected_dtype": "bf16",
+        "device": {"cc": [9, 0]},
+    }
+    monkeypatch.setattr(resident._kernel_policy, "resident_decision", lambda request: selection)
+    monkeypatch.setattr(resident._kernel_policy, "bind_resident_selection", lambda *a: None)
+    vendor = seen["vendor"]
+
+    class Runner(vendor.InferenceRunner):
+        def predict(self, data):
+            calls["sm90"] = calls.get("sm90", 0) + 3
+            return super().predict(data)
+
+    vendor.InferenceRunner = Runner
+    vendor.opendde_kernel_inference_context = lambda configs: contextlib.nullcontext()
+    Path(request["input"]).write_text(json.dumps([{"name": "sample"}]))
+    metrics = resident.Adapter(request).predict(request)
+    assert metrics["kernel_route"] == "opendde_kernel"
+    receipt = json.loads((Path(request["out"]).parent / "native-compute.json").read_text())
+    assert receipt["effective_kernel_backend"] == "mixed"
+    observed = receipt["native_reports"]["opendde_kernel"]
+    assert observed["flashpairformer_calls"] == {"inference": 0, "sm90": 3}
+    assert observed["families"]["flashpairformer"]["member"] == "sm90"
+
+
+def test_resident_names_the_dtype_a_compute_capability_7_device_needs(
+    tmp_path, native_package, monkeypatch
+):
+    resident, _, request = v2_resident(tmp_path, native_package, monkeypatch, use_kernels="auto")
+    selection = {"selected_route": "reference", "selected_dtype": "fp32", "device": {"cc": [7, 0]}}
+    monkeypatch.setattr(resident._kernel_policy, "resident_decision", lambda request: selection)
+    with pytest.raises(ValueError, match=r"compute capability 7\.0.*request dtype fp32"):
+        resident.Adapter(request)
 
 
 def test_resident_refuses_a_runner_that_no_longer_shares_its_config(

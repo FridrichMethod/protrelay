@@ -168,11 +168,14 @@ def test_unsupported_settings_are_reported_not_applied(tmp_path):
 
 
 def test_the_validated_check_rejects_an_unsupported_boltzgen_precision(tmp_path):
-    spec = boltzgen_spec(tmp_path, dtype="fp32")
+    spec = boltzgen_spec(tmp_path, dtype="fp32", use_kernels=False)
     with pytest.raises(ValueError, match="dtype"):
         prepare("boltzgen", spec, {"dtype": "fp32"}, {}, tmp_path / "off")
     auto = boltzgen_spec(tmp_path, dtype="fp32", use_kernels="auto")
     prepare("boltzgen", auto, {"dtype": "fp32"}, {}, tmp_path / "auto")
+    # The default kernel policy is auto.
+    default = boltzgen_spec(tmp_path, dtype="fp32")
+    prepare("boltzgen", default, {"dtype": "fp32"}, {}, tmp_path / "default")
     # bf16 cannot be proven but is not rejected: the diagnostic is reported, not raised.
     prepare(
         "boltzgen",

@@ -58,10 +58,7 @@ class Adapter:
                 f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
             )
             self.selection = policy.resident_decision(request)
-            if self.selection["selected_dtype"] != request["settings"]["dtype"]:
-                raise ValueError(
-                    "Allocated device selected a dtype outside the requested fold protocol"
-                )
+            policy.require_selected_dtype(self.selection, request["settings"]["dtype"])
         self.dtype = (
             self.selection["selected_dtype"]
             if self.selection

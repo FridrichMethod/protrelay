@@ -155,10 +155,13 @@ def boltzgen(protocol_dtype, **spec):
 
 
 def test_boltzgen_precision_combinations_carry_an_explicit_capability_result():
-    unsupported = preflight(boltzgen("fp32", dtype="fp32"))
+    unsupported = preflight(boltzgen("fp32", dtype="fp32", use_kernels=False))
     assert "capability_unsupported" in codes(errors(unsupported))
-    supported = preflight(boltzgen("fp32", dtype="fp32", use_kernels="auto"))
-    assert not {c for c in codes(supported) if c.startswith("capability_")}
+    for supported in (
+        preflight(boltzgen("fp32", dtype="fp32", use_kernels="auto")),
+        preflight(boltzgen("fp32", dtype="fp32")),  # auto is the default
+    ):
+        assert not {c for c in codes(supported) if c.startswith("capability_")}
     unverifiable = preflight(boltzgen("bf16"))
     assert errors(unverifiable) == []
     assert "capability_unverifiable" in codes(unverifiable, "warning")

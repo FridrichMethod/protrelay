@@ -131,6 +131,135 @@ def test_optional_family_is_the_one_the_shared_probe_runs(package, monkeypatch, 
     assert found == capability.KERNELS[package].optional, package
 
 
+def decide(backend, cc, dtype, tmp_path, monkeypatch, failing=(), context=None):
+    """Run the shared decision on a stand-in device; ``failing`` routes fail their smoke."""
+    from protrelay.runtime.native import _kernel_policy
+
+    smoked = []
+
+    def smoke(backend, dtype, binding=None, route=None):
+        smoked.append(route)
+        return f"{route} failed" if route in failing else None
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch(cc))
+    monkeypatch.setattr(_kernel_policy, "_isolated_probe", smoke)
+    receipt = tmp_path / f"{backend}-{cc[0]}{cc[1]}-{dtype}.json"
+    result = _kernel_policy.decision(backend, dtype, receipt, context)
+    assert json.loads(receipt.read_text()) == result
+    return result, smoked[1:]
+
+
+@pytest.mark.parametrize(
+    ("cc", "member"), [((8, 0), "sm80"), ((9, 0), "sm90"), ((12, 0), "sm120")]
+)
+def test_opendde_takes_opendde_kernel_where_a_native_member_serves(
+    cc, member, tmp_path, monkeypatch
+):
+    from protrelay.runtime.native import _kernel_policy
+
+    result, smoked = decide("opendde", cc, "bf16", tmp_path, monkeypatch)
+    assert smoked == ["opendde_kernel"]
+    assert result["selected_route"] == "opendde_kernel"
+    assert result["selected_kernel_backend"] == "fused"
+    assert result["selected_dtype"] == "bf16"
+    assert _kernel_policy.OPENDDE_KERNEL_MEMBERS[cc] == member
+
+
+@pytest.mark.parametrize("cc", [(8, 6), (8, 9), (10, 0)])
+def test_opendde_takes_cuequivariance_where_no_native_member_serves(cc, tmp_path, monkeypatch):
+    result, smoked = decide("opendde", cc, "bf16", tmp_path, monkeypatch)
+    assert smoked == ["cuequivariance"]
+    assert result["selected_route"] == "cuequivariance"
+    assert [a["route"] for a in result["route_attempts"]] == ["opendde_kernel", "cuequivariance"]
+    assert result["route_attempts"][0]["eligible"] is False
+
+
+@pytest.mark.parametrize(
+    ("dtype", "context"), [("fp32", None), ("bf16", {"model_name": "opendde_v1"})]
+)
+def test_opendde_kernel_serves_only_bf16_opendde_v2(dtype, context, tmp_path, monkeypatch):
+    result, smoked = decide("opendde", (9, 0), dtype, tmp_path, monkeypatch, context=context)
+    assert smoked == ["cuequivariance"]
+    assert result["selected_route"] == "cuequivariance"
+
+
+def test_a_failed_smoke_falls_through_to_the_next_route(tmp_path, monkeypatch):
+    result, smoked = decide(
+        "opendde", (8, 0), "bf16", tmp_path, monkeypatch, failing={"opendde_kernel"}
+    )
+    assert smoked == ["opendde_kernel", "cuequivariance"]
+    assert result["selected_route"] == "cuequivariance"
+    assert result["probe_errors"] == {"opendde_kernel": "opendde_kernel failed"}
+    assert result["route_attempts"][0]["smoke"] == "failed"
+
+
+def test_every_failed_smoke_keeps_the_reference_path(tmp_path, monkeypatch):
+    result, smoked = decide(
+        "opendde", (8, 0), "bf16", tmp_path, monkeypatch,
+        failing={"opendde_kernel", "cuequivariance"},
+    )
+    assert smoked == ["opendde_kernel", "cuequivariance"]
+    assert result["selected_route"] == "reference"
+    assert result["selected_kernel_backend"] == "reference"
+
+
+@pytest.mark.parametrize("backend", ["opendde", "boltz", "protenix", "esmfold2-fast"])
+def test_compute_capability_7_keeps_the_reference_path_in_fp32(backend, tmp_path, monkeypatch):
+    result, smoked = decide(backend, (7, 0), "bf16", tmp_path, monkeypatch)
+    assert smoked == []
+    assert result["selected_route"] == "reference"
+    assert result["selected_dtype"] == "fp32"
+    assert all(a["eligible"] is False for a in result["route_attempts"])
+
+
+def test_a_tool_without_optional_routes_keeps_the_reference_path(tmp_path, monkeypatch):
+    for backend in ("ligandmpnn", "rfd4"):
+        result, smoked = decide(backend, (9, 0), "bf16", tmp_path, monkeypatch)
+        assert smoked == [] and result["selected_route"] == "reference"
+        assert result["optional_path_applicable"] is False
+
+
+def test_pxdesign_records_why_it_kept_the_reference_layernorm(tmp_path, monkeypatch):
+    result, smoked = decide("pxdesign", (9, 0), "bf16", tmp_path, monkeypatch)
+    assert smoked == [] and result["selected_route"] == "reference"
+    assert "no frozen PXDesign fast LayerNorm" in result["route_attempts"][0]["reason"]
+
+
+@pytest.mark.parametrize(
+    ("policy", "cc", "expected"),
+    [
+        ("false", (9, 0), "reference"),
+        ("true", (9, 0), "opendde_kernel"),
+        ("true", (8, 6), "cuequivariance"),
+        ("auto", (7, 0), "reference"),
+    ],
+)
+def test_select_route_follows_the_policy(policy, cc, expected):
+    from protrelay.runtime.native import _kernel_policy
+
+    smoked = []
+    route, _ = _kernel_policy.select_route(
+        policy, cc, "bf16", _kernel_policy.routes("opendde"), smoked.append
+    )
+    assert route == expected
+    assert smoked == []
+
+
+def test_the_opendde_kernel_probe_forces_the_native_member(monkeypatch):
+    from protrelay.runtime.native import _kernel_policy
+
+    seen = []
+    monkeypatch.setattr(_kernel_policy, "_opendde_kernel", lambda torch: seen.append(torch))
+    torch = fake_torch((9, 0))
+    torch.bfloat16, torch.float32 = "bf16", "fp32"
+    torch.inference_mode = lambda: contextlib.nullcontext()
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    _kernel_policy.probe("opendde", "bf16", None, "opendde_kernel")
+    assert seen == [torch]
+    with pytest.raises(ValueError, match="No OpenDDE-Kernel route"):
+        _kernel_policy.probe("boltz", "bf16", None, "opendde_kernel")
+
+
 @pytest.mark.parametrize("package", sorted(LABELS))
 def test_a_tool_asks_the_shared_policy_exactly_when_its_facts_say_so(package):
     uses = any(

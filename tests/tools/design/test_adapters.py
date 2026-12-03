@@ -422,9 +422,11 @@ def test_rfd4_replay_identifies_requested_kernel_policy(tmp_path):
         "annotated_cif": str(structure(tmp_path / "input.cif")),
         "model_snapshot": str(tmp_path),
     }
-    native = rfd4.prepare(spec, tmp_path / "first")
+    native = rfd4.prepare({**spec, "use_kernels": False}, tmp_path / "first")
     automatic = rfd4.prepare({**spec, "use_kernels": "auto"}, tmp_path / "second")
+    default = rfd4.prepare(spec, tmp_path / "third")
     assert native.settings["replay_id"] != automatic.settings["replay_id"]
+    assert default.settings["replay_id"] == automatic.settings["replay_id"]
 
 
 @pytest.mark.parametrize("changed", ("checkpoint", "config"))

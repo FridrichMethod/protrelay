@@ -33,7 +33,7 @@ def _compatibility(request: dict[str, Any]) -> str:
             "model": request["model"],
             "dtype": settings["dtype"],
             "runtime": request["runtime"],
-            "use_kernels": request.get("use_kernels", False),
+            "use_kernels": request.get("use_kernels", "auto"),
             "num_loops": settings.get("num_loops", 3),
             "num_sampling_steps": settings.get("num_sampling_steps", 50),
         },
@@ -67,20 +67,18 @@ class Adapter:
         self.compatibility = _compatibility(request)
         requested = request.get("use_kernels")
         self.selection = None
-        if requested == "auto":
-            policy = import_module(
-                f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
-            )
-            self.selection = policy.resident_decision(request)
-            if self.selection["selected_dtype"] != request["settings"]["dtype"]:
-                raise ValueError(
-                    "Allocated device selected a dtype outside the requested fold protocol"
-                )
-        fused = (
-            self.selection["selected_kernel_backend"] == "fused"
-            if self.selection
-            else (requested in (True, "true"))
+        policy = import_module(
+            f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
         )
+        if requested == "auto":
+            self.selection = policy.resident_decision(request)
+            policy.require_selected_dtype(self.selection, request["settings"]["dtype"])
+        if self.selection:
+            self.route = self.selection["selected_route"]
+        elif requested in (True, "true"):
+            self.route = policy.forced_route(request)
+        else:
+            self.route = "reference"
         self.precision = (
             self.selection["selected_dtype"]
             if self.selection
@@ -115,7 +113,7 @@ class Adapter:
             self.model.load_esmc(
                 request["runtime"]["esmc_snapshot"], precision=self.precision
             )
-        self.model.set_kernel_backend("fused" if fused else None)
+        self.model.set_kernel_backend(None if self.route == "reference" else self.route)
         self.torch.cuda.synchronize()
         self.initialization_timings["esmc_checkpoint_kernel_seconds"] = (
             perf_counter() - started

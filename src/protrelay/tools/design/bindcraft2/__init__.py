@@ -101,7 +101,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         raise ValueError("Unsupported BC2 endpoint")
     if endpoint == "generation":
         args.append("--generation-only")
-    if spec.get("use_kernels") == "auto":
+    if spec.get("use_kernels", "auto") == "auto":
         args.extend(["--compute-driver", str(HERE / "_bindcraft2_compute.py")])
     request = {
         "backend": "bindcraft2",
@@ -120,7 +120,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         endpoint=endpoint,
         source_sha=rt["source_sha"],
         asset_identity=identity(_inventory(rt)),
-        use_kernels=spec.get("use_kernels"),
+        use_kernels=spec.get("use_kernels", "auto"),
     )
     return NativeInvocation(
         "bindcraft2",

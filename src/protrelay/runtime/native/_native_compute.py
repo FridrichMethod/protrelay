@@ -56,6 +56,8 @@ class NativeCompute:
         self.component_dtypes: dict[str, set[str]] = {}
         self.completed_forwards = 0
         self.restores: list[tuple[Any, str, Any]] = []
+        self.reports: dict[str, Any] = {}
+        self.reported_fused = False
 
     def watch(self, owner: Any, name: str, component: str) -> None:
         """Observe an already loaded native callable after its successful return."""
@@ -75,6 +77,11 @@ class NativeCompute:
 
         self.restores.append((owner, name, original))
         setattr(owner, name, observed)
+
+    def report(self, name: str, observation: Any, *, fused: bool) -> None:
+        """Attach a library's own dispatch report, and whether it shows an optional kernel ran."""
+        self.reports[name] = observation
+        self.reported_fused = self.reported_fused or fused
 
     def watch_cueq(self) -> None:
         """Distinguish inside-library fallback from eager CUDA dispatch."""
@@ -121,8 +128,10 @@ class NativeCompute:
 
     def write(self) -> None:
         floating = sorted({dtype for _, dtype in self.counts if "float" in dtype})
-        fused = any("cuequivariance::" in name for name, _ in self.counts) or any(
-            key.endswith(":fused") for key in self.components
+        fused = (
+            any("cuequivariance::" in name for name, _ in self.counts)
+            or any(key.endswith(":fused") for key in self.components)
+            or self.reported_fused
         )
         result = {
             "model_import_ok": True,
@@ -145,6 +154,8 @@ class NativeCompute:
             "allocator_peak_bytes": torch.cuda.max_memory_allocated(),
             "allocator_reserved_peak_bytes": torch.cuda.max_memory_reserved(),
         }
+        if self.reports:
+            result["native_reports"] = self.reports
         with self.path.open("x", encoding="utf-8") as handle:
             json.dump(result, handle, indent=2, sort_keys=True)
             handle.write("\n")

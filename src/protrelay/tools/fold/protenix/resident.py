@@ -130,10 +130,7 @@ class Adapter:
                 f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
             )
             self.selection = policy_module.resident_decision(request)
-            if self.selection["selected_dtype"] != request["settings"]["dtype"]:
-                raise ValueError(
-                    "Allocated device selected a dtype outside the requested fold protocol"
-                )
+            policy_module.require_selected_dtype(self.selection, request["settings"]["dtype"])
         root = Path(request["runtime"]["runtime_root"]).resolve()
         source = Path(request["runtime"]["source_dir"]).resolve()
         os.environ["PROTENIX_ROOT_DIR"] = str(root)

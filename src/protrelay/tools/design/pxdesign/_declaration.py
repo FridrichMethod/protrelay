@@ -50,7 +50,7 @@ DECLARATION = Declaration(
         SettingField(
             "use_kernels",
             spec=("use_kernels",),
-            default=False,
+            default="auto",
             values=(False, True, "auto"),
             applied=("resident.request.use_kernels", "resident.compatibility.use_kernels"),
         ),

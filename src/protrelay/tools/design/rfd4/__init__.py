@@ -161,7 +161,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     unit = {
         "seed": seed,
         "requested_dtype": spec.get("dtype", "bf16"),
-        "use_kernels": spec.get("use_kernels"),
+        "use_kernels": spec.get("use_kernels", "auto"),
         "model": spec.get("model_identity", runtime.get("model_name")),
         "source_revision": runtime.get("source_sha"),
         "batch_size": width,
@@ -230,7 +230,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "native_argv": argv,
         "ccd_mirror": runtime.get("ccd_mirror") or runtime.get("ccd_mirror_path"),
         "kernel_selection": str(selection) if selection else None,
-        "use_kernels": spec.get("use_kernels"),
+        "use_kernels": spec.get("use_kernels", "auto"),
         "dtype": spec.get("dtype", "bf16"),
     }
     request = write_json(workdir / "generate.json", config)

@@ -14,7 +14,9 @@ Slurm allocations independent of sherlock-kit. The optional sherlock-kit
 integration uses the project's public `shk` CLI (minimum 0.13), explicit site
 profile and applicable site rules. Billed or live work requires explicit
 authorization. Python requirements for native drivers follow their upstream
-environments.
+environments. Adapters default to `use_kernels="auto"`: each serves the allocated
+GPU with the fastest kernel route its compute capability and dtype admit, after an
+isolated smoke, and records that route ([kernel routes](docs/environments.md#kernel-routes-by-compute-capability)).
 
 Give each writer a separate ignored .worktrees/ checkout. Preserve unique outputs.
 Write English ASCII project text. Test installed distributions outside the checkout.

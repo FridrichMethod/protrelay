@@ -181,11 +181,73 @@ import that table, so its own whitelists must list the same values.
 | Fact | Meaning |
 | --- | --- |
 | `KernelFacts.policy` | `shared`: the tool asks `_kernel_policy` (Boltz, BoltzGen, Protenix, OpenDDE, ESMFold2, PXDesign, LigandMPNN, RFD4). `own`: BindCraft2 selects its own. `none`: no optional kernel path. |
-| `KernelFacts.optional` | The fused family the shared policy probes: `cuequivariance`, `esm` or `layernorm`. None for LigandMPNN and RFD4, whose optional path is not applicable. |
+| `KernelFacts.optional` | The fused family the shared policy probes: `cuequivariance`, `esm` or `layernorm`. None for LigandMPNN and RFD4, whose optional path is not applicable. OpenDDE also probes its OpenDDE-Kernel route (below). |
 | `KernelFacts.fp32_on_cc7` | The selected dtype is `fp32` on devices of compute capability 7. |
 
 A test runs the shared decision against a stand-in `torch` for every shared tool and requires
 these rows to equal its receipt.
+
+### Kernel routes by compute capability
+
+Every adapter that declares `use_kernels` defaults to `auto`. Under `auto`,
+`_kernel_policy.ROUTES` lists a tool's optional routes, fastest first. The decision takes the
+first route that the allocated device's compute capability and the requested dtype admit and
+whose smoke passes in an isolated subprocess on that device. When none passes, the reference
+path serves. `True` takes the first admitted route without a smoke, and `False` keeps the
+reference path. `kernel-selection.json` records `selected_route`, `route_attempts` (each
+route's eligibility, the reason when it is not eligible, and its smoke result and error) and
+`selected_kernel_backend` (`fused` for any optional route, otherwise `reference`).
+
+| Tool | cc 7.x | 8.0 | 8.6, 8.9 | 9.0 | 10.0 | 12.0 |
+| --- | --- | --- | --- | --- | --- | --- |
+| OpenDDE, `bf16`, `opendde_v2` | reference, `fp32` | OpenDDE-Kernel `sm80` | cuEquivariance | OpenDDE-Kernel `sm90` | cuEquivariance | OpenDDE-Kernel `sm120` |
+| OpenDDE, `fp32` or `opendde_v1` | reference, `fp32` | cuEquivariance | cuEquivariance | cuEquivariance | cuEquivariance | cuEquivariance |
+| Boltz, BoltzGen, Protenix | reference, `fp32` | cuEquivariance | cuEquivariance | cuEquivariance | cuEquivariance | cuEquivariance |
+| ESMFold2 | reference, `fp32` | `fast` | `fast` | `fast` | `fast` | `fast` |
+| PXDesign | reference, `fp32` | fast LayerNorm | fast LayerNorm | fast LayerNorm | fast LayerNorm | fast LayerNorm |
+| BindCraft2 (own driver) | chunked attention, JAX triangles | cuDNN attention, cuEquivariance triangles | same as 8.0 | same as 8.0 | same as 8.0 | same as 8.0 |
+| LigandMPNN, RFD4 | reference | reference | reference | reference | reference | reference |
+
+Each cell is the route `auto` prefers; a failed smoke moves to the next route in the row's
+list (OpenDDE-Kernel to cuEquivariance, any route to reference). On compute capability 7 the
+selected dtype is `fp32`, and a request for another dtype is refused with a message that names
+the dtype the device needs. PXDesign's fast LayerNorm is eligible only when a frozen extension
+is bound (`pxdesign-layernorm-binding.json`); without one the receipt records that reason and
+the reference LayerNorm serves. BindCraft2 probes cuDNN attention and cuEquivariance triangle
+updates on compute capability 8 and above and keeps each one only when its probe passes. A
+device is served only when the environment's builds carry its architecture: CUDA 13 builds of
+PyTorch and JAX carry no `sm_70` code, so a V100 needs a CUDA 12 environment.
+
+ESMFold2's `fast` backend is the bit-exact fused Triton set plus approximate inference kernels
+(MSA-encoder triangle multiplication, diffusion and atom-transformer steps, and `opt_core`
+kernels on `sm_90` when that package is installed). Those kernels check their own shape and
+device conditions and otherwise use the fused path, so the fused-kernel smoke qualifies the
+route.
+
+OpenDDE-Kernel serves only the devices for which it has a native FlashPairformer member;
+on other devices its own runner policy keeps PyTorch triangle kernels, which cuEquivariance
+outperforms. Its smoke forces the expected member through `LIFERNEL_FLASHPAIRFORMER_MEMBER`,
+so a member that cannot load fails the smoke instead of falling back to the portable Triton
+member, and it allows 30 minutes for a first-use extension build. On this route the resident
+sets `OPENDDE_KERNEL=1` and the forced member. It enters the native
+`opendde_kernel_inference_context` before it constructs the runner and holds that context for
+the life of the process. On other routes it sets `OPENDDE_KERNEL=0`. The resident always sets
+`LAYERNORM_TYPE=torch`, because OpenDDE's fast LayerNorm compiles into the source tree on first
+use. `native-compute.json` reports `native_reports.opendde_kernel`: the member each
+OpenDDE-Kernel family resolved, the alternatives it rejected, and the FlashPairformer calls of
+that request.
+
+The routes leave these faster paths unused:
+
+| Path | Why no route takes it |
+| --- | --- |
+| RFD4 cuEquivariance attention and triangle multiplication | The fused triangle multiplication runs only under `torch.compile`, and the adapter passes `compile_lengths=null`, so the bundle's `tri_mult_backend` falls back to PyTorch with one warning. Compiling the fifteen default length buckets costs minutes per worker, and the shared policy has no RFD4 smoke, so RFD4 lists no route and its receipt records the reference path. |
+| Protenix fast LayerNorm | Protenix compiles the extension into its source tree when the prebuilt object does not load on the device, so `auto` keeps `LAYERNORM_TYPE=torch`. `use_kernels=True` sets `fast_layernorm`. |
+| OpenDDE fast LayerNorm | It compiles into the source tree on first use. |
+| OpenDDE-Kernel on compute capability 8.6, 8.9 and 10.0 | Only its portable Triton member serves these devices, and its runner policy keeps PyTorch triangle kernels there, so cuEquivariance serves them. |
+| TF32 and fp8 | A route selects kernels, not the matmul precision protocol. Boltz keeps the native `float32_matmul_precision("highest")`, ESMFold2's `fast` diffusion sampler stays fp32, ESMC runs in the requested dtype rather than fp8, and BioEmu2 and the stability adapters keep their native precision. |
+| ESMFold2 `opt_core` and FlashAttention | The bound environments do not install them. Without `opt_core`, `fast` on `sm_90` uses its Triton members, and the model warns once. |
+| BindCraft2 chunked attention with cuEquivariance | The driver's `--chunked-attention-with-cueq` policy is not exposed. |
 
 ### Source and offline policy
 

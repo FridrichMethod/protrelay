@@ -132,8 +132,10 @@ def test_vendor_paths_translate_through_the_mounts_a_deployment_declares(label, 
         for path, guest in guests.items():
             assert f"{path}:{guest}:ro" in binds
             assert guest in tail and path not in tail
-        # The packaged driver is reached through the read-only resource mount.
+        # Packaged drivers are reached through the read-only resource mount.
         assert f"{PACKAGE}:/opt/protrelay-resources:ro" in binds
-        (driver,) = [w for w in invocation.argv if w.startswith(str(PACKAGE))]
-        assert str("/opt/protrelay-resources" / Path(driver).relative_to(PACKAGE)) in tail
+        drivers = [w for w in invocation.argv if w.startswith(str(PACKAGE))]
+        assert drivers, label
+        for driver in drivers:
+            assert str("/opt/protrelay-resources" / Path(driver).relative_to(PACKAGE)) in tail
         assert not any(str(PACKAGE) in word for word in tail), tail

@@ -94,7 +94,7 @@ DECLARATION = Declaration(
         SettingField(
             "use_kernels",
             spec=("use_kernels",),
-            default=None,
+            default="auto",
             values=(None, False, "auto"),
             applied=("argv[1]:use_kernels",),
         ),

@@ -23,7 +23,7 @@ def dtype(default="bf16"):
 
 
 def kernels():
-    return setting("use_kernels", False, values=KERNELS)
+    return setting("use_kernels", "auto", values=KERNELS)
 
 
 def seed():

@@ -1,16 +1,19 @@
 """Keep one pinned OpenDDE inference runner across offline, B=1 requests.
 
-Every request runs the native ``run_jobs`` over the one job of its input JSON.
-OpenDDE-Kernel is not activated: ``opendde_kernel_inference_context`` belongs to the native
-``main``, which this resident does not call, so the triangle backend is the one the
-``use_kernels`` policy selects.
+Every request runs the native ``run_jobs`` over the one job of its input JSON. The
+``use_kernels`` policy selects one route for the allocated device: OpenDDE-Kernel,
+cuEquivariance or the PyTorch reference. On the OpenDDE-Kernel route the resident
+enters the native ``opendde_kernel_inference_context`` before it constructs the
+runner and holds it for the life of the process, as the native ``main`` holds it for
+its jobs.
 """
 
 from __future__ import annotations
 
 import importlib
+import os
 import shlex
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -34,21 +37,31 @@ class Adapter:
         for field, value in request["model"].items():
             if self.model.get(field) != value:
                 raise ValueError(f"OpenDDE prepared model {field} conflicts with verified binding")
+        # OpenDDE reads LAYERNORM_TYPE when it imports its model. Its fast LayerNorm
+        # compiles into the source tree on first use, so the resident keeps the
+        # PyTorch LayerNorm.
+        os.environ["LAYERNORM_TYPE"] = "torch"
         self.native = _opendde_driver.offline_runner(source)
         self.native.init_logging()
         self.selection = None
         policy = _kernel_policy.normalize_policy(request["use_kernels"])
         if policy == "auto":
             self.selection = _kernel_policy.resident_decision(request)
-            if self.selection["selected_dtype"] != request["settings"]["dtype"]:
-                raise ValueError(
-                    "Allocated device selected a dtype outside the requested fold protocol"
-                )
-        fused = (
-            self.selection["selected_kernel_backend"] == "fused"
-            if self.selection
-            else policy == "true"
-        )
+            _kernel_policy.require_selected_dtype(self.selection, request["settings"]["dtype"])
+            self.route = self.selection["selected_route"]
+        elif policy == "true":
+            self.route = _kernel_policy.forced_route(request)
+        else:
+            self.route = "reference"
+        native_kernel = self.route == "opendde_kernel"
+        os.environ["OPENDDE_KERNEL"] = "1" if native_kernel else "0"
+        if native_kernel:
+            import torch
+
+            cc = tuple(torch.cuda.get_device_capability(0))
+            os.environ["LIFERNEL_FLASHPAIRFORMER_MEMBER"] = (
+                _kernel_policy.OPENDDE_KERNEL_MEMBERS[cc]
+            )
         args = _opendde_driver.native_arguments(
             request["input"],
             request["out"],
@@ -57,7 +70,7 @@ class Adapter:
             model_name=model_name,
             samples=request["settings"]["samples_per_seed"],
             guided=request["guided"],
-            kernel="cuequivariance" if fused else "torch",
+            kernel="torch" if self.route == "reference" else "cuequivariance",
             settings=request["settings"],
         )
         configs = self.native.build_inference_config(
@@ -68,6 +81,13 @@ class Adapter:
             or Path(configs.load_checkpoint_path) != Path(self.binding["assets"]["checkpoint"]["path"])
         ):
             raise ValueError("OpenDDE native config selects another model or checkpoint")
+        # Held for the life of the process: leaving it restores the environment and the
+        # runner hooks that the constructed runner depends on.
+        self.native_context = ExitStack()
+        if native_kernel:
+            self.native_context.enter_context(
+                self.native.opendde_kernel_inference_context(configs)
+            )
         runner_type = self.native.InferenceRunner
         original_load = runner_type.load_checkpoint
         with patch.object(
@@ -89,6 +109,7 @@ class Adapter:
         self.initialization_timings = {
             "runner_class": type(self.runner).__name__,
             "checkpoint_loads": load.call_count,
+            "kernel_route": self.route,
         }
 
     def _bind_request(self, request):
@@ -129,8 +150,9 @@ class Adapter:
 
             trace = NativeCompute(Path(request["out"]).parent / "native-compute.json")
         with trace as active:
+            calls_before = self._flashpairformer_calls()
             if active:
-                if self.selection["selected_kernel_backend"] == "fused":
+                if self.route != "reference":
                     importlib.import_module("cuequivariance_torch.primitives.triangle")
                     active.watch_cueq()
                 active.watch_forward(type(self.runner), "predict")
@@ -153,6 +175,9 @@ class Adapter:
                 raise RuntimeError(
                     f"OpenDDE expected one complex forward, saw {len(features)}"
                 )
+            if active and self.route == "opendde_kernel":
+                observation, dispatched = self._kernel_report(calls_before)
+                active.report("opendde_kernel", observation, fused=dispatched)
         return {
             "input_json": configs.input_json_path,
             "native_features": features[0],
@@ -168,4 +193,32 @@ class Adapter:
             "num_cycles": configs.model.N_cycle,
             "num_steps": configs.sample_diffusion.N_step,
             "native_draw_chunk_size": configs.infer_setting.sample_diffusion_chunk_size,
+            "kernel_route": self.route,
         }
+
+    def _flashpairformer_calls(self):
+        if self.route != "opendde_kernel":
+            return {}
+        from opendde_kernel.ops.flashpairformer_attention import (
+            flashpairformer_attention_calls,
+        )
+
+        return flashpairformer_attention_calls()
+
+    def _kernel_report(self, before):
+        """Report the members OpenDDE-Kernel resolved and the calls this request made."""
+        from opendde_kernel import arch
+
+        after = self._flashpairformer_calls()
+        calls = {key: after[key] - before.get(key, 0) for key in after}
+        report = arch.report(0)
+        observation = {
+            "families": {
+                name: {key: family.get(key) for key in ("member", "reason", "rejected")}
+                for name, family in report["families"].items()
+            },
+            "import_errors": report["import_errors"],
+            "flashpairformer_calls": calls,
+        }
+        member = report["families"].get("flashpairformer", {}).get("member")
+        return observation, bool(member and calls.get(member, 0) > 0)

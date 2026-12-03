@@ -40,7 +40,7 @@ EXPECTED = {
             (
                 "use_kernels",
                 ("use_kernels",),
-                None,
+                "auto",
                 (None, False, "auto"),
                 ("argv[1]:use_kernels",),
                 "",
@@ -72,7 +72,7 @@ EXPECTED = {
             (
                 "use_kernels",
                 ("use_kernels",),
-                None,
+                "auto",
                 (None, False, "auto"),
                 ("resident.compatibility.use_kernels",),
                 "",
@@ -103,7 +103,7 @@ EXPECTED = {
             (
                 "use_kernels",
                 ("use_kernels",),
-                False,
+                "auto",
                 (False, True, "auto"),
                 ("resident.request.use_kernels", "resident.compatibility.use_kernels"),
                 "",
@@ -159,7 +159,7 @@ EXPECTED = {
             (
                 "use_kernels",
                 ("use_kernels",),
-                False,
+                "auto",
                 (False, True, "auto"),
                 ("resident.request.use_kernels", "resident.compatibility.use_kernels"),
                 "",
@@ -258,7 +258,7 @@ EXPECTED = {
             (
                 "use_kernels",
                 ("settings.use_kernels",),
-                False,
+                "auto",
                 (False, True, "auto"),
                 ("settings.use_kernels", "resident.request.settings.use_kernels"),
                 "",
@@ -289,7 +289,7 @@ EXPECTED = {
             (
                 "use_kernels",
                 ("settings.use_kernels",),
-                False,
+                "auto",
                 (False, True, "auto"),
                 ("settings.use_kernels", "resident.request.settings.use_kernels"),
                 "",
@@ -387,7 +387,7 @@ EXPECTED = {
             (
                 "use_kernels",
                 ("settings.use_kernels",),
-                False,
+                "auto",
                 (False, True, "auto"),
                 ("settings.use_kernels", "resident.request.settings.use_kernels"),
                 "",
@@ -463,7 +463,7 @@ EXPECTED = {
             (
                 "use_kernels",
                 ("settings.use_kernels",),
-                False,
+                "auto",
                 (False, True, "auto"),
                 ("settings.use_kernels", "resident.request.settings.use_kernels"),
                 "",

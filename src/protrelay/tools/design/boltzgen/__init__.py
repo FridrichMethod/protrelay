@@ -75,7 +75,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     output = workdir / "native"
     output.mkdir()
     proof = workdir / "protocol.json"
-    kernels = spec.get("use_kernels", False)
+    kernels = spec.get("use_kernels", "auto")
     args = [
         "--seed",
         str(seed),

@@ -14,6 +14,14 @@ uv venv --python 3.12 "$prefix"
 uv pip install --python "$prefix" -e "$source[gpu]"
 ```
 
+The default `use_kernels="auto"` runs OpenDDE-Kernel on compute capability 8.0, 9.0 and 12.0
+in `bf16`. Its `sm90` member is compiled by Triton. Its `sm80` and `sm120` members are CUDA
+extensions: they load prebuilt objects from the installed package's `lib/` directory, and they
+otherwise compile on first use, which needs an `nvcc` matching the CUDA major version of the PyTorch build, a host C++
+compiler and `ninja` in the environment. Provision those objects in the environment build, so that jobs do not compile. Keep
+`TRITON_CACHE_DIR` and `LIFERNEL_TUNE_CACHE` on job-local or per-user storage. Other devices use
+cuEquivariance.
+
 The environment needs Python 3.12 to 3.14 and a host NVIDIA driver that supports CUDA 13. Declare
 `runtime.model_name` to choose the weights: `opendde_v2` (the default when the name is omitted)
 takes `opendde_v2.pt` (general purpose) or `opendde_v2_co.pt` (design optimized), and `opendde_v1`

@@ -1,8 +1,11 @@
 """Select optional model operators in the allocated vendor environment.
 
-The subprocess smoke can fail without contaminating the native model's CUDA
-context. Selection receipts describe the smoke and policy, while native forward
-observations are produced separately.
+Each tool lists its optional routes in order of preference. Under ``auto`` the first
+route that the allocated device's compute capability and the requested dtype admit,
+and whose isolated subprocess smoke passes, serves the run; the reference path
+serves when none does. The subprocess smoke can fail without contaminating the
+native model's CUDA context. Selection receipts describe every route considered,
+while native forward observations are produced separately.
 """
 
 from __future__ import annotations
@@ -36,16 +39,87 @@ def normalize_policy(value: object) -> Policy:
     raise ValueError(f"use_kernels must be auto, true or false, got {value!r}")
 
 
-def select_kernel(
-    policy: Policy, cc: tuple[int, int], smoke: Callable[[], str | None]
-) -> tuple[str, str | None]:
-    """Resolve optional dispatch from capability and a completed smoke."""
-    if policy == "false" or (policy == "auto" and cc[0] == 7):
-        return "reference", None
-    if policy == "true":
-        return "fused", None
-    error = smoke()
-    return ("fused" if error is None else "reference"), error
+# OpenDDE-Kernel has native FlashPairformer members only for these devices; its own
+# runner policy sends every other device to PyTorch triangle kernels, so cuEquivariance
+# serves them better.
+OPENDDE_KERNEL_MEMBERS = {(8, 0): "sm80", (9, 0): "sm90", (12, 0): "sm120"}
+
+Eligibility = Callable[[tuple[int, int], str, dict], "str | None"]
+
+
+def _opendde_kernel_route(cc: tuple[int, int], dtype: str, context: dict) -> str | None:
+    if tuple(cc) not in OPENDDE_KERNEL_MEMBERS:
+        return "OpenDDE-Kernel has native members only for compute capability 8.0, 9.0 and 12.0"
+    if dtype != "bf16":
+        return "OpenDDE-Kernel inference requires bf16"
+    if context.get("model_name") == "opendde_v1":
+        return "OpenDDE-Kernel serves opendde_v2 weights only"
+    return None
+
+
+def _pxdesign_layernorm_route(cc: tuple[int, int], dtype: str, context: dict) -> str | None:
+    if not context.get("pxdesign_layernorm_bound"):
+        return "no frozen PXDesign fast LayerNorm extension is bound"
+    return None
+
+
+# Optional routes per backend, fastest first: (route, eligibility or None).
+ROUTES: dict[str, tuple[tuple[str, Eligibility | None], ...]] = {
+    "opendde": (("opendde_kernel", _opendde_kernel_route), ("cuequivariance", None)),
+    "boltz": (("cuequivariance", None),),
+    "boltzgen": (("cuequivariance", None),),
+    "protenix": (("cuequivariance", None),),
+    # "fast" is the bit-exact fused Triton set plus approximate inference kernels that
+    # keep their own shape and device gates; the fused smoke qualifies its shared base.
+    "esmfold2": (("fast", None),),
+    "pxdesign": (("layernorm", _pxdesign_layernorm_route),),
+}
+
+
+def routes(backend: str) -> tuple[tuple[str, Eligibility | None], ...]:
+    """A backend's optional routes in order of preference; empty without an optional path."""
+    return ROUTES.get("esmfold2" if backend.startswith("esmfold2") else backend, ())
+
+
+def select_route(
+    policy: Policy,
+    cc: tuple[int, int],
+    dtype: str,
+    candidates: tuple[tuple[str, Eligibility | None], ...],
+    smoke: Callable[[str], str | None],
+    context: dict | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Resolve the route that serves the device, and record every route considered.
+
+    ``false`` keeps the reference path. ``true`` takes the first eligible route without a
+    smoke. ``auto`` takes the first eligible route whose smoke passes. Devices of compute
+    capability 7 have no bf16 tensor cores and keep the reference path under ``auto``.
+    """
+    attempts: list[dict[str, Any]] = []
+    if policy == "false":
+        return "reference", attempts
+    if policy == "auto" and cc[0] == 7:
+        reason = "compute capability 7 keeps the reference path"
+        attempts.extend(
+            {"route": name, "eligible": False, "reason": reason} for name, _ in candidates
+        )
+        return "reference", attempts
+    for name, eligible in candidates:
+        reason = eligible(cc, dtype, context or {}) if eligible else None
+        if reason is not None:
+            attempts.append({"route": name, "eligible": False, "reason": reason})
+            continue
+        if policy == "true":
+            attempts.append({"route": name, "eligible": True, "smoke": "not run"})
+            return name, attempts
+        error = smoke(name)
+        outcome = "passed" if error is None else "failed"
+        attempt = {"route": name, "eligible": True, "smoke": outcome}
+        if error is None:
+            attempts.append(attempt)
+            return name, attempts
+        attempts.append({**attempt, "error": error})
+    return "reference", attempts
 
 
 def allocated_device(torch: Any) -> dict[str, Any]:
@@ -177,13 +251,37 @@ def _pxdesign(torch: Any, dtype: Any) -> None:
     _validate(torch, layer(sample), sample.shape)
 
 
-def probe(backend: str, requested_dtype: str, binding: Path | None = None) -> None:
+def _opendde_kernel(torch: Any) -> None:
+    """Load the device's native FlashPairformer member, and refuse any other member."""
+    cc = tuple(torch.cuda.get_device_capability(0))
+    member = OPENDDE_KERNEL_MEMBERS[cc]
+    # A forced member raises when it cannot load instead of falling back to Triton.
+    os.environ["LIFERNEL_FLASHPAIRFORMER_MEMBER"] = member
+    from opendde_kernel import arch
+    from opendde_kernel.ops import flashpairformer_attention as attention
+
+    attention.preload_flashpairformer_attention(0)
+    if attention.flashpairformer_member_name(0) != member:
+        raise RuntimeError(f"OpenDDE-Kernel did not resolve FlashPairformer member {member}")
+    report = arch.report(0)
+    if report["import_errors"]:
+        raise RuntimeError(f"OpenDDE-Kernel families failed to import: {report['import_errors']}")
+    print(json.dumps({name: item["member"] for name, item in report["families"].items()}))
+
+
+def probe(
+    backend: str, requested_dtype: str, binding: Path | None = None, route: str | None = None
+) -> None:
     """Run both device visibility and applicable optional primitives."""
     import torch
 
     dtype = torch.bfloat16 if requested_dtype == "bf16" else torch.float32
     with torch.inference_mode():
-        if backend == "reference":
+        if route == "opendde_kernel":
+            if backend != "opendde":
+                raise ValueError(f"No OpenDDE-Kernel route for {backend}")
+            _opendde_kernel(torch)
+        elif backend == "reference":
             eye = torch.eye(16, device="cuda", dtype=torch.float32)
             result = eye @ eye
             _validate(torch, result, eye.shape)
@@ -209,16 +307,22 @@ def probe(backend: str, requested_dtype: str, binding: Path | None = None) -> No
             raise ValueError(f"No optional primitive smoke for {backend}")
 
 
+# A native member built just in time on its first load can take minutes to compile.
+PROBE_TIMEOUT_SECONDS = {"opendde_kernel": 1800}
+
+
 def _isolated_probe(
-    backend: str, dtype: str, binding: Path | None = None
+    backend: str, dtype: str, binding: Path | None = None, route: str | None = None
 ) -> str | None:
     command = [sys.executable, "-P", "-B", str(HERE), "probe", backend, dtype]
     if binding is not None:
         command.extend(["--pxdesign-layernorm", str(binding)])
+    if route is not None:
+        command.extend(["--route", route])
     try:
         result = subprocess.run(
             command,
-            timeout=120,
+            timeout=PROBE_TIMEOUT_SECONDS.get(route or "", 300),
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -231,8 +335,13 @@ def _isolated_probe(
     )
 
 
-def decision(backend: str, dtype: str, receipt: Path) -> dict[str, Any]:
-    """Record isolated reference and optional execution on the allocated GPU."""
+def decision(
+    backend: str, dtype: str, receipt: Path, context: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Record isolated reference and optional execution on the allocated GPU.
+
+    ``context`` carries request facts a route depends on, such as the model name.
+    """
     if dtype not in {"bf16", "fp32"}:
         raise ValueError(f"Unsupported native precision: {dtype!r}")
     import torch
@@ -245,39 +354,38 @@ def decision(backend: str, dtype: str, receipt: Path) -> dict[str, Any]:
         if backend == "pxdesign" and binding_path.is_file()
         else None
     )
+    context = {**(context or {}), "pxdesign_layernorm_bound": binding is not None}
     errors = {}
     reference_error = _isolated_probe("reference", "fp32")
     if reference_error is not None:
         errors["reference"] = reference_error
-    selected = None
+    route = None
+    attempts: list[dict[str, Any]] = []
     if reference_error is None:
-        optional_policy: Policy = (
-            "false"
-            if (
-                backend in {"ligandmpnn", "rfd4"}
-                or (backend == "pxdesign" and binding is None)
-            )
-            else "auto"
-        )
-        selected, optional_error = select_kernel(
-            optional_policy,
+        route, attempts = select_route(
+            "auto",
             cc,
-            lambda: (
-                _isolated_probe(backend, dtype, binding_path)
-                if binding is not None
-                else _isolated_probe(backend, dtype)
+            dtype,
+            routes(backend),
+            lambda name: _isolated_probe(
+                backend, dtype, binding_path if binding is not None else None, name
             ),
+            context,
         )
-        if optional_error is not None:
-            errors["fused"] = optional_error
+        errors.update(
+            (item["route"], item["error"]) for item in attempts if "error" in item
+        )
+    selected = None if route is None else "reference" if route == "reference" else "fused"
     result = {
         "requested_kernel_policy": "auto",
         "selected_kernel_backend": selected,
+        "selected_route": route,
+        "route_attempts": attempts,
         "requested_dtype": dtype,
         "device": device,
         "probe_errors": errors,
         "reference_smoke_ok": reference_error is None,
-        "optional_path_applicable": backend not in {"ligandmpnn", "rfd4"},
+        "optional_path_applicable": bool(routes(backend)),
         "selected_dtype": "fp32"
         if cc[0] == 7
         and (
@@ -326,9 +434,43 @@ def shell_selection(
 def resident_decision(request: dict[str, Any]) -> dict[str, Any]:
     """Resolve once per new resident CUDA process."""
     dtype = request["settings"].get("dtype", "bf16")
+    model = request.get("model")
+    context = {"model_name": model.get("name")} if isinstance(model, dict) else {}
     return decision(
-        request["backend"], dtype, Path(request["out"]).parent / "kernel-selection.json"
+        request["backend"],
+        dtype,
+        Path(request["out"]).parent / "kernel-selection.json",
+        context,
     )
+
+
+def require_selected_dtype(selection: dict[str, Any], requested: str) -> None:
+    """Refuse a request whose dtype the allocated device does not run, and name the one it does."""
+    selected = selection["selected_dtype"]
+    if selected != requested:
+        cc = ".".join(map(str, selection["device"]["cc"]))
+        raise ValueError(
+            f"The allocated device (compute capability {cc}) runs this model in {selected}, "
+            f"but the request asks for {requested}; request dtype {selected} for this device"
+        )
+
+
+def forced_route(request: dict[str, Any]) -> str:
+    """The route ``use_kernels=True`` takes on the visible device: the first eligible one."""
+    import torch
+
+    cc = tuple(torch.cuda.get_device_capability(0))
+    model = request.get("model")
+    context = {"model_name": model.get("name")} if isinstance(model, dict) else {}
+    route, _ = select_route(
+        "true",
+        cc,
+        request["settings"].get("dtype", "bf16"),
+        routes(request["backend"]),
+        lambda name: None,
+        context,
+    )
+    return route
 
 
 def bind_resident_selection(selection: dict[str, Any], output: Path) -> None:
@@ -356,14 +498,17 @@ def main() -> None:
     parser.add_argument("dtype", choices=("bf16", "fp32"))
     parser.add_argument("receipt", nargs="?", type=Path)
     parser.add_argument("--pxdesign-layernorm", type=Path)
+    parser.add_argument("--route")
     args = parser.parse_args()
     if args.pxdesign_layernorm is not None and (args.action, args.backend) != (
         "probe",
         "pxdesign",
     ):
         parser.error("A PXDesign extension requires the PXDesign probe")
+    if args.route is not None and args.action != "probe":
+        parser.error("A route is probed, not decided")
     if args.action == "probe":
-        probe(args.backend, args.dtype, args.pxdesign_layernorm)
+        probe(args.backend, args.dtype, args.pxdesign_layernorm, args.route)
     else:
         if args.receipt is None:
             parser.error("A decision receipt path is required")
