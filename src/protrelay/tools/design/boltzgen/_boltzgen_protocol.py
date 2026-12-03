@@ -103,7 +103,8 @@ def install_policy(native, destination: Path) -> None:  # ruff: ignore[complex-s
 
     def execute_guard(args):
         policy(args)
-        manifest = native.yaml.safe_load((Path(args.output) / "steps.yaml").read_text())
+        with (Path(args.output) / "steps.yaml").open(encoding="utf-8") as stream:
+            manifest = native.load_yaml(stream)
         selected = [
             row["name"] for row in manifest["steps"] if row["name"] in args.steps
         ]

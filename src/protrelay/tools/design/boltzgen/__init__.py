@@ -1,5 +1,6 @@
 """BoltzGen design-only generation with observed native stages."""
 
+from copy import deepcopy
 from pathlib import Path
 import yaml
 
@@ -16,6 +17,8 @@ from .._products import (
     write_json,
 )
 from ._boltzgen_protocol import validate_receipt
+from ._declaration import DECLARATION
+from ._yaml import load_yaml
 from .backbone import prepare_boltzgen_backbone
 from .controls import ADAPTER_API as ADAPTER_API
 from .controls import registered_revision, validate_output
@@ -23,12 +26,41 @@ from .controls import registered_revision, validate_output
 HERE = Path(__file__).resolve().parent
 
 
-def prepare(spec: dict, workdir: Path) -> NativeInvocation:
-    native = spec["native"]
-    if isinstance(native, (str, Path)):
-        native = yaml.safe_load(Path(native).read_text())
+def _design_document(source):
+    base = Path.cwd()
+    if isinstance(source, (str, Path)):
+        root = Path(source).absolute()
+        base = root.parent
+        with root.open(encoding="utf-8") as stream:
+            native = load_yaml(stream)
+    else:
+        native = deepcopy(source)
     if not isinstance(native, dict) or not native.get("entities"):
         raise ValueError("Expected native BoltzGen entities")
+    # The staged root has a different directory. Rebase only the paths the pinned
+    # parser reads, preserving chain aliases, bond endpoints and leaving atoms.
+    slot = next(field for field in DECLARATION.inputs if field.include).within("native")
+    checked = set()
+    for location, name in slot.locate(native, once=True):
+        if not isinstance(name, (str, Path)):
+            raise ValueError(f"BoltzGen expects a file path at {location!r}")
+        path = base / name
+        if slot.is_element(location) or path.suffix in slot.include.suffixes:
+            if path not in checked:
+                with path.open(encoding="utf-8") as stream:
+                    scaffold = load_yaml(stream)
+                if not isinstance(scaffold, dict) or not isinstance(scaffold.get("path"), str):
+                    raise ValueError(f"BoltzGen include {path} requires a structure path")
+                checked.add(path)
+        parent = native
+        for key in location[:-1]:
+            parent = parent[key]
+        parent[location[-1]] = str(path)
+    return native
+
+
+def prepare(spec: dict, workdir: Path) -> NativeInvocation:
+    native = _design_document(spec["native"])
     seed, rt = seed_for(spec), spec["runtime"]
     # Every preparation names a registered revision, with or without controls.
     revision = registered_revision(rt.get("source_sha"))

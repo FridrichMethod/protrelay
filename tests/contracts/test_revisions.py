@@ -550,7 +550,7 @@ FROZEN_REVISIONS = {
     ),
     ("boltzgen", "6472b44e8072187e6eaa51271ae6838245206013"): (
         "v0.3.2-153-g6472b44",
-        "ccdc91c624ce837b01919386628481893918604628acd07257abefbaf5ca3ea5",
+        "4a4bc5136d6499bb30621167b97f81659070d324af4ab135da14484e92ce0ca3",
     ),
     ("pxdesign", "f788441313c84c3074fe9596ac2433f96b15c763"): (
         "gf788441",
@@ -621,6 +621,7 @@ BOLTZGEN_GUARDED = {
     "model/modules/utils.py": "4e495117a75f93a2d79b43e53a0192ae5d85946341201bd02fd2216e5d326bfc",
     "model/models/boltz.py": "349dd853fcf06d5816a44ec1b9f86c8f96f471d33a050d4ece1908dd7e2c0109",
     "data/parse/schema.py": "d5ed97ccdbe0bf4125ec1c778e934be0882dbec22f0cf9f6ff5afde8ab5a75fb",
+    "data/parse/yaml.py": "8b6ef686cff334b7661c177bacf245d632a1db73e02460211021c5421f0e6317",
     "data/tokenize/tokenizer.py": (
         "1de1517cb927e7f4b10c4199dd25f90b948d0a136db0c16b01f9b000d16fa9b6"
     ),
