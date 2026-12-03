@@ -268,6 +268,59 @@ def _interface_scope(selection: Mapping, interface) -> dict:
     return {"interface_instance": holders[0]}
 
 
+def _malformed(record: Measurement, reason: str):
+    raise ValueError(f"Measurement {record.name!r} has a malformed instance selection: {reason}")
+
+
+def _is_text_list(value) -> bool:
+    return isinstance(value, (list, tuple)) and all(isinstance(item, str) for item in value)
+
+
+def _recorded_selection(record: Measurement) -> Mapping:
+    """The persisted ``selection`` of a record, checked for the shape ``project_confidence`` writes."""
+    parameters = record.parameters
+    selection = parameters.get("selection")
+    if selection is None:
+        raise ValueError(f"Measurement {record.name!r} has no instance selection")
+    if not isinstance(selection, Mapping):
+        _malformed(record, "the selection is not a mapping")
+    instances = selection.get("instances")
+    if (
+        not isinstance(instances, Mapping)
+        or not instances
+        or not all(isinstance(k, str) and isinstance(v, str) for k, v in instances.items())
+    ):
+        _malformed(record, "instances is not a nonempty mapping of instance ID to role")
+    for side in ("binder", "target"):
+        entry = selection.get(side)
+        if not isinstance(entry, Mapping):
+            _malformed(record, f"{side} is not a mapping")
+        if not _is_text_list(entry.get("instances")):
+            _malformed(record, f"{side}.instances is not a list of instance IDs")
+        count = entry.get("token_count")
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            _malformed(record, f"{side}.token_count is not a nonnegative integer")
+        if not isinstance(entry.get("token_indices_sha256"), str):
+            _malformed(record, f"{side}.token_indices_sha256 is not a digest string")
+    if "row_instances" in parameters or "column_instances" in parameters:
+        if not all(_is_text_list(parameters.get(k)) for k in ("row_instances", "column_instances")):
+            _malformed(record, "row_instances and column_instances are not both lists")
+        if parameters.get("direction") not in ("forward", "reverse"):
+            _malformed(record, "a directed record has no direction forward or reverse")
+    return selection
+
+
+def _recorded_digest(record: Measurement) -> str:
+    digests = {i[len(_DIGEST) :] for i in record.inputs if i.startswith(_DIGEST)} - {""}
+    if len(digests) != 1:
+        raise ValueError(
+            f"Measurement {record.name!r} carries "
+            + ("no" if not digests else "several")
+            + f" {_DIGEST.rstrip('=')} input, so the reading it was computed on cannot be verified"
+        )
+    return digests.pop()
+
+
 def restore_selection(record: Measurement, reading) -> dict[str, list[int]]:
     """Token axes that a confidence ``record`` was computed on, rebuilt from its ``reading``.
 
@@ -275,16 +328,15 @@ def restore_selection(record: Measurement, reading) -> dict[str, list[int]]:
     holds the token indices of the ``binder`` and the ``target`` side in native token order and,
     for a directed record, the ``rows`` that supply the frames and the ``columns`` that supply
     the partners. A record without a selection (one written before the selection was
-    recorded), a reading whose group digest or instance map differs from the record, an
-    instance without tokens and a token axis whose count or digest differs from the record are
-    refused.
+    recorded), a selection that is not in the shape ``project_confidence`` writes, a record
+    without a ``confidence_group_digest`` input (the group of the reading cannot be verified),
+    a reading whose group digest or instance map differs from the record, an instance without
+    tokens and a token axis whose count or digest differs from the record are refused with
+    ``ValueError``.
     """
     parameters = record.parameters
-    selection = parameters.get("selection")
-    if selection is None:
-        raise ValueError(f"Measurement {record.name!r} has no instance selection")
-    recorded = next((i[len(_DIGEST) :] for i in record.inputs if i.startswith(_DIGEST)), None)
-    if recorded is not None and reading.group_digest != recorded:
+    selection = _recorded_selection(record)
+    if reading.group_digest != _recorded_digest(record):
         raise ValueError("The group digest of the reading differs from the digest of the record")
     declared = dict(reading.instances)
     if declared and declared != dict(selection["instances"]):
@@ -314,15 +366,13 @@ def restore_selection(record: Measurement, reading) -> dict[str, list[int]]:
         ):
             raise ValueError(f"The token axis of the {side} differs from the record")
         restored[side] = indices
-    if "row_instances" in parameters:
+    if "row_instances" in parameters or "column_instances" in parameters:
         first, second = (
-            ("binder", "target")
-            if parameters.get("direction") == "forward"
-            else ("target", "binder")
+            ("binder", "target") if parameters["direction"] == "forward" else ("target", "binder")
         )
-        if (parameters["row_instances"], parameters["column_instances"]) != (
-            selection[first]["instances"],
-            selection[second]["instances"],
+        if (list(parameters["row_instances"]), list(parameters["column_instances"])) != (
+            list(selection[first]["instances"]),
+            list(selection[second]["instances"]),
         ):
             raise ValueError("The rows and columns of the record differ from its selection")
         restored["rows"] = restored[first]

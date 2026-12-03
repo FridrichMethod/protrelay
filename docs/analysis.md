@@ -235,11 +235,16 @@ map or addressing.
 
 `restore_selection(record, reading)` rebuilds the token axes of a record from the
 `ConfidenceReading` of its native group: it returns the token indices of the `binder` and the
-`target` side and, for a directed record, of the `rows` and the `columns`. It refuses a record
-without a selection, a reading whose group digest or instance map differs from the record, an
-instance without tokens in the reading and a token axis whose count or digest differs. A
-record of a document that carries no selection is read and written back byte-for-byte like any
-other record; no reader adds to or drops a member of its `parameters`.
+`target` side and, for a directed record, of the `rows` and the `columns`. Every refusal is a
+`ValueError`: a record without a selection, a selection that is not in the shape above (a
+member missing or of the wrong type, rows without columns or without a direction), a record
+without a `confidence_group_digest` input, a reading whose group digest or instance map
+differs from the record, an instance without tokens in the reading and a token axis whose
+count or digest differs. A record without the digest input, which is what a measurement of a
+reading without draw evidence has, is refused because the native group it was computed on
+cannot be verified; the restore never falls back to checking only the token axes of whatever
+reading it is given. A record of a document that carries no selection is read and written back
+byte-for-byte like any other record; no reader adds to or drops a member of its `parameters`.
 
 The pLDDT scale comes from the reading. `project_confidence` refuses a result that carries no
 `confidence_source`, which is what a bare `confidence_metrics` call returns, and a result whose

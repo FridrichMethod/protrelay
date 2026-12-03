@@ -313,3 +313,94 @@ def test_a_member_the_record_does_not_declare_is_refused_not_dropped(pair):
     document["measurements"][0]["selection"] = {"binder": ["A"]}
     with pytest.raises(wire.WireError, match="selection"):
         read_measurement_document(document)
+
+
+def with_parameters(record, change):
+    parameters = copy.deepcopy(record.parameters)
+    change(parameters)
+    return replace(record, parameters=parameters)
+
+
+def bad_binder(key, value):
+    def change(parameters):
+        if value is MISSING:
+            del parameters["selection"]["binder"][key]
+        else:
+            parameters["selection"]["binder"][key] = value
+
+    return change
+
+
+MISSING = object()
+MALFORMED = {
+    "selection is an empty mapping": lambda p: p.__setitem__("selection", {}),
+    "selection is a list": lambda p: p.__setitem__("selection", []),
+    "selection is text": lambda p: p.__setitem__("selection", "binder"),
+    "selection without instances": lambda p: p["selection"].pop("instances"),
+    "instances is a list": lambda p: p["selection"].__setitem__("instances", ["A", "B"]),
+    "instances is empty": lambda p: p["selection"].__setitem__("instances", {}),
+    "instances name a number": lambda p: p["selection"].__setitem__("instances", {"A": 1}),
+    "selection without binder": lambda p: p["selection"].pop("binder"),
+    "target is a list": lambda p: p["selection"].__setitem__("target", ["B"]),
+    "binder without token_count": bad_binder("token_count", MISSING),
+    "binder token_count is text": bad_binder("token_count", "1"),
+    "binder token_count is bool": bad_binder("token_count", True),
+    "binder token_count is negative": bad_binder("token_count", -1),
+    "binder without instances": bad_binder("instances", MISSING),
+    "binder instances is text": bad_binder("instances", "A"),
+    "binder instances holds a number": bad_binder("instances", [1]),
+    "binder without digest": bad_binder("token_indices_sha256", MISSING),
+    "binder digest is a number": bad_binder("token_indices_sha256", 3),
+    "rows without columns": lambda p: p.pop("column_instances"),
+    "columns is text": lambda p: p.__setitem__("column_instances", "B"),
+    "rows is a mapping": lambda p: p.__setitem__("row_instances", {"A": 1}),
+    "rows without a direction": lambda p: p.pop("direction"),
+    "rows with the direction min": lambda p: p.__setitem__("direction", "min"),
+}
+
+
+@pytest.mark.parametrize("label", list(MALFORMED))
+def test_a_malformed_persisted_selection_is_a_value_error(pair, label):
+    (reading, left), _ = pair
+    record = with_parameters(left["ipsae_forward"], MALFORMED[label])
+    with pytest.raises(ValueError, match="selection|rows|columns|direction"):
+        restore_selection(record, reading)
+
+
+def test_a_persisted_selection_that_went_through_a_document_is_still_checked(pair):
+    (reading, left), _ = pair
+    text = json.dumps(measurement_document(left.values()), sort_keys=True)
+    document = json.loads(text)
+    forward = next(m for m in document["measurements"] if m["name"] == "ipsae_forward")
+    forward["parameters"]["selection"]["binder"].pop("token_count")
+    record = next(m for m in read_measurement_document(document) if m.name == "ipsae_forward")
+    with pytest.raises(ValueError, match="token_count"):
+        restore_selection(record, reading)
+
+
+def test_a_record_without_a_group_digest_input_is_not_restored_against_any_reading(pair):
+    (left_reading, left), (right_reading, _) = pair
+    bare = replace(left["ipsae_forward"], inputs=())
+    for reading in (left_reading, right_reading, replace(left_reading, group_digest=None)):
+        with pytest.raises(ValueError, match="confidence_group_digest"):
+            restore_selection(bare, reading)
+    other_inputs = replace(left["ipsae_forward"], inputs=("something_else=" + "0" * 64,))
+    with pytest.raises(ValueError, match="confidence_group_digest"):
+        restore_selection(other_inputs, left_reading)
+    empty = replace(left["ipsae_forward"], inputs=("confidence_group_digest=",))
+    with pytest.raises(ValueError, match="confidence_group_digest"):
+        restore_selection(empty, left_reading)
+    # The digest of the reading still has to be the digest of the record.
+    assert restore_selection(left["ipsae_forward"], left_reading)["rows"] == [0]
+
+
+def test_a_measurement_of_a_reading_without_draw_evidence_cannot_be_restored(pair):
+    (reading, _), _ = pair
+    unverified = replace(reading, group_digest=None)
+    rows = rows_of(unverified, "binder", "target")
+    assert rows["ipsae_forward"].inputs == ()
+    assert "selection" in rows["ipsae_forward"].parameters
+    with pytest.raises(ValueError, match="cannot be verified"):
+        restore_selection(rows["ipsae_forward"], unverified)
+    with pytest.raises(ValueError, match="cannot be verified"):
+        restore_selection(rows["ipsae_forward"], reading)
