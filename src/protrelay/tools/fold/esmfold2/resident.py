@@ -30,6 +30,8 @@ def _compatibility(request: dict[str, Any]) -> str:
     return json.dumps(
         {
             "backend": request["backend"],
+            "model": request["model"],
+            "dtype": settings["dtype"],
             "runtime": request["runtime"],
             "use_kernels": request.get("use_kernels", False),
             "num_loops": settings.get("num_loops", 3),

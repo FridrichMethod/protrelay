@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from .roles import Declaration, SettingField
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .roles import Declaration, SettingField
 
 
 def normalize_dtype(v):

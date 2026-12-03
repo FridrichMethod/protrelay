@@ -23,6 +23,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import KW_ONLY, dataclass, replace
 from typing import Any, Literal
 
+from .settings import accepted, capability, refusal
+
 CONTENT_KINDS = ("structure", "alignment", "template", "document")
 OUTPUT_KINDS = (
     "structure",
@@ -639,6 +641,16 @@ class SettingField:
             check_carrier(locator)
 
 
+    def specified(self, spec: dict, default=UNSET):
+        """Return the first declared setting present in the specification."""
+        for path in self.spec:
+            leaves = []
+            _find(spec, _segments(path), (), leaves)
+            if leaves:
+                return leaves[0][1]
+        return default
+
+
 @dataclass(frozen=True)
 class ObservedField:
     """One value a producer reports back about how a setting was executed.
@@ -707,7 +719,9 @@ class Misplaced:
 
 
     def message(self, adapter: str) -> str:
-        where = f"state it at {self.expected!r}" if self.expected else f"no field of {adapter} takes it"
+        where = (
+            f"state it at {self.expected!r}" if self.expected else f"no field of {adapter} takes it"
+        )
         message = f"Specification field {self.field!r} is not read by {adapter} where it stands; {where}"
         return f"{message}: {self.reason}" if self.reason else message
 
@@ -788,6 +802,21 @@ class Declaration:
     def validate_spec(self, spec: dict) -> None:
         """Reject misplaced scientific settings before creating native inputs."""
         problems = [entry.message(self.adapter) for entry, _ in self.misplaced_values(spec)]
+        context = {}
+        for field in self.settings:
+            value = field.specified(spec, field.default)
+            if value is not UNSET and value is not ABSENT:
+                context[field.name] = value
+        for field in self.settings:
+            if field.name not in context:
+                continue
+            value = context[field.name]
+            if not accepted(field, value):
+                problems.append(refusal(field, field.name, value))
+            else:
+                state, reason = capability(self, field.name, value, context)
+                if state == "unsupported":
+                    problems.append(f"The adapter cannot apply {field.name}={value!r}: {reason}")
         if problems:
             raise ValueError("; ".join(problems))
 

@@ -14,7 +14,6 @@ from protrelay import tools
 from protrelay.contracts import file_digest
 from protrelay.execution import preflight
 from protrelay.execution.alignment import align
-from protrelay.execution.protocol import bind_shard
 from protrelay.execution.worker import _prepare
 
 MOLECULE = {
@@ -50,11 +49,11 @@ def found(diagnostics, code="field_misplaced"):
 
 def prepare(request, workdir):
     """Prepare the canonical member the way the validated worker does."""
-    members, _, _ = bind_shard(request)
+    member = request["members"][0]["spec"]
     staged = {i["role"]: str(Path(i["path"]).resolve()) for i in request["inputs"]}
     return _prepare(
         tools.adapter(request["tool"]),
-        members[0],
+        member,
         staged,
         {},
         workdir,
@@ -81,13 +80,13 @@ def test_boltz_top_level_dtype_and_templates_are_refused_with_their_locations(te
     spec = boltz_spec(dtype="fp32", templates=[{"pdb": {"$artifact": "tmpl"}, "chain_id": "A"}])
     request = shard("boltz", spec, {"dtype": "bf16"}, [template])
     errors = found(preflight(request))
-    assert set(errors) == {"members[0] dtype", "members[0] templates"}
-    dtype = errors["members[0] dtype"]
+    assert set(errors) == {"members[0].spec dtype", "members[0].spec templates"}
+    dtype = errors["members[0].spec dtype"]
     assert dtype.severity == "error"
     assert "settings.dtype" in dtype.message
     # The value contradicts the protocol as well; the message says so.
     assert "'fp32'" in dtype.message and "'bf16'" in dtype.message
-    assert "boltz_templates" in errors["members[0] templates"].message
+    assert "boltz_templates" in errors["members[0].spec templates"].message
 
 
 @pytest.mark.parametrize(
@@ -252,7 +251,7 @@ def test_a_protocol_that_contradicts_the_specification_names_the_field_it_contra
     spec = boltz_spec(settings={"dtype": "fp32"})
     request = shard("boltz", spec, {"dtype": "bf16"})
     (conflict,) = [d for d in preflight(request) if d.code == "setting_conflict"]
-    assert (conflict.severity, conflict.subject) == ("error", "members[0] dtype")
+    assert (conflict.severity, conflict.subject) == ("error", "members[0].spec dtype")
     assert "'bf16'" in conflict.message and "'fp32'" in conflict.message
     assert "'settings.dtype'" in conflict.message
     # The default, which no field states, is named as a default.
@@ -262,3 +261,24 @@ def test_a_protocol_that_contradicts_the_specification_names_the_field_it_contra
         if d.code == "setting_conflict"
     ]
     assert "defaults to 'bf16'" in default.message
+
+
+def test_cli_prepare_uses_the_same_boltz_fields(tmp_path, capsys):
+    from protrelay.cli import main
+
+    path = tmp_path / "spec.json"
+    target = tmp_path / "template.pdb"
+    target.write_text("END\n")
+    template = [{"pdb": str(target), "chain_id": "A"}]
+    path.write_text(json.dumps(boltz_spec(dtype="fp32", templates=template)))
+    command = ["prepare", "boltz", str(path), "--workdir", str(tmp_path / "native")]
+    with pytest.raises(SystemExit) as error:
+        main(command)
+    diagnostic = str(error.value) + capsys.readouterr().err
+    assert "settings.dtype" in diagnostic and "boltz_templates" in diagnostic
+    path.write_text(json.dumps(boltz_spec(settings={"dtype": "fp32"}, boltz_templates=template)))
+    main(command)
+    invocation = json.loads(capsys.readouterr().out)
+    request = invocation["settings"]["resident"]["request"]
+    assert request["settings"]["dtype"] == "fp32"
+    assert json.loads(Path(request["input"]).read_text())["templates"] == template

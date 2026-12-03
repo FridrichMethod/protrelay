@@ -239,3 +239,77 @@ def test_native_invalid_marker_keeps_failed_draw_evidence(tmp_path):
     result = esmfold2.collect(inv, "m")
     assert result.state == "failed"
     assert {a.role for a in result.artifacts} == {"native_invalid"}
+
+
+@pytest.mark.parametrize("variant,msa_enabled", [("fast", False), ("full", True)])
+def test_esmfold2_requires_the_two_snapshots_and_matching_msa_capability(tmp_path, variant, msa_enabled):
+    from protrelay.runtime.native._loader import load
+
+    model = tmp_path / "fold"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"msa_encoder": {"enabled": msa_enabled}}))
+    esmc = tmp_path / "esmc"
+    esmc.mkdir()
+    spec = {"variant": variant, "molecule": molecule(),
+            "runtime": {"model_snapshot": str(model), "esmc_snapshot": str(esmc)}}
+    invocation = esmfold2.prepare(spec, tmp_path / "request")
+    resident = invocation.settings["resident"]
+    module = load(resident["module"], name="_protrelay_esmfold2_test")
+    request = resident["request"]
+    payload, kwargs = module._input(request)
+    assert [chain["id"] for chain in payload["chains"]] == list("ABCD")
+    assert kwargs == {}
+    assert module._compatibility(request) != module._compatibility({
+        **request, "settings": {**request["settings"], "dtype": "fp32"}
+    })
+    (model / "config.json").write_text(json.dumps({"msa_encoder": {"enabled": not msa_enabled}}))
+    with pytest.raises(ValueError, match="MSA capability"):
+        module._input(request)
+    with pytest.raises(FileNotFoundError, match="Pinned snapshot missing"):
+        module._input({**request, "runtime": {**spec["runtime"], "esmc_snapshot": str(tmp_path / "absent")}})
+
+
+def test_esmfold2_kernel_probe_requires_successful_pinned_swiglu_dispatch(monkeypatch):
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    from protrelay.runtime.native import _kernel_policy as policy
+
+    calls = []
+    class Layer:
+        def __init__(self, *args, **kwargs):
+            self.pair_transition = self
+
+        def to(self, **kwargs):
+            return self
+
+        def cuda(self):
+            return self
+
+        def eval(self):
+            return self
+
+        def set_kernel_backend(self, value):
+            assert value == "fused"
+
+        def _fused_pre_w3(self, tensor):
+            calls.append("swiglu")
+            return tensor
+
+        def __call__(self, tensor, *args, **kwargs):
+            if "attention_mask" in kwargs:
+                return layers._fused_pair_bias(tensor)
+            return self.pair_transition._fused_pre_w3(layers._fused_trimul_with_residual(tensor))
+
+    def tensor(shape, **kwargs):
+        return SimpleNamespace(shape=shape)
+
+    layers = SimpleNamespace(PairUpdateBlock=Layer, AttentionPairBias=Layer,
+                             _fused_trimul_with_residual=lambda x: x, _fused_pair_bias=lambda x: x)
+    monkeypatch.setitem(sys.modules, "esm.models.esmfold2", SimpleNamespace(layers=layers))
+    torch = SimpleNamespace(randn=tensor, ones=tensor, bool=bool, float32=float,
+                            autocast=lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(policy, "_validate", lambda torch, value, shape: None)
+    policy._esm(torch, float)
+    assert calls == ["swiglu"]

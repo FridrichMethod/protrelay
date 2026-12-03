@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
+from operator import eq
 from typing import TYPE_CHECKING
 
 from protrelay.contracts import Molecule, ToolResult, identity
@@ -52,15 +53,6 @@ def _declaration(kind: str, value) -> str | None:
     if value is not None and (_text(value) is None or not value.strip()):
         raise ValueError(f"The declared {kind} must be a nonempty string, not {value!r}")
     return value
-
-
-def _recorded(result: ToolResult) -> tuple[str | None, str | None]:
-    """The model name and the checkout revision that the worker recorded for the run."""
-    execution = result.metadata.get("execution")
-    execution = execution if isinstance(execution, Mapping) else {}
-    source = execution.get("source")
-    source = source if isinstance(source, Mapping) else {}
-    return _text(source.get("model_name")), _text(execution.get("source_revision"))
 
 
 def _same_model(tool: str, left: str, right: str) -> bool:
@@ -121,20 +113,64 @@ def _same_revision(declared: str, observed: str) -> bool:
     )
 
 
-def _resolved(kind, same, declared, recorded, basis) -> tuple[str | None, str]:
-    """The value of a reading and where it comes from; a contradiction is an error.
+def _resolved(kind, same, candidates):
+    """Reconcile declarations, binding metadata, and observations in order of evidence."""
+    value, basis = None, "unknown"
+    for other, source in candidates:
+        if other is None:
+            continue
+        if value is not None and not same(value, other):
+            raise ValueError(
+                f"The {basis} {kind} {value!r} contradicts the {kind} {other!r} "
+                f"recorded for this result"
+            )
+        value, basis = other, source
+    return value, basis
 
-    `basis` names the source of a recorded value: "observed" for what the worker checked,
-    "binding" for what the binding declared and the worker copied.
-    """
-    if recorded is None:
-        return declared, "unknown" if declared is None else "declared"
-    if declared is not None and not same(declared, recorded):
-        raise ValueError(
-            f"The declared {kind} {declared!r} contradicts the {kind} {recorded!r} that the "
-            "worker recorded for this result"
-        )
-    return recorded, basis
+
+def _mapping(parent, key):
+    value = parent.get(key, {})
+    if not isinstance(value, Mapping):
+        raise ValueError(f"Fold result {key} must be a mapping")
+    return value
+
+
+def _model_evidence(result, model, revision):
+    execution = _mapping(result.metadata, "execution")
+    source = _mapping(execution, "source")
+    prepared = _mapping(result.metadata, "resolved_model")
+    resident = _mapping(execution, "resident")
+    observed = {}
+    if resident.get("ok") is True and not execution.get("recovered_after_interruption"):
+        observed = _mapping(_mapping(resident, "metrics"), "resolved_model")
+    for record in (prepared, observed):
+        if record:
+            for key in ("name", "source_sha"):
+                if not _text(record.get(key)):
+                    raise ValueError(f"resolved_model lacks {key}")
+            digest = record.get("checkpoint_sha256")
+            if digest is not None and (
+                not isinstance(digest, str) or len(digest) != 64 or set(digest) - _HEXADECIMAL
+            ):
+                raise ValueError("resolved_model.checkpoint_sha256 must be a SHA-256 digest")
+    _check_recorded_model(result.tool, _text(source.get("model_name")))
+    name, name_basis = _resolved(
+        "model", lambda a, b: _same_model(result.tool, a, b),
+        ((model, "declared"), (prepared.get("name"), "declared"),
+         (_text(source.get("model_name")), "binding"), (observed.get("name"), "observed")),
+    )
+    rev, rev_basis = _resolved(
+        "revision", _same_revision,
+        ((revision, "declared"), (prepared.get("source_sha"), "declared"),
+         (_text(execution.get("source_revision")), "observed"),
+         (observed.get("source_sha"), "observed")),
+    )
+    checkpoint, checkpoint_basis = _resolved(
+        "checkpoint", eq,
+        ((prepared.get("checkpoint_sha256"), "declared"), (observed.get("checkpoint_sha256"), "observed")),
+    )
+    return dict(model=name, model_basis=name_basis, revision=rev, revision_basis=rev_basis,
+                checkpoint_sha256=checkpoint, checkpoint_basis=checkpoint_basis)
 
 
 def read_confidence(
@@ -159,7 +195,9 @@ def read_confidence(
     its basis is "observed". A recorded model name that the adapter of `result.tool` fixes
     to another model is an error. A `model` or `revision` the caller supplies is
     "declared" and must be a string with a visible character; it is used when the result
-    carries no record, and a value that contradicts the record is an error (an adapter label
+    carries no record. OpenDDE also records the checkpoint selected in preparation and the
+    checkpoint read by a successful resident. Contradictory checkpoint or source identities
+    raise ValueError. An incompatible caller declaration also raises (an adapter label
     and its registry name are one model, and a declared abbreviation of the recorded hash is
     the same revision). A branch or a tag cannot be compared with a recorded hash, and a
     declared value longer than the recorded hash is another revision: both are refused while
@@ -198,26 +236,12 @@ def read_confidence(
         raise ValueError(f"Draw {ordinal} record differs from its native files")
     key_of = {instance: key for key, instance in keys.items()}
     native = replace(native, tokens=[{**t, "role": key_of[t["chain"]]} for t in native.tokens])
-    recorded_model, recorded_revision = _recorded(result)
-    _check_recorded_model(result.tool, recorded_model)
-    model, model_basis = _resolved(
-        "model", lambda a, b: _same_model(result.tool, a, b), model, recorded_model, "binding"
-    )
-    revision, revision_basis = _resolved(
-        "revision", _same_revision, revision, recorded_revision, "observed"
-    )
-    reading = describe_confidence(
-        native,
-        producer=result.tool.partition("-")[0],
-        variant=result.tool,
-        model=model,
-        revision=revision,
-    )
+    evidence = _model_evidence(result, model, revision)
+    reading = describe_confidence(native, producer=result.tool.partition("-")[0], variant=result.tool)
     unique = len(set(declared.values())) == len(declared)
     return replace(
         reading,
-        model_basis=model_basis,
-        revision_basis=revision_basis,
+        **evidence,
         draw=ordinal,
         native_rank=row.get("native_rank"),
         result_state=result.state,

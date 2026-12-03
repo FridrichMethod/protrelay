@@ -32,6 +32,7 @@ def _identity(request: dict) -> str:
         key: request.get(key) for key in ("backend", "runtime", "use_kernels", "model")
     }
     identity["settings"] = {
+        "dtype": settings["dtype"],
         "num_cycles": int(settings.get("num_cycles", 3)),
         "num_steps": int(settings.get("num_steps", 200)),
         "use_potentials": settings.get("use_potentials", True),

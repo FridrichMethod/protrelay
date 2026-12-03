@@ -12,7 +12,7 @@ import pytest
 
 from protrelay.contracts import file_digest
 from protrelay.execution import preflight, task_identity
-from protrelay.execution.protocol import bind_shard, input_evidence
+from protrelay.execution.protocol import input_evidence
 from protrelay.execution.worker import _prepare
 from protrelay.tools import adapter
 
@@ -28,8 +28,8 @@ def declared(role, path):
 
 def validated(spec, inputs=()):
     return {
-        "schema_version": 1,
-        "execution_mode": "validated",
+        "schema_version": 2,
+        "kind": "shard",
         "tool": "boltz",
         "shard_id": "indirect",
         "members": [{"member_id": "m", "spec": spec}],
@@ -47,10 +47,10 @@ def errors(found):
 
 def prepare(shard, workdir):
     """Prepare the canonical member the way the worker does, from the staged inputs."""
-    members, _, _ = bind_shard(shard)
+    member = shard["members"][0]["spec"]
     staged = {i["role"]: str(Path(i["path"]).resolve()) for i in shard["inputs"]}
     return _prepare(
-        adapter("boltz"), members[0], staged, {}, workdir, shard["protocol"], validated_tool="boltz"
+        adapter("boltz"), member, staged, {}, workdir, shard["protocol"], validated_tool="boltz"
     )
 
 
@@ -77,7 +77,7 @@ def test_a_template_named_in_the_native_request_must_be_declared(template):
     ):
         task_identity(shard)
     (error,) = errors(preflight(shard))
-    assert "native.templates[0].pdb" in error.message and str(template) in error.message
+    assert "native.templates[0].pdb" in error.message and "$artifact" in error.message
     relative = validated(boltz_spec("external.pdb"))
     with pytest.raises(ValueError, match=r"native\.templates\[0\]\.pdb"):
         task_identity(relative)
@@ -97,10 +97,11 @@ def test_a_declared_template_follows_its_content_and_not_its_path(template, tmp_
     assert task_identity(shard(moved)) == key
     template.write_text("REMARK two\n")
     assert task_identity(shard(template)) != key
-    # The locator form and the reference form are one identity.
+    # Local paths are reserved for direct prepare.
     locator = validated(boltz_spec(str(template)), [declared("tmpl", template)])
-    assert task_identity(locator) == task_identity(shard(template))
-    row = next(r for r in input_evidence(locator)["slots"] if "templates" in r["field"])
+    with pytest.raises(ValueError, match="artifact"):
+        task_identity(locator)
+    row = next(r for r in input_evidence(shard(template))["slots"] if "templates" in r["field"])
     assert (row["field"], row["kind"], row["state"], row["role"]) == (
         "native.templates[0].pdb",
         "template",
@@ -130,10 +131,3 @@ def test_template_declarations_alone_need_no_file_on_the_checking_host(tmp_path)
     )
     assert errors(preflight(shard)) == []
     assert task_identity(shard)
-
-
-def test_legacy_shards_may_still_name_an_undeclared_template():
-    shard = validated(boltz_spec("external.pdb"))
-    shard["execution_mode"] = "legacy"
-    assert task_identity(shard)
-    assert input_evidence(shard)["content_verification"] == "no content-verification evidence"
