@@ -21,7 +21,7 @@ DECLARATION = Declaration(
     "bioemu2",
     inputs=(
         FileSlot("msa.*", "alignment", (".a3m",), "many"),
-        FileSlot("chemistry_contract", "document", (".json",)),
+        FileSlot("chemistry_contract", "document", (".json",), parse="json"),
         FileSlot("reference_structure", "structure"),
     ),
     # The model identity is the specification mapping or, without one, the asset identity

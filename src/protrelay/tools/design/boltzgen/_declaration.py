@@ -27,7 +27,7 @@ _RECEIPT = "placeholder.json/1"
 
 DECLARATION = Declaration(
     "boltzgen",
-    inputs=(FileSlot("native", "document", (".yaml", ".yml", ".json"), inline=True),),
+    inputs=(FileSlot("native", "document", (".yaml", ".yml", ".json"), inline=True, parse="yaml"),),
     model=(
         ModelField(
             "revision",

@@ -101,7 +101,9 @@ class FileSlot:
     suffixes the adapter accepts (empty when it does not constrain them), ``cardinality``
     ``"many"`` exactly when the path has a wildcard, ``optional`` whether the slot may be
     absent, and ``inline`` whether the adapter also accepts the document itself in place
-    of a file reference.
+    of a file reference. ``parse`` names how the adapter reads a ``document`` file whatever its
+    suffix: ``"json"`` (``json.load``) or ``"yaml"`` (``yaml.safe_load``); ``None`` leaves the
+    reader to the suffix (``.json`` is JSON, anything else YAML).
     """
 
     field: str
@@ -110,6 +112,7 @@ class FileSlot:
     cardinality: Literal["one", "many"] = "one"
     optional: bool = False
     inline: bool = False
+    parse: Literal["json", "yaml"] | None = None
 
     def __post_init__(self):
         wildcard = _is_wildcard(self.field)
@@ -121,6 +124,8 @@ class FileSlot:
             raise ValueError(f"Cardinality of {self.field!r} must match its wildcards")
         if any(not re.fullmatch(r"\.[a-z0-9]+", f) for f in self.formats):
             raise ValueError("Formats are lower-case suffixes such as '.pdb'")
+        if self.parse not in (None, "json", "yaml") or (self.parse and self.kind != "document"):
+            raise ValueError(f"Only a document slot is parsed, as json or yaml: {self.field!r}")
 
     @property
     def root(self) -> str:
@@ -164,6 +169,7 @@ class FileSlot:
             "many" if _is_wildcard(rest) else "one",
             self.optional,
             self.inline,
+            self.parse,
         )
 
 

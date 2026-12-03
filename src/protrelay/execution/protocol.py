@@ -52,8 +52,13 @@ FILE_SUFFIXES = frozenset(
 )
 # A compression suffix after one of FILE_SUFFIXES marks the same file (``model.a3m.gz``).
 COMPRESSION_SUFFIXES = frozenset((".gz", ".bz2", ".xz", ".zst"))
-# A settings document larger than this is not read to list the files it names.
-MAX_DOCUMENT_BYTES = 1 << 20
+# The hard bound on a settings document that is read to list the files it names. A real RFD4
+# contract grows about 2 KB per residue (1.4 MB at 700 residues); a document file above the
+# bound is refused as ``too_large`` by every entry that holds it.
+MAX_DOCUMENT_BYTES = 32 << 20
+# Reasons a held, digest-matching document is refused rather than left to the host that runs
+# the job: they depend on the bytes alone, not on which host looks.
+REFUSED_REASONS = frozenset({"too_large", "unparseable"})
 
 
 def execution_mode(shard):
@@ -136,16 +141,17 @@ def _check_inline_paths(value, by_path, where):
 
 
 @functools.lru_cache(maxsize=64)
-def _load_document(path, size, mtime_ns):
+def _load_document(path, size, mtime_ns, parse):
     """``(sha256, content, error)`` of one settings document file; ``error`` is text or ""."""
     import yaml
 
     data = Path(path).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
+    rule = parse or ("json" if Path(path).suffix.lower() == ".json" else "yaml")
     try:
-        if Path(path).suffix.lower() == ".json":
-            return digest, json.loads(data), ""
-        return digest, yaml.safe_load(data), ""
+        return digest, (json.loads(data) if rule == "json" else yaml.safe_load(data)), ""
+    except RecursionError:
+        return digest, None, "nesting too deep"
     except (ValueError, yaml.YAMLError) as error:
         return digest, None, (str(error).splitlines() or [type(error).__name__])[0]
 
@@ -153,7 +159,7 @@ def _load_document(path, size, mtime_ns):
 def _real(text):
     try:
         return str(Path(text).expanduser().resolve())
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return text
 
 
@@ -224,13 +230,14 @@ def _named_files(content, declared, nested, show, document):
     return [(path, kind, role) for path, (kind, role) in found.items()]
 
 
-def _read_document(path, digest=None):
+def _read_document(path, digest=None, parse=None):
     """``(content, reason, detail)`` of a settings document file.
 
-    The reason is set when the document is not read: the host does not hold the file
-    (``absent``), holds it with other bytes than the declared digest (``digest_differs``), the
-    file exceeds ``MAX_DOCUMENT_BYTES`` (``too_large``) or its bytes are no JSON or YAML
-    document (``unparseable``, with the parser's ``detail``).
+    ``parse`` is the rule of the adapter that reads the file (``FileSlot.parse``). The reason
+    is set when the document is not read: the host does not hold the file (``absent``), holds
+    it with other bytes than the declared digest (``digest_differs``), the file exceeds
+    ``MAX_DOCUMENT_BYTES`` (``too_large``) or its bytes are no document of that rule
+    (``unparseable``, with the parser's ``detail``).
     """
     path = Path(path)
     try:
@@ -239,8 +246,10 @@ def _read_document(path, digest=None):
             return None, "absent", ""
         if stat.st_size > MAX_DOCUMENT_BYTES:
             return None, "too_large", ""
-        found, content, error = _load_document(str(path.resolve()), stat.st_size, stat.st_mtime_ns)
-    except OSError:
+        found, content, error = _load_document(
+            str(path.resolve()), stat.st_size, stat.st_mtime_ns, parse
+        )
+    except (OSError, ValueError):
         return None, "absent", ""
     if digest is not None and found != digest:
         return None, "digest_differs", ""
@@ -254,12 +263,14 @@ def _document_files(tool, slot, base, scope, role, path, digest, declared, *, st
 
     Returns ``(rows, reason)``: the ``(path, kind, role)`` triples, or no rows and the reason
     this host did not read the document (see ``_read_document``). A strict call raises
-    ``ValueError`` for such a reason. A file named there that no declared input carries raises
-    ``ValueError`` in either mode.
+    ``ValueError`` for any such reason. A call that is not strict leaves a document that this
+    host cannot hold (``absent``, ``digest_differs``) to the host that runs the job, and
+    raises for ``too_large`` and ``unparseable``, which the held bytes decide for every host.
+    A file named there that no declared input carries raises ``ValueError`` in either mode.
     """
     where = f"{scope} {_render(base)}"
-    content, reason, detail = _read_document(path, digest)
-    if reason and strict:
+    content, reason, detail = _read_document(path, digest, slot.parse)
+    if reason and (strict or reason in REFUSED_REASONS):
         raise ValueError(
             f"Document {role!r} at {where} cannot be inspected: {reason}"
             + (f" ({detail})" if detail else "")

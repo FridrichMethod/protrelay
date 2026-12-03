@@ -343,8 +343,10 @@ def recovered_row(tmp_path, monkeypatch, *, observed, mode):
     files = {"msa": "a.a3m", "contract": "c.json", "reference": "r.pdb"}
     inputs = []
     for role, name in files.items():
-        (tmp_path / name).write_bytes(role.encode())
-        digest = hashlib.sha256(role.encode()).hexdigest()
+        # The adapter reads the chemistry contract with json.loads.
+        content = b"{}" if role == "contract" else role.encode()
+        (tmp_path / name).write_bytes(content)
+        digest = hashlib.sha256(content).hexdigest()
         inputs.append({"role": role, "path": str(tmp_path / name), "sha256": digest})
     spec = {
         "msa": {"A": {"$artifact": "msa"}},

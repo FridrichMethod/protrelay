@@ -84,8 +84,10 @@ step each enforce the binding, and the worker prepares the canonical specificati
 Direct calls to an adapter's `prepare` accept local filesystem paths.
 
 A settings document bound to a file names its files by its own bytes. A host that holds
-the file with its declared `sha256` reads it (JSON or YAML, at most 1 MiB), and every file
-it names must equal the `path` of exactly one declared input: the files that the adapter's
+the file with its declared `sha256` reads it as the adapter does (`FileSlot.parse`: JSON for
+BindCraft2, PXDesign, RFD4 and BioEmu2, whatever the suffix, and YAML for BoltzGen), at most
+`protocol.MAX_DOCUMENT_BYTES` (32 MiB; an RFD4 contract takes about 2 KB per residue), and
+every file it names must equal the `path` of exactly one declared input: the files that the adapter's
 nested slots select (`native.targets[].target_path` of BindCraft2, for example) and every
 other string with the form of a path. A named file that no input declares, an ambiguous
 locator and an `$artifact` reference inside the file are refused with the field path and the
@@ -94,10 +96,13 @@ through its declared input. The names are part of the document's bytes, so reloc
 file changes the document and with it the task ID; supply the document inline, with each file
 as an `$artifact` reference, for an identity that does not depend on where the files live.
 Registration, `task_identity`, preflight, the worker and the worker's preparation step read the
-document when their host holds it. A host that does not hold the file (`absent`), holds other
-bytes (`digest_differs`), a file above the size limit (`too_large`) or bytes that are no
-document (`unparseable`) does not inspect it and proceeds on the declaration; the worker's
-preparation step refuses a document it cannot inspect.
+document when their host holds it, and they agree on what its bytes mean: a held document
+above the bound (`too_large`) or that is no document of the adapter's rule (`unparseable`, a
+nesting too deep to parse included) is refused by every one of them, with the reason and the
+document's location. A host that does not hold the file (`absent`) or holds other bytes
+(`digest_differs`) does not inspect it and proceeds on the declaration, which is the one
+outcome that depends on the host; the worker's preparation step refuses a document it cannot
+inspect for any reason.
 
 `protrelay.execution.protocol.input_evidence(shard, result=None)` reports the declared slots of a
 shard with their state (`bound`, `inline` or `unbound`), role and digest. The files a

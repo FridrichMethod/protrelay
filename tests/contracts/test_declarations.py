@@ -116,6 +116,36 @@ EXPECTED = {
 }
 
 
+# How each adapter reads its document files, whatever the suffix: json.load or yaml.safe_load.
+PARSE = {
+    "rfd4": {"source_spec": "json", "contract": "json"},
+    "bindcraft2": {"native": "json"},
+    "boltzgen": {"native": "yaml"},
+    "pxdesign": {"native": "json"},
+    "bioemu2": {"chemistry_contract": "json"},
+}
+
+
+@pytest.mark.parametrize("package", packages())
+def test_every_document_slot_names_how_its_adapter_parses_it(package):
+    (label,) = [k for k, v in tools.TOOLS.items() if v.endswith("." + package)][:1]
+    observed = {
+        s.field.removeprefix("members[]."): s.parse
+        for s in tools.declaration(label).inputs
+        if s.kind == "document"
+    }
+    assert observed == PARSE.get(package, {})
+
+
+def test_only_a_document_slot_is_parsed():
+    from protrelay.contracts.roles import FileSlot
+
+    with pytest.raises(ValueError, match="document"):
+        FileSlot("a.b", "structure", parse="json")
+    with pytest.raises(ValueError, match="json or yaml"):
+        FileSlot("a", "document", parse="toml")
+
+
 def test_expected_table_covers_every_adapter_package():
     assert set(EXPECTED) == set(packages())
 

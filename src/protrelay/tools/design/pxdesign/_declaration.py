@@ -12,7 +12,7 @@ from protrelay.tools._precision import DTYPES
 
 DECLARATION = Declaration(
     "pxdesign",
-    inputs=(FileSlot("native", "document", (".json",), inline=True),),
+    inputs=(FileSlot("native", "document", (".json",), inline=True, parse="json"),),
     model=(ModelField(applied=("resident.request.model.name",), fixed="pxdesign_v0.1.0"),),
     settings=(
         SettingField(

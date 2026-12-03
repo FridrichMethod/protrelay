@@ -185,17 +185,24 @@ def test_a_document_file_cannot_carry_artifact_references(bindcraft):
         task_identity(shard)
 
 
-def test_a_document_that_is_no_settings_document_is_not_inspected_but_never_prepared(bindcraft):
+def test_a_document_that_is_no_settings_document_is_refused_by_every_entry(bindcraft):
     root, native, _ = bindcraft
     native.write_text("{ not json")
     shard = bindcraft_shard(native)
-    # Identity and recovery read nothing the adapter would reject later.
-    assert task_identity(shard)
-    assert input_evidence(shard)["paths_named_inside_bound_documents_not_covered"] == [
-        {"scope": "members[0]", "field": "native", "reason": "unparseable"}
-    ]
+    # The adapter would reject the bytes, so the identity, registration and preflight refuse
+    # them where they are held, with the located reason the worker gives.
+    with pytest.raises(ValueError, match="cannot be inspected: unparseable"):
+        task_identity(shard)
+    (error,) = errors(preflight(shard))
+    assert "unparseable" in error.message and "'native'" in error.message
     with pytest.raises(ValueError, match="cannot be inspected: unparseable"):
         prepare(shard, root / "work", BINDING)
+    # A host that does not hold the file leaves the question to the host that runs the job.
+    shard["inputs"][0]["path"] = str(root / "elsewhere" / "native.json")
+    assert task_identity(shard)
+    assert input_evidence(shard)["paths_named_inside_bound_documents_not_covered"] == [
+        {"scope": "members[0]", "field": "native", "reason": "absent"}
+    ]
 
 
 def test_a_relocated_named_file_changes_the_document_and_so_the_identity(bindcraft):

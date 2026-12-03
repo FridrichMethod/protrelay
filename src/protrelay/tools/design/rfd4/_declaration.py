@@ -21,6 +21,7 @@ def _row(prefix, cardinality):
             cardinality,
             optional=True,
             inline=True,
+            parse="json",
         ),
         FileSlot(
             prefix + "contract",
@@ -29,6 +30,7 @@ def _row(prefix, cardinality):
             cardinality,
             optional=True,
             inline=True,
+            parse="json",
         ),
         FileSlot(
             prefix + "source_spec.*.input",
