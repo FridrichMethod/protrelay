@@ -48,6 +48,25 @@ PLAN = [
 ]
 
 
+def esmfold2_full_runtime(root):
+    """Materialize the MSA-capable folding config and its separate ESMC fixture snapshot."""
+    assets = {}
+    for name, config in (("full", {"msa_encoder": {"enabled": True}}), ("esmc", {})):
+        snapshot = root / name
+        snapshot.mkdir(parents=True, exist_ok=True)
+        config_path = snapshot / "config.json"
+        config_path.write_text(json.dumps(config))
+        weights = snapshot / "model.safetensors"
+        weights.write_bytes(f"{name} fixture weights".encode("ascii"))
+        assets[f"{name}/config.json"] = str(config_path)
+        assets[f"{name}/model.safetensors"] = str(weights)
+    return {
+        "model_snapshot": str(root / "full"),
+        "esmc_snapshot": str(root / "esmc"),
+        "assets": assets,
+    }
+
+
 def designed_sequence(group, draw_id, chain_index, length):
     """The sequence the stand-in LigandMPNN writes for a designed chain of one draw."""
     return "".join(
