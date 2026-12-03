@@ -27,6 +27,10 @@ from ._structure import _ONE_LETTER, ResidueRecord, read_numbering
 FixedPositions = tuple[tuple[str, tuple[tuple[int, str], ...]], ...]
 
 
+def _clip(sequence: str, width: int = 40) -> str:
+    return sequence if len(sequence) <= width else f"{sequence[:width]}... ({len(sequence)})"
+
+
 class PositionError(ValueError):
     """A draw changes a residue the request did not release, or positions cannot be placed."""
 
@@ -189,7 +193,8 @@ class Mask:
         for chain, sequence in self._chains(native_text, where).items():
             if sequence != dict(self.native)[chain]:
                 raise PositionError(
-                    f"{where}: native chain {chain} differs from the input structure sequence"
+                    f"{where}: native chain {chain} differs from the input structure sequence "
+                    f"(native {_clip(sequence)!r}, structure {_clip(dict(self.native)[chain])!r})"
                 )
 
     def matches_native(self, native_text: str) -> bool:

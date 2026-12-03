@@ -52,12 +52,18 @@ _ONE_LETTER = {
     "GLY": "G", "HIS": "H", "ILE": "I", "LEU": "L", "LYS": "K", "MET": "M", "PHE": "F",
     "PRO": "P", "SER": "S", "THR": "T", "TRP": "W", "TYR": "Y", "VAL": "V",
 }  # fmt: skip
-#: Modified amino acids that ProDy's `protein` selection, which LigandMPNN reads, takes in
-#: addition to the twenty standard ones when the residue has a CA atom (ProDy 2.6 `nonstdaa`).
-_PRODY_MODIFIED = frozenset(
-    ("ASX", "GLX", "CSO", "HIP", "HSD", "HSE", "HSP", "MSE", "SEC", "SEP", "TPO", "PTR")
-    + ("XLE", "XAA")
+#: The modified amino acids that ProDy's `protein` selection takes in addition to the twenty
+#: standard ones: the `NONSTANDARD` table of ProDy 2.4.1, the version in the `requirements.txt`
+#: of the pinned LigandMPNN source and so in the vendor environment that reads the PDB. A newer
+#: ProDy also selects ARN ASH GLH HISD HISE HISP LYN TYM; the vendor environment this module
+#: describes does not, and a vendor sequence that differs is refused where it is compared.
+_PRODY_NONSTANDARD = frozenset(
+    ("ASX", "GLX", "CSO", "CYX", "HIP", "HID", "HIE", "HSD", "HSE", "HSP", "MSE", "CME")
+    + ("SEC", "SEP", "TPO", "PTR", "PHD", "XLE", "XAA", "MEN", "CSB")
 )
+#: The residue names LigandMPNN can read as protein: a residue is protein when its name is here
+#: and it has a CA atom, whatever the record type.
+PRODY_PROTEIN = frozenset(_ONE_LETTER) | _PRODY_NONSTANDARD
 _PLAIN = re.compile(r"-?[0-9]+[A-Za-z]?")
 _NUMBERED = re.compile(r"(-?[0-9]+)([A-Za-z]?)")
 
@@ -327,23 +333,25 @@ class _Residue:
 def residue_kind(name: str, hetero: bool, atom_names: Iterable[str]) -> str:
     """`protein`, `nucleic`, `water` or `hetero`: how a residue is read and written.
 
-    A residue on ATOM records is protein or nucleic when gemmi knows it as an amino acid or a
-    nucleotide. A residue on HETATM records is protein when it has a CA atom and ProDy, which
-    LigandMPNN reads the PDB with, selects it as protein (a standard amino acid or one of
-    `_PRODY_MODIFIED`, such as MSE); any other HETATM residue is `hetero`. The converter, the
-    read-back and the atom counts all call this one function.
+    LigandMPNN reads protein with ProDy's `protein` selection: a residue whose name is a standard
+    amino acid or one of ProDy's modified amino acids (`PRODY_PROTEIN`) and that has a CA atom.
+    The selection does not depend on the record type, so a residue is protein by that name
+    whether it is written as ATOM or HETATM; a residue on ATOM records is protein by its name
+    alone, and a residue on HETATM records only with a CA atom (an amino acid ProDy does not
+    know, such as UNK, HYP, PCA, ORN or DAL, is not protein on either). A residue on ATOM
+    records that is not protein is `nucleic` when gemmi knows it as a nucleotide and `hetero`
+    otherwise; any other HETATM residue is `hetero`. The converter, the read-back and the atom
+    counts all call this one function.
     """
     if name in _WATER:
         return "water"
+    if name in PRODY_PROTEIN:
+        return "protein" if not hetero or "CA" in set(atom_names) else "hetero"
     if hetero:
-        listed = name in _ONE_LETTER or name in _PRODY_MODIFIED
-        return "protein" if listed and "CA" in set(atom_names) else "hetero"
+        return "hetero"
     info = gemmi.find_tabulated_residue(name)
-    if info is not None and info.found():
-        if info.is_amino_acid():
-            return "protein"
-        if info.is_nucleic_acid():
-            return "nucleic"
+    if info is not None and info.found() and info.is_nucleic_acid():
+        return "nucleic"
     return "hetero"
 
 

@@ -37,6 +37,7 @@ from ._structure import (
     ALTLOC_POLICIES,
     CHAIN_CHARACTERS,
     COORDINATE_TOLERANCE,
+    PRODY_PROTEIN,
     ResidueRecord,
     StructureConversion,
     StructureConversionError,
@@ -713,6 +714,15 @@ def _flags(origin: dict[str, Any], conversion: StructureConversion, published) -
         if r.kind == "protein" and r.residue_name not in _STANDARD
     )
     flags += [f"nonstandard_protein_residue:{n}={c}" for n, c in sorted(nonstandard.items())]
+    unread = Counter(
+        residue.name
+        for chain in published[0]
+        for residue in chain
+        if residue.het_flag == "A"
+        and residue.name not in PRODY_PROTEIN
+        and gemmi.find_tabulated_residue(residue.name).is_amino_acid()
+    )
+    flags += [f"polymer_residue_not_protein:{n}={c}" for n, c in sorted(unread.items())]
     unrecognized = Counter(
         residue.name
         for chain in published[0]

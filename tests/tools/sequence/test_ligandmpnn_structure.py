@@ -16,6 +16,7 @@ from protrelay.tools.sequence.ligandmpnn._structure import (
     choose_altloc,
     convert_to_pdb,
     inspect_structure,
+    read_numbering,
     residue_kind,
 )
 
@@ -276,6 +277,56 @@ def test_a_hetatm_residue_is_protein_only_when_listed_and_it_has_a_ca_atom(
     assert [(r.residue_name, r.kind) for r in result.numbering][1] == (name, kind)
     # a residue on ATOM records is classified by name alone, with or without a CA atom
     assert residue_kind("ALA", False, ("N",)) == "protein"
+
+
+#: ProDy 2.4.1 (`requirements.txt` of the pinned LigandMPNN source) `NONSTANDARD`, which its
+#: `protein` selection adds to the twenty standard amino acids.
+PRODY_2_4_1_MODIFIED = {
+    "ASX", "GLX", "CSO", "CYX", "HIP", "HID", "HIE", "HSD", "HSE", "HSP", "MSE", "CME",
+    "SEC", "SEP", "TPO", "PTR", "PHD", "XLE", "XAA", "MEN", "CSB",
+}  # fmt: skip
+
+
+def test_the_names_ligandmpnn_reads_as_protein_are_those_of_the_pinned_prody():
+    assert _structure.PRODY_PROTEIN - set(_structure._ONE_LETTER) == PRODY_2_4_1_MODIFIED
+    assert len(set(_structure._ONE_LETTER)) == 20
+
+
+@pytest.mark.parametrize(
+    "name", ["UNK", "HYP", "PCA", "ORN", "DAL", "MLY", "ALY", "ASH", "LYN", "HOH", "MG"]
+)
+def test_a_name_prody_does_not_select_is_not_protein_on_any_record_type(name):
+    for hetero in (False, True):
+        kind = residue_kind(name, hetero, ("N", "CA", "C", "O"))
+        assert kind in ("hetero", "water"), (name, hetero, kind)
+
+
+@pytest.mark.parametrize("name", sorted(PRODY_2_4_1_MODIFIED))
+def test_a_modified_amino_acid_prody_selects_is_protein_on_either_record_type(name):
+    assert residue_kind(name, True, ("N", "CA", "C")) == "protein"
+    assert residue_kind(name, True, ("N", "C")) == "hetero"  # HETATM needs the CA atom
+    assert residue_kind(name, False, ("N", "CA", "C")) == "protein"
+
+
+def test_atom_record_amino_acids_that_prody_does_not_select_are_context_in_every_table(tmp_path):
+    source = tmp_path / "odd.cif"
+    names = ["ALA", "UNK", "HYP", "GLY", "ORN", "VAL", "HID"]
+    source.write_text(mini_cif([("A", i, name) for i, name in enumerate(names, 1)]))
+    result = convert_to_pdb(source, tmp_path / "odd.pdb")
+    assert [(r.residue_name, r.kind) for r in result.numbering] == [
+        ("ALA", "protein"),
+        ("UNK", "hetero"),
+        ("HYP", "hetero"),
+        ("GLY", "protein"),
+        ("ORN", "hetero"),
+        ("VAL", "protein"),
+        ("HID", "protein"),
+    ]
+    assert result.chain_sequences == (("A", "AGVX"),)
+    assert read_numbering(result.output_path)[1] == result.chain_sequences
+    # the polymer stays one block in file order: ATOM residues are never moved behind the TER
+    lines = Path(result.output_path).read_text().splitlines()
+    assert [line[17:20] for line in lines if line.startswith("ATOM")] == names
 
 
 def test_the_first_altloc_policy_keeps_the_first_identifier_listed_in_the_file(tmp_path):

@@ -156,12 +156,17 @@ def test_boltzgen_placeholder_traces_native_placeholder_and_pdb(tmp_path, produc
     assert "UNK -> ALA" in lineage.steps[0].detail
 
     # The raw native structure still carries the unreplaced UNK residues: it converts, and
-    # the record says so.
+    # the record says so. LigandMPNN does not read UNK as protein, so the chain that holds only
+    # UNK has nothing to design and the target chain is the one this call designs.
+    with pytest.raises(ValueError, match="Chain 'A' has no protein residues to design"):
+        prepare(
+            tmp_path, native, "boltzgen", chains_to_design=["A"], structure=structure, workdir="m"
+        )
     raw = prepare(
-        tmp_path, native, "boltzgen", chains_to_design=["A"], structure=structure, workdir="n"
+        tmp_path, native, "boltzgen", chains_to_design=["TT"], structure=structure, workdir="n"
     )
     raw_record = ligandmpnn.read_conversion(raw)
-    assert raw_record.flags == ("nonstandard_protein_residue:UNK=3",)
+    assert raw_record.flags == ("polymer_residue_not_protein:UNK=3",)
     raw_lineage = structure_lineage(result, raw_record)
     assert raw_lineage.mode == "raw_native" and raw_lineage.placeholder_sha256 is None
     assert raw_lineage.raw_native_sha256 == native.artifact.sha256

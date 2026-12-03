@@ -99,14 +99,20 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   conformer selection are recorded.
 - HETATM residues, ligands and metals are kept. Within a chain, the polymer residues come
   first in file order, then a TER record, then the other HETATM residues. The polymer
-  residues are the ATOM residues and every HETATM residue that LigandMPNN reads as protein:
-  one with a CA atom that is a standard amino acid or one of ProDy's modified amino acids
-  (`ASX GLX CSO HIP HSD HSE HSP MSE SEC SEP TPO PTR XLE XAA`). Such a residue (for example
-  MSE) has kind `protein`, keeps its HETATM record type and its place, and is `X` in
-  `chain_sequences`; a HETATM residue ProDy does not select (for example HYP, a ligand, an
-  ion) has kind `hetero`, goes after the TER and is not part of any sequence. No residue is
-  moved across the order the sequence readers see. A single-model PDB without conformers
-  whose chains are letters or digits is published unchanged (`converted` is False).
+  residues are the ATOM residues and every HETATM residue that LigandMPNN reads as protein.
+  LigandMPNN reads a PDB with ProDy's `protein` selection, which does not depend on the
+  record type: a residue is protein when it has a CA atom and its name is one of the twenty
+  standard amino acids or one of ProDy 2.4.1's modified amino acids (`ASX CME CSB CSO CYX
+  GLX HID HIE HIP HSD HSE HSP MEN MSE PHD PTR SEC SEP TPO XAA XLE`), the version the
+  pinned LigandMPNN source requires. Such a residue (for example MSE or HID) has kind
+  `protein`, keeps its record type and its place, and is `X` in `chain_sequences`. Any
+  other name is not read as protein, whatever gemmi knows about it: an amino acid that
+  ProDy does not select (UNK, HYP, PCA, ORN, DAL, MLY and the like) has kind `hetero` on
+  ATOM and on HETATM records, is not part of any sequence and is context to LigandMPNN, and
+  a HETATM residue of that kind (also a ligand or an ion) goes after the TER. A residue
+  on ATOM records that is a nucleotide has kind `nucleic`. No residue is moved across the
+  order the sequence readers see. A single-model PDB without conformers whose chains are
+  letters or digits is published unchanged (`converted` is False).
 - The rendered text is read back and compared residue by residue and atom by atom
   (names, elements, charges, coordinates within 0.0005 A) before the file is
   published. An existing destination with other bytes raises `FileExistsError`.
@@ -310,7 +316,7 @@ without absolute paths, so its bytes depend only on the inputs and the stated po
 | `numbering_sha256` and `conversion.numbering` | the bidirectional table: author and label chain, number and insertion code, residue name and kind, PDB chain, number and insertion code of every residue |
 | `selectors` | each `chains_to_design`, `fixed_residues` and `redesigned_residues` entry as given and as applied, with residue name and author and label identifiers, and `added_fixed_residues` (residues fixed natively to keep the design inside the named label chains) when there are any |
 | `verification` | residue count, selector count, the coordinate tolerance and the largest shift, atom counts per category in the source and in the PDB, and the hetero residues |
-| `flags` | `placeholder_backbone`, `predicted_backbone`, `unknown_mode`, `nonstandard_protein_residue:<name>=<count>` and `unrecognized_polymer_residue:<name>=<count>` |
+| `flags` | `placeholder_backbone`, `predicted_backbone`, `unknown_mode`, `nonstandard_protein_residue:<name>=<count>` (protein residues other than the twenty standard ones), `polymer_residue_not_protein:<name>=<count>` (ATOM-record amino acids LigandMPNN does not read as protein, such as UNK) and `unrecognized_polymer_residue:<name>=<count>` |
 | `conversion` | the `StructureConversion` of the [conversion library](#handoff-conversion-libraries): chain map, FASTA chain order, protein sequences and policies |
 
 `HandoffRecord.to_pdb_selector(selector)` translates a further selector under the recorded
@@ -423,9 +429,14 @@ that is not released, a chain that is not designed, or a native record that diff
 the structure's sequence (a call with a record) returns a `failed` result whose reason has
 the same text. A PDB call is placed from the input PDB, whose digest must be the one
 `prepare` recorded, and is checked only when the native record spells that PDB's sequence.
-A protein residue without a CA atom is not in a FASTA sequence, so a call that names
-residues in a structure that has one cannot be placed: an mmCIF call is refused by `prepare`
-and a PDB call by `collect`.
+The sequence is the one LigandMPNN reads, so a residue ProDy does not select (UNK, HYP, PCA,
+ORN, DAL, and so on) is not a position on either route. A native record that does not spell
+the PDB (a foreign FASTA, or a ProDy newer than 2.4.1, which also selects `ARN ASH GLH HISD
+HISE HISP LYN TYM` and writes `X` for them) leaves a PDB call unplaced: `collect` completes
+without the check and the result carries no `fixed_positions`, while an mmCIF call, whose
+record is at hand, fails. A protein residue without a CA atom is not in a FASTA sequence, so
+a call that names residues in a structure that has one cannot be placed: an mmCIF call is
+refused by `prepare` and a PDB call by `collect`.
 
 | Object | Content |
 | --- | --- |

@@ -35,23 +35,58 @@ _ATOMS = (("N", " N  ", -1.0, 0.0), ("CA", " CA ", 0.0, 0.0), ("C", " C  ", 1.0,
 def write_pdb(path, residues):
     """A PDB with N, CA, C and O atoms for `residues`, `(chain, number, icode, name)` in order.
 
-    Residue k of a chain sits at x = 3.8k, the chain's y offset is 10 per chain: the geometry
-    rule of the handoff fixtures.
+    A fifth item `True` writes the residue on HETATM records. Residue k of a chain sits at
+    x = 3.8k, the chain's y offset is 10 per chain: the geometry rule of the handoff fixtures.
     """
     lines, serial, counter, offsets = [], 0, {}, {}
-    for chain, number, icode, name in residues:
+    for chain, number, icode, name, *flag in residues:
         k = counter[chain] = counter.get(chain, -1) + 1
         y = offsets.setdefault(chain, 10.0 * len(offsets))
+        record = "HETATM" if flag and flag[0] else "ATOM  "
         atoms = [*_ATOMS, ("O", " O  ", 1.0, 1.0)]
         for atom, field, dx, dy in atoms:
             serial += 1
             x = 3.8 * k + dx
             lines.append(
-                f"ATOM  {serial:5d} {field} {name:>3s} {chain}{number:4d}{icode:1s}   "
+                f"{record}{serial:5d} {field} {name:>3s} {chain}{number:4d}{icode:1s}   "
                 f"{x:8.3f}{y + dy:8.3f}{0.0:8.3f}  1.00 20.00          {atom[0]:>2s}  "
             )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join([*lines, "END", ""]))
+    return path
+
+
+_CIF_HEADER = (
+    "data_t\nloop_\n_atom_site.group_PDB\n_atom_site.id\n_atom_site.type_symbol\n"
+    "_atom_site.label_atom_id\n_atom_site.label_alt_id\n_atom_site.label_comp_id\n"
+    "_atom_site.label_asym_id\n_atom_site.label_entity_id\n_atom_site.label_seq_id\n"
+    "_atom_site.pdbx_PDB_ins_code\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n"
+    "_atom_site.Cartn_z\n_atom_site.occupancy\n_atom_site.B_iso_or_equiv\n"
+    "_atom_site.auth_seq_id\n_atom_site.auth_asym_id\n_atom_site.pdbx_PDB_model_num\n"
+)
+
+
+def write_cif(path, residues):
+    """The mmCIF of the residues of `write_pdb` (label chain = author chain, label_seq_id = k).
+
+    Each residue carries N, CA, C and O atoms at the coordinates `write_pdb` uses; a fifth item
+    `True` writes it on HETATM records.
+    """
+    rows, serial, counter, offsets = [], 0, {}, {}
+    for chain, number, icode, name, *flag in residues:
+        k = counter[chain] = counter.get(chain, -1) + 1
+        y = offsets.setdefault(chain, 10.0 * len(offsets))
+        group = "HETATM" if flag and flag[0] else "ATOM"
+        entity = list(offsets).index(chain) + 1
+        for atom, _, dx, dy in (*_ATOMS, ("O", " O  ", 1.0, 1.0)):
+            serial += 1
+            rows.append(
+                f"{group} {serial} {atom[0]} {atom} . {name} {chain} {entity} {k + 1} "
+                f"{icode or '?'} {3.8 * k + dx:.3f} {y + dy:.3f} 0.000 1.00 20.00 {number} "
+                f"{chain} 1\n"
+            )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_CIF_HEADER + "".join(rows) + "#\n")
     return path
 
 
