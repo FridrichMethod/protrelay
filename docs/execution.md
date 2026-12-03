@@ -208,7 +208,20 @@ launch:
   give. A value outside the declared `values` (`value_unsupported`) and an `unsupported`
   capability result are errors. An `unverifiable` result is a warning and never blocks the
   launch. A value that the specification selects for a declared setting is checked against
-  the same `values`, whether or not the protocol states it.
+  the same `values` by literal membership, whether or not the protocol states it: the
+  adapters' own validators accept exactly the declared spellings, so `bf16-mixed`,
+  `float32`, `32-true` and `torch.bfloat16` are no `bf16` or `fp32` of a Boltz, ESMFold2,
+  Protenix, OpenDDE, PXDesign, RFD4 or BoltzGen specification, and `bf16` or `fp32` is no
+  BioEmu2 `profile.precision` (`32-true`, `bf16-mixed`). The protocol states a precision as a
+  declared value or as its canonical spelling `bf16` or `fp32`, which the BioEmu2 trainer
+  precisions match through the dtype normalizer. Any other spelling of a declared value in
+  a protocol is `protocol_spelling`: an error for a validated shard and a warning in
+  preflight for a legacy one, whose worker compares the spellings through the normalizer.
+  The normalizer compares a protocol value with the value a prepared request carries or a
+  producer reports (`torch.bfloat16` observed for `bf16` requested); it never admits a
+  specification value. RFD4 and BoltzGen preparation forward the specification value to the
+  driver without validating it, so validated mode is where a misspelled dtype is refused for
+  them.
 - After each member, the values the producer reports (`ObservedField`) are compared with
   the protocol. A conflicting value fails the member. A missing value, or a value such as
   `mixed` that cannot be compared, does not.

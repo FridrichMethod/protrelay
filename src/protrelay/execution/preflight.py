@@ -32,6 +32,9 @@ from .protocol import (
 # Protocol keys whose comparison with a binding reads files on the host.
 ASSET_KEYS = frozenset({"model_assets", "asset_digests", "weight_sha256", "weight_role"})
 
+# Codes that a validated worker refuses and a legacy worker does not.
+LEGACY_WARNINGS = frozenset({"field_misplaced", "protocol_spelling"})
+
 NOT_CHECKED = (
     ("input_files", "Existence, readability and digests of the input files"),
     ("mounts", "Mounts, the working directory and the writability of the output directory"),
@@ -196,8 +199,9 @@ def preflight(shard: dict, binding: dict | None = None) -> list[Diagnostic]:
         for scope, spec in specs:
             for diagnostic in align(shard["tool"], spec, shard["protocol"], binding):
                 severity = diagnostic.severity
-                if diagnostic.code == "field_misplaced" and not validated:
-                    # A legacy worker runs the shard and ignores the field.
+                if diagnostic.code in LEGACY_WARNINGS and not validated:
+                    # A legacy worker runs the shard: it ignores a misplaced field and compares
+                    # a protocol spelling with the prepared one through the dtype normalizer.
                     severity = WARNING
                 found.append(
                     Diagnostic(

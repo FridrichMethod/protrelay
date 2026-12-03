@@ -168,8 +168,44 @@ def requested_settings(protocol: dict, declaration: Declaration):
 
 
 def accepted(setting: SettingField, value) -> bool:
-    """Whether the declaration lists ``value`` for the setting (any value when it lists none)."""
-    return not setting.values or any(_same(value, v, setting.normalize) for v in setting.values)
+    """Whether the adapter takes ``value`` as a specification value: it is a listed value.
+
+    The adapters check literal membership, so ``bf16-mixed`` is no ``bf16`` here. Any value is
+    accepted when the setting lists none. The dtype normalizer is for comparing two values
+    that mean one precision (a protocol value with a carried or observed one), never for
+    deciding whether a specification value reaches ``prepare``.
+    """
+    return not setting.values or any(_same(value, v) for v in setting.values)
+
+
+def _spelled(setting: SettingField, value):
+    """The listed values that ``value`` equals up to the setting's normalizer."""
+    if not setting.normalize:
+        return []
+    return [v for v in setting.values if _same(value, v, setting.normalize)]
+
+
+def accepted_request(setting: SettingField, value) -> bool:
+    """Whether a protocol or caller may request ``value`` for the setting.
+
+    A listed value, or the canonical spelling (``bf16``, ``fp32``) of a listed one: an
+    adapter that spells a precision otherwise (the BioEmu2 trainer precision ``32-true``)
+    is asked for it as ``fp32``. Any other spelling of a listed value is no request the
+    adapter takes.
+    """
+    if accepted(setting, value):
+        return True
+    return (
+        bool(setting.normalize)
+        and _canon(value, setting.normalize) == value
+        and bool(_spelled(setting, value))
+    )
+
+
+def _refusal(setting: SettingField, name: str, value) -> str:
+    text = f"The adapter accepts {name} in {list(setting.values)!r}, not {value!r}"
+    spelled = _spelled(setting, value)
+    return f"{text}; it spells {value!r} as {spelled[0]!r}" if spelled else text
 
 
 def capability(declaration: Declaration, name: str, value, context: dict):
@@ -182,11 +218,8 @@ def capability(declaration: Declaration, name: str, value, context: dict):
     ``settings_report`` give for a requested value.
     """
     setting = declaration.setting(name)
-    if not accepted(setting, value):
-        return (
-            "unsupported",
-            f"The adapter accepts {name} in {list(setting.values)!r}, not {value!r}",
-        )
+    if not accepted_request(setting, value):
+        return "unsupported", _refusal(setting, name, value)
     best, unresolved = None, None
     for rule in declaration.capabilities:
         if rule.setting != name or not _same(rule.value, value, setting.normalize):
@@ -371,10 +404,15 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
                     f"carries {anchor[1]!r} at {anchor[0]}",
                 )
             )
+    value = requested[0] if requested is not None else None
+    protocol_bad = requested is not None and not accepted_request(setting, value)
+    spelled = protocol_bad and bool(_spelled(setting, value))
+    # A refused value that the protocol states the same way is reported once, as the
+    # protocol's; a spelling the adapter maps stays an error of the specification.
     if (
         selected is not _MISSING
         and not accepted(setting, selected)
-        and (requested is None or not _same(selected, requested[0], setting.normalize))
+        and not (protocol_bad and not spelled and _same(selected, value))
     ):
         out.append(
             Diagnostic(
@@ -387,14 +425,13 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
         )
     if requested is None:
         return out
-    value = requested[0]
-    if not accepted(setting, value):
+    if protocol_bad:
         out.append(
             Diagnostic(
-                "value_unsupported",
+                "protocol_spelling" if spelled else "value_unsupported",
                 ERROR,
                 name,
-                f"The adapter accepts {name} in {list(setting.values)!r}, not {value!r}",
+                _refusal(setting, name, value),
             )
         )
     else:

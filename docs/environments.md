@@ -177,9 +177,12 @@ A tool states its precision through its declaration (`protrelay.tools.declaratio
 `dtype` setting, the receipt field that reports the executed dtype (`ObservedField`) and the
 capability rules. `protrelay.runtime.policy.precision_facts(label)` returns them and answers
 `result(dtype, **given)` with `supported`, `unsupported` or `unverifiable` and a reason. A dtype
-outside the declared `values` (`fp16` for Boltz) is `unsupported`; the declared values are
-the tuples of `protrelay.tools._precision`, which the adapters' own validators check as well.
-Preflight, the worker's alignment and `settings_report` give the same answer through
+outside the declared `values` (`fp16` for Boltz) is `unsupported`; so is a spelling of a declared
+value that the adapter does not list (`bf16-mixed` for Boltz, `float32` for RFD4), because the
+declared values are the tuples of `protrelay.tools._precision`, which the adapters' own
+validators check by literal membership. The canonical `bf16` and `fp32` are also accepted
+for a tool whose trainer spells them `bf16-mixed` and `32-true` (BioEmu2). Preflight, the
+worker's alignment and `settings_report` give the same answer through
 `protrelay.execution.alignment.capability`. Code that runs in a vendor environment cannot
 import that table, so its own whitelists must list the same values.
 `kernel_policy_facts(label)` adds the `use_kernels` setting and the driver-side facts of

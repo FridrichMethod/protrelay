@@ -58,16 +58,16 @@ def test_precision_facts_refuse_a_dtype_the_declaration_does_not_accept(label, d
 
 
 @pytest.mark.parametrize("label", declared_dtype_tools())
-def test_precision_facts_accept_every_declared_value_and_its_spellings(label):
+def test_precision_facts_accept_every_declared_value_and_only_those_spellings(label):
     facts = policy.precision_facts(label)
     assert facts.values
     for value in facts.values:
         assert facts.result(value)[0] != "unsupported"
-    # The legacy comparison treats these spellings as the declared ones.
-    spellings = {"bf16-mixed": "bf16", "torch.bfloat16": "bf16", "32-true": "fp32"}
-    for spelling, canonical in spellings.items():
-        if any(alignment._same(canonical, v, "dtype") for v in facts.values):
-            assert facts.result(spelling) == facts.result(canonical)
+    # The adapters check literal membership, so a spelling the declaration does not list is
+    # no value of it (tests/execution/test_precision_spellings.py covers every spelling).
+    for spelling in ("bf16-mixed", "torch.bfloat16", "32-true", "float32"):
+        if spelling not in facts.values:
+            assert facts.result(spelling)[0] == "unsupported"
 
 
 def test_boltz_precision_answers_match_what_prepare_and_preflight_do():

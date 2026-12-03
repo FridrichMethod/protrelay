@@ -389,10 +389,11 @@ class SettingField:
     at its top level or in its ``settings`` mapping. ``spec`` lists the specification paths
     ``prepare`` reads, ``default`` the value ``prepare`` applies when none is given (``UNSET``
     when the default depends on other fields, ``ABSENT`` when ``prepare`` then applies
-    nothing) and ``values`` the accepted values (empty when
-    unconstrained). ``applied`` lists every prepared-request locator that carries the value
-    ``prepare`` produced; they must agree. ``normalize`` names the spelling map used to
-    compare values: ``"dtype"`` equates ``bf16``, ``bf16-mixed`` and ``torch.bfloat16``.
+    nothing) and ``values`` the literal spellings ``prepare`` accepts for a specification
+    value (empty when unconstrained). ``applied`` lists every prepared-request locator that
+    carries the value ``prepare`` produced; they must agree. ``normalize`` names the spelling
+    map used to compare a protocol value with a carried or observed one: ``"dtype"`` equates
+    ``bf16``, ``bf16-mixed`` and ``torch.bfloat16``. It never widens ``values``.
     """
 
     name: str
