@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 from importlib import import_module
+from os import PathLike
 from pathlib import Path
 from runpy import run_path
 from unittest.mock import patch
@@ -50,13 +51,30 @@ def native_distograms(payload, conditioning_class):
     return None
 
 
-def snapshot_config(runtime, variant):
-    """Validate the checkpoint and any registered snapshot files the native loader selects."""
-    model = Path(runtime["model_snapshot"])
-    if not model.is_dir():
-        raise FileNotFoundError(f"Pinned snapshot missing: {model}")
-    config = json.loads((model / "config.json").read_text())
+def _snapshot_directory(runtime, key):
+    value = runtime.get(key)
+    if not isinstance(value, (str, PathLike)) or not str(value).strip():
+        raise ValueError(f"ESMFold2 requires runtime.{key} to name a snapshot directory")
+    directory = Path(value)
+    if not directory.is_dir():
+        raise FileNotFoundError(f"Pinned snapshot missing: runtime.{key}={directory}")
+    return directory
+
+
+def snapshot_config(runtime, variant, *, required=True):
+    """Check selected snapshot paths; a portable host request may leave these unbound."""
+    if not isinstance(runtime, dict):
+        raise ValueError("ESMFold2 runtime must be a mapping")
     assets = runtime.get("assets", {})
+    if not isinstance(assets, dict) or not all(isinstance(role, str) for role in assets):
+        raise ValueError("ESMFold2 runtime.assets must map role names to registered files")
+    has_snapshots = "model_snapshot" in runtime or "esmc_snapshot" in runtime
+    if not required and not has_snapshots and not any(
+        role.startswith(("fast/", "full/", "esmc/")) for role in assets
+    ):
+        return None
+    model = _snapshot_directory(runtime, "model_snapshot")
+    config = json.loads((model / "config.json").read_text())
     if any(role.startswith(("fast/", "full/")) for role in assets) and not any(
         role.startswith(variant + "/") for role in assets
     ):
@@ -65,9 +83,7 @@ def snapshot_config(runtime, variant):
     shared = run_path(str(Path(__file__).resolve().parents[2] / "_assets.py"))
     paths = shared["snapshot_files"](assets, variant, model)
     if config.get("esmc_config") is None:
-        esmc = Path(runtime["esmc_snapshot"])
-        if not esmc.is_dir():
-            raise FileNotFoundError(f"Pinned snapshot missing: {esmc}")
+        esmc = _snapshot_directory(runtime, "esmc_snapshot")
         paths.update(shared["snapshot_files"](assets, "esmc", esmc))
     elif any(role.startswith("esmc/") for role in assets):
         raise ValueError("Bundled ESMC weights cannot consume a separate registered ESMC snapshot")

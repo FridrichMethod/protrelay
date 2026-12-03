@@ -53,7 +53,7 @@ def _input(request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         raise ValueError("Missing or duplicate ESMFold2 chain IDs")
     if any(chain.get("type") not in {"protein", "ligand"} for chain in chains):
         raise ValueError("Unsupported chain type")
-    config = _driver.snapshot_config(request["runtime"], request["backend"].removeprefix("esmfold2-"))
+    config = _driver.snapshot_config(request.get("runtime", {}), request["backend"].removeprefix("esmfold2-"))
     return payload, _driver.msa_fold_settings(payload, config, request["seed"])
 
 
