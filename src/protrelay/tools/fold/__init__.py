@@ -48,8 +48,8 @@ def _text(value) -> str | None:
 
 
 def _declaration(kind: str, value) -> str | None:
-    """A model or revision that the caller declares: a nonempty string, or nothing."""
-    if value is not None and _text(value) is None:
+    """A model or revision that the caller declares: text with a visible character, or nothing."""
+    if value is not None and (_text(value) is None or not value.strip()):
         raise ValueError(f"The declared {kind} must be a nonempty string, not {value!r}")
     return value
 
@@ -101,11 +101,23 @@ def _check_recorded_model(tool: str, recorded: str | None) -> None:
             )
 
 
-def _same_revision(left: str, right: str) -> bool:
-    """Equal, or one is an abbreviation (seven or more hexadecimal digits) of the other."""
-    short, full = sorted((left.lower(), right.lower()), key=len)
-    return short == full or (
-        len(short) >= 7 and set(short) <= set("0123456789abcdef") and full.startswith(short)
+_HEXADECIMAL = frozenset("0123456789abcdef")
+_HASH_LENGTHS = (40, 64)  # a Git object name: SHA-1 or SHA-256
+
+
+def _same_revision(declared: str, observed: str) -> bool:
+    """Equal, or `declared` abbreviates the full hash `observed` (seven or more hex digits).
+
+    Only the declared value may be the abbreviation: a declared value that is longer than the
+    observed one, or that merely begins with it, is another revision.
+    """
+    declared, observed = declared.lower(), observed.lower()
+    return declared == observed or (
+        len(observed) in _HASH_LENGTHS
+        and set(observed) <= _HEXADECIMAL
+        and 7 <= len(declared) < len(observed)
+        and set(declared) <= _HEXADECIMAL
+        and observed.startswith(declared)
     )
 
 
@@ -146,10 +158,12 @@ def read_confidence(
     "binding"; `execution.source_revision` is the checkout HEAD that the worker observed, so
     its basis is "observed". A recorded model name that the adapter of `result.tool` fixes
     to another model is an error. A `model` or `revision` the caller supplies is
-    "declared" and must be a nonempty string; it is used when the result carries no record,
-    and a value that contradicts the record is an error (an adapter label and its registry
-    name are one model, an abbreviated revision is the same revision). A branch or a tag
-    cannot be compared with a recorded hash, so it is refused while a record exists.
+    "declared" and must be a string with a visible character; it is used when the result
+    carries no record, and a value that contradicts the record is an error (an adapter label
+    and its registry name are one model, and a declared abbreviation of the recorded hash is
+    the same revision). A branch or a tag cannot be compared with a recorded hash, and a
+    declared value longer than the recorded hash is another revision: both are refused while
+    a record exists.
 
     Validation order: result and draw state, SHA-256 of every file of the draw, then
     the native decoder with its token, chain and axis maps, then role labels against

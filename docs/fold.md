@@ -99,14 +99,18 @@ groups, raises `ValueError`: an `esmfold2-full` result does not read with the na
 specification (Protenix, OpenDDE) is not fixed by the adapter, so its recorded name is read
 as written. A `model` or `revision` that the caller supplies is a declaration: it is used
 when the result carries no record, and a value that contradicts the record raises
-`ValueError`. A declared `model` or `revision` must be a nonempty string or `None`; anything
-else raises `ValueError`, with or without a record. An adapter label and its registry name
-(for example `esmfold2-fast` and `biohub/ESMFold2-Fast`) are one model, and an abbreviated
-revision of seven or more hexadecimal digits is the same revision as the full one; the model
-keeps the spelling of the record. A branch name, a tag or a shorter string cannot be compared
-with a recorded hash, because the reading cannot show that the name resolves to it; such a
-declaration is refused while the record names a revision, and it is a plain declaration when
-the record names none. Declaring nothing reads the revision from the record.
+`ValueError`. A declared `model` or `revision` must be a string with a visible character
+or `None`; anything else, an empty string and a string of white space included, raises
+`ValueError`, with or without a record. An adapter label and its registry name
+(for example `esmfold2-fast` and `biohub/ESMFold2-Fast`) are one model, and a declared
+revision of seven or more hexadecimal digits that begins the recorded 40- or 64-digit hash
+is the same revision as the full one; the model keeps the spelling of the record. Only the
+declared value may be the abbreviation: a declared value longer than the recorded hash, one
+that begins with it (`<hash>-dirty`, `<hash>` and more digits) and a different hash are other
+revisions. A branch name, a tag or a shorter string cannot be compared with a recorded hash,
+because the reading cannot show that the name resolves to it; such a declaration is refused
+while the record names a revision, and it is a plain declaration when the record names none.
+Declaring nothing reads the revision from the record.
 
 The read validates, in order: the result is not rejected and the chosen draw is
 `complete`; the SHA-256 of every file of the draw; the native decoder with its

@@ -178,6 +178,12 @@ def test_a_declaration_that_agrees_with_the_record_keeps_the_basis_of_the_record
         ({"revision": "0" * 40}, "revision .* contradicts"),
         ({"revision": SHA[:-1] + "0"}, "revision .* contradicts"),
         ({"revision": "main"}, "revision 'main' contradicts"),
+        # Only the declared value may be the abbreviation: a longer value is another revision.
+        ({"revision": SHA + "-dirty"}, "revision .* contradicts"),
+        ({"revision": SHA + "zzzz"}, "revision .* contradicts"),
+        ({"revision": SHA + "0"}, "revision .* contradicts"),
+        ({"revision": SHA + "bbbb"}, "revision .* contradicts"),
+        ({"revision": SHA.upper() + "BBBB"}, "revision .* contradicts"),
     ],
 )
 def test_a_declaration_that_contradicts_the_record_is_refused(tmp_path, monkeypatch, change, match):
@@ -282,7 +288,10 @@ def test_a_record_without_a_model_is_not_refused_by_the_tool_declaration(tmp_pat
     assert (reading.revision, reading.revision_basis) == (SHA, "observed")
 
 
-BAD_DECLARATIONS = [123, 1.5, True, b"aaaaaaa", ["a"], ("a",), {"a": 1}, "", object()]
+BAD_DECLARATIONS = [
+    *(123, 1.5, True, b"aaaaaaa", ["a"], ("a",), {"a": 1}, "", object()),
+    *(" ", "\n", "\t \n", "\u00a0"),
+]
 
 
 @pytest.mark.parametrize("kind", ["model", "revision"])
@@ -316,3 +325,27 @@ def test_a_revision_name_that_cannot_be_compared_with_the_recorded_hash_is_refus
     for name in ("main", "v1.0"):
         reading = read_confidence(bare, 0, instances=MOLECULE, revision=name)
         assert (reading.revision, reading.revision_basis) == (name, "declared")
+
+
+@pytest.mark.parametrize("length", [40, 64], ids=["sha1", "sha256"])
+def test_a_declared_abbreviation_of_the_recorded_hash_is_the_same_revision(
+    tmp_path, monkeypatch, length
+):
+    observed = (SHA * 2)[:length]
+    result = worker_result(tmp_path, monkeypatch, recorded(revision=observed))
+    for same in (observed, observed.upper(), observed[:7], observed[:12], observed[:-1]):
+        reading = read_confidence(result, 0, instances=MOLECULE, revision=same)
+        assert (reading.revision, reading.revision_basis) == (observed, "observed")
+    for other in (observed[:6], observed + "0", observed + "-dirty", observed[:-1] + "x"):
+        with pytest.raises(ValueError, match="revision .* contradicts"):
+            read_confidence(result, 0, instances=MOLECULE, revision=other)
+
+
+def test_a_recorded_value_that_is_not_a_full_hash_is_matched_only_by_equality(
+    tmp_path, monkeypatch
+):
+    result = worker_result(tmp_path, monkeypatch, recorded(revision=SHA[:12]))
+    assert read_confidence(result, 0, instances=MOLECULE, revision=SHA[:12]).revision == SHA[:12]
+    for other in (SHA[:7], SHA, SHA[:10]):
+        with pytest.raises(ValueError, match="revision .* contradicts"):
+            read_confidence(result, 0, instances=MOLECULE, revision=other)
