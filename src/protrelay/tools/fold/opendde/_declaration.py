@@ -25,8 +25,8 @@ OUTPUTS = per_draw(
 DECLARATION = Declaration(
     "opendde",
     inputs=(
-        FileSlot("msa.*.paired", "alignment", (".a3m",), "many", optional=True),
-        FileSlot("msa.*.unpaired", "alignment", (".a3m",), "many", optional=True),
+        FileSlot("msa.*.paired", "alignment", (".a3m",), optional=True),
+        FileSlot("msa.*.unpaired", "alignment", (".a3m",), optional=True),
     ),
     # The model comes from the runtime map, or from the only model of the selected revision.
     model=(

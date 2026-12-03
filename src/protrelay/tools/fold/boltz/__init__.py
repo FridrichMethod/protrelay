@@ -8,7 +8,8 @@ from protrelay.tools.msa.colabfold import validate_a3m
 
 from protrelay.contracts import ToolResult
 
-from .. import _lazy, _request
+from .. import _request
+from ._declaration import DECLARATION
 from .._pairing import boltz_msa_file, paired_rows
 
 
@@ -37,18 +38,7 @@ def _alignment(source, query):
 def prepare(spec, workdir):
     mol = _request.system(spec)
     name, _ = _request.name_and_seed(spec)
-    settings = _request.options(
-        spec,
-        {
-            "samples_per_seed": 1,
-            "dtype": "bf16",
-            "use_kernels": False,
-            "num_cycles": 3,
-            "num_steps": 200,
-            "use_potentials": True,
-            "max_parallel_samples": None,
-        },
-    )
+    settings = _request.options(spec, DECLARATION)
     limit = settings["max_parallel_samples"]
     if limit is not None and (type(limit) is not int or limit < 1):
         raise ValueError("max_parallel_samples must be a positive integer")
@@ -125,7 +115,7 @@ def prepare(spec, workdir):
         expected,
         settings,
         suffix="yaml",
-        model="boltz2_conf",
+        model=DECLARATION.model[0].fixed,
     )
 
 
@@ -186,7 +176,3 @@ def collect(invocation, member_id):
         lambda p, r: read_draw(p, r, settings["molecule"]["components"]),
         ranks,
     )
-
-
-# The native readers need numpy and gemmi; importing the adapter must not.
-_lazy.attach(__name__, {"read_boltz_confidence": "confidence"}, ("confidence",))

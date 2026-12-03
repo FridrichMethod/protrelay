@@ -2,8 +2,8 @@
 
 The module is standard library only so that declarations import in any environment. An
 adapter package keeps one ``Declaration`` in its ``_declaration.py`` and callers reach it
-through ``protrelay.tools.declaration``. Declarations are data: they never change what
-``prepare`` or ``collect`` do.
+through ``protrelay.tools.declaration``. Declarations define scientific input placement and the native fields that
+``prepare`` inspects.
 
 Field paths address a member or unit specification. Segments are separated by ``.``.
 ``*`` selects every value of a mapping and ``name[]`` selects every element of the list
@@ -20,11 +20,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import KW_ONLY, dataclass, replace
 from typing import Any, Literal
 
 CONTENT_KINDS = ("structure", "alignment", "template", "document")
-CARDINALITIES = ("one", "many")
 OUTPUT_KINDS = (
     "structure",
     "confidence",
@@ -183,7 +182,7 @@ class FileSlot:
     ``"many"`` exactly when the path has a wildcard, ``optional`` whether the slot may be
     absent, and ``inline`` whether the adapter also accepts the document itself in place
     of a file reference. ``parse`` names how the adapter reads a ``document`` file whatever its
-    suffix: ``"json"`` (``json.load``) or ``"yaml"`` (``yaml.safe_load``); ``None`` leaves the
+    suffix: JSON, YAML, or BoltzGen YAML with unique explicit keys. ``None`` leaves the
     reader to the suffix (``.json`` is JSON, anything else YAML). ``lists`` marks a field at
     which the adapter accepts one file or a list of files: each element is then a located file.
     ``include`` marks a file kind that may itself be a specification naming one more file (see
@@ -210,10 +209,10 @@ class FileSlot:
     field: str
     kind: str
     formats: tuple[str, ...] = ()
-    cardinality: Literal["one", "many"] = "one"
+    _: KW_ONLY
     optional: bool = False
     inline: bool = False
-    parse: Literal["json", "yaml"] | None = None
+    parse: Literal["json", "yaml", "boltzgen_yaml"] | None = None
     lists: bool = False
     include: Include | None = None
     finite: bool = False
@@ -225,17 +224,13 @@ class FileSlot:
     directories: tuple[str, ...] = ()
 
     def __post_init__(self):
-        wildcard = _is_wildcard(self.field)
+        _segments(self.field)
         if self.kind not in CONTENT_KINDS:
             raise ValueError(f"Unknown content kind {self.kind!r}")
-        if self.cardinality not in CARDINALITIES:
-            raise ValueError(f"Unknown cardinality {self.cardinality!r}")
-        if (self.cardinality == "many") != wildcard:
-            raise ValueError(f"Cardinality of {self.field!r} must match its wildcards")
         if any(not re.fullmatch(r"\.[a-z0-9]+", f) for f in self.formats):
             raise ValueError("Formats are lower-case suffixes such as '.pdb'")
-        if self.parse not in (None, "json", "yaml") or (self.parse and self.kind != "document"):
-            raise ValueError(f"Only a document slot is parsed, as json or yaml: {self.field!r}")
+        if self.parse not in (None, "json", "yaml", "boltzgen_yaml") or (self.parse and self.kind != "document"):
+            raise ValueError(f"Only a document slot is parsed, with a declared decoder: {self.field!r}")
         if self.include is not None and self.kind == "document":
             raise ValueError(f"A document slot is parsed, not included: {self.field!r}")
         if self.shape not in ("mapping", "container"):
@@ -255,6 +250,10 @@ class FileSlot:
                 raise ValueError(f"A replaced field is a plain top-level key: {name!r}")
         if self.nullable and not self.optional:
             raise ValueError(f"Only an optional slot reads a null as no file: {self.field!r}")
+
+    @property
+    def cardinality(self) -> Literal["one", "many"]:
+        return "many" if _is_wildcard(self.field) else "one"
 
     @property
     def root(self) -> str:
@@ -364,20 +363,7 @@ class FileSlot:
             rest = self.field[len(field) :]
         else:
             return None
-        return FileSlot(
-            rest,
-            self.kind,
-            self.formats,
-            "many" if _is_wildcard(rest) else "one",
-            self.optional,
-            self.inline,
-            self.parse,
-            self.lists,
-            self.include,
-            self.finite,
-            self.shape,
-            nullable=self.nullable,
-        )
+        return replace(self, field=rest)
 
     def included(self) -> FileSlot:
         """The file an included specification names, as a slot of that specification's root."""
@@ -425,9 +411,8 @@ class OutputRole:
     role: str
     kind: str | None = None
     mode: str | None = None
+    _: KW_ONLY
     producer: str = ""
-    cardinality: Literal["one", "many"] = "one"
-    dimensions: tuple[str, ...] = ()
     optional: bool = False
     formats: tuple[str, ...] = ()
     aliases: tuple[RoleAlias, ...] = ()
@@ -439,22 +424,26 @@ class OutputRole:
             raise ValueError(f"Unknown output kind {self.kind!r}")
         if self.mode is not None and self.mode not in OUTPUT_MODES:
             raise ValueError(f"Unknown output mode {self.mode!r}")
-        if self.cardinality not in CARDINALITIES:
-            raise ValueError(f"Unknown cardinality {self.cardinality!r}")
-        fields = tuple(_FIELD.findall(self.role))
-        if fields != tuple(self.dimensions) or len(set(fields)) != len(fields):
+        fields = self.dimensions
+        if len(set(fields)) != len(fields):
             raise ValueError(f"Dimensions of {self.role!r} must be its template fields")
         if any(f not in _DIMENSION_PATTERNS for f in fields):
             raise ValueError(f"Unknown dimension in {self.role!r}")
         if re.sub(_FIELD, "", self.role).count("{") or re.sub(_FIELD, "", self.role).count("}"):
             raise ValueError(f"Malformed role template {self.role!r}")
-        if (self.cardinality == "many") != bool(fields):
-            raise ValueError(f"Cardinality of {self.role!r} must match its dimensions")
         if any(not re.fullmatch(r"\.[a-z0-9]+", f) for f in self.formats):
             raise ValueError("Formats are lower-case suffixes such as '.pdb'")
         keys = {(a.name, a.format, a.direction) for a in self.aliases}
         if len(keys) != len(self.aliases):
             raise ValueError(f"Duplicate alias on {self.role!r}")
+
+    @property
+    def dimensions(self) -> tuple[str, ...]:
+        return tuple(_FIELD.findall(self.role))
+
+    @property
+    def cardinality(self) -> Literal["one", "many"]:
+        return "many" if self.dimensions else "one"
 
     @property
     def pattern(self) -> re.Pattern:
@@ -496,7 +485,7 @@ def role_matches(entry: object, role: str) -> bool:
     if not fields:
         return False
     try:
-        template = OutputRole(entry, cardinality="many", dimensions=fields)
+        template = OutputRole(entry)
     except ValueError:
         return False
     return template.match(role) is not None
@@ -511,8 +500,6 @@ def per_draw(*roles: OutputRole) -> tuple[OutputRole, ...]:
             replace(
                 role,
                 role="draw_{draw}_" + role.role,
-                cardinality="many",
-                dimensions=("draw", *role.dimensions),
                 aliases=(),
             )
         )
@@ -700,6 +687,12 @@ class Misplaced:
             raise ValueError("A misplaced field differs from the path it belongs at")
 
 
+    def message(self, adapter: str) -> str:
+        where = f"state it at {self.expected!r}" if self.expected else f"no field of {adapter} takes it"
+        message = f"Specification field {self.field!r} is not read by {adapter} where it stands; {where}"
+        return f"{message}: {self.reason}" if self.reason else message
+
+
 @dataclass(frozen=True)
 class Declaration:
     """What one adapter package reads, controls and produces.
@@ -741,6 +734,14 @@ class Declaration:
         stated = [entry.field for entry in self.misplaced]
         if len(set(stated)) != len(stated):
             raise ValueError("Duplicate misplaced field")
+        read = {path for field in (*self.settings, *self.model) for path in field.spec}
+        misplaced = list(self.misplaced)
+        for setting in self.settings:
+            for path in (setting.name, f"settings.{setting.name}"):
+                if setting.spec and path not in read and path not in stated:
+                    misplaced.append(Misplaced(path, setting.spec[0]))
+                    stated.append(path)
+        object.__setattr__(self, "misplaced", tuple(misplaced))
         outputs = []
         for output in self.outputs:
             if output.producer not in ("", self.adapter):
@@ -756,6 +757,20 @@ class Declaration:
         for alias, *_ in aliases:
             if any(o.match(alias) is not None for o in self.outputs):
                 raise ValueError(f"Alias {alias!r} is also an emitted role name")
+
+    def misplaced_values(self, spec: dict) -> Iterator[tuple[Misplaced, Any]]:
+        """Yield fields whose values the native request would silently omit."""
+        for entry in self.misplaced:
+            leaves = []
+            _find(spec, _segments(entry.field), (), leaves)
+            for _, value in leaves:
+                yield entry, value
+
+    def validate_spec(self, spec: dict) -> None:
+        """Reject misplaced scientific settings before creating native inputs."""
+        problems = [entry.message(self.adapter) for entry, _ in self.misplaced_values(spec)]
+        if problems:
+            raise ValueError("; ".join(problems))
 
     def slot(self, field: str) -> FileSlot:
         for slot in self.inputs:

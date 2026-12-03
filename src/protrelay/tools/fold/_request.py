@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 from protrelay.contracts import Artifact, Molecule, NativeInvocation, ToolResult, file_digest
+from protrelay.contracts.roles import Declaration, UNSET
 from protrelay.tools._precision import DTYPES
 
 from . import _smiles
@@ -20,8 +21,18 @@ def system(spec):
     return value if isinstance(value, Molecule) else Molecule.from_dict(value)
 
 
-def options(spec, defaults):
-    settings = {**defaults, **spec.get("settings", {})}
+def options(spec, declaration: Declaration, **computed_defaults):
+    """Apply the same setting paths and defaults as preflight."""
+    declaration.validate_spec(spec)
+    defaults = {
+        field.name: computed_defaults[field.name] if field.default is UNSET else field.default
+        for field in declaration.settings
+        if f"settings.{field.name}" in field.spec
+    }
+    supplied = spec.get("settings", {})
+    if not isinstance(supplied, dict):
+        raise ValueError("Fold settings must be an object")
+    settings = {**defaults, **supplied}
     unknown = settings.keys() - defaults.keys()
     if unknown:
         raise ValueError(f"Unsupported folding settings: {sorted(unknown)}")
@@ -91,7 +102,7 @@ def build(
         "out": str(workdir / "native"),
         "seed": seed,
         "backend": tool,
-        "model": {"name": model or tool},
+        "model": model if isinstance(model, dict) else {"name": model or tool},
         "settings": settings,
         "use_kernels": settings["use_kernels"],
     }

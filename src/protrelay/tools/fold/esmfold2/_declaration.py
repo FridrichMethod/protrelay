@@ -21,8 +21,8 @@ OUTPUTS = per_draw(
 DECLARATION = Declaration(
     "esmfold2",
     inputs=(
-        FileSlot("msa.*.paired", "alignment", (".a3m",), "many", optional=True),
-        FileSlot("msa.*.unpaired", "alignment", (".a3m",), "many", optional=True),
+        FileSlot("msa.*.paired", "alignment", (".a3m",), optional=True),
+        FileSlot("msa.*.unpaired", "alignment", (".a3m",), optional=True),
     ),
     # The execution label selects the variant; the registry names the two checkpoints.
     model=(
