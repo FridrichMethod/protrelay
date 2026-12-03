@@ -387,7 +387,8 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
 - The conversion record of an mmCIF call (found in the result, or passed as `record`)
   supplies the chain order (`fasta_chain_order`, the sorted PDB chains), the designed
   chains (`chains_to_design` as applied) and the native sequences each record must start
-  with. A stated `chain_order` or `designed_chains` must agree with it. A PDB call has no
+  with. A stated `chain_order` or `designed_chains` (any iterable of chain IDs, read once)
+  must agree with it. A PDB call has no
   record, so both must be stated. A result whose metadata says it converted an mmCIF
   backbone but whose artifacts lack the `structure_conversion` role raises `ValueError`
   unless `record` is passed. The error names the role and the way to request it: the

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from numbers import Real
 from pathlib import Path
@@ -202,8 +202,8 @@ def _check_ids(seen: set[int], first_id: int, count: int, path: Path) -> None:
 def read_fasta(
     path: Path | str,
     *,
-    chain_order: Sequence[str],
-    designed_chains: Sequence[str],
+    chain_order: Iterable[str],
+    designed_chains: Iterable[str],
     group: int = 0,
     expected_draws: int | None = None,
     first_id: int = 1,
@@ -292,8 +292,8 @@ def read_groups(
     groups: Sequence[Mapping[str, Any]],
     *,
     seed: int,
-    chain_order: Sequence[str],
-    designed_chains: Sequence[str],
+    chain_order: Iterable[str],
+    designed_chains: Iterable[str],
     first_id: int = 1,
     native_sequences: Mapping[str, str] | None = None,
 ) -> tuple[GroupSequences, ...]:
@@ -306,11 +306,12 @@ def read_groups(
     """
     if len(paths) != len(groups):
         raise FastaError(f"{len(paths)} FASTA file(s) for {len(groups)} draw group(s)")
+    order, designed = tuple(chain_order), tuple(designed_chains)  # every group reads them
     return tuple(
         read_fasta(
             path,
-            chain_order=chain_order,
-            designed_chains=designed_chains,
+            chain_order=order,
+            designed_chains=designed,
             group=index,
             expected_draws=plan["count"] * plan.get("batches", 1),
             first_id=first_id,

@@ -49,6 +49,17 @@ def test_groups_separate_designed_and_fixed_chains_by_draw_id():
     assert groups[1].draws[0].group == 1
 
 
+def test_one_shot_chain_arguments_serve_every_group():
+    """Each group reads the chain order and designed chains: an iterator is not used up by one."""
+    kwargs = {"seed": 111, "native_sequences": {"P": "AGS", "Q": "VL"}}
+    paths = [FIXTURES / "group0.fa", FIXTURES / "group1.fa"]
+    listed = read_groups(paths, PLAN, **COMMON, **kwargs)
+    once = read_groups(
+        paths, PLAN, chain_order=iter(["P", "Q"]), designed_chains=(c for c in "P"), **kwargs
+    )
+    assert once == listed
+
+
 def test_expected_draws_are_batch_size_times_batches(tmp_path):
     plan = [{"count": 2, "batches": 3, "temperature": 0.1, "seed_offset": 0}]
     records = [header() + "AG:VL\n"] + [header(i) + "SG:VL\n" for i in range(1, 7)]

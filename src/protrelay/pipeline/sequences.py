@@ -16,7 +16,7 @@ the caller supplies the molecule and those choices and receives them back untouc
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -141,12 +141,16 @@ def _plan(result: ToolResult) -> list[dict[str, Any]]:
     return [plan_entry(entry) for entry in groups]
 
 
-def _same(name: str, given: Sequence[str] | None, recorded: Sequence[str]) -> tuple[str, ...]:
-    if given is not None and tuple(given) != tuple(recorded):
-        raise ValueError(
-            f"{name} {list(given)} differs from the conversion record {list(recorded)}"
-        )
-    return tuple(recorded)
+def _same(name: str, given: Iterable[str] | None, recorded: Iterable[str]) -> tuple[str, ...]:
+    """The record's `recorded` chains; a stated `given` must equal them.
+
+    Each argument is read once, so an iterator or generator is compared and named as it was
+    stated, not as the comparison left it.
+    """
+    have = tuple(recorded)
+    if given is not None and (stated := tuple(given)) != have:
+        raise ValueError(f"{name} {list(stated)} differs from the conversion record {list(have)}")
+    return have
 
 
 def _record(result: ToolResult, record: HandoffRecord | None) -> HandoffRecord | None:
@@ -209,8 +213,8 @@ def _check_residues(group: GroupSequences) -> None:
 def sequence_view(
     result: ToolResult,
     *,
-    chain_order: Sequence[str] | None = None,
-    designed_chains: Sequence[str] | None = None,
+    chain_order: Iterable[str] | None = None,
+    designed_chains: Iterable[str] | None = None,
     record: HandoffRecord | None = None,
     seed: int | None = None,
 ) -> SequenceView:

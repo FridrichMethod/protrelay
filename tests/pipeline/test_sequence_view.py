@@ -187,6 +187,26 @@ def test_a_stated_chain_order_may_not_contradict_the_record(tmp_path):
     )
 
 
+def test_a_one_shot_chain_order_or_designed_chains_is_read_once(tmp_path):
+    """An iterator or generator is compared and named as stated, not as the comparison left it."""
+    _, result = collected(tmp_path)
+    with pytest.raises(ValueError, match=r"chain_order \['Q', 'P'\] differs.*\['P', 'Q'\]"):
+        sequence_view(result, chain_order=(c for c in ["Q", "P"]))
+    with pytest.raises(ValueError, match=r"designed_chains \['Q'\] differs.*\['P'\]"):
+        sequence_view(result, designed_chains=iter(["Q"]))
+    one_shot = sequence_view(result, chain_order=iter(["P", "Q"]), designed_chains=iter(["P"]))
+    assert one_shot == sequence_view(result, chain_order=["P", "Q"], designed_chains=["P"])
+    # a PDB call states both, and reads each once as well
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    invocation, pdb_result = collected(plain, backbone="design_clean.pdb", chains_to_design=["A"])
+    del invocation
+    stated = sequence_view(pdb_result, chain_order=["A", "B"], designed_chains=["A"])
+    assert stated == sequence_view(
+        pdb_result, chain_order=iter(["A", "B"]), designed_chains=(c for c in "A")
+    )
+
+
 def test_the_base_seed_may_be_stated_and_must_match(tmp_path):
     _, result = collected(tmp_path)
     assert sequence_view(result, seed=111).seed == 111
