@@ -48,15 +48,15 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         raise ValueError("BC2 supports protein constraints and residue templates")
     if settings.get("max_trajectories") != 1:
         raise ValueError("Each member must have exactly one bounded native trajectory")
+    def scaffold_path(location, value):
+        if not isinstance(value, (str, Path)):
+            raise ValueError(f"BindCraft2 field {location!r} must name a scaffold file")
+        base = source_dir if location == ("binder_scaffold",) else Path.cwd()
+        return str(base / value)
+
     for field in DECLARATION.inputs:
-        if not field.nullable:
-            continue
-        def scaffold_path(location, value):
-            if not isinstance(value, (str, Path)):
-                raise ValueError(f"{field.field} must name a scaffold file")
-            base = source_dir if field.field == "native.binder_scaffold" else Path.cwd()
-            return str(base / value)
-        settings = field.within("native").rewrite(settings, scaffold_path)
+        if field.nullable:
+            settings = field.within("native").rewrite(settings, scaffold_path)
     targets = []
     for target in settings["targets"]:
         path = target["target_path"]
