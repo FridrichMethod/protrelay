@@ -484,6 +484,9 @@ without a suffix. The structure digest is the same at every hop, the same design
 reaches the fold request in all three, and the sequence view, molecule and score are equal
 across them. This is fixture evidence for the connections between stages; no model ran.
 
+The same chain under `execution_mode` `validated`, with its registration and evidence, is
+described under [registering a validated chain](execution.md#registering-a-validated-chain).
+
 ## Collect and resume
 
 `read_worker_results(path, relocated=...)` reads the shared worker's version 1

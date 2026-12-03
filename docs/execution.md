@@ -124,6 +124,50 @@ the immutable request and published artifacts before reuse. The worker reads the
 request, the member records and the prepared invocations of an attempt with the strict
 wire parser: a member written twice in one of them is a `WireError`, never its last value.
 
+### Registering a validated chain
+
+A chain of stages is a sequence of validated shards, one per stage, each with its own
+`shard_id` and a `member_id` that is unique across the ledger. A stage declares as `inputs`
+the files it reads, with the role, a `path` that exists where the worker runs and the
+`sha256` of the stage that produced the file (`select_artifact(result, ...).artifact` gives
+the verified artifact; `dataclasses.replace(artifact, role=...)` renames its role for the
+consumer). Refer to each file from the specification with `{"$artifact": role}`. A stage that
+reads one file under two roles declares both roles at the one path and names the file by
+the role its slot reads; the bare path is ambiguous and is refused. A fold stage carries its
+molecule inline and has no file slot. The stage after it reads the folded structure by role.
+
+Register, check and run each shard in this order:
+
+1. `Coordinator.register(document)` freezes the task ID. The document is the shard without
+   `attempt` and `binding`.
+2. `preflight(shard, binding)` shows a mis-bound slot as a `file_slot` error that names the
+   member and the field, and reports the checks only the host can make as `not_checked`.
+3. `run_worker(manifest)` verifies every input digest before preparation, applies
+   `check_policy` and records its report in `metadata["execution"]["policy"]`, and compares
+   what the producer reports with the protocol (`observed` in the
+   [settings report](#settings-report)). A producer that reports a dtype other than the
+   protocol's fails the member.
+4. With `return_checkpoint`, the roles from `declared_roles(tool, kind=...)` are published
+   with `SHA256SUMS`. `read_checkpoint(directory, views=...)` verifies the moved copy and
+   gives each stored object a suffixed view that the next stage reads as an input.
+
+Each stage's task ID covers its own specification and input digests. A stage whose input
+bytes change at the same path gets a new task ID, and so does every later stage that reads a
+file derived from it; the same bytes at another path give the same IDs. The result ID of a
+member does not name the task, so a legacy and a validated run of one stage store one result,
+and a validated shard never takes a legacy task ID.
+
+`tests/pipeline/test_validated_chain.py` runs this chain on CPU for each of the four fold
+backends: RFD4, LigandMPNN with the mmCIF conversion, a Boltz, OpenDDE, Protenix or
+ESMFold2-full fold, and the ESM3dG and SaProtdG scores. It runs it as direct adapter calls
+with bound inputs, as the validated worker and as the validated worker with a relocated
+return checkpoint, and compares sequences, structure digests, confidence measurements, task
+IDs and result IDs stage by stage. The same chain with legacy shards pins the task IDs of the
+original algorithm. This is fixture evidence: the adapters, shard documents, identities,
+worker and readers are the real code, and the native tools are replaced by stand-ins that
+write the files each tool would leave from the bytes it was given. It does not run a model,
+and it does not qualify a native or GPU installation.
+
 ## Alignment of protocol, binding and prepared request
 
 The protocol states the model and the settings a result claims. In validated mode the
