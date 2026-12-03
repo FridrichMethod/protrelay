@@ -45,8 +45,15 @@ Bindings eligible for a protocol must implement its effective settings.
 
 A shard document without `kind` is accepted by shape: `schema_version` 1 and the declared
 member types. A top-level member that another document kind declares (`metadata`, `state`,
-`artifacts` or `results`, for example) marks a mixed document and is refused with a
-`WireError`, tagged or not; a key that no kind declares is ignored.
+`artifacts` or `results`, for example) is an extension of the shard, like a key that no kind
+declares, unless the document also holds every member of that other kind: only then is it a
+mixed document, refused with a `WireError`. A `kind` member that is not a string is such an
+extension as well. A `kind` string must name a document kind and the kind of the reader: a
+string that names no kind (`"sweep"`, `""`) or another kind is refused with a `WireError` at
+the member `kind`, although the readers of earlier installs ignored a `kind` string they did
+not use; the refusal is the rejection of an explicit unknown tag
+([compatibility](compatibility.md)). A stored view of a shard carries its own tag, which
+replaces a `kind` extension.
 
 ## Validated execution mode
 
@@ -104,15 +111,25 @@ file or a list of files), `native[].condition.structure_file` of PXDesign and
 `source_spec.*.input` of RFD4. Each value there must equal the `path` of exactly one declared
 input, or be a `{role, path, sha256}` mapping that the adapter verifies against the digest the
 document states (it names a declared input when its `path` equals one, and otherwise the
-document's own bytes carry the digest). A value that is none of these, a named file that no
+document's own bytes carry the digest). Inspection does not compare that stated digest with
+the content of the file: a mapping with a wrong `sha256` is accepted and reported as bound to
+its input, or as `verified_by_document` with the stated digest, and the adapter's own
+verification (`Artifact.verify`) refuses it when the worker prepares the member. A value that
+is none of these, a named file that no
 input declares, an ambiguous locator and an `$artifact` reference at such a field are
 refused with the field path and the document, because the adapter reads the file as it is.
 A path there must be absolute: BindCraft2 and RFD4 resolve a relative or `~` path against the
 working directory of their process and BoltzGen against the staged copy of the document, none
 of which the checking host can know, so such a path is refused with its location and the
 same shard gets the same outcome from any working directory. An absolute path matches a
-declared input by its text or by its real path (links resolved); a declared locator that is
-itself relative is matched by text only.
+declared input by its text or by its real path (links resolved). A declared locator that is
+relative never matches a path named inside a document, because every such path is absolute: the
+file the document names is found only through an input declared by its absolute path. A
+document that is itself declared by a relative locator is opened relative to the working
+directory of the process that checks the shard: a host that does not find it there sees it as
+`absent` and leaves its files declared only, while a process started where it is inspects it
+and refuses a named file that no input declares by its absolute path. Declare each input by an
+absolute path for one outcome from every directory.
 The task ID covers each named file through its declared input. Every other string of the
 document with the form of a file path, or equal to a declared input, is something no field of
 the adapter reads: it is never refused, appears in `paths_named_inside_bound_documents_not_covered`
