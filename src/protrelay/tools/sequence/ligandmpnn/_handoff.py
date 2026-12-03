@@ -4,7 +4,7 @@ LigandMPNN reads PDB. A design adapter emits mmCIF, so `prepare_backbone` conver
 backbone into the member workdir, translates the residue and chain selectors written in
 author (or label) terms to the identifiers the PDB carries, re-reads the PDB against the
 CIF, and writes a conversion record next to the member. A PDB backbone is used where it is
-and is never parsed or rewritten.
+and read in its native chain and residue order.
 
 The record (`HandoffRecord`) is a JSON document without absolute paths, so its bytes depend
 only on the inputs and the stated policies. It names the source structure (role, declared
@@ -32,7 +32,7 @@ import gemmi
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
 from protrelay.contracts.roles import OUTPUT_MODES
 
-from ._positions import check_pdb_selectors, locate
+from ._positions import locate, pdb_layout
 from ._structure import (
     ALTLOC_POLICIES,
     CHAIN_CHARACTERS,
@@ -295,25 +295,28 @@ def read_conversion(source: Any) -> HandoffRecord:
     A call with a PDB backbone has no conversion and raises `ValueError`. The file is
     verified against the digest the invocation or artifact states.
     """
+    expected = None
     if isinstance(source, NativeInvocation):
-        entry = source.settings.get("structure_conversion")
-        if entry is None:
+        artifact = recorded_artifact(source)
+        if artifact is None:
             raise ValueError("The invocation has no structure conversion (PDB backbone)")
-        path = Path(entry["sidecar"])
-        if file_digest(path) != entry["sha256"]:
-            raise ValueError("The structure conversion record changed after preparation")
-    elif isinstance(source, ToolResult):
+        source = artifact
+    if isinstance(source, ToolResult):
         matches = [a for a in source.artifacts if a.role == RECORD_ROLE]
         if len(matches) != 1:
-            raise ValueError("The result has no structure conversion record")
-        path = matches[0].verify()
-    elif isinstance(source, Artifact):
-        path = source.verify()
+            raise ValueError("The result has no unique structure conversion record")
+        source = matches[0]
+    if isinstance(source, Artifact):
+        expected = source.sha256
+        path = Path(source.path)
     else:
         path = Path(source)
+    payload = path.read_bytes()
+    if expected is not None and hashlib.sha256(payload).hexdigest() != expected:
+        raise ValueError("The structure conversion record changed after preparation")
     try:
-        data = json.loads(path.read_text(encoding="ascii"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
+        data = json.loads(payload.decode("ascii"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise ValueError(f"Unreadable structure handoff record: {error}") from None
     return HandoffRecord.from_dict(data)
 
@@ -551,8 +554,7 @@ def verify_conversion(
 class PreparedBackbone:
     """The file LigandMPNN reads and the chain and residue selectors in its terms.
 
-    `settings` holds the entry that a CIF call adds to the invocation settings (empty for a
-    PDB call).
+    `settings` carries the native input digest and its placement or conversion evidence.
     """
 
     path: Path
@@ -865,7 +867,10 @@ def _convert(
         pdb_chains,
         fixed_pdb + added_pdb,
         designed_pdb,
-        {"structure_conversion": {"sidecar": str(sidecar), "sha256": file_digest(sidecar)}},
+        {
+            "backbone_sha256": conversion.output_sha256,
+            "structure_conversion": {"sidecar": str(sidecar), "sha256": record.sha256},
+        },
     )
 
 
@@ -880,8 +885,7 @@ def prepare_backbone(
     """The PDB LigandMPNN reads for `backbone` and the selectors in its terms.
 
     A PDB backbone is returned as it is with the selectors unchanged; when it states residue
-    selectors the file is read, not changed, and a call whose selectors cannot be placed on the
-    residues LigandMPNN reads is refused (`check_pdb_selectors`). A CIF backbone is
+    selectors their positions are placed on the native PDB residues. A CIF backbone is
     converted into `directory` under the `structure` policies of `spec`, its selectors are
     translated (`structure.selectors` names the author or label scheme) and the conversion
     record is written to `directory`. `backbone_origin` states what the file is and
@@ -889,14 +893,15 @@ def prepare_backbone(
     """
     wanted = spec.get("backbone_origin")
     cif = _is_cif(backbone)
-    origin = normalize_origin(wanted, file_digest(backbone) if cif or wanted else "")
-    check_modes(spec, origin)
     if not cif:
         if "structure" in spec:
             raise ValueError("The structure conversion parameters apply to an mmCIF backbone only")
-        if fixed or redesigned:
-            check_pdb_selectors(backbone, chains, fixed, redesigned)
-        return PreparedBackbone(backbone, chains, fixed, redesigned, {})
+        layout = pdb_layout(backbone, chains, fixed, redesigned)
+        origin = normalize_origin(wanted, layout["backbone_sha256"])
+        check_modes(spec, origin)
+        return PreparedBackbone(backbone, chains, fixed, redesigned, layout)
+    origin = normalize_origin(wanted, file_digest(backbone))
+    check_modes(spec, origin)
     return _convert(backbone, directory, spec, origin, chains, fixed, redesigned)
 
 
@@ -906,6 +911,4 @@ def recorded_artifact(invocation: NativeInvocation) -> Artifact | None:
     if entry is None:
         return None
     path = Path(entry["sidecar"])
-    if file_digest(path) != entry["sha256"]:
-        raise ValueError("The structure conversion record changed after preparation")
-    return Artifact.from_path("structure_conversion", path)
+    return Artifact(RECORD_ROLE, str(path), entry["sha256"])

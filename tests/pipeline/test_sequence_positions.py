@@ -49,8 +49,7 @@ class Call:
             BINDER + self.tail, [draw + self.tail], temperature=0.1, seed=seed
         )
         forged = self.selection.reregister(result, self.tmp_path, {"sequences": text})
-        metadata = {**forged.metadata, "draws": [draw + self.tail]}
-        return dataclasses.replace(forged, metadata=metadata)
+        return forged
 
     def molecule(self):
         parts = [Component("A", "protein", BINDER, "binder")]
@@ -103,7 +102,7 @@ def test_the_unchanged_positive_controls_reach_the_molecule(tmp_path, selection,
 
     plain = Call(selection, tmp_path / "p", kind)
     result = plain.collect("AAAA")
-    assert result.state == "complete" and "fixed_positions" not in result.metadata
+    assert result.state == "complete" and not result.metadata.get("fixed_positions")
     (draw,) = plain.view(result).draws
     assert draw.fixed_positions == () and plain.apply(draw).components[0].value == "AAAA"
 
@@ -191,34 +190,27 @@ def test_a_pdb_call_compares_the_chains_it_does_not_design_whole(tmp_path, selec
         tmp_path,
         {"sequences": selection.fasta_text("AGS:AGS", ["AGS:ASS"], temperature=0.1, seed=111)},
     )
-    forged = dataclasses.replace(forged, metadata={**forged.metadata, "draws": ["AGS:ASS"]})
     with pytest.raises(ValueError, match="fixed chain B"):
         sequence_view(forged, **view)
 
 
-def test_the_whole_chain_comparison_leaves_a_record_that_is_not_the_pdb_to_the_stand_ins(
-    tmp_path, selection
-):
-    """The native record is the reference, not the PDB: a stand-in with the PDB's chain count."""
+def test_a_native_record_must_match_the_prepared_pdb_even_without_selectors(tmp_path, selection):
     invocation = selection.prepare(tmp_path, "design_clean.pdb", plan=ONE)
     result = selection.collect(invocation, "WWWW:KK", [["AGSS:KK"]], temperature=0.1)
-    assert result.state == "complete", result.metadata
-    refused(
-        selection.collect(invocation, "WWWW:KK", [["AGSS:KA"]], temperature=0.1),
-        "fixed chain B differs from the native record",
-    )
-    # another number of chains than the PDB holds cannot be mapped to chains: left unchecked
-    assert selection.collect(invocation, "AGSS", [["GGSS"]], temperature=0.1).state == "complete"
+    refused(result, "native chain A differs from the input structure")
+    refused(selection.collect(invocation, "AGSS", [["GGSS"]], temperature=0.1), "2 were expected")
 
 
-def test_a_pdb_call_without_its_input_at_hand_compares_nothing_whole(tmp_path, selection):
+def test_fixed_chain_evidence_survives_removal_of_the_input_pdb(tmp_path, selection):
     path = selection.write_pdb(
         tmp_path / "two.pdb", [("A", 1, "", "GLY"), ("A", 2, "", "GLY"), ("B", 1, "", "GLY")]
     )
     invocation = selection.prepare(tmp_path, str(path), plan=ONE)
     path.unlink()
     result = selection.collect(invocation, "GG:G", [["GG:A"]], temperature=0.1)
-    assert result.state == "complete", result.metadata
+    refused(result, "fixed chain B differs")
+    good = selection.collect(invocation, "GG:G", [["GA:G"]], temperature=0.1)
+    assert sequence_view(good).draws[0].sequences == {"A": "GA", "B": "G"}
 
 
 def test_the_numbering_of_multi_character_chains_names_the_source_residue(tmp_path, selection):
@@ -295,7 +287,6 @@ def test_chains_with_one_sequence_are_told_apart_by_their_residues(tmp_path, sel
         tmp_path,
         {"sequences": selection.fasta_text(native, ["AGS:ASS"], temperature=0.1, seed=111)},
     )
-    forged = dataclasses.replace(forged, metadata={**forged.metadata, "draws": ["AGS:ASS"]})
     with pytest.raises(ValueError, match=r"chain B position 2 \(B2\)"):
         sequence_view(forged)
 
@@ -313,11 +304,11 @@ def test_a_changed_input_pdb_is_refused_at_collect(tmp_path, selection):
     refused(selection.collect(invocation, BINDER, [["GAAA"]], temperature=0.1), "changed after")
 
 
-def test_a_pdb_call_whose_native_record_is_not_its_pdb_is_not_position_checked(tmp_path, selection):
-    """The compat stand-ins pair a one-residue PDB with a two-residue record: no placement."""
+def test_a_pdb_call_whose_native_record_cannot_place_fixed_a1_is_refused(tmp_path, selection):
+    """The native record disagrees with the chain on which A1 was placed."""
     invocation = selection.prepare(tmp_path, "design_clean.pdb", plan=ONE, fixed_residues=["A1"])
     result = selection.collect(invocation, "AGSS:AGS", [["GGSS:AGS"]], temperature=0.1)
-    assert result.state == "complete" and "fixed_positions" not in result.metadata
+    refused(result, "native chain A differs from the input structure")
 
 
 def test_a_protein_residue_without_ca_cannot_be_tracked_and_is_refused_at_prepare(

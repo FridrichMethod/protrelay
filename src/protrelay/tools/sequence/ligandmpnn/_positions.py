@@ -15,22 +15,21 @@ The module has no dependency outside the package.
 
 from __future__ import annotations
 
+import hashlib
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from protrelay.contracts import file_digest
+from protrelay.tools.sequence import STANDARD_RESIDUES
 
-from ._structure import _ONE_LETTER, VENDOR_ALTLOC, ResidueRecord, read_numbering
+from ._fasta import GroupSequences, read_groups
+from ._structure import _ONE_LETTER, VENDOR_ALTLOC, ResidueRecord, _read_numbering_with_digest
 
 #: `(chain, ((index, label), ...))`: the 0-based FASTA positions of a designed chain that the
 #: request does not release, each with the name of its residue.
 FixedPositions = tuple[tuple[str, tuple[tuple[int, str], ...]], ...]
-
-
-def _clip(sequence: str, width: int = 40) -> str:
-    return sequence if len(sequence) <= width else f"{sequence[:width]}... ({len(sequence)})"
 
 
 class PositionError(ValueError):
@@ -180,6 +179,10 @@ def check_fixed(
     for chain, pairs in fixed:
         reference, sequence = native[chain], chains[chain]
         for index, label in pairs:
+            if not 0 <= index < len(reference):
+                raise PositionError(
+                    f"{where}: fixed_positions index {index} is outside chain {chain}"
+                )
             if sequence[index] != reference[index]:
                 raise PositionError(
                     f"{where}: chain {chain} position {index + 1} ({label}) is not released for "
@@ -216,48 +219,47 @@ def stated(value: Any, order: Sequence[str], designed: Sequence[str]) -> FixedPo
     return tuple(out)
 
 
+def _sequence_digest(sequence: str) -> str:
+    return hashlib.sha256(sequence.encode("ascii")).hexdigest()
+
+
 @dataclass(frozen=True)
 class Mask:
-    """What a call lets a draw change: the native record, the designed chains, the fixed positions."""
+    """The prepared native sequence digest of each chain and the positions fixed for design."""
 
-    order: tuple[str, ...]  # FASTA chain order
-    native: tuple[tuple[str, str], ...]  # the native sequence of every chain, in `order`
+    native_sha256: dict[str, str]
     designed: tuple[str, ...]
     fixed: FixedPositions
 
-    def check(self, text: str, where: str) -> None:
-        """A draw record (chains joined by `:`) against the native sequences and the mask."""
-        native = dict(self.native)
-        chains = self._chains(text, where)
-        for chain, sequence in chains.items():
-            if len(sequence) != len(native[chain]):
-                raise PositionError(f"{where}: chain {chain} length differs from the native record")
-            if chain not in self.designed and sequence != native[chain]:
-                raise PositionError(f"{where}: fixed chain {chain} differs from the native record")
-        check_fixed(self.fixed, native, chains, where)
+    @property
+    def order(self) -> tuple[str, ...]:
+        return tuple(sorted(self.native_sha256))
 
-    def check_native(self, native_text: str, where: str) -> None:
-        """The native record of a FASTA file spells the structure the mask was placed on."""
-        for chain, sequence in self._chains(native_text, where).items():
-            if sequence != dict(self.native)[chain]:
-                raise PositionError(
-                    f"{where}: native chain {chain} differs from the input structure sequence "
-                    f"(native {_clip(sequence)!r}, structure {_clip(dict(self.native)[chain])!r})"
-                )
-
-    def matches_native(self, native_text: str) -> bool:
-        """Whether `native_text` is the native record of the structure the mask was placed on."""
-        parts = native_text.split(":")
-        return len(parts) == len(self.order) and parts == [s for _, s in self.native]
-
-    def _chains(self, text: str, where: str) -> dict[str, str]:
-        parts = text.split(":")
-        if len(parts) != len(self.order):
-            raise PositionError(
-                f"{where}: record has {len(parts)} chain(s) but {len(self.order)} were expected "
-                f"({', '.join(self.order)})"
-            )
-        return dict(zip(self.order, parts, strict=True))
+    def read(
+        self, paths: Sequence[Path], groups: Sequence[Mapping[str, Any]], seed: int
+    ) -> tuple[GroupSequences, ...]:
+        """Read all FASTAs against the prepared layout, schedule and residue authorization."""
+        parsed = read_groups(
+            paths, groups, seed=seed, chain_order=self.order, designed_chains=self.designed
+        )
+        for group in parsed:
+            native = dict(group.native)
+            for chain, sequence in group.native:
+                if _sequence_digest(sequence) != self.native_sha256[chain]:
+                    raise PositionError(
+                        f"{group.path}: native chain {chain} differs from the input structure sequence"
+                    )
+            for draw in group.draws:
+                where = f"Group {group.group} draw {draw.draw_id}"
+                check_fixed(self.fixed, native, dict(draw.chains), where)
+                for chain, sequence in draw.chains:
+                    for position, letter in enumerate(sequence, 1):
+                        if letter not in STANDARD_RESIDUES:
+                            raise PositionError(
+                                f"{where}: unknown residue {letter!r} in chain {chain} at "
+                                f"position {position}"
+                            )
+        return parsed
 
 
 def _names(entries: Any, key: str) -> list[str]:
@@ -290,104 +292,59 @@ def mask_from_record(record: Any) -> Mask:
     if fixed or redesigned:
         held = locate(conversion.numbering, conversion.chain_sequences, designed, fixed, redesigned)
     return Mask(
-        tuple(conversion.fasta_chain_order), tuple(conversion.chain_sequences), designed, held
+        {chain: _sequence_digest(seq) for chain, seq in conversion.chain_sequences}, designed, held
     )
 
 
-def _read_pdb_call(
-    path: Path, designed: Sequence[str], fixed: Sequence[str], redesigned: Sequence[str]
-) -> tuple[tuple[tuple[str, str], ...], FixedPositions]:
-    """The sequences and the fixed positions of a PDB call, read the way LigandMPNN reads the PDB.
-
-    This is the one placement of a PDB call: `check_pdb_selectors` runs it before the native run
-    and `mask_from_request` after it, from the input PDB and the selectors alone.
-    """
-    numbering, sequences = read_numbering(path, altloc=VENDOR_ALTLOC)
-    return sequences, locate(numbering, sequences, designed, fixed, redesigned)
-
-
-def check_pdb_selectors(
-    path: Path, designed: Sequence[str], fixed: Sequence[str], redesigned: Sequence[str]
-) -> None:
-    """Refuse a PDB call whose stated selectors cannot be placed, before the native run.
-
-    The numbering table of a PDB call comes from the input PDB alone, so whether the selectors
-    can be placed on residues is known when the call is prepared: `collect` would refuse every
-    draw of a call that cannot (a selector names a chain with a protein residue that has no CA
-    atom of occupancy above 0, which LigandMPNN does not read, or the file cannot be read as a
-    table). Raises `ValueError` with the text `collect` would give, and says that the call is
-    refused before the run.
-    """
+def pdb_layout(path: Path, designed: list[str], fixed: list[str], redesigned: list[str]) -> dict:
+    """Capture the ordered chain identities and residue placement from the exact native PDB."""
     try:
-        _read_pdb_call(path, designed, fixed, redesigned)
+        digest, rows, sequences = _read_numbering_with_digest(
+            path, altloc=VENDOR_ALTLOC, positions=bool(fixed or redesigned)
+        )
+        held = locate(rows, sequences, designed, fixed, redesigned)
     except ValueError as error:
-        raise ValueError(
-            f"Residue selectors cannot be checked in the draws: {error} (the input PDB decides "
-            "this, so the call is refused before the native run)"
+        if not fixed and not redesigned:
+            raise
+        raise PositionError(
+            f"Residue selectors cannot be checked in the draws: {error} "
+            "(the input PDB decides this, so the call is refused before the native run)"
         ) from None
+    digests = {chain: _sequence_digest(sequence) for chain, sequence in sorted(sequences)}
+    if len(set(designed)) != len(designed) or not set(designed) <= digests.keys():
+        raise PositionError(
+            f"Designed chains {designed} must be distinct protein chains in {list(digests)}"
+        )
+    return {
+        "backbone_sha256": digest,
+        "native_chain_sha256": digests,
+        "designed_chains": list(designed),
+        "fixed_positions": as_statement(held),
+    }
 
 
-def mask_from_request(settings: Mapping[str, Any]) -> Mask | None:
-    """The mask of a call without a record (a PDB backbone), or None when it has no selectors.
-
-    A call that fixes or redesigns residues is read from its input PDB, whose digest must be
-    the one `prepare` recorded, the way LigandMPNN reads it (`altloc="prody"`); a call without
-    residue selectors needs no placement. `check_pdb_selectors` refuses, at `prepare`, a call
-    whose file this cannot place.
-    """
-    resident = settings.get("resident")
-    request = resident.get("request") if isinstance(resident, Mapping) else None
-    if not isinstance(request, Mapping):
-        return None
-    fixed = str(request.get("fixed_residues", "")).split()
-    redesigned = str(request.get("redesigned_residues", "")).split()
-    if not fixed and not redesigned:
-        return None
-    path = Path(request["input"])
-    if file_digest(path) != settings.get("backbone_sha256"):
-        raise PositionError("The input structure changed after preparation")
-    designed = tuple(str(request["chains_to_design"]).split(","))
-    sequences, held = _read_pdb_call(path, designed, fixed, redesigned)
+def mask_from_metadata(metadata: Mapping[str, Any]) -> Mask:
+    """Read the prepared layout of a PDB call from its invocation or its result."""
+    digests, designed = metadata.get("native_chain_sha256"), metadata.get("designed_chains")
+    if (
+        not isinstance(digests, dict)
+        or not digests
+        or not all(
+            isinstance(k, str) and isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v)
+            for k, v in digests.items()
+        )
+    ):
+        raise PositionError("Invalid native_chain_sha256 in the prepared PDB layout")
+    if (
+        not isinstance(designed, list)
+        or not designed
+        or any(not isinstance(c, str) or c not in digests for c in designed)
+        or len(set(designed)) != len(designed)
+    ):
+        raise PositionError("Invalid designed_chains in the prepared PDB layout")
     return Mask(
-        tuple(sorted(chain for chain, _ in sequences)), tuple(sorted(sequences)), designed, held
+        digests, tuple(designed), stated(metadata.get("fixed_positions"), sorted(digests), designed)
     )
-
-
-def request_chains(settings: Mapping[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
-    """The FASTA chain order and the designed chains of a PDB call, or None when unknown.
-
-    The chain order is read from the input PDB, which must be at hand with the digest
-    `prepare` recorded and must be readable; the designed chains come from the request. A call
-    whose input is gone or changed leaves the answer open: it is a check, not a requirement.
-    """
-    resident = settings.get("resident")
-    request = resident.get("request") if isinstance(resident, Mapping) else None
-    if not isinstance(request, Mapping) or not request.get("input"):
-        return None
-    path = Path(request["input"])
-    if not path.is_file() or file_digest(path) != settings.get("backbone_sha256"):
-        return None
-    try:
-        sequences = read_numbering(path, altloc=VENDOR_ALTLOC)[1]
-    except ValueError:
-        return None
-    designed = tuple(str(request["chains_to_design"]).split(","))
-    return tuple(sorted(chain for chain, _ in sequences)), designed
-
-
-def whole_chain_mask(
-    layout: tuple[tuple[str, ...], tuple[str, ...]], native_text: str
-) -> Mask | None:
-    """A mask that compares whole chains and places no residue, from `request_chains`.
-
-    The native sequences are those of the FASTA's own native record `native_text`, so it need
-    not spell the input PDB; None when it has another number of chains than the PDB.
-    """
-    order, designed = layout
-    parts = native_text.split(":")
-    if len(parts) != len(order):
-        return None
-    return Mask(order, tuple(zip(order, parts, strict=True)), designed, ())
 
 
 def as_statement(fixed: FixedPositions) -> dict[str, list[list[Any]]]:

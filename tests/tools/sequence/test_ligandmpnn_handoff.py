@@ -146,7 +146,14 @@ def test_collect_publishes_the_record_for_cif_calls_only(tmp_path):
     fasta.write_text(">design_clean, seed=12\nAGS:AGS\n>design_clean, id=1, seed=12\nASS:AGS\n")
     result = ligandmpnn.collect(plain, "m")
     assert [a.role for a in result.artifacts] == ["sequences"]
-    assert set(result.metadata) == {"draws", "groups", "backbone_sha256"}
+    assert set(result.metadata) == {
+        "groups",
+        "backbone_sha256",
+        "seed",
+        "fixed_positions",
+        "native_chain_sha256",
+        "designed_chains",
+    }
 
 
 def test_a_changed_record_fails_collection(tmp_path):

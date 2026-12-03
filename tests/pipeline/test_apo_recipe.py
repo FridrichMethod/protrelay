@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from protrelay.contracts import Artifact, Component, Molecule
-from protrelay.pipeline import prediction_id, stage_inputs
+from protrelay.pipeline import prediction_id, sequence_view, stage_inputs
 from protrelay.tools.fold import opendde
 from protrelay.tools.sequence import ligandmpnn
 
@@ -34,7 +34,7 @@ def test_supplied_backbone_to_apo_fold_with_native_fixture_files(tmp_path):
     draws = ligandmpnn.collect(sequence, "draw-1")
     assert draws.state == "complete"
     assert stage_inputs(draws.artifacts, ["sequences"])["sequences"] == generated
-    component = Component("A", "protein", draws.metadata["draws"][0], "enzyme")
+    component = Component("A", "protein", sequence_view(draws).draw(0, 1).sequences["A"], "enzyme")
     apo = Molecule((component,))
     bound = Molecule((component, Component("B", "ligand", "MG", "cofactor")))
     settings = {"dtype": "fp32", "samples_per_seed": 1}

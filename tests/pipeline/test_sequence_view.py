@@ -93,7 +93,7 @@ def test_view_lists_groups_draws_and_chains_as_the_fasta_files_read(tmp_path):
     last = view.draw(1, 3)
     assert last.sequences == {"P": "AGD", "Q": "VL"} and last.index == 4
     assert (last.seed, last.temperature) == (112, 0.5)
-    assert ":".join(s for _, s in last.chains) == result.metadata["draws"][4]
+    assert "draws" not in result.metadata
     assert [view.source_chain(c) for c in view.chain_order] == ["P", "Q"]
 
 
@@ -157,7 +157,7 @@ def test_converted_chains_keep_their_author_names(tmp_path):
         view.source_chain("Z")
 
 
-def test_a_pdb_call_has_no_record_so_the_chain_order_is_stated(tmp_path):
+def test_a_pdb_call_carries_its_own_layout_and_refuses_contradictions(tmp_path):
     invocation = prepare(
         tmp_path, "design_clean.pdb", plan=PLAN[:1], chains_to_design=["A"], seed=111
     )
@@ -166,9 +166,10 @@ def test_a_pdb_call_has_no_record_so_the_chain_order_is_stated(tmp_path):
     Path(invocation.expected["sequences"]).write_text(text)
     result = ligandmpnn.collect(invocation, "m")
     with pytest.raises(ValueError, match="chain_order"):
-        sequence_view(result)
+        sequence_view(result, chain_order=["B", "A"])
     with pytest.raises(ValueError, match="designed_chains"):
-        sequence_view(result, chain_order=["A", "B"])
+        sequence_view(result, designed_chains=["B"])
+    assert sequence_view(result).chain_order == ("A", "B")
     view = sequence_view(result, chain_order=["A", "B"], designed_chains=["A"])
     assert view.record_sha256 is None
     assert view.draw(0, 2).sequences == {"A": "SGS", "B": "AGS"}
@@ -177,9 +178,9 @@ def test_a_pdb_call_has_no_record_so_the_chain_order_is_stated(tmp_path):
 
 def test_a_stated_chain_order_may_not_contradict_the_record(tmp_path):
     _, result = collected(tmp_path)
-    with pytest.raises(ValueError, match="differs from the conversion record"):
+    with pytest.raises(ValueError, match="differs from the prepared layout"):
         sequence_view(result, chain_order=["Q", "P"])
-    with pytest.raises(ValueError, match="differs from the conversion record"):
+    with pytest.raises(ValueError, match="differs from the prepared layout"):
         sequence_view(result, designed_chains=["Q"])
     assert sequence_view(result, chain_order=["P", "Q"], designed_chains=["P"]).chain_order == (
         "P",
@@ -199,7 +200,12 @@ def test_a_one_shot_chain_order_or_designed_chains_is_read_once(tmp_path):
     # a PDB call states both, and reads each once as well
     plain = tmp_path / "plain"
     plain.mkdir()
-    invocation, pdb_result = collected(plain, backbone="design_clean.pdb", chains_to_design=["A"])
+    invocation, pdb_result = collected(
+        plain,
+        backbone="design_clean.pdb",
+        chains_to_design=["A"],
+        texts=[path.read_text().replace(":VL", ":AGS") for path in FASTA],
+    )
     del invocation
     stated = sequence_view(pdb_result, chain_order=["A", "B"], designed_chains=["A"])
     assert stated == sequence_view(
@@ -316,16 +322,19 @@ def test_a_changed_fixed_chain_is_refused_before_its_residues_are_read(tmp_path)
         sequence_view(altered(result, tmp_path, sequences_0=text))
 
 
-def test_an_unknown_residue_of_a_fixed_chain_is_refused_too(tmp_path):
-    invocation = prepare(
-        tmp_path, "design_clean.pdb", plan=PLAN[:1], chains_to_design=["A"], seed=111
-    )
+def test_an_unknown_residue_of_a_fixed_native_chain_is_refused_at_collect(tmp_path):
+    pdb = tmp_path / "fixed.pdb"
+    source = (FIXTURES / "design_clean.pdb").read_text()
+    pdb.write_text(source.replace("GLY B", "MSE B"))
+    invocation = prepare(tmp_path, pdb, plan=PLAN[:1], chains_to_design=["A"])
     text = header() + "AGS:AXS\n" + header(1) + "GGS:AXS\n" + header(2) + "SGS:AXS\n"
     Path(invocation.expected["sequences"]).parent.mkdir(parents=True)
     Path(invocation.expected["sequences"]).write_text(text)
     result = ligandmpnn.collect(invocation, "m")
-    with pytest.raises(ValueError, match=r"unknown residue 'X' in chain B at position 2"):
-        sequence_view(result, chain_order=["A", "B"], designed_chains=["A"])
+    assert (
+        result.state == "failed"
+        and "unknown residue 'X' in chain B at position 2" in result.metadata["reason"]
+    )
 
 
 def test_groups_must_share_one_base_seed(tmp_path):
@@ -335,11 +344,13 @@ def test_groups_must_share_one_base_seed(tmp_path):
         sequence_view(altered(result, tmp_path, sequences_1=shifted))
 
 
-def test_the_files_must_say_what_the_result_metadata_says(tmp_path):
+def test_a_reregistered_valid_fasta_is_the_only_source_of_draw_sequences(tmp_path):
     _, result = collected(tmp_path)
     text = first_group().replace("AAT:VL", "AAA:VL")
-    with pytest.raises(ValueError, match="metadata"):
-        sequence_view(altered(result, tmp_path, sequences_0=text))
+    assert (
+        sequence_view(altered(result, tmp_path, sequences_0=text)).draw(0, 1).sequences["P"]
+        == "AAA"
+    )
 
 
 def test_only_a_complete_ligandmpnn_result_has_a_view(tmp_path):

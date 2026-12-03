@@ -6,10 +6,12 @@ for the readers only: no native tool ran.
 """
 
 import dataclasses
+from pathlib import Path
 
 import pytest
 
 from protrelay.pipeline import sequence_view
+from protrelay.tools.sequence import ligandmpnn
 
 NATIVE = "AGS:AGS"
 DRAWS = ["GGS:AGS", "AAS:AGS"]
@@ -101,11 +103,11 @@ def test_a_negative_seed_offset_is_one_rule_for_prepare_collect_and_view(tmp_pat
         view = view_of(result, **kwargs)
         assert view.seed == 51
         assert [(g.seed, d.seed) for g in view.groups for d in g.draws] == [(50, 50)]
-    with pytest.raises(ValueError, match="seed 50 differs from native seed 51"):
+    with pytest.raises(ValueError, match="seed 52 differs from prepared seed 51"):
         view_of(result, seed=52)
     wrong = selection.collect(invocation, NATIVE, [DRAWS[:1]], seeds={0: 51})
     assert wrong.state == "failed"
-    assert "native seed mismatch" in wrong.metadata["reason"]
+    assert "seed 51 differs from native seed 50" in wrong.metadata["reason"]
 
 
 @pytest.mark.parametrize(
@@ -149,3 +151,26 @@ def test_the_view_refuses_a_recorded_plan_whose_native_seed_is_out_of_range(
     changed = dataclasses.replace(result, metadata={**result.metadata, "groups": plan})
     with pytest.raises(ValueError, match="native seed of a draw group"):
         view_of(changed, seed=111)
+
+
+def test_native_record_seed_agrees_with_prepare_at_collect_and_view(tmp_path, selection):
+    invocation = selection.prepare(tmp_path, "design_clean.pdb", plan=ONE)
+    good = selection.collect(invocation, NATIVE, [DRAWS[:1]])
+    artifact = good.artifacts[0]
+    path = Path(artifact.path)
+    altered = path.read_text().replace("seed=111", "seed=100", 1)
+    path.write_text(altered)
+    invalid = ligandmpnn.collect(invocation, "m")
+    assert invalid.state == "failed" and "native record seed" in invalid.metadata["reason"]
+    with pytest.raises(ValueError, match="native record seed"):
+        sequence_view(selection.reregister(good, tmp_path, {"sequences": altered}))
+
+
+def test_group_order_survives_lexical_sort_of_serialized_roles(tmp_path, selection):
+    groups = [dict(ONE[0], seed_offset=i) for i in range(12)]
+    invocation = selection.prepare(tmp_path, "design_clean.pdb", plan=groups)
+    selection.write_fasta(invocation, NATIVE, [DRAWS[:1]] * len(groups))
+    stored = dataclasses.replace(invocation, expected=dict(sorted(invocation.expected.items())))
+    result = ligandmpnn.collect(stored, "m")
+    assert result.state == "complete", result.metadata
+    assert [draw.seed for draw in sequence_view(result).draws] == list(range(111, 123))

@@ -439,7 +439,7 @@ class Call:
             self.native, [draw], temperature=0.1, seed=self.invocation.settings["seed"]
         )
         forged = self.selection.reregister(result, self.tmp_path, {"sequences": text})
-        return dataclasses.replace(forged, metadata={**forged.metadata, "draws": [draw]})
+        return forged
 
 
 def fixed_by_vendor(rows, chain, selected, mode):
@@ -551,16 +551,17 @@ def set_record(record):
 
 
 @pytest.mark.parametrize("record", ["atom  ", "ATOMXX"])
-def test_a_record_type_gemmi_reads_and_prody_skips_leaves_the_call_unplaced(
+def test_a_record_type_gemmi_reads_and_prody_skips_is_excluded_from_placement(
     tmp_path, selection, record
 ):
     """ProDy reads two residues where the table lists three, so the native record spells AS."""
     path = written(selection, tmp_path / "w", set_record(record))
     table, _ = read_numbering(path, altloc=_structure.VENDOR_ALTLOC)
-    assert [row.pdb_number for row in table] == [1, 2, 3]
+    assert [row.pdb_number for row in table] == [1, 3]
     call = selection.prepare(tmp_path / "a", str(path), plan=ONE, fixed_residues=["A1"])
     result = selection.collect(call, "AS", [["GS"]], temperature=0.1)
-    assert result.state == "complete" and "fixed_positions" not in result.metadata
+    assert result.state == "failed" and "position 1 (A1)" in result.metadata["reason"]
+    assert selection.collect(call, "AS", [["AG"]], temperature=0.1).state == "complete"
 
 
 def test_a_blank_occupancy_column_is_no_position_and_is_refused_at_prepare(tmp_path, selection):
@@ -574,18 +575,15 @@ def test_a_blank_occupancy_column_is_no_position_and_is_refused_at_prepare(tmp_p
         selection.prepare(tmp_path / "a", str(path), plan=ONE, fixed_residues=["A1"])
 
 
-def test_a_pdb_with_a_non_ascii_byte_is_refused_at_prepare_once_selectors_are_stated(
-    tmp_path, selection
-):
-    """ProDy reads a UTF-8 REMARK line; the numbering reader and the conversion do not."""
+def test_a_utf8_remark_preserves_direct_pdb_bytes_and_residue_placement(tmp_path, selection):
     path = written(selection, tmp_path / "w", lambda line: line)
-    path.write_bytes("REMARK   1 Gr\u00fcnewald lab\n".encode() + path.read_bytes())
-    with pytest.raises(ValueError, match="cannot be checked in the draws: Structure text must be"):
-        selection.prepare(tmp_path / "a", str(path), plan=ONE, fixed_residues=["A1"])
-    with pytest.raises(ValueError, match="cannot be checked in the draws: Structure text must be"):
-        selection.prepare(tmp_path / "c", str(path), plan=ONE, redesigned_residues=["A1"])
-    plain = selection.prepare(tmp_path / "b", str(path), plan=ONE)
-    assert selection.collect(plain, "AGS", [["AGS"]], temperature=0.1).state == "complete"
+    contents = "REMARK   1 Gr\u00fcnewald lab\n".encode() + path.read_bytes()
+    path.write_bytes(contents)
+    invocation = selection.prepare(tmp_path / "a", str(path), plan=ONE, fixed_residues=["A1"])
+    assert path.read_bytes() == contents
+    assert selection.collect(invocation, "AGS", [["AWS"]], temperature=0.1).state == "complete"
+    refused = selection.collect(invocation, "AGS", [["WGS"]], temperature=0.1)
+    assert refused.state == "failed" and "position 1 (A1)" in refused.metadata["reason"]
 
 
 # ---- random layouts against an independent reading of the PDB text ------------------------------

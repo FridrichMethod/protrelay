@@ -162,4 +162,4 @@ def test_the_unnamed_chains_keep_their_residue_names_when_they_can_be_placed(
 def test_a_call_without_selectors_places_nothing(tmp_path, selection, kind):
     call = Call(selection, tmp_path, kind, ["A", "B"])
     result = call.collect("WWW:AAA")
-    assert result.state == "complete" and "fixed_positions" not in result.metadata
+    assert result.state == "complete" and not result.metadata.get("fixed_positions")
