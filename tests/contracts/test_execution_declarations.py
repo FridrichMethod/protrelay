@@ -265,7 +265,7 @@ EXPECTED = {
             ),
             ("seed", ("seed",), 0, (), ("seed", "resident.request.seed"), ""),
         ),
-        "observed": (),
+        "observed": (("seed", "resident", "seed"),),
     },
     "boltz": {
         "model": (("name", ("resident.request.model.name",), (), None, "boltz2_conf", ()),),
@@ -328,7 +328,10 @@ EXPECTED = {
             ),
             ("seed", ("seed",), 0, (), ("seed", "resident.request.seed"), ""),
         ),
-        "observed": (),
+        "observed": (
+            ("seed", "resident", "seed"),
+            ("samples_per_seed", "resident", "metrics.diffusion_samples"),
+        ),
     },
     "protenix": {
         "model": (("name", ("resident.request.model.name",), ("model",), "protenix-v2", None, ()),),
@@ -530,7 +533,7 @@ EXPECTED = {
         "model": (
             (
                 "name",
-                ("model",),
+                ("model", "resident.request.model"),
                 ("variant",),
                 None,
                 None,
@@ -548,7 +551,7 @@ EXPECTED = {
                 "",
             ),
         ),
-        "observed": (),
+        "observed": (("seed", "resident", "seed"), ("ensemble", "metadata", "variant")),
     },
 }
 
