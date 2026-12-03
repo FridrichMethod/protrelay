@@ -1,9 +1,11 @@
 """Versioned wire documents: tags, versions, required members and their types.
 
 Every persisted or transported document has a kind. A document may carry its kind in a
-top-level ``kind`` member beside an integer ``schema_version``. Documents written without a
+top-level ``kind`` string beside an integer ``schema_version``. Documents written without a
 tag (untagged version 1) are read by the context of the reader and by their
-shape. The reader of a kind accepts exactly:
+shape; a ``kind`` member that is not a string (null, a number, a collection) is no tag but a
+member of an untagged document, as a historical writer's extension. The reader of a kind
+accepts exactly:
 
 - an untagged document whose ``schema_version`` is the integer 1 and whose members have the
   declared types, or
@@ -371,13 +373,17 @@ def check(document: Any, kind: str, *, refusal: str | None = None) -> Wire:
         raise ctx.refuse(VERSION, "required member is missing")
     if not _is(version, "int"):
         raise ctx.refuse(VERSION, f"expected int, found {_describe(version)}")
-    tagged = TAG in document
+    # Only a string names a kind. The 75cc0f72 and 20672cd readers ignored every member they
+    # did not read, so a consumer's `kind` that is not a string is an extension member.
+    tagged = is_tagged(document)
     if tagged:
         tag = document[TAG]
-        if not isinstance(tag, str):
-            raise ctx.refuse(TAG, f"expected str, found {_describe(tag)}")
         if tag not in DOCUMENTS:
-            raise ctx.refuse(TAG, f"unknown kind {tag!r}")
+            raise ctx.refuse(
+                TAG,
+                f"unknown kind {tag!r}; a string kind names one of {', '.join(DOCUMENTS)}, "
+                "a kind that is not a string is a member of an untagged document",
+            )
         if tag != kind:
             raise ctx.refuse(TAG, f"document is tagged {tag!r}")
         if version not in spec.versions:
@@ -457,7 +463,10 @@ def loads(data: str | bytes, kind: str, *, refusal: str | None = None) -> dict:
 
 
 def tag(document: Mapping, kind: str) -> dict:
-    """The explicit form of ``document``: its members under ``kind`` and the current version."""
+    """The explicit form of ``document``: its members under ``kind`` and the current version.
+
+    The tag owns ``kind``: a ``kind`` extension member of an untagged document is replaced.
+    """
     if kind not in DOCUMENTS:
         raise ValueError(f"No document kind {kind!r}")
     body = {k: v for k, v in document.items() if k not in (TAG, VERSION)}
@@ -465,8 +474,11 @@ def tag(document: Mapping, kind: str) -> dict:
 
 
 def is_tagged(document: Mapping) -> bool:
-    """True when the document carries an explicit ``kind`` member."""
-    return TAG in document
+    """True when the document carries an explicit ``kind`` string.
+
+    A ``kind`` member of another type belongs to an untagged document and is not a tag.
+    """
+    return isinstance(document.get(TAG), str)
 
 
 def follow(source: Mapping, document: Mapping, kind: str) -> dict:

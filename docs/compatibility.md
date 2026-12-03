@@ -91,10 +91,17 @@ writes, which the vocabulary snapshot and the candidate comparison use.
 ## Shards with consumer members
 
 `tests/compat/legacy_extension` is the same sample set written with a registered shard that also
-carries top-level members of a consumer: `metadata`, `state`, `artifacts`, `results` and
-`outcomes`. Each name is also a member that another document kind declares. The 75cc0f72 readers
-ignored every top-level member they did not use, so such a shard is a valid historical document
-and the installed build reads it by the context of its reader and by its shape. Regenerate with:
+carries top-level members of a consumer: `metadata`, `state`, `artifacts`, `results`,
+`outcomes` and a `kind` that is null. Each name is also a member that another document kind
+declares; `kind` is the tag member of an explicit document. The 75cc0f72 readers ignored every
+top-level member they did not use, so such a shard is a valid historical document and the
+installed build reads it by the context of its reader and by its shape. A `kind` that is not a
+string is no tag: the shard is untagged version 1, a worker answers it with untagged bytes, and
+`test_legacy_extension.py` runs the same shard with `kind` set to a number, a float, a boolean,
+a list and a mapping, through the installed build and, with `PROTRELAY_LEGACY_SITE`, through the
+old install. A `kind` string names a document kind: the old readers ignored a string too, and the
+installed build refuses one that names no kind, and one that names another kind, at the member
+`kind`. Regenerate with:
 
 ```bash
 python tests/compat/legacy_writer.py --extension \
@@ -111,8 +118,10 @@ and reread what it wrote.
 legacy document of every kind, one at a time and with four extension values, and reads it through
 the public reader of its kind (`members_of` and `task_identity`, `read_worker_results`,
 `read_scores`, `read_staged_parents`, `read_observation_summary`, `ResultStore.manifest`).
-`test_wire_extensions.py` requires every case to read. A legacy document merged with the members
-of another kind is refused exactly when it also reads as that kind.
+`test_wire_extensions.py` requires every case to read. `sweep_kind` does the same for a top-level
+`kind` member: every value that is not a string reads in every reader, and a string is refused
+where it is found. A legacy document merged with the members of another kind is refused exactly
+when it also reads as that kind.
 
 ## Replay
 
@@ -222,8 +231,16 @@ before an identity is computed. The refused shapes are:
 - a `schema_version` that is not an integer, including floats and booleans;
 - a missing required member, such as a member of a stored result manifest;
 - an extra member in a staged-parent row;
-- an explicit `kind` or `schema_version` that no reader knows (documents without
-  a tag are read by type and shape);
+- an explicit `kind` string or `schema_version` that no reader knows (documents without a tag
+  are read by type and shape). A `kind` member that is not a string is a consumer extension
+  of an untagged document and is read; a `kind` string that names no kind is refused although
+  the 75cc0f72 and 20672cd readers ignored it, because an explicit unknown kind is the
+  forward-compatibility rejection;
+- an untagged document that also holds every member another document kind requires, each valid
+  and the members beyond its own kind not empty collections: it is two kinds at once, and the
+  reader that is handed it cannot tell which one it is. The 75cc0f72 readers took such a
+  document. A name alone is no reason: `metadata`, `state`, `results` and every other member
+  name of another kind is an extension unless the whole other document is present;
 - an `execution_mode` that is `null` or not one of the known modes.
 
 On mutated baseline documents the current readers accept no document that the

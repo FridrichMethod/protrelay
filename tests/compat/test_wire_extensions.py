@@ -4,7 +4,9 @@
 to a document the 75cc0f72 wheel wrote and reads it through the public reader of its kind. The
 old readers took every one of these documents, so the installed build must too. A document that
 holds the complete required members of two kinds is the one refusal, and the second test pins
-which merged documents are refused and why.
+which merged documents are refused and why. The ``kind`` member is swept separately: it is the
+tag of an explicit document, so a string names a document kind and any other value is a member
+of an untagged document.
 """
 
 import importlib.util
@@ -88,6 +90,62 @@ def test_the_old_readers_took_every_case_that_the_installed_build_takes(sample, 
     }
     assert read_by_old <= {k for k, v in new.items() if v == "ok"}
     assert {k for k in old if not k.startswith("observation_summary|")} == read_by_old
+
+
+def _kind_cases(*groups):
+    return {f"{kind}|kind|{label}" for kind in SWEEP.KINDS for label in groups}
+
+
+def test_every_legacy_document_with_a_kind_member_that_is_not_a_string_reads(sample, tmp_path):
+    outcome = SWEEP.sweep_kind(sample.directory, tmp_path)
+    taken = {k for k, v in outcome.items() if v == "ok"}
+    assert taken == _kind_cases(*SWEEP.NOT_A_TAG), sorted(set(outcome) - taken)
+
+
+def test_a_string_kind_member_is_a_tag_and_is_refused_where_it_is_found(sample, tmp_path):
+    outcome = SWEEP.sweep_kind(sample.directory, tmp_path)
+    refused = {k: v for k, v in outcome.items() if v != "ok"}
+    assert set(refused) == _kind_cases(*SWEEP.A_TAG, "other_kind")
+    for case, message in refused.items():
+        name = case.split("|")[0]
+        assert message.startswith(f"WireError: {name} (version 1): field kind: "), message
+        if case.endswith(("unknown_text", "empty_text")):
+            assert "unknown kind" in message and "not a string" in message, message
+        else:
+            assert "document is tagged" in message, message
+
+
+@pytest.mark.skipif(
+    not SITE,
+    reason="PROTRELAY_LEGACY_SITE is not set; point it at an old protrelay install to compare "
+    "its readers with the installed build's",
+)
+def test_the_old_readers_took_every_kind_member_and_the_installed_build_takes_the_non_tags(
+    sample, tmp_path
+):
+    command = [
+        sys.executable,
+        str(HERE / "extension_sweep.py"),
+        "--site",
+        SITE,
+        "--sample",
+        str(sample.directory),
+        "--kind-member",
+    ]
+    old = json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+    new = SWEEP.sweep_kind(sample.directory, tmp_path)
+    assert old.keys() == new.keys()
+    # The old install has no observation_summary reader; every other case it read, strings too.
+    assert {k for k, v in old.items() if v != "ok"} == {
+        k for k in old if k.startswith("observation_summary|")
+    }
+    # The installed build reads every case that is not a tag. A string `kind` is the one
+    # difference: an explicit tag that no reader knows is refused (see docs/compatibility.md).
+    assert {k for k in old if old[k] != "no reader" and new[k] == "ok"} == {
+        k for k in old if k.split("|")[2] in SWEEP.NOT_A_TAG and not k.startswith("observation")
+    }
+    assert {k for k, v in new.items() if v == "ok"} >= _kind_cases(*SWEEP.NOT_A_TAG)
+    assert {k for k, v in new.items() if v != "ok"} == _kind_cases(*SWEEP.A_TAG, "other_kind")
 
 
 def merged(base, other):

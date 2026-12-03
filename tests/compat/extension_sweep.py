@@ -9,6 +9,10 @@ written by the 75cc0f72 wheel, and reads the result through the public reader of
   install (``DIR`` holds its ``protrelay`` package) and print one JSON object that maps each
   case to ``"ok"`` or to the refusal.
 
+``sweep_kind`` does the same for a top-level ``kind`` member, whose name is the tag of an
+explicit document: a value that is not a string is an extension of an untagged document, and a
+string names a document kind.
+
 The readers named here exist in both builds. ``observation_summary`` has no reader in the old
 install, so the old run reports ``"no reader"`` for it.
 """
@@ -29,6 +33,21 @@ VALUES = {
     "empty_list": [],
     "empty_mapping": {},
 }
+
+#: Values of a top-level ``kind`` member that is not a tag (the label is part of the case name).
+NOT_A_TAG = {
+    "null": None,
+    "number": 7,
+    "float": 1.5,
+    "bool": True,
+    "list": ["sweep"],
+    "empty_list": [],
+    "mapping": {"assay_id": "example-1"},
+    "empty_mapping": {},
+}
+
+#: Strings are tags: one that names no kind, and one that names another document kind.
+A_TAG = {"unknown_text": "sweep", "empty_text": ""}
 
 KINDS = (
     "shard",
@@ -134,6 +153,35 @@ def sweep(sample: Path, scratch: Path, names: dict[str, list[str]]) -> dict:
     return outcome
 
 
+def sweep_kind(sample: Path, scratch: Path) -> dict:
+    """Read every document of every kind with each value of ``NOT_A_TAG`` and ``A_TAG`` as ``kind``.
+
+    The outcome is ``"ok"`` for a document that reads with the result of the plain document and
+    the refusal otherwise.
+    """
+    base = documents(sample)
+    outcome = {}
+    for kind, document in base.items():
+        expected = read(kind, document, sample, scratch / f"{kind}-base")
+        values = dict(NOT_A_TAG) | dict(A_TAG)
+        # A tag of another document kind (not the reader's own, which would read as explicit).
+        values["other_kind"] = "staged_parents" if kind != "staged_parents" else "shard"
+        for label, value in values.items():
+            key = f"{kind}|kind|{label}"
+            try:
+                got = read(
+                    kind, document | {"kind": value}, sample, scratch / key.replace("|", "_")
+                )
+            except (ValueError, TypeError, KeyError, OSError, sqlite3.Error) as exc:
+                outcome[key] = f"{type(exc).__name__}: {exc}"
+                continue
+            if got != expected and got != "no reader":
+                outcome[key] = "changed result"
+            else:
+                outcome[key] = "ok" if got != "no reader" else got
+    return outcome
+
+
 def main(argv=None) -> None:
     import argparse
     import tempfile
@@ -141,15 +189,23 @@ def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--site", required=True)
     parser.add_argument("--sample", required=True)
-    parser.add_argument("--names", required=True, help="JSON object: kind -> member names")
+    parser.add_argument("--names", help="JSON object: kind -> member names")
+    parser.add_argument(
+        "--kind-member", action="store_true", help="sweep a top-level `kind` member instead"
+    )
     args = parser.parse_args(argv)
+    if not args.kind_member and not args.names:
+        parser.error("--names is required unless --kind-member is given")
     sys.path.insert(0, args.site)
     import protrelay
 
     if not Path(protrelay.__file__).resolve().is_relative_to(Path(args.site).resolve()):
         raise SystemExit(f"Imported {protrelay.__file__}, not the install under {args.site}")
     with tempfile.TemporaryDirectory() as scratch:
-        outcome = sweep(Path(args.sample), Path(scratch), json.loads(args.names))
+        if args.kind_member:
+            outcome = sweep_kind(Path(args.sample), Path(scratch))
+        else:
+            outcome = sweep(Path(args.sample), Path(scratch), json.loads(args.names))
     print(json.dumps(outcome, sort_keys=True))
 
 

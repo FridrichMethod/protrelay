@@ -23,6 +23,9 @@ committed set is ``tests/compat/legacy_extension``::
 
     python tests/compat/legacy_writer.py --extension --wheel PATH/protrelay-0.1.1-py3-none-any.whl \\
         --out tests/compat/legacy_extension
+
+``--extension-members JSON`` replaces those members by name (``'{"kind": 7}'``), for the
+tests that vary one value. It implies ``--extension``.
 """
 
 from __future__ import annotations
@@ -55,6 +58,9 @@ EXTENSION_MEMBERS = {
     "artifacts": [],
     "results": [],
     "outcomes": [],
+    # `kind` is the tag member of an explicit document; a consumer that kept something else
+    # under that name wrote an untagged shard, which the old readers took.
+    "kind": None,
 }
 
 
@@ -76,7 +82,7 @@ def interpreter_wrapper(path: Path) -> None:
     path.chmod(0o755)
 
 
-def shard_document(work: Path, extension: bool = False) -> dict:
+def shard_document(work: Path, extension: dict | None = None) -> dict:
     ok = {"mode": "query-only", "chains": [{"id": "A", "sequence": "AGT"}]}
     bad = {"mode": "query-only", "chains": [{"id": "A", "sequence": "AXT"}]}
     document = {
@@ -94,7 +100,7 @@ def shard_document(work: Path, extension: bool = False) -> dict:
         "timeout": 60,
         "max_attempts": 2,
     }
-    return document | EXTENSION_MEMBERS if extension else document
+    return document | extension if extension else document
 
 
 class _FixedUuid(types.SimpleNamespace):
@@ -126,10 +132,11 @@ def deterministic_environment():
     tempfile_module.mkdtemp = mkdtemp
 
 
-def write_sample(root: Path, out: Path | None, extension: bool = False) -> dict:
+def write_sample(root: Path, out: Path | None, extension: dict | None = None) -> dict:
     """Write every sample below ``root/work`` and copy the result tree to ``out``.
 
-    With ``extension`` the registered shard also carries ``EXTENSION_MEMBERS``.
+    With ``extension`` (a mapping of member names to values) the registered shard also carries
+    those top-level members.
     """
 
     from protrelay.contracts import Artifact, Component, Molecule, identity
@@ -314,7 +321,7 @@ def write_sample(root: Path, out: Path | None, extension: bool = False) -> dict:
     }
     assert expected["task_id"] == expected["task_id_recomputed"]
     if extension:
-        expected["shard_extension"] = EXTENSION_MEMBERS
+        expected["shard_extension"] = extension
     layout = {
         "worker": work / "worker",
         "checkpoint": bundle,
@@ -356,6 +363,11 @@ def main(argv=None) -> None:
         action="store_true",
         help="register a shard that also carries the consumer members of EXTENSION_MEMBERS",
     )
+    parser.add_argument(
+        "--extension-members",
+        help="JSON object whose members replace those of EXTENSION_MEMBERS by name; implies "
+        "--extension",
+    )
     parser.add_argument("--root", default=LOGICAL_ROOT, help="scratch root, must not exist")
     parser.add_argument("--out", required=True, help="directory that receives the sample files")
     args = parser.parse_args(argv)
@@ -382,7 +394,10 @@ def main(argv=None) -> None:
 
     if args.wheel and not Path(protrelay.__file__).resolve().is_relative_to(root / "site"):
         raise SystemExit(f"Imported {protrelay.__file__}, not the unpacked wheel")
-    summary = write_sample(root, out, args.extension)
+    extension = None
+    if args.extension or args.extension_members:
+        extension = EXTENSION_MEMBERS | json.loads(args.extension_members or "{}")
+    summary = write_sample(root, out, extension)
     manifest = {
         "format": MANIFEST_FORMAT,
         "writer": writer,

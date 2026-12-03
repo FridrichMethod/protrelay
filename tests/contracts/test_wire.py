@@ -142,8 +142,69 @@ def test_explicit_wrong_or_unknown_tag(kind):
     assert other in str(raised.value)
     with pytest.raises(WireError, match="unknown kind 'protrelay.nothing'"):
         wire.check(SAMPLES[kind]() | {"kind": "protrelay.nothing"}, kind)
-    with pytest.raises(WireError, match="field kind: expected str"):
-        wire.check(SAMPLES[kind]() | {"kind": 7}, kind)
+
+
+#: Values a consumer might have kept under its own `kind` member. A string names a document
+#: kind; none of these does.
+NOT_A_STRING = [None, 7, 1.5, True, False, [], ["shard"], {}, {"kind": "shard"}]
+
+
+@pytest.mark.parametrize("kind", sorted(set(SAMPLES) - {"measurement_set"}))
+@pytest.mark.parametrize("value", NOT_A_STRING, ids=repr)
+def test_a_kind_member_that_is_not_a_string_is_an_extension_of_an_untagged_document(kind, value):
+    # 75cc0f72 and 20672cd ignored every member they did not read, so a document with a
+    # top-level `kind` null or number is untagged version 1 with a consumer member.
+    document = SAMPLES[kind]() | {"kind": value}
+    assert wire.check(document, kind) == wire.Wire(kind, 1, False)
+    assert wire.loads(json.dumps(document), kind) == document
+    assert not wire.is_tagged(document)
+    # A worker writes untagged bytes for it, as it did for the legacy shard.
+    assert "kind" not in wire.follow(document, {"schema_version": 1}, "worker_result")
+    # The extension does not relax any other rule of the reader.
+    for change, field in (
+        ({"schema_version": True}, "schema_version"),
+        ({"schema_version": 2}, "schema_version"),
+        ({"schema_version": None}, "schema_version"),
+    ):
+        with pytest.raises(WireError) as raised:
+            wire.check(document | change, kind)
+        assert (raised.value.kind, raised.value.field) == (kind, field), change
+    with pytest.raises(WireError, match="field kind: duplicate member"):
+        wire.loads(json.dumps(document).replace('"kind"', '"kind": "x", "kind"', 1), kind)
+
+
+@pytest.mark.parametrize("kind", sorted(SAMPLES))
+@pytest.mark.parametrize("text", ["sweep", "", "Shard", "protrelay.nothing"])
+def test_a_string_kind_that_names_no_kind_is_refused_and_located(kind, text):
+    # An explicit unknown kind is the forward-compatibility rejection, so a string `kind` is
+    # never an extension. The message names the member, the value and what a string may be.
+    with pytest.raises(WireError) as raised:
+        wire.check(SAMPLES[kind]() | {"kind": text}, kind)
+    error = raised.value
+    assert (error.kind, error.field) == (kind, "kind")
+    assert f"unknown kind {text!r}" in str(error)
+    assert ", ".join(wire.DOCUMENTS) in str(error)
+    assert "not a string" in str(error)
+    with pytest.raises(WireError, match="field kind: Unsupported shard schema \\(unknown kind"):
+        wire.check(shard() | {"kind": text}, "shard", refusal="Unsupported shard schema")
+
+
+@pytest.mark.parametrize("kind", sorted(SAMPLES))
+def test_a_string_kind_that_names_another_kind_is_still_refused(kind):
+    for other in sorted(set(SAMPLES) - {kind}):
+        with pytest.raises(WireError, match=f"field kind: document is tagged {other!r}"):
+            wire.check(SAMPLES[kind]() | {"kind": other}, kind)
+
+
+def test_a_measurement_set_without_a_string_kind_is_untagged_and_its_reader_refuses_it():
+    from protrelay.analysis.measurement import read_measurement_document
+
+    for value in (None, 7):
+        document = measurements() | {"kind": value}
+        assert wire.check(document, "measurement_set") == wire.Wire("measurement_set", 1, False)
+        with pytest.raises(WireError, match="field kind: a measurement set is explicit"):
+            read_measurement_document(document)
+    assert read_measurement_document(wire.tag(measurements(), "measurement_set"))
 
 
 @pytest.mark.parametrize("kind", sorted(SAMPLES))

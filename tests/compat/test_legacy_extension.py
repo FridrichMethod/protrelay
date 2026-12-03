@@ -4,7 +4,9 @@ The 75cc0f72 readers ignored every top-level member they did not use, so a regis
 carry a name that another document kind declares (``metadata``, ``state``, ``results``). The
 committed set in ``legacy_extension`` was written by that wheel; ``replay.py`` holds the checks.
 The same checks run over the installed build's own run of the same shard, and, with
-``PROTRELAY_LEGACY_SITE``, over a fresh rewrite by an old install.
+``PROTRELAY_LEGACY_SITE``, over a fresh rewrite by an old install. The shard also carries a
+top-level ``kind`` that is null: it is no tag, so the shard is untagged version 1. The other
+values a consumer might keep there are written one at a time.
 """
 
 import json
@@ -65,7 +67,10 @@ def test_the_committed_sample_is_the_old_writers_with_the_consumer_members(
         "artifacts",
         "results",
         "outcomes",
+        "kind",
     }
+    # The consumer's `kind` is null: not a tag, so the shard is untagged version 1.
+    assert extension_sample.shard()["kind"] is None
     # The members are the only difference to the plain sample: the identities, the native
     # outputs and the returns are the plain sample's.
     assert {
@@ -88,6 +93,77 @@ def test_the_committed_sample_is_the_old_writers_with_the_consumer_members(
 def test_replay_of_the_committed_sample(name, extension_sample, tmp_path):
     check = next(c for c in ALL if c.__name__ == name)
     check(extension_sample, tmp_path)
+
+
+#: Values of a consumer's `kind` member other than the committed sample's null; none is a string.
+KIND_VALUES = [7, 1.5, True, [], {"assay_id": "example-1"}]
+
+
+def _write_kind(tmp_path, value, *options):
+    return _write(tmp_path, "--extension-members", json.dumps({"kind": value}), *options)
+
+
+def _check_kind_sample(support, extension_sample, out, tmp_path, value):
+    manifest = json.loads((out / "manifest.json").read_text())
+    expected = manifest["expected"]
+    assert expected["shard_extension"] == extension_sample.expected["shard_extension"] | {
+        "kind": value
+    }
+    # The identities are the committed sample's: the shard is the same shard.
+    for key in ("task_id", "protocol_id", "prediction_ids", "result_ids", "score_ids"):
+        assert expected[key] == extension_sample.expected[key], key
+    first = out / "worker" / expected["attempts"][0]
+    assert json.loads((first / "request.json").read_text())["kind"] == value
+    # A worker answers an untagged shard with untagged bytes.
+    assert "kind" not in json.loads((first / "results.json").read_text())
+    support.Sample(out).verify_files()
+    _replay_all(support, out, tmp_path)
+
+
+@pytest.mark.parametrize("value", KIND_VALUES, ids=repr)
+def test_installed_build_runs_a_shard_whose_kind_is_not_a_string_and_rereads_it(
+    support, extension_sample, tmp_path, value
+):
+    out, _ = _write_kind(tmp_path, value)
+    assert json.loads((out / "manifest.json").read_text())["writer"] == {"kind": "installed"}
+    _check_kind_sample(support, extension_sample, out, tmp_path, value)
+
+
+@pytest.mark.skipif(
+    not SITE,
+    reason="PROTRELAY_LEGACY_SITE is not set; point it at an old protrelay install to rewrite "
+    "the shard with it and reread the result with the installed build",
+)
+@pytest.mark.parametrize("value", [None, *KIND_VALUES], ids=repr)
+def test_old_install_writes_a_shard_whose_kind_is_not_a_string_and_installed_build_rereads_it(
+    support, extension_sample, tmp_path, value
+):
+    out, stdout = _write_kind(tmp_path, value, "--site", SITE)
+    assert str(Path(SITE)) in stdout
+    assert json.loads((out / "manifest.json").read_text())["writer"] == {"kind": "site"}
+    _check_kind_sample(support, extension_sample, out, tmp_path, value)
+
+
+@pytest.mark.skipif(
+    not SITE,
+    reason="PROTRELAY_LEGACY_SITE is not set; point it at an old protrelay install to rewrite "
+    "the shard with it and reread the result with the installed build",
+)
+def test_old_install_writes_a_shard_with_a_string_kind_that_the_installed_build_refuses(
+    support, extension_sample, tmp_path
+):
+    # The old readers ignored a string `kind` too. The installed build reads it as the tag of an
+    # explicit document and refuses an unknown one where it is found (docs/compatibility.md).
+    from protrelay.contracts import WireError
+    from protrelay.execution.worker import members_of, task_identity
+
+    out, _ = _write_kind(tmp_path, "sweep", "--site", SITE)
+    shard = support.Sample(out).shard()
+    assert shard["kind"] == "sweep"
+    for read in (members_of, task_identity):
+        with pytest.raises(WireError, match="field kind: Unsupported shard schema") as raised:
+            read(shard)
+        assert "unknown kind 'sweep'" in str(raised.value)
 
 
 def test_every_extension_check_names_the_entries_of_the_review():

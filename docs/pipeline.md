@@ -651,7 +651,11 @@ A reader accepts exactly two forms of its kind:
 Everything else is a `WireError`, a `ValueError` whose message names the kind, the version and the
 field. The refused cases are:
 
-- a `kind` that is not a string, names no kind, or names another kind;
+- a `kind` string that names no kind or names another kind. A `kind` that is not a string (null,
+  a number, a boolean, a list or a mapping) is no tag: the document is untagged and the member is
+  an extension the readers of the legacy writer ignored, so a shard that keeps a consumer value
+  under `kind` stays readable. The error for a string names the member, the value and the kinds
+  a string may name;
 - a `schema_version` that is missing, not an integer (a bool, string, float or null), or not
   supported, tagged or not;
 - a required member that is missing, or a member of the wrong type; a null member is a wrong type
@@ -717,7 +721,9 @@ the caller chooses for it:
   do not depend on the tag.
 - `ResultStore` never writes a tag into a row. `ResultStore.view(result_id)` returns the manifest
   in the explicit form with a `wire` member that reports the stored form; the rows, the content
-  digests and the conflict rules are the same for a database written in either form.
+  digests and the conflict rules are the same for a database written in either form. The
+  explicit form owns `kind`: `wire.tag` replaces a legacy `kind` extension member of the
+  document by the tag, in the view only.
 
 New provenance belongs in such a view or in an independent file next to the document, never in a
 terminal row that was already published. A repeated ingest of the same evidence leaves the stored
