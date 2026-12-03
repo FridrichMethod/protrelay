@@ -32,6 +32,7 @@ import gemmi
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
 from protrelay.contracts.roles import OUTPUT_MODES
 
+from ._positions import place
 from ._structure import (
     ALTLOC_POLICIES,
     CHAIN_CHARACTERS,
@@ -788,6 +789,13 @@ def _convert(
         added_pdb, added_listed = _restrict(
             conversion, chains, pdb_chains, scheme, fixed_rows, designed_rows
         )
+        if fixed_pdb or designed_pdb or added_pdb:
+            try:
+                place(conversion.numbering, conversion.chain_sequences)
+            except ValueError as error:
+                raise ValueError(
+                    f"Residue selectors cannot be checked in the draws: {error}"
+                ) from None
         verification = verify_conversion(
             backbone, conversion, model=model, selections=fixed_rows + designed_rows
         )

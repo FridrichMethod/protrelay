@@ -115,6 +115,11 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   multi-character chains; `scheme="label"` takes `asym:seq_id`), `pdb_chains`
   translates `chains_to_design`, and `to_source_selector` reverses a PDB
   selector. `to_dict` and `from_dict` round-trip the record as JSON.
+- `read_numbering(source, *, model=1, altloc="first")` reads a structure (PDB or mmCIF)
+  into the numbering table and the `(chain, sequence)` pairs a LigandMPNN FASTA record
+  holds, with the chain IDs unchanged and nothing written. `_positions.place` puts each
+  position of a chain sequence on its residue and `fixed_positions` applies the native
+  selector grammar to it ([Sequence view](#sequence-view-of-the-designed-draws)).
 
 `protrelay.tools.sequence.ligandmpnn._fasta.read_fasta(path, chain_order=...,
 designed_chains=..., expected_draws=..., seed=..., temperature=...,
@@ -392,13 +397,37 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
   that differs from the native record, a seed that differs between groups, a residue
   outside the 20 standard letters in any chain and a list of draws that differs from
   `metadata["draws"]` raise `ValueError`.
+- A draw may change only the residues the request released for design. The native
+  grammar designs a residue of a designed PDB chain unless `fixed_residues` lists it, or,
+  with `redesigned_residues`, only when that list names it. The view places every
+  position of a chain on its residue (the `k`-th protein residue of the PDB chain in the
+  numbering table is position `k`, and the residues must spell the native sequence) and
+  refuses a draw that changes a position that is not released. The error names the chain,
+  the 1-based position, the residue (`B2, source AA:2` when the handed-over structure
+  names it otherwise) and the two amino acids. A call with a conversion record is placed
+  from the record's numbering table and applied selectors (the caller's fixed residues,
+  the `added_fixed_residues` of a label chain that shares its author chain, and the
+  redesigned residues). A PDB call has no record: `collect` reads the input PDB when the
+  call fixes or redesigns residues and states the positions in
+  `metadata["fixed_positions"]` (`{"A": [[0, "A1"], ...]}`, absent when none), which the
+  view reads back; a result without it, as from a call without residue selectors, carries
+  no positions to check. A shape that is not that mapping raises `ValueError`.
 - The record's output digest must be the `backbone_sha256` of the result.
+
+`collect` applies the same rule before the result exists: a draw that changes a position
+that is not released, a chain that is not designed, or a native record that differs from
+the structure's sequence (a call with a record) returns a `failed` result whose reason has
+the same text. A PDB call is placed from the input PDB, whose digest must be the one
+`prepare` recorded, and is checked only when the native record spells that PDB's sequence.
+A protein residue without a CA atom is not in a FASTA sequence, so a call that names
+residues in a structure that has one cannot be placed: an mmCIF call is refused by `prepare`
+and a PDB call by `collect`.
 
 | Object | Content |
 | --- | --- |
 | `SequenceView` | `tool`, `member_id`, `chain_order`, `designed_chains`, `fixed_chains`, `source_chains` (FASTA chain and the chain name of the handed-over structure), `seed` (base seed), `backbone_sha256`, `record_sha256` (`None` for a PDB call) and `groups`. `draws` lists every draw in group and file order; `draw(group, draw_id)` returns one; `source_chain(chain)` the structure's chain name. |
 | `GroupView` | `group` (position in the draw plan), `role`, `sha256` of the FASTA, `expected_draws`, `seed`, `temperature`, `native` and `draws`. |
-| `DrawView` | `group`, `draw_id` (the native `id=` of the record), `index` (position over all groups, the position in `metadata["draws"]`), `seed` (the seed of the header), `temperature` (the temperature the request declared for the group), `chains`, `designed` and `fixed` as `(chain, sequence)` tuples in FASTA order, `native`, the native record of the group as `(chain, sequence)` (empty for a draw built by hand), and `observed_temperature`, the `T=` of the header (`None` for a header without one; a header that contradicts the declaration is refused, so a number equals `temperature`). `sequences` returns a new mapping. |
+| `DrawView` | `group`, `draw_id` (the native `id=` of the record), `index` (position over all groups, the position in `metadata["draws"]`), `seed` (the seed of the header), `temperature` (the temperature the request declared for the group), `chains`, `designed` and `fixed` as `(chain, sequence)` tuples in FASTA order, `native`, the native record of the group as `(chain, sequence)` (empty for a draw built by hand), and `observed_temperature`, the `T=` of the header (`None` for a header without one; a header that contradicts the declaration is refused, so a number equals `temperature`), and `fixed_positions`, per designed chain the `(index, residue name)` positions the request did not release (empty for a draw built by hand and for a call without residue selectors). `sequences` returns a new mapping. |
 
 A converted structure renames chains that are not one letter or digit: author chain `TT`
 mapped to PDB chain `T` is chain `T` in the FASTA, and `source_chain("T")` returns `TT`.
@@ -430,9 +459,12 @@ sequence of that chain as the draw's `native` record states it, where an `X` of 
 (a residue LigandMPNN does not know) matches any residue. Two designed chains of one length
 therefore cannot swap instances unless their native sequences are equal, and a molecule that
 already holds the result of an earlier draw is refused: apply each draw to the base molecule.
-An unmapped chain, an extra key, an unknown, non-protein or doubly claimed instance, a
-differing fixed sequence, a length change and a designed chain whose instance is not its
-native sequence raise `ValueError`.
+A position of `draw.fixed_positions` must keep the residue of its instance, so a draw that
+was changed after the view (`dataclasses.replace`) cannot reach a fixed residue. An unmapped
+chain, an extra key, an unknown, non-protein or doubly claimed instance, a differing fixed
+sequence, a length change, a designed chain whose instance is not its native sequence and a
+changed fixed position (the error names the chain, the position and its residue) raise
+`ValueError`.
 
 The consuming repository decides whether the system is binary or ternary, which nucleotide,
 ligand or ion it holds, and which MSA and template each instance uses. ProtRelay does not

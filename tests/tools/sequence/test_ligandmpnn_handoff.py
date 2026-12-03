@@ -128,7 +128,7 @@ def test_collect_publishes_the_record_for_cif_calls_only(tmp_path):
     fasta = Path(invocation.expected["sequences"])
     fasta.parent.mkdir(parents=True)
     fasta.write_text(
-        ">identical_chains, seed=12\nAGS:AGS\n>identical_chains, id=1, seed=12\nAGS:ASS\n"
+        ">identical_chains, seed=12\nAGS:AGS\n>identical_chains, id=1, seed=12\nASS:AGS\n"
     )
     result = ligandmpnn.collect(invocation, "m")
     assert result.state == "complete", result.metadata

@@ -10,6 +10,7 @@ from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_dig
 from ._fasta import check_temperature, header_fields, native_seed, plan_entry
 from ._handoff import HandoffRecord as HandoffRecord
 from ._handoff import check_suffix, prepare_backbone, read_conversion, recorded_artifact
+from ._positions import as_statement, mask_from_record, mask_from_request
 
 __all__ = ["ADAPTER_API", "HandoffRecord", "collect", "prepare", "read_conversion"]
 
@@ -187,7 +188,8 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
 def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
     artifacts = []
     draws = []
-    recorded = read = None
+    texts: list[tuple[str, list[str]]] = []
+    recorded = read = mask = None
     try:
         for (role, name), group in zip(
             invocation.expected.items(), invocation.settings["groups"], strict=True
@@ -215,11 +217,24 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
                         raise ValueError("Duplicate draw or native seed mismatch")
                     ids.add(fields["id"])
                     draws.append(sequence)
+            texts.append((path.name, lines))
             artifacts.append(Artifact.from_path(role, path))
         recorded = recorded_artifact(invocation)
         if recorded is not None:
             artifacts.append(recorded)
             read = read_conversion(recorded)
+        if read is not None:
+            mask = mask_from_record(read)
+        else:
+            # A PDB call whose input PDB does not spell the native record cannot be placed.
+            mask = mask_from_request(invocation.settings)
+            if mask is not None and not all(mask.matches_native(rows[1]) for _, rows in texts):
+                mask = None
+        if mask is not None:
+            for name, lines in texts:
+                mask.check_native(lines[1], f"{name} native record")
+                for i in range(2, len(lines), 2):
+                    mask.check(lines[i + 1], f"{name} record {i // 2}")
     except FileNotFoundError as error:
         return ToolResult(
             member_id, invocation.tool, "missing", metadata={"reason": str(error)}
@@ -235,4 +250,6 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
     }
     if recorded is not None:
         metadata["structure_conversion"] = read.summary()
+    elif mask is not None and mask.fixed:
+        metadata["fixed_positions"] = as_statement(mask.fixed)
     return ToolResult(member_id, invocation.tool, "complete", tuple(artifacts), metadata)

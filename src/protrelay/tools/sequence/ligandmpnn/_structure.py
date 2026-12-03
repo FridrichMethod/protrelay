@@ -730,6 +730,48 @@ def _protein_sequences(
     return tuple((chain, "".join(letters)) for chain, letters in sequences.items())
 
 
+def _numbering(residues: list[_Residue], chain_map: Mapping[str, str]) -> tuple[ResidueRecord, ...]:
+    """The numbering table of the residues that are written, in file order."""
+    return tuple(
+        ResidueRecord(
+            r.chain,
+            r.number,
+            r.icode,
+            r.label_asym_id,
+            r.label_seq_id,
+            r.entity_id,
+            r.name,
+            r.kind,
+            chain_map[r.chain],
+            r.number,
+            r.icode,
+        )
+        for r in residues
+    )
+
+
+def read_numbering(
+    source: Path | str,
+    *,
+    model: int = 1,
+    altloc: str = "first",
+    max_decompressed_bytes: int | None = DEFAULT_MAX_DECOMPRESSED_BYTES,
+) -> tuple[tuple[ResidueRecord, ...], tuple[tuple[str, str], ...]]:
+    """The numbering table and protein sequences of a structure as LigandMPNN reads it.
+
+    Returns the rows of `convert_to_pdb` for `source` with its chain IDs unchanged, and the
+    `(chain, one-letter sequence)` pairs of its CA-bearing protein residues. Nothing is
+    written and the chain IDs are not checked against the PDB format.
+    """
+    text, _, _ = _read_text(Path(source), max_decompressed_bytes)
+    _, models = _read_models(text)
+    if not isinstance(model, int) or not 1 <= model <= len(models):
+        raise StructureConversionError(f"Structure has {len(models)} model(s); requested {model}")
+    residues, _, _ = _resolve_altlocs(models[model - 1], altloc)
+    identity = {chain: chain for chain in _chains_in_order(residues)}
+    return _numbering(residues, identity), _protein_sequences(residues, identity)
+
+
 def _publish(destination: Path, payload: bytes) -> None:
     """Atomically publish new bytes; an existing file must already hold the same bytes."""
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -818,22 +860,7 @@ def convert_to_pdb(
         payload = rendered.encode("ascii")
     _publish(destination, payload)
     output_digest = file_digest(destination)
-    numbering = tuple(
-        ResidueRecord(
-            r.chain,
-            r.number,
-            r.icode,
-            r.label_asym_id,
-            r.label_seq_id,
-            r.entity_id,
-            r.name,
-            r.kind,
-            mapping[r.chain],
-            r.number,
-            r.icode,
-        )
-        for r in residues
-    )
+    numbering = _numbering(residues, mapping)
     provenance = {
         "converter": CONVERTER,
         "converter_version": CONVERTER_VERSION,

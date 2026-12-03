@@ -29,6 +29,32 @@ def prepare(tmp_path, backbone, *, seed=111, chains=("A",), plan=None, **extra):
     return ligandmpnn.prepare(spec, tmp_path / "lm")
 
 
+_ATOMS = (("N", " N  ", -1.0, 0.0), ("CA", " CA ", 0.0, 0.0), ("C", " C  ", 1.0, 0.0))
+
+
+def write_pdb(path, residues):
+    """A PDB with N, CA, C and O atoms for `residues`, `(chain, number, icode, name)` in order.
+
+    Residue k of a chain sits at x = 3.8k, the chain's y offset is 10 per chain: the geometry
+    rule of the handoff fixtures.
+    """
+    lines, serial, counter, offsets = [], 0, {}, {}
+    for chain, number, icode, name in residues:
+        k = counter[chain] = counter.get(chain, -1) + 1
+        y = offsets.setdefault(chain, 10.0 * len(offsets))
+        atoms = [*_ATOMS, ("O", " O  ", 1.0, 1.0)]
+        for atom, field, dx, dy in atoms:
+            serial += 1
+            x = 3.8 * k + dx
+            lines.append(
+                f"ATOM  {serial:5d} {field} {name:>3s} {chain}{number:4d}{icode:1s}   "
+                f"{x:8.3f}{y + dy:8.3f}{0.0:8.3f}  1.00 20.00          {atom[0]:>2s}  "
+            )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([*lines, "END", ""]))
+    return path
+
+
 def fasta_text(native, draws, *, temperature, seed, stem="design"):
     """One native FASTA file: the native record then `id=1..N`; `temperature` may be OMIT."""
     temp = [] if temperature is OMIT else [f"T={temperature}"]

@@ -47,7 +47,10 @@ class DrawView:
     it empty. `seed` is the seed the draw's header states. `temperature` is the temperature
     the request declared for the draw's group and `observed_temperature` the one the header
     states (`None` for a header without `T=`); the view refuses a header that contradicts the
-    declaration.
+    declaration. `fixed_positions` lists, per designed chain, the 0-based positions the request
+    did not release for design (`fixed_residues`, or outside `redesigned_residues`) with the
+    name of their residue; the view refuses a draw that changes one and `apply_draw` keeps them.
+    It is empty for a draw built by hand and for a call without residue selectors.
     """
 
     group: int
@@ -60,6 +63,7 @@ class DrawView:
     fixed: tuple[tuple[str, str], ...]
     native: tuple[tuple[str, str], ...] = ()
     observed_temperature: float | None = None
+    fixed_positions: tuple[tuple[str, tuple[tuple[int, str], ...]], ...] = ()
 
     @property
     def sequences(self) -> dict[str, str]:
@@ -170,6 +174,27 @@ def _record(result: ToolResult, record: HandoffRecord | None) -> HandoffRecord |
     return record
 
 
+def _fixed_positions(
+    result: ToolResult,
+    record: HandoffRecord | None,
+    order: Sequence[str],
+    designed: Sequence[str],
+):
+    """The positions of the designed chains that the call does not release for design.
+
+    A call with a conversion record derives them from the record (numbering table, sequences
+    and applied selectors). A PDB call has no record: its collected result states them in
+    `fixed_positions` when the call fixed or redesigned residues, and a result without that
+    statement carries no positions to check.
+    """
+    from protrelay.tools.sequence.ligandmpnn._positions import mask_from_record, stated
+
+    if record is not None:
+        return mask_from_record(record).fixed
+    value = result.metadata.get("fixed_positions")
+    return () if value is None else stated(value, order, designed)
+
+
 def _check_residues(group: GroupSequences) -> None:
     for draw in group.draws:
         for chain, sequence in draw.chains:
@@ -199,10 +224,14 @@ def sequence_view(
 
     Raises `ValueError` for a result that is not a complete LigandMPNN result, a changed
     file, a group or file count that differs from the draw plan, duplicate, missing or
-    surplus draw IDs, a wrong chain count, a changed fixed chain or length, an unknown
-    residue, or draws that differ from the result's `draws` metadata.
+    surplus draw IDs, a wrong chain count, a changed fixed chain or length, a draw that
+    changes a position of a designed chain that the call did not release (a `fixed_residues`
+    entry, or a residue outside `redesigned_residues`; the error names the chain, the position
+    and its residue), an unknown residue, or draws that differ from the result's `draws`
+    metadata.
     """
     from protrelay.tools.sequence.ligandmpnn._fasta import native_seed, read_fasta, read_groups
+    from protrelay.tools.sequence.ligandmpnn._positions import check_fixed
 
     if result.tool != "ligandmpnn":
         raise ValueError(f"A sequence view needs a ligandmpnn result, not {result.tool!r}")
@@ -228,6 +257,7 @@ def sequence_view(
         native = dict(record.conversion.chain_sequences)
         source_chains = tuple((c, record.conversion.source_chain(c)) for c in order)
         digest = record.output["sha256"]
+    fixed = _fixed_positions(result, record, order, designed)
     expected = ["sequences"] if len(plan) == 1 else [f"sequences_{i}" for i in range(len(plan))]
     held = sorted(a.role for a in select_artifacts(result, kind="sequence"))
     if held != sorted(expected):
@@ -255,6 +285,12 @@ def sequence_view(
         _check_residues(parsed)
         draws = []
         for draw in parsed.draws:
+            check_fixed(
+                fixed,
+                dict(parsed.native),
+                dict(draw.chains),
+                f"Group {parsed.group} draw {draw.draw_id}",
+            )
             draws.append(
                 DrawView(
                     parsed.group,
@@ -267,6 +303,7 @@ def sequence_view(
                     draw.fixed,
                     parsed.native,
                     draw.temperature,
+                    fixed,
                 )
             )
             index += 1
@@ -325,7 +362,9 @@ def apply_draw(molecule: Molecule, draw: DrawView, instances: Mapping[str, str])
     are not mapped (ligands, ions, nucleotides, further proteins) are returned as they are,
     and `molecule` is not changed. An unmapped chain, an extra key, an instance that does
     not exist, is not a protein or is claimed twice, a differing fixed sequence, a length
-    change and a designed chain whose instance is not its native sequence raise `ValueError`.
+    change, a designed chain whose instance is not its native sequence and a change of a
+    position in `draw.fixed_positions` raise `ValueError`; the last names the chain, the
+    position and its residue.
     """
     if not isinstance(molecule, Molecule):
         raise ValueError("apply_draw takes a Molecule")  # noqa: TRY004
@@ -354,6 +393,7 @@ def apply_draw(molecule: Molecule, draw: DrawView, instances: Mapping[str, str])
         claimed[instance] = chain
     designed = dict(draw.designed)
     native = dict(draw.native)
+    held = dict(draw.fixed_positions)
     values: dict[str, str] = {}
     for chain, instance in mapping.items():
         current, sequence = by_id[instance].value, chains[chain]
@@ -368,6 +408,16 @@ def apply_draw(molecule: Molecule, draw: DrawView, instances: Mapping[str, str])
                     f"Designed chain {chain} was designed from {_clip(native[chain])} but "
                     f"instance {instance!r} holds {_clip(current)}"
                 )
+            for index, label in held.get(chain, ()):
+                if not 0 <= index < len(sequence):
+                    raise ValueError(
+                        f"Fixed position {index + 1} ({label}) is outside designed chain {chain}"
+                    )
+                if sequence[index] != current[index]:
+                    raise ValueError(
+                        f"Designed chain {chain} position {index + 1} ({label}) is not released "
+                        f"for design and would change from {current[index]} to {sequence[index]}"
+                    )
             values[instance] = sequence
         elif current != sequence:
             raise ValueError(
