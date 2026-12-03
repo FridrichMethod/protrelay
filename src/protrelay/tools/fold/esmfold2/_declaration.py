@@ -1,6 +1,6 @@
 """Declared inputs, model, settings, observations and emitted roles of the ESMFold2 adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot, ModelField, ObservedField, OutputRole, per_draw
+from protrelay.contracts.roles import Declaration, FileSlot, Misplaced, ModelField, ObservedField, OutputRole, per_draw
 
 from .. import _declared as common
 
@@ -44,5 +44,6 @@ DECLARATION = Declaration(
         common.seed(),
     ),
     observed=(ObservedField("seed", "resident", "seed"),),
+    misplaced=(Misplaced("model", "variant"),),
     outputs=OUTPUTS,
 )

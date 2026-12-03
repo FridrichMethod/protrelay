@@ -313,3 +313,43 @@ def test_esmfold2_kernel_probe_requires_successful_pinned_swiglu_dispatch(monkey
     monkeypatch.setattr(policy, "_validate", lambda torch, value, shape: None)
     policy._esm(torch, float)
     assert calls == ["swiglu"]
+
+
+@pytest.mark.parametrize("variant", ["fast", "full"])
+@pytest.mark.parametrize("role", ["fold", "esmc"])
+def test_esmfold2_checks_selected_snapshot_bytes_at_prepare_and_native_load(tmp_path, variant, role):
+    from protrelay.runtime.native._loader import load
+
+    fold, esmc = tmp_path / "fold", tmp_path / "esmc"
+    fold.mkdir()
+    esmc.mkdir()
+    (fold / "config.json").write_text(json.dumps({"msa_encoder": {"enabled": variant == "full"}}))
+    fold_weights, esmc_weights = fold / "model.safetensors", esmc / "shard.safetensors"
+    fold_weights.write_bytes(b"fold")
+    esmc_weights.write_bytes(b"esmc")
+    registered = tmp_path / "registered"
+    selected = fold_weights if role == "fold" else esmc_weights
+    registered.write_bytes(selected.read_bytes())
+    label = variant + "/model.safetensors" if role == "fold" else "esmc/shard.safetensors"
+    runtime = {"model_snapshot": str(fold), "esmc_snapshot": str(esmc), "assets": {label: str(registered)}}
+    spec = {"variant": variant, "molecule": molecule(), "runtime": runtime}
+    invocation = esmfold2.prepare(spec, tmp_path / "request")
+    resident = invocation.settings["resident"]
+    module = load(resident["module"], name="_protrelay_esmfold2_test")
+    module._input(resident["request"])
+    registered.write_bytes(b"fake")
+    with pytest.raises(ValueError, match="differs from the bound asset"):
+        esmfold2.prepare(spec, tmp_path / "mismatch")
+    with pytest.raises(ValueError, match="differs from the bound asset"):
+        module._input(resident["request"])
+
+
+def test_esmfold2_combined_checkpoint_uses_only_its_embedded_esmc(tmp_path):
+    from protrelay.tools.fold.esmfold2._esmfold2_driver import snapshot_config
+
+    (tmp_path / "config.json").write_text(json.dumps({"esmc_config": {}, "msa_encoder": {"enabled": True}}))
+    runtime = {"model_snapshot": str(tmp_path)}
+    assert snapshot_config(runtime, "full")["esmc_config"] == {}
+    runtime["assets"] = {"esmc/config.json": str(tmp_path / "config.json")}
+    with pytest.raises(ValueError, match="Bundled ESMC"):
+        snapshot_config(runtime, "full")

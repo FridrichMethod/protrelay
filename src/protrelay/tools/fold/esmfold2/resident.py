@@ -53,20 +53,7 @@ def _input(request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         raise ValueError("Missing or duplicate ESMFold2 chain IDs")
     if any(chain.get("type") not in {"protein", "ligand"} for chain in chains):
         raise ValueError("Unsupported chain type")
-    for name in ("model_snapshot", "esmc_snapshot"):
-        if not Path(request["runtime"][name]).is_dir():
-            raise FileNotFoundError(
-                f"Pinned snapshot missing: {request['runtime'][name]}"
-            )
-    config = json.loads(
-        (Path(request["runtime"]["model_snapshot"]) / "config.json").read_text()
-    )
-    if bool(config.get("msa_encoder", {}).get("enabled")) != (
-        request["backend"] == "esmfold2-full"
-    ):
-        raise ValueError(
-            "Bound folding checkpoint MSA capability differs from requested variant"
-        )
+    config = _driver.snapshot_config(request["runtime"], request["backend"].removeprefix("esmfold2-"))
     return payload, _driver.msa_fold_settings(payload, config, request["seed"])
 
 

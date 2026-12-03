@@ -1,6 +1,5 @@
 """Standalone ESM3dG / SaProtdG scoring driver for the ``absolute-stability`` conda
-env (never imported by the controller package; its ``esm``/``torch`` imports must
-stay out of the controller env). Referenced by path from ``tools/stability.py``.
+env. Vendor modules and NumPy are imported only during native scoring.
 
 Loads a 3-checkpoint ensemble of the fine-tuned stability model and, per input
 structure, writes a ``*_stability.json`` sidecar with the ensemble-mean folding free energy:
@@ -21,11 +20,12 @@ import hashlib
 import json
 import os
 import random
+import re
 from contextlib import chdir, contextmanager
 from pathlib import Path
+from runpy import run_path
 from tempfile import TemporaryDirectory
 
-import numpy as np
 
 STRUCTURE_GLOBS = ("*.pdb", "*.cif")
 VARIANT_CKPTS = {
@@ -47,7 +47,39 @@ VARIANT_CKPTS = {
 }
 
 
+def bound_paths(model, variant, runtime):
+    """Check that the cache, ensemble and executable consumed at run time match the binding."""
+    assets = runtime.get("assets", {})
+    if not assets:
+        return {}
+    shared = run_path(str(Path(__file__).resolve().parents[2] / "_assets.py"))
+    paths = {
+        f"ensemble/{index}": Path(runtime["weights"]) / name
+        for index, name in enumerate(VARIANT_CKPTS[model][variant], 1)
+    }
+    bound_members = {role for role in assets if role.startswith("ensemble/")}
+    if bound_members and bound_members != paths.keys():
+        raise ValueError("A registered stability ensemble must name exactly ensemble/1 through ensemble/3")
+    if "foldseek" in assets:
+        if model != "saprot":
+            raise ValueError("ESM3dG does not consume a Foldseek executable")
+        paths["foldseek"] = runtime["foldseek"]
+    if "base_revision" in assets or any(role.startswith("base/") for role in assets):
+        repo = "biohub--esm3-sm-open-v1" if model == "esm3" else "westlake-repl--SaProt_650M_AF2"
+        hub = Path(runtime["cache"]) / "hub" / ("models--" + repo)
+        ref = hub / "refs/main"
+        revision = ref.read_text().strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise ValueError("Invalid offline stability base snapshot revision")
+        paths["base_revision"] = ref
+        paths.update(shared["snapshot_files"](assets, "base", hub / "snapshots" / revision))
+    shared["verify_bound_assets"](paths, assets)
+    return {role: Path(paths[role]) for role in paths.keys() & assets.keys()}
+
+
 def _scalar(x: object) -> float:
+    import numpy as np
+
     values = np.asarray(x, dtype=float)
     if values.size != 1 or not np.isfinite(values).all():
         raise ValueError("Expected one finite stability value per structure and checkpoint")
@@ -165,6 +197,8 @@ class Ensemble:
         from contextlib import nullcontext
         from unittest.mock import patch
 
+        import numpy as np
+
         calls = []
         observer = nullcontext()
         kwargs = {}
@@ -270,6 +304,7 @@ def score_structure(ensemble, structure, directory, *, foldseek, **scoring):
 
 
 def seed_prediction(seed):
+    import numpy as np
     import torch
 
     random.seed(seed)
@@ -283,6 +318,7 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--weights-dir", required=True)
     ap.add_argument("--cache", required=True)
+    ap.add_argument("--asset-binding", type=Path)
     ap.add_argument("--model", choices=("esm3", "saprot"), default="esm3")
     ap.add_argument("--variant", choices=("augmented", "plain"), default="augmented")
     ap.add_argument("--chain", default="A", help="monomer chain id")
@@ -301,6 +337,11 @@ def main() -> None:
     if args.seed < 0:
         ap.error("seed must be a nonnegative integer")
     bind_cache(args.cache)
+    if args.asset_binding:
+        bound_paths(args.model, args.variant, {
+            "cache": args.cache, "weights": args.weights_dir, "foldseek": args.foldseek,
+            "assets": json.loads(args.asset_binding.read_text()),
+        })
     seed_prediction(args.seed)
     ensemble = Ensemble(args.model, args.variant, args.weights_dir)
     inp = Path(args.input)

@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ._stability_driver import Ensemble, bind_cache, score_structure
+from ._stability_driver import Ensemble, bind_cache, bound_paths, score_structure
 
 
 class Adapter:
     def __init__(self, request):
         runtime = request["runtime"]
         bind_cache(runtime["cache"])
+        bound_paths(request["model"], request["ensemble"], runtime)
         self.ensemble = Ensemble(request["model"], request["ensemble"], runtime["weights"])
         self.initialization_timings = {
             "ensemble_checkpoints": self.ensemble.checkpoint_receipts,

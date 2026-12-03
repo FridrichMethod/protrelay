@@ -24,7 +24,7 @@ class Adapter:
         self.checkpoints = Path(runtime["checkpoints"]).resolve(strict=True)
         self.assets = runtime.get("assets", {})
         self.verify_assets = runpy.run_path(
-            str(Path(__file__).resolve().parents[1] / "_assets.py")
+            str(Path(__file__).resolve().parents[2] / "_assets.py")
         )["verify_bound_assets"]
         self.model_name = request["model"].get("name", "pxdesign_v0.1.0")
         if self.model_name != "pxdesign_v0.1.0":

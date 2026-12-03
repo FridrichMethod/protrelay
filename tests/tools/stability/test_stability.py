@@ -107,3 +107,70 @@ def test_cold_and_resident_use_same_bound_cache_structure_and_complex_selection(
         result = stability.collect(inv, "m")
         assert result.state == "complete" and result.metadata["dg_AB"] == 2
         assert result.metadata["consumed"]["structure"]["sha256"] == file_digest(structure)
+
+
+@pytest.mark.parametrize(("label", "model"), [("esm3dg", "esm3"), ("saprotdg", "saprot")])
+def test_registered_ensemble_must_match_preparation_native_loader_and_readback(tmp_path, label, model):
+    from protrelay.tools.stability.absolute_stability._stability_driver import VARIANT_CKPTS, bound_paths
+
+    assets, receipts = {}, []
+    for variant in ("augmented", "plain"):
+        for i, filename in enumerate(VARIANT_CKPTS[model][variant], 1):
+            path = tmp_path / filename
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(f"{model}-{variant}-{i}")
+            if variant == "augmented":
+                assets[f"ensemble/{i}"] = str(path)
+                receipts.append({"sha256": file_digest(path)})
+    structure = tmp_path / "input.pdb"
+    structure.write_text("END\n")
+    runtime = {"cache": str(tmp_path), "weights": str(tmp_path), "assets": assets}
+    spec = {"structure": str(structure), "variant": label, "runtime": runtime, "chain": "C"}
+    if model == "saprot":
+        binary = tmp_path / "foldseek"
+        binary.write_bytes(b"foldseek")
+        binary.chmod(0o755)
+        runtime["foldseek"] = assets["foldseek"] = str(binary)
+    with pytest.raises(ValueError, match="differs from the bound asset"):
+        stability.prepare({**spec, "ensemble": "plain"}, tmp_path / "mismatch")
+    with pytest.raises(ValueError, match="differs from the bound asset"):
+        bound_paths(model, "plain", runtime)
+    inv = stability.prepare(spec, tmp_path / "ok")
+    assert json.loads(Path(inv.argv[inv.argv.index("--asset-binding") + 1]).read_text()) == assets
+    score = Path(inv.expected["score"])
+    score.parent.mkdir()
+    consumed = {"checkpoints": receipts, "structure": {"sha256": file_digest(structure)}}
+    if model == "saprot":
+        consumed["foldseek"] = {"sha256": file_digest(binary)}
+    record = {"model": model, "variant": "augmented", "chain": "C", "dg": 2, "dg_std": 1,
+              "units": "kcal/mol", "n_ensemble": 3, "checkpoint_predictions": [1, 2, 3],
+              "consumed": consumed}
+    score.write_text(json.dumps(record))
+    assert stability.collect(inv, "s").state == "complete"
+    consumed["checkpoints"] = list(reversed(receipts))
+    score.write_text(json.dumps(record))
+    assert stability.collect(inv, "s").state == "failed"
+
+
+@pytest.mark.parametrize(("model", "repo"), [
+    ("esm3", "biohub--esm3-sm-open-v1"), ("saprot", "westlake-repl--SaProt_650M_AF2"),
+])
+def test_stability_registered_base_uses_the_selected_offline_cache(tmp_path, model, repo):
+    from protrelay.tools.stability.absolute_stability._stability_driver import bound_paths
+
+    hub = tmp_path / "hub" / ("models--" + repo)
+    ref = hub / "refs" / "main"
+    ref.parent.mkdir(parents=True)
+    ref.write_text("a" * 40)
+    native = hub / "snapshots" / ("a" * 40) / "config.json"
+    native.parent.mkdir(parents=True)
+    native.write_text("correct")
+    copy = tmp_path / "registered-config"
+    copy.write_bytes(native.read_bytes())
+    runtime = {"weights": str(tmp_path), "cache": str(tmp_path), "assets": {
+        "base_revision": str(ref), "base/config.json": {"path": str(copy)},
+    }}
+    assert bound_paths(model, "plain", runtime)["base/config.json"] == native
+    copy.write_text("changed")
+    with pytest.raises(ValueError, match="base/config.json"):
+        bound_paths(model, "plain", runtime)

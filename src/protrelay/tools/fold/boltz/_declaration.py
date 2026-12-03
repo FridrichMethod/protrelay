@@ -53,6 +53,7 @@ DECLARATION = Declaration(
     ),
     outputs=OUTPUTS,
     misplaced=(
+        Misplaced("model", reason="Boltz selects boltz2_conf"),
         Misplaced("templates", "boltz_templates", "Boltz also reads native.templates"),
         Misplaced("constraint", "constraints"),
     ),

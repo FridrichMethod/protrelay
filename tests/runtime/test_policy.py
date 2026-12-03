@@ -219,8 +219,16 @@ def test_guard_facts_match_the_native_sources(package):
     assert ("is_relative_to(source)" in text) is facts.imports
     assert observed_download(package) == facts.download
     rehashes = any(re.search(ASSET_MARKER, t) for t in native_sources(package).values())
-    assert rehashes is facts.assets
+    # Verifying some model files cannot establish whole-inventory consumption.
+    if facts.assets:
+        assert rehashes
     assert ("offline" in text and "msa" in text.lower()) or not facts.network
+
+
+@pytest.mark.parametrize("tool", ["esmfold2-fast", "esmfold2-full", "esm3dg", "saprotdg"])
+def test_checkpoint_verification_does_not_claim_every_registered_asset_was_consumed(checkout, tool):
+    report = policy.check_policy(tool, binding(checkout, assets="consumed"))
+    assert report["assets"] == "unverifiable"
 
 
 def test_the_source_markers_tell_the_download_modes_apart():

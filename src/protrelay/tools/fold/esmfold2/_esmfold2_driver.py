@@ -6,6 +6,7 @@ import json
 from contextlib import contextmanager
 from importlib import import_module
 from pathlib import Path
+from runpy import run_path
 from unittest.mock import patch
 
 validate_input = import_module(
@@ -47,6 +48,33 @@ def native_distograms(payload, conditioning_class):
             "Released ESMFold2 checkpoints have no distogram projection weights"
         )
     return None
+
+
+def snapshot_config(runtime, variant):
+    """Validate the checkpoint and any registered snapshot files the native loader selects."""
+    model = Path(runtime["model_snapshot"])
+    if not model.is_dir():
+        raise FileNotFoundError(f"Pinned snapshot missing: {model}")
+    config = json.loads((model / "config.json").read_text())
+    assets = runtime.get("assets", {})
+    if any(role.startswith(("fast/", "full/")) for role in assets) and not any(
+        role.startswith(variant + "/") for role in assets
+    ):
+        raise ValueError(f"No registered folding snapshot for {variant}")
+    # The vendor environment imports driver resources by file and does not install ProtRelay.
+    shared = run_path(str(Path(__file__).resolve().parents[2] / "_assets.py"))
+    paths = shared["snapshot_files"](assets, variant, model)
+    if config.get("esmc_config") is None:
+        esmc = Path(runtime["esmc_snapshot"])
+        if not esmc.is_dir():
+            raise FileNotFoundError(f"Pinned snapshot missing: {esmc}")
+        paths.update(shared["snapshot_files"](assets, "esmc", esmc))
+    elif any(role.startswith("esmc/") for role in assets):
+        raise ValueError("Bundled ESMC weights cannot consume a separate registered ESMC snapshot")
+    shared["verify_bound_assets"](paths, assets)
+    if bool(config.get("msa_encoder", {}).get("enabled")) != (variant == "full"):
+        raise ValueError("Bound folding checkpoint MSA capability differs from requested variant")
+    return config
 
 
 def msa_fold_settings(payload, model_config, seed):

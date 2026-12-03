@@ -5,7 +5,7 @@ import yaml
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
 
-from .._assets import verify_bound_assets
+from ..._assets import verify_bound_assets
 from .._products import (
     chains,
     failure,
