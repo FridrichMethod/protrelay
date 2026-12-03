@@ -132,11 +132,16 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   when LigandMPNN reads a PDB, those with a blank or an `A` alternate location. With `prody`
   a residue none of whose atoms is kept is not in the table (every atom on `B`, or on `1`),
   and of two residues that share a number (microheterogeneity) the one on `A` atoms is
-  listed, whichever the file lists first. A call with a PDB backbone reads the input PDB this
-  way, so its table is the vendor's reading of the file; `convert_to_pdb` takes the two
-  conversion policies only. `_positions.place` puts each position of a chain sequence on its
-  residue and `fixed_positions` applies the native selector grammar to it
-  ([Sequence view](#sequence-view-of-the-designed-draws)).
+  listed, whichever the file lists first. Several residue names that remain at one number are
+  one residue when ProDy reads them as one: every kept name is one ProDy selects and exactly
+  one of the residues has a CA atom of occupancy above 0 (a backbone on blank locations with a
+  side chain on `A` of another name), and the row takes the name of that CA atom. Any other
+  layout (two CA atoms, no CA, a name ProDy does not select, no alternate location to explain
+  the second name, a repeated atom name) raises `StructureConversionError`. A call with a PDB
+  backbone reads the input PDB this way, so its table is the vendor's reading of the file;
+  `convert_to_pdb` takes the two conversion policies only. `_positions.place` puts each
+  position of a chain sequence on its residue and `fixed_positions` applies the native
+  selector grammar to it ([Sequence view](#sequence-view-of-the-designed-draws)).
 
 `protrelay.tools.sequence.ligandmpnn._fasta.read_fasta(path, chain_order=...,
 designed_chains=..., expected_draws=..., seed=..., temperature=...,
@@ -452,8 +457,10 @@ ORN, DAL, and so on) is not a position on either route. LigandMPNN reads a PDB w
 occupancy above 0, and the table of a PDB call follows that reading: a residue whose atoms
 all carry another alternate location (`B`, `1`) is no position, and a microheterogeneity
 (two residue names at one number) lists the residue on `A` atoms whichever comes first in
-the file. An mmCIF is converted with the `altloc` policy of the call and the converted PDB
-holds one conformer, which is what ProDy reads.
+the file. A residue whose kept atoms bear several names (a backbone on blank locations with
+a side chain on `A` of another name) is one position under the name of its CA atom. An mmCIF
+is converted with the `altloc` policy of the call and the converted PDB holds one conformer,
+which is what ProDy reads.
 
 A native record that does not spell the table leaves a PDB call unplaced: `collect` completes
 without the check and the result carries no `fixed_positions`, while an mmCIF call, whose

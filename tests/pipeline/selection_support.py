@@ -91,7 +91,15 @@ def write_cif(path, residues):
 
 
 BACKBONE = ("N", "CA", "C", "O")
-_BACKBONE_GEOMETRY = {"N": (-1.0, 0.0), "CA": (0.0, 0.0), "C": (1.0, 0.0), "O": (1.0, 1.0)}
+_BACKBONE_GEOMETRY = {
+    "N": (-1.0, 0.0),
+    "CA": (0.0, 0.0),
+    "C": (1.0, 0.0),
+    "O": (1.0, 1.0),
+    "CB": (0.0, -1.5),
+    "OG": (0.5, -2.5),
+    "SG": (0.5, -2.5),
+}
 
 
 def conformer(altloc=" ", occupancy=1.0, atoms=BACKBONE):

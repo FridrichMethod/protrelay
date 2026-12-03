@@ -525,13 +525,41 @@ def choose_altloc(occupancies: Mapping[str, Sequence[float]], policy: str) -> st
     )
 
 
+def _read_as_one_residue(survivors: list[_Residue]) -> _Residue | None:
+    """The one residue ProDy reads from the kept atoms of several residue names at one identity.
+
+    ProDy takes every atom whose residue name it selects as protein and lists the CA atoms of
+    occupancy above 0, each under its own residue name, so a backbone on blank locations whose
+    side chain is on `A` with another name (SER N CA C O, CYS CB SG) is one residue named by its
+    CA atom. That holds when every kept name is one ProDy selects and exactly one of the residues
+    holds such a CA atom: that residue carries the name and the atoms of all of them. Two CA
+    atoms are two FASTA positions, no CA is no position, and an atom of a name ProDy does not
+    select is not part of the residue; the numbering table holds none of these as one row, so
+    None is returned and the identity stays a conflict.
+    """
+    if any(residue.name not in PRODY_PROTEIN for residue in survivors):
+        return None
+    carriers = [
+        residue
+        for residue in survivors
+        if any(atom.name == "CA" and atom.occupancy > 0 for atom in residue.atoms)
+    ]
+    if len(carriers) != 1:
+        return None
+    (carrier,) = carriers
+    carrier.atoms = [atom for residue in survivors for atom in residue.atoms]
+    return carrier
+
+
 def _resolve_altlocs(
     entries: list[tuple[_Residue, list[tuple[str, _Atom]]]], policy: str
 ) -> tuple[list[_Residue], int, bool]:
     """Apply the conformer policy per (chain, number, icode) group; reject identity conflicts.
 
     The `prody` policy keeps the atoms ProDy keeps (`ALTLOCS_READ`) and drops a residue none of
-    whose atoms is kept; the others keep one conformer per group (`choose_altloc`).
+    whose atoms is kept; where several residue names remain at one identity it reads them as one
+    residue when ProDy does (`_read_as_one_residue`); the others keep one conformer per group
+    (`choose_altloc`).
     """
     groups: dict[tuple[str, int, str], list[tuple[_Residue, list[tuple[str, _Atom]]]]] = {}
     for entry in entries:
@@ -566,6 +594,9 @@ def _resolve_altlocs(
                 survivors.append(residue)
         if not survivors and policy == VENDOR_ALTLOC:
             continue
+        if len(survivors) > 1 and policy == VENDOR_ALTLOC:
+            one = _read_as_one_residue(survivors)
+            survivors = survivors if one is None else [one]
         if len(survivors) != 1:
             raise StructureConversionError(
                 f"Residue identity {key[0]!r} {key[1]}{key[2]} has conflicting residues "
