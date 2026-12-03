@@ -92,6 +92,12 @@ state, group digest, addressing and the instance map. The consumer persists
 these fields with its measurement. A pLDDT of definition `native_token` and one
 of definition `atom_mean` are not comparable across producers.
 
+`interface_residues` takes any iterable of residue IDs, a list, a set, an iterator or a
+generator, and the token stream of the array entry takes any iterable of token maps. Each is
+read once at the entry: the interface that is measured and the `interface_residues` of
+`parameters` are the same residues, in the order given, and an empty iterable is an empty
+selection, which differs from `None`.
+
 For each aligned residue, ipSAE retains partner residues satisfying the PAE
 cutoff. With partner count n, use d0 = max(1, 1.24 * (max(26,n)-15)^(1/3)-1.8).
 Average 1/(1+(PAE/d0)^2) over retained partners, with a zero score for a row

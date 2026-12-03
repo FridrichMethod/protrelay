@@ -122,6 +122,11 @@ def confidence_metrics(
     the largest value alone, so a caller holding fractions that may exceed the
     tolerance must declare "0-1".
     """
+    # A token stream and a residue selection are read once here; the computation and the
+    # selection recorded by the callers then see the same values.
+    tokens = list(tokens)
+    if interface_residues is not None:
+        interface_residues = tuple(interface_residues)
     _selection(pae_cutoff, comparison, frame_policy)
     if (
         plddt_scale is not None and plddt_scale not in PLDDT_SCALES
@@ -344,6 +349,9 @@ def confidence_metrics_from_reading(
     missing = [n for n in ("native", "instances", *_SOURCE_FIELDS) if not hasattr(reading, n)]
     if missing:
         raise TypeError(f"Expected a ConfidenceReading; missing {missing}")
+    if interface_residues is not None:
+        # One pass: the measured selection and the recorded selection are the same tuple.
+        interface_residues = tuple(interface_residues)
     tokens = list(reading.native.tokens)
     declared, addressing = _reading_instances(reading, instances)
     labels = _reading_labels(tokens, declared, addressing)
