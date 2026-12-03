@@ -299,7 +299,7 @@ native sequences of the LigandMPNN FASTA.
 
 ### Raw native, placeholder and converted PDB
 
-`read_placeholder_receipt(receipt, native=None, placeholder=None)` reads the `placeholder.json` of BoltzGen (`boltzgen-atom14-UNK`) or PXDesign
+`read_placeholder_receipt(receipt, native=None, placeholder=None, verify=True)` reads the `placeholder.json` of BoltzGen (`boltzgen-atom14-UNK`) or PXDesign
 (`pxdesign-xpb-backbone`), selects the producer from its `native_format`, rejects another
 format or schema version (the version is the integer 1, not a bool or a float), and compares
 the digests of the files it is given with those the receipt names. It returns a
@@ -307,7 +307,8 @@ the digests of the files it is given with those the receipt names. It returns a
 raises `ValueError`; `read_conversion`, `HandoffRecord.from_dict`,
 `StructureConversion.from_dict` and `structure_lineage` do the same for a conversion record.
 
-`structure_lineage(result, record)` joins a design `ToolResult` with a conversion record.
+`structure_lineage(result, record, *, verify=True, pdb=None)` joins a design `ToolResult`
+with a conversion record.
 The record's source must be an artifact of the result (role and digest) and the mode the
 record states must equal the effective mode of that role in the result; a placeholder
 recorded as native, or the reverse, raises. A placeholder needs the receipt and
@@ -316,6 +317,18 @@ raw native structure, the placeholder (when the handed file is one) and the PDB,
 that share the handed file's digest, and the steps `derive_placeholder` and
 `convert_to_pdb` with their source and result digests. A structure whose mode is `folded` or
 `unknown` has no raw native digest.
+
+The lineage states what backs its digests. `evidence` is `current_file_verified` when every
+file of the result that the lineage names (the handed structure, and for a placeholder
+`native_structure` and the receipt) was hashed again and holds the digest the result states;
+a file that changed or is missing raises `ValueError`, as `Artifact.verify` does for the
+same file. `verified` lists those roles. `verify=False` reads the result and record as
+frozen statements for a receipt whose files are gone: no artifact is hashed, `evidence` is
+`frozen_receipt` and `verified` is empty, while the record is still compared with the
+result's recorded digests. The record does not locate the converted PDB; pass it as `pdb`
+(an `Artifact` or a path) to have its digest compared with the record's output digest, and
+it is then listed in `verified` as `converted_pdb`. `to_dict` carries both fields.
+`read_placeholder_receipt(..., verify=False)` is the same frozen read of a receipt.
 
 A step that needs native coordinates passes `modes=["raw_native"]`; a step that needs a
 sequence-ready placeholder passes `modes=["placeholder"]`. `export_backbones` takes native

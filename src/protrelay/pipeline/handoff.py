@@ -11,8 +11,9 @@ the declared and effective mode and the digest of what was handed over.
 `read_placeholder_receipt` reads the placeholder receipt of the producers that write one
 and verifies the digests it names. `structure_lineage` joins a design result with the
 conversion record of a LigandMPNN call: raw native, placeholder and converted PDB, their
-digests and the operations between them. ProtRelay verifies and reports; the consumer
-decides which structure a step uses.
+digests and the operations between them, and says what evidence backs them: the digests
+a frozen result and record state, or those digests re-checked against the files as they are
+now. ProtRelay verifies and reports; the consumer decides which structure a step uses.
 """
 
 from __future__ import annotations
@@ -33,6 +34,10 @@ if TYPE_CHECKING:
 
 #: The modes a structure can carry; `unknown` marks a structure whose producer is not declared.
 MODES = (*OUTPUT_MODES, "unknown")
+
+#: What backs the digests of a `StructureLineage`: the result and record as they were written
+#: (`frozen_receipt`), or those digests compared with the bytes of the files now.
+EVIDENCE = ("frozen_receipt", "current_file_verified")
 
 #: Producers whose placeholder receipt (`placeholder.json`, schema version 1) a reader knows,
 #: keyed by the receipt's `native_format`.
@@ -128,12 +133,21 @@ class PlaceholderTrace:
     verified: tuple[str, ...]
 
 
-def _file(value: Artifact | Path | str) -> tuple[Path, str]:
+def _file(value: Artifact | Path | str, verify: bool = True) -> tuple[Path, str]:
+    """The path and digest of a file; an `Artifact` is hashed again unless `verify` is false."""
     if isinstance(value, Artifact):
-        path = value.verify()
+        if not verify:
+            return Path(value.path), value.sha256
+        try:
+            path = value.verify()
+        except OSError as error:
+            raise ValueError(f"The file of role {value.role!r} cannot be read: {error}") from None
         return path, value.sha256
     path = Path(value)
-    return path, file_digest(path)
+    try:
+        return path, file_digest(path)
+    except OSError as error:
+        raise ValueError(f"The file {path.name!r} cannot be read: {error}") from None
 
 
 def read_placeholder_receipt(
@@ -141,14 +155,18 @@ def read_placeholder_receipt(
     *,
     native: Artifact | Path | str | None = None,
     placeholder: Artifact | Path | str | None = None,
+    verify: bool = True,
 ) -> PlaceholderTrace:
     """Read a BoltzGen or PXDesign `placeholder.json` and verify the digests it names.
 
     The producer follows from the receipt's `native_format`; an unknown format or schema
     version raises `ValueError`. When `native` or `placeholder` is given its digest must equal
-    the receipt's, otherwise the receipt does not describe that file.
+    the receipt's, otherwise the receipt does not describe that file. An `Artifact` is hashed
+    again against its recorded digest unless `verify` is false, which compares the receipt
+    with the digests the artifacts record and reads the receipt file without hashing it;
+    `PlaceholderTrace.verified` then names no file.
     """
-    path, receipt_digest = _file(receipt)
+    path, receipt_digest = _file(receipt, verify)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
@@ -184,9 +202,10 @@ def read_placeholder_receipt(
     ):
         if wanted is None:
             continue
-        if _file(wanted)[1] != expected:
+        if _file(wanted, verify)[1] != expected:
             raise ValueError(f"The {label} structure differs from the placeholder receipt digest")
-        verified.append(label)
+        if verify:
+            verified.append(label)
     return PlaceholderTrace(
         producer,
         data["native_format"],
@@ -222,6 +241,10 @@ class StructureLineage:
     structure that is not native (a folded structure). `placeholder_sha256` is set exactly
     when the handed file is a placeholder. `shared_roles` lists every role of the design result
     that holds the handed file's digest. `steps` run from the raw native file to the PDB.
+    `evidence` says what backs these digests: `current_file_verified` when the files named in
+    `verified` (artifact roles, and `converted_pdb`) were hashed again and hold the digests
+    the result and record state, `frozen_receipt` when only those statements were read. A
+    digest of a file that `verified` does not list is a statement, not a check.
     """
 
     tool: str
@@ -235,6 +258,8 @@ class StructureLineage:
     shared_roles: tuple[str, ...]
     steps: tuple[LineageStep, ...]
     flags: tuple[str, ...]
+    evidence: str = "frozen_receipt"
+    verified: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -249,18 +274,35 @@ class StructureLineage:
             "shared_roles": list(self.shared_roles),
             "steps": [asdict(step) for step in self.steps],
             "flags": list(self.flags),
+            "evidence": self.evidence,
+            "verified": list(self.verified),
         }
 
 
-def structure_lineage(result: ToolResult, record: HandoffRecord) -> StructureLineage:
+def structure_lineage(
+    result: ToolResult,
+    record: HandoffRecord,
+    *,
+    verify: bool = True,
+    pdb: Artifact | Path | str | None = None,
+) -> StructureLineage:
     """Join a design result with the conversion record of a LigandMPNN call.
 
     The record's source must be an artifact of `result` (same role and digest) and its stated
     mode must equal what the result's declaration and metadata say; a record that names a
     placeholder as native, or the reverse, raises `ValueError`. A placeholder needs the
     producer's receipt in the result: its digests must match the native and placeholder
-    files, and the lineage then runs raw native, placeholder, PDB. Everything is verified
-    against the files; nothing is inferred from names alone.
+    files, and the lineage then runs raw native, placeholder, PDB. Nothing is inferred from
+    names alone.
+
+    With `verify` (the default) every file of the result that the lineage names (the handed
+    structure and, for a placeholder, `native_structure` and the receipt) is hashed again:
+    a file that changed or is missing raises `ValueError`, and the lineage reports
+    `evidence="current_file_verified"` with those roles in `verified`. With `verify=False`
+    the call reads the result and record as frozen statements, never hashes an artifact
+    and reports `evidence="frozen_receipt"`; use it for a receipt whose files are no longer
+    at hand. `pdb`, the converted PDB, is checked against the record's output digest and
+    listed as `converted_pdb` when given (the record does not locate the file).
     """
     if not hasattr(record, "source") or not hasattr(record, "conversion"):
         raise ValueError("structure_lineage needs a conversion record from read_conversion")
@@ -269,12 +311,14 @@ def structure_lineage(result: ToolResult, record: HandoffRecord) -> StructureLin
             "structure_lineage needs the ToolResult that the record was made from"
         )
     try:
-        return _lineage(result, record)
+        return _lineage(result, record, verify, pdb)
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError(f"Malformed conversion record: {error!r}") from None
 
 
-def _lineage(result: ToolResult, record: HandoffRecord) -> StructureLineage:
+def _lineage(
+    result: ToolResult, record: HandoffRecord, verify: bool, pdb: Artifact | Path | str | None
+) -> StructureLineage:
     source = record.source
     texts = (source["sha256"], source["mode"], source["declared_mode"], record.output["sha256"])
     if not all(isinstance(text, str) for text in texts) or not (
@@ -300,11 +344,19 @@ def _lineage(result: ToolResult, record: HandoffRecord) -> StructureLineage:
     native = next((a for a in result.artifacts if a.role == "native_structure"), None)
     steps: list[LineageStep] = []
     placeholder = None
+    verified: list[str] = []
+    if verify:
+        _file(selected.artifact)
+        verified.append(selected.role)
     if mode == "placeholder":
         receipt = next((a for a in result.artifacts if a.role == "placeholder"), None)
         if receipt is None or native is None:
             raise ValueError("A placeholder needs the producer's receipt and native_structure")
-        trace = read_placeholder_receipt(receipt, native=native, placeholder=selected.artifact)
+        trace = read_placeholder_receipt(
+            receipt, native=native, placeholder=selected.artifact, verify=verify
+        )
+        if verify:
+            verified += [native.role, receipt.role]
         raw_native, placeholder = trace.native_sha256, trace.placeholder_sha256
         steps.append(
             LineageStep(
@@ -328,6 +380,10 @@ def _lineage(result: ToolResult, record: HandoffRecord) -> StructureLineage:
             f"altloc {record.policies['altloc']['value']}",
         )
     )
+    if pdb is not None:
+        if _file(pdb, verify=True)[1] != record.output["sha256"]:
+            raise ValueError("The converted PDB differs from the output digest of the record")
+        verified.append("converted_pdb")
     return StructureLineage(
         result.tool,
         source["role"],
@@ -340,4 +396,6 @@ def _lineage(result: ToolResult, record: HandoffRecord) -> StructureLineage:
         shared,
         tuple(steps),
         tuple(record.flags),
+        "current_file_verified" if verify else "frozen_receipt",
+        tuple(verified),
     )
