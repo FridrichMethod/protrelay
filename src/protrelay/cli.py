@@ -15,8 +15,22 @@ from .tools import TOOLS, adapter
 
 
 def _read(path: Path, name: str):
-    """Parse a JSON file the command takes; a repeated member is an error, not its last value."""
-    return wire.parse(path.read_text(), name)
+    """Parse a JSON file the command takes; a repeated member is an error, not its last value.
+
+    Bytes that are no text are the located ``WireError`` that any other text that is not JSON
+    is, and a file that cannot be read ends the command with one line and status 1.
+    """
+    try:
+        text = path.read_text()
+    except UnicodeDecodeError as error:
+        raise WireError(
+            name, None, "<document>", f"not JSON: undecodable bytes ({error.reason})"
+        ) from None
+    except OSError as error:
+        raise SystemExit(
+            f"protrelay: cannot read the {name} file {path}: {error.strerror or error}"
+        ) from None
+    return wire.parse(text, name)
 
 
 def _unreadable(error: WireError):

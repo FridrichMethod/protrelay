@@ -305,10 +305,13 @@ packaged revision registry and the optional binding document. It opens no asset 
 file other than a settings document that the checking host holds with its declared digest
 (see [validated execution mode](#validated-execution-mode)), so no server-side file is
 needed. The command reads the shard and the binding with the strict wire parser: a member
-written twice or a file that is not JSON is reported as one `schema` error (shard) or `binding`
-error (binding document), followed by the `not_checked` entries, and the command exits with
-status 1. `protrelay prepare` and `protrelay collect` read the specification and the invocation
-the same way and stop with a `WireError` (status 1) before the adapter runs. The preflight
+written twice, bytes that are not UTF-8 text or a file that is not JSON is reported as one
+`schema` error (shard) or `binding` error (binding document), followed by the `not_checked`
+entries, and the command exits with status 1. `protrelay prepare` and `protrelay collect` read
+the specification and the invocation the same way and stop with a `WireError` (status 1) before
+the adapter runs. A file that cannot be read at all (it does not exist, or is a directory) ends
+the three commands with the line `protrelay: cannot read the <shard|spec|invocation|binding> file
+PATH: <reason>` on standard error and status 1. The preflight
 checks are:
 
 - the shard schema, the execution mode, the worker fields and the registration requirements;

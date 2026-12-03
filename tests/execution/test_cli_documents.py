@@ -181,3 +181,73 @@ def test_the_exit_status_of_a_refused_file_is_the_one_of_an_unreadable_file(tmp_
     )
     assert done.returncode == 1 and done.stdout == ""
     assert "duplicate member" in done.stderr
+
+
+# -- Files that are not text, and files that are not there --------------------------------------
+
+
+def run_cli(*argv):
+    return subprocess.run(
+        [sys.executable, "-I", "-m", "protrelay.cli", *argv],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    "data", [b'{"shard_id": "\xff"}', '{"a": 1}'.encode("utf-16")], ids=["invalid-utf8", "utf-16"]
+)
+def test_preflight_reports_bytes_that_are_no_text_as_a_located_schema_error(tmp_path, capsys, data):
+    shard = tmp_path / "shard.json"
+    shard.write_bytes(data)
+    status = main(["preflight", str(shard)])
+    found = json.loads(capsys.readouterr().out)
+    assert status == 1
+    (error,) = errors(found)
+    assert (error["code"], error["subject"]) == ("schema", "shard")
+    assert "field <document>: not JSON: undecodable bytes" in error["message"]
+    assert [row["code"] for row in found][-6:] == ["not_checked"] * 6
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps(SHARD))
+    binding = tmp_path / "binding.json"
+    binding.write_bytes(data)
+    status = main(["preflight", str(good), "--binding", str(binding)])
+    found = json.loads(capsys.readouterr().out)
+    (error,) = errors(found)
+    assert (status, error["code"], error["subject"]) == (1, "binding", "binding")
+    assert "undecodable bytes" in error["message"]
+
+
+def test_prepare_and_collect_stop_with_the_located_error_on_bytes_that_are_no_text(tmp_path):
+    bad = tmp_path / "bad.json"
+    bad.write_bytes(b'{"mode": "\xff"}')
+    for argv in (
+        ["prepare", "colabfold", str(bad), "--workdir", str(tmp_path / "w")],
+        ["collect", "colabfold", str(bad), "--member", "m"],
+    ):
+        with pytest.raises(WireError, match="field <document>: not JSON: undecodable bytes"):
+            main(argv)
+        done = run_cli(*argv)
+        assert done.returncode == 1 and done.stdout == ""
+        assert "undecodable bytes" in done.stderr
+    assert not (tmp_path / "w").exists()
+
+
+@pytest.mark.parametrize(
+    ("noun", "argv"),
+    [
+        ("shard", ["preflight", "{missing}"]),
+        ("spec", ["prepare", "colabfold", "{missing}", "--workdir", "{work}"]),
+        ("invocation", ["collect", "colabfold", "{missing}", "--member", "m"]),
+    ],
+    ids=["preflight", "prepare", "collect"],
+)
+def test_a_file_that_is_not_there_is_one_line_with_status_one(tmp_path, noun, argv):
+    values = {"missing": str(tmp_path / "absent.json"), "work": str(tmp_path / "w")}
+    done = run_cli(*[a.format(**values) for a in argv])
+    assert done.returncode == 1 and done.stdout == ""
+    assert done.stderr.strip().splitlines() == [
+        f"protrelay: cannot read the {noun} file {values['missing']}: No such file or directory"
+    ]
+    assert not (tmp_path / "w").exists()
