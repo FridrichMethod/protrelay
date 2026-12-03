@@ -238,10 +238,53 @@ def test_a_document_slot_states_names_by_field_path():
     ]
     assert slot.named({"core": 5, "a": None}) == []
     assert slot.named(["not", "a", "mapping"]) == []
-    with pytest.raises(ValueError, match="names fields"):
+    with pytest.raises(ValueError, match="fields of its own"):
         FileSlot("a", "structure", names=("core",))
+    with pytest.raises(ValueError, match="fields of its own"):
+        FileSlot("a", "structure", mappings=("core",))
     with pytest.raises(ValueError, match="Invalid specification field"):
         FileSlot("a", "document", names=("a..b",))
+
+
+# The optional slots at which a null or an empty string is no file, and the document fields the tool
+# takes as a mapping whenever they are present.
+NULLABLE = {"bindcraft2": ("native.binder_scaffold", "native.filters.*.params.scaffold")}
+MAPPINGS = {"bindcraft2": {"native": ("filters.*.params",)}}
+
+
+@pytest.mark.parametrize("package", packages())
+def test_each_declaration_states_which_values_are_no_file_and_which_fields_are_mappings(package):
+    (label,) = [k for k, v in tools.TOOLS.items() if v.endswith("." + package)][:1]
+    slots = tools.declaration(label).inputs
+    assert tuple(s.field for s in slots if s.nullable) == NULLABLE.get(package, ())
+    observed = {s.field: s.mappings for s in slots if s.mappings}
+    assert observed == MAPPINGS.get(package, {})
+
+
+def test_a_nullable_slot_selects_no_null_and_no_empty_string():
+    from protrelay.contracts.roles import FileSlot
+
+    slot = FileSlot("a.f[].p", "structure", (), "many", optional=True, nullable=True)
+    spec = {"a": {"f": [{"p": None}, {"p": ""}, {"p": "x.pdb"}, {"p": 0}, {"q": 1}]}}
+    assert slot.locate(spec) == [(("a", "f", 2, "p"), "x.pdb"), (("a", "f", 3, "p"), 0)]
+    seen = []
+    assert slot.rewrite(spec, lambda path, value: seen.append(value) or "$") != spec
+    assert seen == ["x.pdb", 0]
+    assert slot.within("a").nullable
+    with pytest.raises(ValueError, match="optional slot"):
+        FileSlot("a", "structure", nullable=True)
+    plain = FileSlot("a.f[].p", "structure", (), "many", optional=True)
+    assert [v for _, v in plain.locate(spec)] == [None, "", "x.pdb", 0]
+
+
+def test_a_document_slot_states_the_fields_that_must_be_mappings():
+    from protrelay.contracts.roles import FileSlot
+
+    slot = FileSlot("doc", "document", mappings=("f.*.params",))
+    content = {"f": {"a": {"params": None}, "b": {"params": {}}, "c": {}, "d": {"params": [1]}}}
+    assert slot.unmapped(content) == [(("f", "a", "params"), None), (("f", "d", "params"), [1])]
+    assert slot.unmapped({"f": [{"params": None}]}) == []
+    assert slot.unmapped(None) == []
 
 
 # Declared inclusions: the slot whose files may themselves be specifications naming one more file.

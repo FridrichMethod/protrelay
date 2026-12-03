@@ -168,6 +168,78 @@ def test_the_scaffold_is_the_only_new_input_a_document_without_one_is_unchanged(
     assert listed(document) == []
 
 
+# The vendor reads a falsy ``binder_scaffold`` (its own core preset spells it null) and an empty
+# ``scaffold`` parameter as no scaffold: load_settings and build_design_settings succeed with
+# scaffold None. Such a value is no file, no input and no evidence row.
+@pytest.mark.parametrize("value", [None, ""], ids=["null", "empty"])
+@pytest.mark.parametrize("name", sorted(SCAFFOLD_FIELDS))
+def test_a_null_or_empty_scaffold_is_no_scaffold_in_every_entry(bindcraft, name, value):
+    root, target, _, native, shard = bindcraft
+    _, build = SCAFFOLD_FIELDS[name]
+    for document in (
+        shard(native(build(value)), "target"),
+        inline_native(target, **build(value)),
+    ):
+        agree(outcomes(document, root), accepted=True)
+        rows = [r for r in input_evidence(document)["slots"] if r["kind"] != "document"]
+        assert [(r["field"], r["role"]) for r in rows] == [
+            ("native.targets[0].target_path", "target")
+        ], rows
+        assert listed(document) == []
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["null", "empty"])
+def test_a_legacy_shard_does_not_call_a_null_scaffold_unbound(bindcraft, value):
+    _, target, _, _, _ = bindcraft
+    legacy = inline_native(target, binder_scaffold=value) | {"execution_mode": "legacy"}
+    slots = input_evidence(legacy)["slots"]
+    assert [r["field"] for r in slots if r["kind"] != "document"] == [
+        "native.targets[0].target_path"
+    ]
+    assert not [d for d in preflight(legacy) if d.code == "file_slot"]
+
+
+@pytest.mark.parametrize("name", sorted(SCAFFOLD_FIELDS))
+def test_a_nonempty_value_that_is_no_declared_file_is_still_refused(bindcraft, name):
+    """The nearest negatives of an absent scaffold: blank text, a number and a flag."""
+    root, target, _, native, shard = bindcraft
+    field, build = SCAFFOLD_FIELDS[name]
+    for value in (" ", 0, True, "relative/scaffold.cif"):
+        for document in (
+            shard(native(build(value)), "target"),
+            inline_native(target, **build(value)),
+        ):
+            found = outcomes(document, root)
+            agree(found, accepted=False)
+            assert all(field in text for text in found.values()), (value, found)
+
+
+# The vendor builds ``dict(metric_settings.get("params", {}))`` for every filter, so a ``params``
+# that is null (or any other non-mapping) is a TypeError when it builds the settings, for each of
+# the 79 registered filters at the pinned revision.
+@pytest.mark.parametrize(
+    "value", [None, [], "scaffold.cif", 5], ids=["null", "list", "text", "int"]
+)
+def test_filter_parameters_that_are_no_mapping_are_refused_by_every_entry(bindcraft, value):
+    root, target, _, native, shard = bindcraft
+    filters = {"filters": {"Scaffold_Framework_RMSD": {"threshold": 3.0, "params": value}}}
+    for document in (shard(native(filters), "target"), inline_native(target, **filters)):
+        found = outcomes(document, root)
+        agree(found, accepted=False)
+        assert all(
+            "native.filters.Scaffold_Framework_RMSD.params" in text and "mapping" in text
+            for text in found.values()
+        ), found
+
+
+def test_filter_parameters_that_are_a_mapping_or_absent_are_accepted(bindcraft):
+    root, target, _, native, shard = bindcraft
+    for entry in ({"threshold": 3.0, "params": {}}, {"threshold": 3.0}):
+        filters = {"filters": {"Scaffold_Framework_RMSD": entry}}
+        for document in (shard(native(filters), "target"), inline_native(target, **filters)):
+            agree(outcomes(document, root), accepted=True)
+
+
 def test_a_scaffold_that_a_filter_does_not_read_is_still_only_listed(bindcraft):
     """Only the scaffold filters read a ``scaffold`` parameter; a loss parameter is no file."""
     root, _, scaffold, native, shard = bindcraft

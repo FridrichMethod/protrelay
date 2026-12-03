@@ -139,6 +139,10 @@ class FileSlot:
     path) whose value the tool joins into a path of its own installation, such as a preset or a
     checkpoint: the value is a name, a list of names or a mapping whose keys are names, and a name
     that holds a path separator would make the tool read the file it spells, which no input binds.
+    ``nullable`` marks an optional file field at which the tool reads a null or an empty string as
+    no file: the slot then selects nothing there. ``mappings`` lists the fields of a document that
+    the tool takes as a mapping whenever they are present (a null is no mapping): a value of
+    another type makes the tool fail when it builds its settings.
     """
 
     field: str
@@ -153,6 +157,8 @@ class FileSlot:
     finite: bool = False
     shape: Literal["mapping", "container"] = "mapping"
     names: tuple[str, ...] = ()
+    nullable: bool = False
+    mappings: tuple[str, ...] = ()
 
     def __post_init__(self):
         wildcard = _is_wildcard(self.field)
@@ -172,10 +178,12 @@ class FileSlot:
             raise ValueError(f"Unknown document shape {self.shape!r}")
         if self.finite and self.parse != "json":
             raise ValueError(f"Only a json document has a finite-number rule: {self.field!r}")
-        if self.names and self.kind != "document":
-            raise ValueError(f"Only a document names fields of its own: {self.field!r}")
-        for name in self.names:
+        if (self.names or self.mappings) and self.kind != "document":
+            raise ValueError(f"Only a document states fields of its own: {self.field!r}")
+        for name in (*self.names, *self.mappings):
             _segments(name)
+        if self.nullable and not self.optional:
+            raise ValueError(f"Only an optional slot reads a null as no file: {self.field!r}")
 
     @property
     def root(self) -> str:
@@ -186,8 +194,13 @@ class FileSlot:
         """Return a copy of ``spec`` with ``visit(path, value)`` applied to each located value.
 
         Absent keys and values of an unexpected container type are left untouched; the
-        adapter reports those.
+        adapter reports those. A ``nullable`` slot leaves a null or an empty string untouched.
         """
+        if self.nullable:
+
+            def visit(path, value, visit=visit):
+                return value if value is None or value == "" else visit(path, value)
+
         if self.lists:
 
             def visit_each(path, value, visit=visit):
@@ -199,7 +212,10 @@ class FileSlot:
         return _walk(spec, _segments(self.field), (), visit)
 
     def locate(self, spec: Any) -> list[tuple[tuple, Any]]:
-        """Return ``(path, value)`` for every value of ``spec`` the slot selects."""
+        """Return ``(path, value)`` for every value of ``spec`` the slot selects.
+
+        A ``nullable`` slot selects no null and no empty string.
+        """
         found: list[tuple[tuple, Any]] = []
 
         def collect(path, value):
@@ -232,6 +248,19 @@ class FileSlot:
             _walk(content, _segments(field), (), collect)
         return found
 
+    def unmapped(self, content: Any) -> list[tuple[tuple, Any]]:
+        """Return ``(path, value)`` for every field of ``mappings`` that is present and no mapping."""
+        found: list[tuple[tuple, Any]] = []
+
+        def collect(path, value):
+            if not isinstance(value, dict):
+                found.append((path, value))
+            return value
+
+        for field in self.mappings:
+            _walk(content, _segments(field), (), collect)
+        return found
+
     def within(self, field: str) -> FileSlot | None:
         """The slot as seen from the value at ``field``, or None when it is not inside it.
 
@@ -258,6 +287,7 @@ class FileSlot:
             self.include,
             self.finite,
             self.shape,
+            nullable=self.nullable,
         )
 
     def included(self) -> FileSlot:

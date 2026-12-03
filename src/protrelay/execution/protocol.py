@@ -161,15 +161,22 @@ def _check_inline_paths(value, by_path, where):
         )
 
 
-def _check_names(slot, content, base, scope=""):
-    """Refuse a name of a document field that the tool joins into a path when it is a path.
+def _check_document(slot, content, base, scope=""):
+    """Refuse a document whose own fields the tool cannot take; return the paths it reads as names.
 
     ``slot.names`` are the fields whose value the tool turns into the path of a file of its own
     installation (a preset as ``<tier>/<name>.json``, a checkpoint as ``<name>.npz``). A name with
     a path separator makes the tool read the file it spells, which no declared input binds, so
-    only a bare name is a name. ``base`` is the place of the document in ``scope``, for the
-    message. Returns the paths of the names, which the document reads.
+    only a bare name is a name. ``slot.mappings`` are the fields that the tool takes as a mapping
+    whenever they are present. ``base`` is the place of the document in ``scope``, for the message.
     """
+    for path, value in slot.unmapped(content):
+        where = _render((*base, *path))
+        raise ValueError(
+            f"{scope + ' ' if scope else ''}{where} is {_clip(repr(value), 60)}, not a mapping: the "
+            "tool reads it as a mapping of parameters and raises a TypeError when it builds its "
+            "settings; omit the key or give a mapping"
+        )
     named = slot.named(content)
     for path, name in named:
         if "/" in name or "\\" in name:
@@ -506,7 +513,7 @@ def _document_files(tool, slot, base, scope, role, path, digest, declared, *, st
         lambda sub: f"{scope} {_render((*base, *sub))}",
         str(path),
         strict=strict,
-        names=_check_names(slot, content, base, scope),
+        names=_check_document(slot, content, base, scope),
     )
     return named, unread, ""
 
@@ -565,7 +572,7 @@ def _bind_spec(tool, spec, table, scope, evidence, files=None):
                     )
                 role = owners[0]
             elif slot.inline and isinstance(value, (dict, list)):
-                _check_names(slot, value, path, scope)
+                _check_document(slot, value, path, scope)
                 _check_inline_paths(value, by_path, f"{scope} {_render(path)}")
                 evidence.append(
                     {"scope": scope, "field": _render(path), "kind": slot.kind, "state": "inline"}
@@ -701,7 +708,7 @@ def check_bound_spec(tool, spec, roles):
                         strict=True,
                     )
             elif slot.inline and isinstance(value, (dict, list)):
-                _check_names(slot, value, path)
+                _check_document(slot, value, path)
                 _check_inline_paths(value, {}, _render(path))
             else:
                 raise ValueError(f"Unbound scientific file input {_render(path)}")

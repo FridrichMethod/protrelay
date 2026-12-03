@@ -18,7 +18,10 @@ from protrelay.contracts.roles import (
 # ``modality`` name presets (settings.py read_preset reads ``<tier>/<name>.json``, so an absolute
 # or nested name would read another file as a full settings layer) and ``mpnn_model`` names a
 # checkpoint (proteinmpnn.py joins ``<name>.npz``). Every other field is a number, a name, a chain
-# or residue selection, or an output location the adapter overrides.
+# or residue selection, or an output location the adapter overrides. A null or an empty
+# ``binder_scaffold`` or filter ``scaffold`` is no scaffold (the shipped core preset spells it
+# null), and the vendor takes the ``params`` of a filter as a mapping (a null is a TypeError when
+# it builds the settings).
 DECLARATION = Declaration(
     "bindcraft2",
     inputs=(
@@ -30,6 +33,7 @@ DECLARATION = Declaration(
             parse="json",
             finite=True,
             names=("core", "target", "modality", "mpnn_model"),
+            mappings=("filters.*.params",),
         ),
         FileSlot(
             "native.targets[].target_path",
@@ -38,13 +42,16 @@ DECLARATION = Declaration(
             "many",
             optional=True,
         ),
-        FileSlot("native.binder_scaffold", "structure", (".pdb", ".cif"), optional=True),
+        FileSlot(
+            "native.binder_scaffold", "structure", (".pdb", ".cif"), optional=True, nullable=True
+        ),
         FileSlot(
             "native.filters.*.params.scaffold",
             "structure",
             (".pdb", ".cif"),
             "many",
             optional=True,
+            nullable=True,
         ),
     ),
     # The executed source revision; the native document names the models it runs.

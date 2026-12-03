@@ -142,6 +142,13 @@ entry that binds a shard. A bare name is not compared with the presets that the 
 ships, which the checking host does not hold; the tool refuses an unknown name when it runs. A
 name field is not listed under `named_not_read`. A legacy shard and a direct call to `prepare` are
 not judged and forward the value as written.
+A null or an empty string at `native.binder_scaffold` or at the `scaffold` parameter of a filter
+is no scaffold, as the vendor reads it (its shipped core preset spells `binder_scaffold` null): it
+is no file, no input and no evidence row, in a document file and in an inline document, and a
+value that is any other non-path (blank text, a number, a flag) is still refused. The `params` of a
+filter, where present, must be a mapping (`FileSlot.mappings`): the vendor raises a `TypeError`
+when it builds the settings from a null or any other non-mapping, for each registered filter, so a
+validated shard that states one is refused with its field.
 The task ID covers each named file through its declared input. Every other string of the
 document with the form of a file path, or equal to a declared input, is something no field of
 the adapter reads: it is never refused, appears in `paths_named_inside_bound_documents_not_covered`
