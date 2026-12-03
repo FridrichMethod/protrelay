@@ -17,6 +17,7 @@ from protrelay.contracts import (
     ToolResult,
     file_digest,
 )
+from protrelay.tools._precision import TRAINER_PRECISIONS
 from protrelay.tools.msa.colabfold import validate_a3m
 
 from ._bioemu2_driver import ADAPTER_API
@@ -73,7 +74,7 @@ def validate_profile(profile: dict) -> dict:
         "precision": profile.get("precision", "bf16-mixed"),
     }
     if (
-        result["precision"] not in {"32-true", "bf16-mixed"}
+        result["precision"] not in TRAINER_PRECISIONS
         or profile.get("step_scale", 1) != 1
     ):
         raise ValueError("Unsupported precision or step scale")

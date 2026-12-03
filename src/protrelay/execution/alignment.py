@@ -167,14 +167,26 @@ def requested_settings(protocol: dict, declaration: Declaration):
     return found, problems
 
 
+def accepted(setting: SettingField, value) -> bool:
+    """Whether the declaration lists ``value`` for the setting (any value when it lists none)."""
+    return not setting.values or any(_same(value, v, setting.normalize) for v in setting.values)
+
+
 def capability(declaration: Declaration, name: str, value, context: dict):
     """Return ``(result, reason)`` for a requested value of a declared setting.
 
-    ``context`` maps setting names to the values the request takes. The most specific rule
-    whose conditions hold applies. A rule that depends on a setting the context does not know
-    makes the result ``unverifiable``.
+    A value outside the declared ``values`` is ``unsupported``. ``context`` maps setting names
+    to the values the request takes. The most specific rule whose conditions hold applies. A
+    rule that depends on a setting the context does not know makes the result ``unverifiable``.
+    This is the one answer that ``precision_facts``, preflight, the worker and
+    ``settings_report`` give for a requested value.
     """
     setting = declaration.setting(name)
+    if not accepted(setting, value):
+        return (
+            "unsupported",
+            f"The adapter accepts {name} in {list(setting.values)!r}, not {value!r}",
+        )
     best, unresolved = None, None
     for rule in declaration.capabilities:
         if rule.setting != name or not _same(rule.value, value, setting.normalize):
@@ -359,10 +371,24 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
                     f"carries {anchor[1]!r} at {anchor[0]}",
                 )
             )
+    if (
+        selected is not _MISSING
+        and not accepted(setting, selected)
+        and (requested is None or not _same(selected, requested[0], setting.normalize))
+    ):
+        out.append(
+            Diagnostic(
+                "value_unsupported",
+                ERROR,
+                name,
+                f"The specification selects {name} {selected!r} at {setting.spec[0]!r}; "
+                f"the adapter accepts {name} in {list(setting.values)!r}",
+            )
+        )
     if requested is None:
         return out
     value = requested[0]
-    if setting.values and not any(_same(value, v, setting.normalize) for v in setting.values):
+    if not accepted(setting, value):
         out.append(
             Diagnostic(
                 "value_unsupported",
@@ -371,17 +397,18 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
                 f"The adapter accepts {name} in {list(setting.values)!r}, not {value!r}",
             )
         )
-    result, reason = capability(declaration, name, value, context)
-    if result != "supported":
-        out.append(
-            Diagnostic(
-                f"capability_{result}",
-                ERROR if result == "unsupported" else WARNING,
-                name,
-                f"The adapter cannot {'apply' if result == 'unsupported' else 'prove'} "
-                f"{name}={value!r}: {reason}",
+    else:
+        result, reason = capability(declaration, name, value, context)
+        if result != "supported":
+            out.append(
+                Diagnostic(
+                    f"capability_{result}",
+                    ERROR if result == "unsupported" else WARNING,
+                    name,
+                    f"The adapter cannot {'apply' if result == 'unsupported' else 'prove'} "
+                    f"{name}={value!r}: {reason}",
+                )
             )
-        )
     if inv is not None:
         if not setting.applied:
             return out

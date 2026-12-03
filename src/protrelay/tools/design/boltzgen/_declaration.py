@@ -10,6 +10,7 @@ from protrelay.contracts.roles import (
     RoleAlias,
     SettingField,
 )
+from protrelay.tools._precision import DTYPES
 
 _KERNELS = (False, True, "auto")
 
@@ -39,7 +40,7 @@ DECLARATION = Declaration(
             "dtype",
             spec=("dtype",),
             default="bf16",
-            values=("bf16", "fp32"),
+            values=DTYPES,
             applied=("resident.request.settings.dtype", "resident.compatibility.dtype"),
             normalize="dtype",
         ),

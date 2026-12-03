@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult
+from protrelay.tools._precision import DTYPES
 
 from .._assets import verify_bound_assets
 from .._products import (
@@ -34,7 +35,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "num_steps": spec.get("num_steps", 400),
     }
     if (
-        settings["dtype"] not in ("bf16", "fp32")
+        settings["dtype"] not in DTYPES
         or type(settings["num_steps"]) is not int
         or settings["num_steps"] < 1
     ):

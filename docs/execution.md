@@ -157,8 +157,12 @@ launch:
   setting and the field names that `Declaration.misplaced` lists. When the field also
   contradicts the protocol, the message states both values. Preflight reports the same
   diagnostic as a warning for a legacy shard, whose worker ignores the field.
-- A requested value is checked against the declared capability rules. An `unsupported`
-  result is an error. An `unverifiable` result is a warning and never blocks the launch.
+- A requested value is checked against the declared `values` and capability rules through
+  `alignment.capability`, the one answer that `precision_facts` and `settings_report` also
+  give. A value outside the declared `values` (`value_unsupported`) and an `unsupported`
+  capability result are errors. An `unverifiable` result is a warning and never blocks the
+  launch. A value that the specification selects for a declared setting is checked against
+  the same `values`, whether or not the protocol states it.
 - After each member, the values the producer reports (`ObservedField`) are compared with
   the protocol. A conflicting value fails the member. A missing value, or a value such as
   `mixed` that cannot be compared, does not.

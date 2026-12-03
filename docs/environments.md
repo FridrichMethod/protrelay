@@ -176,7 +176,12 @@ record is visible, so a later failure cannot withdraw an earlier result.
 A tool states its precision through its declaration (`protrelay.tools.declaration`): the
 `dtype` setting, the receipt field that reports the executed dtype (`ObservedField`) and the
 capability rules. `protrelay.runtime.policy.precision_facts(label)` returns them and answers
-`result(dtype, **given)` with `supported`, `unsupported` or `unverifiable` and a reason.
+`result(dtype, **given)` with `supported`, `unsupported` or `unverifiable` and a reason. A dtype
+outside the declared `values` (`fp16` for Boltz) is `unsupported`; the declared values are
+the tuples of `protrelay.tools._precision`, which the adapters' own validators check as well.
+Preflight, the worker's alignment and `settings_report` give the same answer through
+`protrelay.execution.alignment.capability`. Code that runs in a vendor environment cannot
+import that table, so its own whitelists must list the same values.
 `kernel_policy_facts(label)` adds the `use_kernels` setting and the driver-side facts of
 `runtime/native/capability.py`:
 

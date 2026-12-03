@@ -8,6 +8,7 @@ from protrelay.contracts.roles import (
     OutputRole,
     SettingField,
 )
+from protrelay.tools._precision import TRAINER_PRECISIONS
 
 
 def _profile(name, **extra):
@@ -38,7 +39,7 @@ DECLARATION = Declaration(
             "dtype",
             spec=("profile.precision",),
             default="bf16-mixed",
-            values=("32-true", "bf16-mixed"),
+            values=TRAINER_PRECISIONS,
             applied=("profile.precision", "resident.compatibility.precision"),
             normalize="dtype",
         ),

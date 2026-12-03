@@ -8,6 +8,7 @@ from protrelay.contracts.roles import (
     OutputRole,
     SettingField,
 )
+from protrelay.tools._precision import DTYPES
 
 
 def _row(prefix, cardinality):
@@ -67,7 +68,7 @@ DECLARATION = Declaration(
             "dtype",
             spec=("dtype",),
             default="bf16",
-            values=("bf16", "fp32"),
+            values=DTYPES,
             applied=("replay.requested_dtype", "argv[1]:dtype"),
             normalize="dtype",
         ),

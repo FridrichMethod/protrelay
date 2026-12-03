@@ -1,6 +1,7 @@
 """Settings every fold adapter declares through ``_request.options``."""
 
 from protrelay.contracts.roles import UNSET, SettingField
+from protrelay.tools._precision import DTYPES
 
 KERNELS = (False, True, "auto")
 
@@ -18,7 +19,7 @@ def setting(name, default, *, values=(), normalize=""):
 
 
 def dtype(default="bf16"):
-    return setting("dtype", default, values=("bf16", "fp32"), normalize="dtype")
+    return setting("dtype", default, values=DTYPES, normalize="dtype")
 
 
 def kernels():
@@ -35,4 +36,4 @@ def seed():
     )
 
 
-__all__ = ["KERNELS", "UNSET", "dtype", "kernels", "seed", "setting"]
+__all__ = ["DTYPES", "KERNELS", "UNSET", "dtype", "kernels", "seed", "setting"]
