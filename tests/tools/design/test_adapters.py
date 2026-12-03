@@ -425,3 +425,45 @@ def test_rfd4_replay_identifies_requested_kernel_policy(tmp_path):
     native = rfd4.prepare(spec, tmp_path / "first")
     automatic = rfd4.prepare({**spec, "use_kernels": "auto"}, tmp_path / "second")
     assert native.settings["replay_id"] != automatic.settings["replay_id"]
+
+
+@pytest.mark.parametrize("changed", ("checkpoint", "config"))
+def test_rfd4_selected_bundle_uses_the_registered_model_files(tmp_path, changed):
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    assets = {}
+    for role, name in (("checkpoint", "model.safetensors"), ("config", "config.json")):
+        content = f"fixture-{role}".encode()
+        (bundle / name).write_bytes(content)
+        reference = tmp_path / role
+        reference.write_bytes(content)
+        assets[role] = str(reference)
+    spec = {
+        "member_id": "m", "seed": 5,
+        "annotated_cif": str(structure(tmp_path / "input.cif")),
+        "runtime": {"bundle_dir": str(bundle), "assets": assets},
+    }
+    accepted = rfd4.prepare(spec, tmp_path / "accepted")
+    request = json.loads(Path(accepted.argv[1]).read_text())
+    assert f"hf_ckpt_path={json.dumps(str(bundle))}" in request["native_argv"]
+    Path(assets[changed]).write_bytes(b"X" * Path(assets[changed]).stat().st_size)
+    with pytest.raises(ValueError, match=f"Native {changed} differs from the bound asset"):
+        rfd4.prepare(spec, tmp_path / "refused")
+    assert not (tmp_path / "refused").exists()
+
+
+@pytest.mark.parametrize(
+    ("module", "selection", "field"),
+    [
+        (bindcraft2, {"use_kernels": True}, "use_kernels"),
+        (boltzgen, {"dtype": "fp32", "use_kernels": False}, "dtype"),
+        (rfd4, {"use_kernels": True}, "use_kernels"),
+        (pxdesign, {"settings": {"num_steps": 8}}, "num_steps"),
+    ],
+)
+def test_design_prepare_rejects_unused_or_misplaced_scientific_settings(
+    tmp_path, module, selection, field
+):
+    with pytest.raises(ValueError, match=field):
+        module.prepare(selection, tmp_path / "unused")
+    assert not (tmp_path / "unused").exists()

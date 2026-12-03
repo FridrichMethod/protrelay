@@ -1,9 +1,9 @@
 """Prepare, replay and read an ordered native RFD4-Proteina generation unit."""
 
-from pathlib import Path
-import shutil
 import json
 import re
+import shutil
+from pathlib import Path
 
 import gemmi
 import yaml
@@ -15,6 +15,7 @@ from protrelay.contracts import (
     file_digest,
     identity,
 )
+from .._assets import verify_bound_assets
 from .._products import (
     chains,
     document,
@@ -143,7 +144,14 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     )
     if "bundle_dir" in runtime and Path(snapshot).resolve() != Path(runtime["bundle_dir"]).resolve():
         raise ValueError("RFD4 model_snapshot differs from runtime.bundle_dir")
-    if "model_identity" in spec and "model_name" in runtime and spec["model_identity"] != runtime["model_name"]:
+    verify_bound_assets(
+        {"checkpoint": Path(snapshot) / "model.safetensors", "config": Path(snapshot) / "config.json"},
+        runtime.get("assets", {}),
+    )
+    if (
+        "model_identity" in spec and "model_name" in runtime
+        and spec["model_identity"] != runtime["model_name"]
+    ):
         raise ValueError("RFD4 model_identity differs from runtime.model_name")
     preset = spec.get("recycle_strategy", "medium/front_loaded")
     if not re.fullmatch(r"[\w-]+/[\w-]+", preset):
@@ -153,6 +161,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     unit = {
         "seed": seed,
         "requested_dtype": spec.get("dtype", "bf16"),
+        "use_kernels": spec.get("use_kernels"),
         "model": spec.get("model_identity", runtime.get("model_name")),
         "source_revision": runtime.get("source_sha"),
         "batch_size": width,
@@ -176,9 +185,10 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
             or declared.get("reference_smoke_ok") is not True
             or not isinstance(declared.get("device"), dict)
         ):
-            raise ValueError("kernel_selection must be a successful RFD4 reference decision for the requested dtype")
+            raise ValueError(
+                "kernel_selection must be a successful RFD4 reference decision for the requested dtype"
+            )
         unit["kernel_selection_sha256"] = file_digest(selection)
-    unit["use_kernels"] = spec.get("use_kernels")
     input_list = [
         str(workdir / "inputs" / (member["example"] + ".cif")) for member in members
     ]

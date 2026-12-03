@@ -95,7 +95,7 @@ DECLARATION = Declaration(
             "use_kernels",
             spec=("use_kernels",),
             default=None,
-            values=(None, False, True, "auto"),
+            values=(None, False, "auto"),
             applied=("argv[1]:use_kernels",),
         ),
     ),
