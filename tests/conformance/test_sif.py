@@ -88,15 +88,18 @@ def test_an_input_outside_every_mount_is_refused(recorded, tmp_path):
         command(binding, outside)
 
 
-# The vendor and site locations a fixture names are outside the working root. A deployment
-# mounts them; each prepared invocation then translates into the container view.
+# These adapters have external deployment paths that need a separate mount.
 MOUNTED = ("bindcraft2", "saprotdg")
 
 
 def relocated(invocation, root, tmp_path):
-    """The invocation with every vendor path that does not exist replaced by a stand-in."""
+    """Give the mount test an external Foldseek file and stand-ins for absent vendor paths."""
     vendor, argv = [], []
-    for word in invocation.argv:
+    for index, word in enumerate(invocation.argv):
+        if index and invocation.argv[index - 1] == "--foldseek":
+            executable = tmp_path / "foldseek"
+            executable.touch()
+            word = str(executable)
         if outside(word, root):
             path = Path(word)
             if not path.exists():
