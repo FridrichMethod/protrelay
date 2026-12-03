@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from protrelay.contracts import Artifact, Component, Molecule
+from protrelay.contracts import Artifact, Component, Molecule, ToolResult
 from protrelay.pipeline import (
     ParentOutcome,
     export_backbones,
@@ -105,7 +105,9 @@ def test_one_fold_two_parent_poses_and_compact_return(tmp_path):
     assert received_scores["far"].measurements["pose_angstrom"] == 12.0
     assert "parent_pose" in received_scores["near"].inputs
     assert "[[0,1],[1,0]]" not in transported.read_text()
-    returned = export_backbones(loaded, backbones, workstation / "backbones")
+    chosen = [row for row in loaded if row.disposition == "pass"]
+    sources = {p: ToolResult(p, "rfd4", "complete", (a,)) for p, a in backbones.items()}
+    returned = export_backbones(chosen, sources, workstation / "backbones")
     assert list(returned) == ["near"]
     assert returned["near"].verify().read_bytes() == backbones["near"].verify().read_bytes()
     assert {p.name for p in workstation.iterdir()} == {"backbones", "scores.json"}
@@ -123,7 +125,11 @@ def test_one_fold_two_parent_poses_and_compact_return(tmp_path):
             outcomes + [replace(outcomes[0], disposition="missing")], tmp_path / "other.json"
         )
     with pytest.raises(ValueError, match="does not match"):
-        export_backbones(loaded, {"near": backbones["far"]}, tmp_path / "wrong")
+        export_backbones(
+            chosen,
+            {"near": replace(sources["near"], artifacts=(backbones["far"],))},
+            tmp_path / "wrong",
+        )
 
 
 def test_partial_staging_and_tamper_detection(tmp_path):

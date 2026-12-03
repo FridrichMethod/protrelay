@@ -222,3 +222,9 @@ def test_an_outcome_with_unknown_units_for_a_name_is_refused():
 def test_records_are_measurements():
     row = project_rmsd(1.0, mode="aligned", inputs={"model": "m"})
     assert isinstance(row, Measurement)
+
+
+def test_projected_score_cannot_substitute_another_parent_identity():
+    score = ParentOutcome("p", "f", "control", {"x": 1.0}, "e", {}, {"parent_id": "other"})
+    with pytest.raises(ValueError, match="parent_id"):
+        project_outcome(score)

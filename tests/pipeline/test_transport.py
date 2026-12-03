@@ -24,13 +24,13 @@ from protrelay.tools.stability import absolute_stability as stability
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "handoff"
 CIF = (FIXTURES / "ligand_mg.cif").read_bytes()
 PDB = (FIXTURES / "design_clean.pdb").read_bytes()
-LEGACY = Path(__file__).resolve().parents[1] / "compat" / "legacy"
 
 
 def checkpoint(tmp_path, result, name="ck"):
     destination = tmp_path / name
     envelope = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "worker_result",
         "shard_id": "s",
         "attempt": "a",
         "task_id": "t",
@@ -117,24 +117,18 @@ def test_a_changed_or_foreign_checkpoint_file_is_refused(tmp_path):
         read_checkpoint(ck)
 
 
-def test_objects_stored_by_the_old_wheel_read_with_views(tmp_path):
-    ck = tmp_path / "old"
-    shutil.copytree(LEGACY / "checkpoint", ck)
-    provenance, results = read_checkpoint(ck, views=tmp_path / "views")
-    names = {a.role: Path(a.path).name for r in results for a in r.artifacts}
-    assert set(names) == {"a3m_A", "scores"}
-    for r in results:
-        for a in r.artifacts:
-            assert Path(a.path).name == a.sha256 + (".a3m" if a.role == "a3m_A" else ".json")
-            assert Path(a.path).read_bytes() == (ck / "objects" / a.sha256).read_bytes()
-    assert provenance["task_id"]
-    # The staged bundle of the old wheel already carries suffixes and is read in place.
-    staged = read_staged_parents(LEGACY / "staged", views=tmp_path / "staged-views")
-    assert {a.role for a in staged.values()} == {"a3m_A", "provenance"}
-    assert all(Path(a.path).parent == LEGACY / "staged" for a in staged.values())
-    assert not (tmp_path / "staged-views").exists() or not any(
-        (tmp_path / "staged-views").iterdir()
-    )
+def test_checkpoint_and_stage_keep_fasta_and_json_roles_and_digests(tmp_path):
+    result = make(tmp_path, "colabfold", {"a3m_A": b">query\nACD\n", "scores": b'{"x":1}'})
+    ck = checkpoint(tmp_path, result)
+    _, (viewed,) = read_checkpoint(ck, views=tmp_path / "views")
+    suffixes = {"a3m_A": ".a3m", "scores": ".json"}
+    for a in viewed.artifacts:
+        assert Path(a.path).name == a.sha256 + suffixes[a.role]
+        assert a.verify().read_bytes() == (ck / "objects" / a.sha256).read_bytes()
+    destination = tmp_path / "staged"
+    staged = stage_parents({a.role: a for a in viewed.artifacts}, destination)
+    assert read_staged_parents(destination, views=tmp_path / "staged-views") == staged
+    assert all(Path(a.path).parent == destination for a in staged.values())
 
 
 def test_a_staged_member_without_a_suffix_gets_a_view(tmp_path):

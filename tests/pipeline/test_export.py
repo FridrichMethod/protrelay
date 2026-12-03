@@ -1,4 +1,4 @@
-from pathlib import Path
+from dataclasses import replace
 from types import ModuleType
 
 import pytest
@@ -29,92 +29,61 @@ def passing(parent, backbone_digest=None):
     return ParentOutcome(parent, "fold", "pass", {"x": 1.0}, "e-v1", {}, inputs)
 
 
-def test_a_placeholder_is_not_a_native_backbone(tmp_path):
-    made = result(tmp_path, placeholder=True)
-    placeholder = select_artifact(made, role="backbone")
-    native = select_artifact(made, kind="structure", mode="raw_native")
-    assert placeholder.is_placeholder and not native.is_placeholder
-    outcomes = [passing("p", native.artifact.sha256)]
-    with pytest.raises(ValueError, match="Placeholder structure backbone"):
-        export_backbones(outcomes, {"p": placeholder}, tmp_path / "bad")
-    assert not (tmp_path / "bad").exists()
-    shipped = export_backbones(outcomes, {"p": native}, tmp_path / "good")
-    assert shipped["p"].role == "native_structure"
-    assert shipped["p"].sha256 == native.artifact.sha256 != placeholder.artifact.sha256
-    assert read_staged_parents(tmp_path / "good")["p"].sha256 == native.artifact.sha256
-
-
-def test_a_backbone_that_is_not_the_scored_parent_is_refused(tmp_path):
+def test_export_verifies_raw_coordinates_and_the_digest_recorded_by_the_score(tmp_path):
     made = result(tmp_path, placeholder=True)
     native = select_artifact(made, role="native_structure")
     placeholder = select_artifact(made, role="backbone")
-    scored_placeholder = [passing("p", placeholder.artifact.sha256)]
-    # Native coordinates were selected but the score was computed on the placeholder.
-    with pytest.raises(ValueError, match="does not match scored parent"):
-        export_backbones(scored_placeholder, {"p": native}, tmp_path / "a")
-    # The old call shape compares the recorded digest in the same way.
-    with pytest.raises(ValueError, match="does not match scored parent"):
-        export_backbones(
-            [passing("p", native.artifact.sha256)], {"p": placeholder.artifact}, tmp_path / "b"
-        )
-    # An explicit selection requires the score to record the digest of its parent.
-    with pytest.raises(ValueError, match="does not record the digest"):
-        export_backbones([passing("p")], {"p": native}, tmp_path / "c")
+    rows = [passing("p", native.artifact.sha256)]
+    with pytest.raises(ValueError, match="raw native"):
+        export_backbones(rows, {"p": made}, tmp_path / "bad", role="backbone")
+    with pytest.raises(ValueError, match="does not match"):
+        export_backbones([passing("p", placeholder.artifact.sha256)], {"p": made}, tmp_path / "bad")
+    with pytest.raises(ValueError, match="digest"):
+        export_backbones([passing("p")], {"p": made}, tmp_path / "bad")
+    assert not (tmp_path / "bad").exists()
+    shipped = export_backbones(rows, {"p": made}, tmp_path / "good")
+    assert shipped == read_staged_parents(tmp_path / "good")
+    assert shipped["p"].role == "native_structure"
+    assert shipped["p"].sha256 == native.artifact.sha256 != placeholder.artifact.sha256
 
 
-def test_unconverted_boltzgen_output_exports_under_either_role(tmp_path):
+def test_export_requires_the_complete_source_result_of_the_scored_parent(tmp_path):
+    made = result(tmp_path, placeholder=True)
+    native = select_artifact(made, role="native_structure").artifact
+    rows = [passing("p", native.sha256)]
+    for wrong in (native, replace(made, member_id="other"), replace(made, state="failed")):
+        with pytest.raises(ValueError, match="source result"):
+            export_backbones(rows, {"p": wrong}, tmp_path / "bad")
+    with pytest.raises(ValueError, match="source result"):
+        export_backbones(rows, {}, tmp_path / "bad")
+    assert not (tmp_path / "bad").exists()
+
+
+def test_an_ensemble_topology_cannot_be_returned_as_a_design_backbone(tmp_path):
     made = result(tmp_path, placeholder=False)
-    both = {
-        "n": select_artifact(made, role="native_structure"),
-        "b": select_artifact(made, role="backbone"),
-    }
-    assert both["n"].artifact.sha256 == both["b"].artifact.sha256
-    assert not both["b"].is_placeholder
-    outcomes = [passing(p, both[p].artifact.sha256) for p in both]
-    shipped = export_backbones(outcomes, both, tmp_path / "out")
-    assert {p: a.role for p, a in shipped.items()} == {"n": "native_structure", "b": "backbone"}
-    assert len({a.sha256 for a in shipped.values()}) == 1
+    topology = replace(made.artifacts[0], role="1/topology.cif")
+    ensemble = ToolResult("p", "bioemu2", "complete", (topology,))
+    with pytest.raises(ValueError, match="backbone"):
+        export_backbones([passing("p", topology.sha256)], {"p": ensemble}, tmp_path / "bad")
 
 
-def test_only_raw_structures_can_be_selected_for_export(tmp_path):
+def test_an_unconverted_native_alias_can_be_selected_explicitly(tmp_path):
+    made = result(tmp_path, placeholder=False)
+    alias = select_artifact(made, role="backbone")
+    exported = export_backbones(
+        [passing("p", alias.artifact.sha256)], {"p": made}, tmp_path / "bundle", role="backbone"
+    )
+    assert exported["p"].role == "backbone"
+    assert exported["p"].sha256 == alias.artifact.sha256
+
+
+def test_disposition_and_nomination_are_owned_by_the_caller(tmp_path):
     made = result(tmp_path, placeholder=True)
-    receipt = tmp_path / "placeholder.json"
-    receipt.write_text("{}")
-    folded = tmp_path / "fold.cif"
-    folded.write_text("predicted")
-    cases = {
-        "receipt": select_artifact(
-            ToolResult(
-                "p",
-                "boltzgen",
-                "complete",
-                (Artifact.from_path("placeholder", receipt),),
-            ),
-            role="placeholder",
-        ),
-        "folded": select_artifact(
-            ToolResult("p", "boltz", "complete", (Artifact.from_path("structure", folded),)),
-            kind="structure",
-            mode="folded",
-        ),
-        "external": select_artifact([Artifact.from_path("site_role", folded)], role="site_role"),
-    }
-    for name, entry in cases.items():
-        with pytest.raises(ValueError, match="Expected a raw native structure"):
-            export_backbones([passing("p", entry.artifact.sha256)], {"p": entry}, tmp_path / name)
-    assert made.state == "complete"
-
-
-def test_the_old_call_shape_still_requires_the_backbone_role(tmp_path):
-    made = result(tmp_path, placeholder=True)
-    native = next(a for a in made.artifacts if a.role == "native_structure")
-    with pytest.raises(ValueError, match="Expected native backbone artifact"):
-        export_backbones([passing("p")], {"p": native}, tmp_path / "x")
-    # An Artifact carries no mode: the old shape cannot tell a placeholder from a native file,
-    # so only an explicit selection (above) guards that.
-    backbone = next(a for a in made.artifacts if a.role == "backbone")
-    shipped = export_backbones([passing("p")], {"p": backbone}, tmp_path / "y")
-    assert Path(shipped["p"].path).read_text() == "placeholder coordinates with ALA"
+    native = select_artifact(made, role="native_structure").artifact
+    chosen = replace(passing("p", native.sha256), disposition="compare-as-control")
+    assert (
+        export_backbones([chosen], {"p": made}, tmp_path / "controls")["p"].sha256 == native.sha256
+    )
 
 
 def test_dir_and_star_import_list_exactly_the_declared_names():

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import shutil
 import tempfile
@@ -12,9 +11,10 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from protrelay.contracts import Artifact, file_digest, identity, wire
+from protrelay.contracts import Artifact, ToolResult, file_digest, identity, wire
 
-from .selection import BACKBONE_ROLE, Selected
+from .handoff import effective_mode
+from .selection import BACKBONE_ROLE, declared_roles, select_artifact
 
 
 @dataclass(frozen=True)
@@ -31,17 +31,17 @@ class ParentOutcome:
     evidence: dict = field(default_factory=dict)
 
     def __post_init__(self):
-        if not all(
-            (self.parent_id, self.prediction_id, self.disposition, self.evaluator, self.inputs)
-        ):
-            raise ValueError("Incomplete parent outcome provenance")
-        if any(
-            isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
-            for v in self.measurements.values()
-            if v is not None
-        ):
+        for name in ("parent_id", "prediction_id", "disposition", "evaluator"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value:
+                raise ValueError(f"Score field {name} requires a nonempty string")
+        for name in ("parameters", "evidence", "measurements", "inputs"):
+            mapping = getattr(self, name)
+            if not isinstance(mapping, dict) or any(not isinstance(k, str) for k in mapping):
+                raise ValueError(f"Score field {name} requires a mapping with text keys")
+        if any(v is not None and not wire.is_number(v) for v in self.measurements.values()):
             raise ValueError("Score measurements must be finite scalar values or None")
-        if any(not isinstance(v, str) or not v for v in self.inputs.values()):
+        if not self.inputs or any(not isinstance(v, str) or not v for v in self.inputs.values()):
             raise ValueError("Every score input needs an identity")
 
     @property
@@ -86,19 +86,11 @@ def _atomic_publish(payload: bytes, path: Path) -> None:
             temporary.unlink(missing_ok=True)
 
 
-def write_scores(
-    outcomes: Iterable[ParentOutcome], path: Path, *, tagged: bool = False
-) -> Artifact:
-    """Publish a complete score batch, including negatives and missing measurements.
-
-    The receipt is untagged version 1 unless ``tagged`` adds the explicit ``kind``. An
-    explicit receipt is another file: write it to its own path.
-    """
+def write_scores(outcomes: Iterable[ParentOutcome], path: Path) -> Artifact:
+    """Publish an immutable score batch including negatives and missing measurements."""
     indexed = _outcome_index(outcomes)
     rows = [{"score_id": key, **asdict(indexed[key])} for key in sorted(indexed)]
-    document = {"schema_version": 1, "outcomes": rows}
-    if tagged:
-        document = wire.tag(document, "score_batch")
+    document = wire.tag({"outcomes": rows}, "score_batch")
     encoded = json.dumps(document, sort_keys=True, allow_nan=False)
     _atomic_publish((encoded + "\n").encode(), Path(path))
     return Artifact.from_path("scores", path)
@@ -126,9 +118,7 @@ def read_scores(path: Path | Artifact) -> list[ParentOutcome]:
     return rows
 
 
-def _stage(
-    assets: Mapping[str, Artifact], destination: Path, *, tagged: bool = False
-) -> dict[str, Artifact]:
+def stage_parents(parents: Mapping[str, Artifact], destination: Path) -> dict[str, Artifact]:
     """Build a checksummed, immutable directory, atomically visible to another site."""
     destination = Path(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -137,7 +127,7 @@ def _stage(
     with tempfile.TemporaryDirectory(dir=destination.parent) as scratch:
         bundle = Path(scratch) / "bundle"
         bundle.mkdir()
-        for parent, artifact in sorted(assets.items()):
+        for parent, artifact in parents.items():
             if not isinstance(parent, str) or not parent:
                 raise ValueError("Invalid parent identity")
             source = artifact.verify()
@@ -151,10 +141,7 @@ def _stage(
                     raise ValueError(f"Source changed during staging for {parent}")
             members[parent] = {"role": artifact.role, "path": name, "sha256": artifact.sha256}
             staged[parent] = Artifact(artifact.role, str(destination / name), artifact.sha256)
-        listing = {"schema_version": 1, "members": members}
-        document = json.dumps(
-            wire.tag(listing, "staged_parents") if tagged else listing, sort_keys=True
-        )
+        document = json.dumps(wire.tag({"members": members}, "staged_parents"), sort_keys=True)
         manifest = bundle / "manifest.json"
         manifest.write_text(document + "\n")
         try:
@@ -189,6 +176,8 @@ def read_staged_parents(destination: Path, *, views: Path | None = None) -> dict
     )
     assets = {}
     for parent, metadata in document["members"].items():
+        if not parent:
+            raise ValueError("Invalid parent identity")
         name = metadata["path"]
         if name in {"", ".", "..", "manifest.json"} or name != Path(name).name:
             raise ValueError("Invalid staged filename")
@@ -205,65 +194,45 @@ def read_staged_parents(destination: Path, *, views: Path | None = None) -> dict
     return assets
 
 
-def stage_parents(
-    parents: Mapping[str, Artifact], destination: Path, *, tagged: bool = False
-) -> dict[str, Artifact]:
-    """Stage the declared lossless parent structures at the scoring site.
-
-    The manifest is untagged version 1 unless ``tagged`` adds the explicit ``kind``; a bundle
-    at an existing destination must match the manifest bytes, so an explicit bundle needs its
-    own destination.
-    """
-    return _stage(parents, destination, tagged=tagged)
-
-
-def _native_backbone(entry: Selected) -> Artifact:
-    """The artifact of an explicit selection, if it is native coordinates and not a stand-in."""
-    if entry.is_placeholder:
-        raise ValueError(
-            f"Placeholder structure {entry.role} cannot be exported as the native backbone"
-        )
-    native = entry.mode in ("raw_native", "placeholder")  # a placeholder passed is_placeholder
-    if entry.kind != "structure" or not native:
-        raise ValueError(
-            f"Expected a raw native structure, selected {entry.role} "
-            f"({entry.kind or 'undeclared'}, {entry.mode or 'undeclared'})"
-        )
-    return entry.artifact
-
-
 def export_backbones(
     outcomes: Iterable[ParentOutcome],
-    backbones: Mapping[str, Artifact | Selected],
+    generation_results: Mapping[str, ToolResult],
     destination: Path,
     *,
-    tagged: bool = False,
+    role: str | None = None,
 ) -> dict[str, Artifact]:
-    """Fetch only positively selected native binder backbones at the generation site.
+    """Stage the scored native coordinates of every outcome selected by the caller.
 
-    An optional parent_backbone input digest binds the score directly to a native
-    backbone. The caller supplies the parent-to-native-backbone map from generation
-    lineage when the scored parent geometry and the returned backbone differ.
-
-    A map value is either an ``Artifact`` of role ``backbone`` (the digest is compared when
-    the score records one) or an explicit ``Selected`` raw artifact from ``select_artifact``.
-    A ``Selected`` value must be native coordinates: a sequence-ready placeholder is an
-    error, as is a role that is not a raw structure, and the score must record the digest of
-    that file under ``parent_backbone``.
+    Each score must name the original generation member and record its native artifact
+    digest under ``parent_backbone``. The source result supplies the actual member, tool,
+    artifact roles and placeholder evidence. By default the adapter's raw native
+    structure is selected. An explicit role may identify a byte-identical native alias.
     """
     selected = {}
     for outcome in _outcome_index(outcomes).values():
-        if outcome.disposition == "pass":
-            entry = backbones[outcome.parent_id]
-            if isinstance(entry, Selected):
-                artifact = _native_backbone(entry)
-                if "parent_backbone" not in outcome.inputs:
-                    raise ValueError("The score does not record the digest of its parent backbone")
-            else:
-                artifact = entry
-                if artifact.role != BACKBONE_ROLE:
-                    raise ValueError("Expected native backbone artifact from the generation owner")
-            if outcome.inputs.get("parent_backbone", artifact.sha256) != artifact.sha256:
-                raise ValueError("Returned backbone does not match scored parent")
-            selected[outcome.parent_id] = artifact
-    return _stage(selected, destination, tagged=tagged)
+        parent = outcome.parent_id
+        source = generation_results.get(parent)
+        if (
+            not isinstance(source, ToolResult)
+            or source.member_id != parent
+            or source.state != "complete"
+        ):
+            raise ValueError(
+                f"Expected a complete generation source result for scored parent {parent!r}"
+            )
+        if BACKBONE_ROLE not in declared_roles(source.tool, kind="structure"):
+            raise ValueError(f"Source tool {source.tool!r} does not produce design backbones")
+        entry = select_artifact(
+            source, kind="structure", mode="raw_native" if role is None else None, role=role
+        )
+        if effective_mode(entry) != "raw_native":
+            raise ValueError(
+                f"Expected a raw native structure for {parent!r}, selected {entry.role!r}"
+            )
+        expected = outcome.inputs.get("parent_backbone")
+        if expected is None:
+            raise ValueError(f"The score does not record the digest of parent backbone {parent!r}")
+        if entry.artifact.sha256 != expected:
+            raise ValueError(f"Returned backbone does not match scored parent {parent!r}")
+        selected[parent] = entry.artifact
+    return stage_parents(selected, destination)

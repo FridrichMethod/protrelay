@@ -19,8 +19,6 @@ from protrelay.analysis.measurement import (
 from protrelay.contracts import Component, Molecule, wire
 from protrelay.tools.fold import boltz, read_confidence
 
-FIXTURES = Path(__file__).parents[2] / "fixtures" / "measurement"
-
 CIF = """data_fixture
 loop_
 _atom_site.group_PDB
@@ -287,24 +285,6 @@ def test_a_result_that_lost_the_instance_map_of_its_reading_is_not_projected(pai
     del forged["binder_token_indices"]
     with pytest.raises(ValueError, match="binder_token_indices"):
         project_confidence(forged)
-
-
-@pytest.mark.parametrize(
-    "name", ["confidence_verified", "confidence_unverified", "confidence_instance"]
-)
-def test_historical_documents_read_and_re_emit_byte_identically(name):
-    data = (FIXTURES / f"{name}.json").read_bytes()
-    rows = read_measurement_document(data)
-    assert len(rows) == SLOTS
-    document = json.loads(data)
-    assert wire.check(document, "measurement_set").tagged is True
-    again = measurement_document(rows, source=document.get("source"))
-    assert json.dumps(again, sort_keys=True, allow_nan=False).encode() == data
-    # The historical records carry no selection and say so when asked for one.
-    for row in rows:
-        assert "selection" not in row.parameters
-    with pytest.raises(ValueError, match="no instance selection"):
-        restore_selection(rows[0], None)
 
 
 def test_a_member_the_record_does_not_declare_is_refused_not_dropped(pair):

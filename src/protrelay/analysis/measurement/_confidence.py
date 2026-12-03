@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from collections.abc import Mapping
 
+from protrelay.analysis.confidence import PLDDT_SCALES
 from protrelay.contracts import Measurement, identity
 
 from ._common import make
@@ -36,6 +37,8 @@ _SOURCE = (
     "model_basis",
     "revision",
     "revision_basis",
+    "checkpoint_sha256",
+    "checkpoint_basis",
     "draw",
     "native_rank",
 )
@@ -83,6 +86,8 @@ def _check(result: Mapping) -> Mapping:
     if missing:
         raise ValueError(f"Confidence result lacks {missing}")
     source = result["confidence_source"]
+    if not isinstance(source, Mapping) or source.get("plddt_scale") not in PLDDT_SCALES:
+        raise ValueError("The confidence reading must declare its pLDDT scale")
     scale = source["plddt_scale"]
     if result["raw_plddt_units"] != scale:
         raise ValueError(
@@ -126,47 +131,30 @@ def _gap(kind: str, result: Mapping) -> tuple[str, str]:
     return "unavailable", "plddt_unavailable"
 
 
-def _label_instances(label: str, instances: Mapping, addressing: str) -> list[str]:
-    """Instance IDs behind a token label: its holders by role, or itself by instance."""
-    if addressing == "instance":
-        found = [label] if label in instances else []
-    else:
-        found = sorted(i for i, role in instances.items() if role == label)
-    if not found:
-        raise ValueError(f"Label {label!r} names no instance of the instance map of the reading")
-    return found
-
-
-def _side(label: str, instances: Mapping, addressing: str, indices) -> dict:
-    return {
-        "label": label,
-        "instances": _label_instances(label, instances, addressing),
-        "token_count": len(indices),
-        "token_indices_sha256": identity([int(i) for i in indices]),
-    }
-
-
 def _selection(result: Mapping, source: Mapping) -> dict:
-    """The instance map and the token axes of the binder and the target side of a result."""
+    """Use the token axes measured by the evaluator and validate their instance labels."""
     instances, addressing = source.get("instances"), source.get("addressing")
     if not isinstance(instances, Mapping) or not instances or addressing not in _ADDRESSING:
-        raise ValueError(
-            "The confidence result carries no instance map and addressing of its reading; "
-            "project the result of confidence_metrics_from_reading"
-        )
+        raise ValueError("The confidence result carries no instance map or addressing")
     if (addressing == "role") != (len(set(instances.values())) == len(instances)):
         raise ValueError("The addressing of the confidence result contradicts its instance map")
-    instances = {str(key): instances[key] for key in sorted(instances)}
-    return {
-        "addressing": addressing,
-        "instances": instances,
-        "binder": _side(
-            result["binder_role"], instances, addressing, result["binder_token_indices"]
-        ),
-        "target": _side(
-            result["target_role"], instances, addressing, result["target_token_indices"]
-        ),
-    }
+    selected = source.get("selected_instances")
+    if not isinstance(selected, Mapping) or set(selected) != {"binder", "target"}:
+        raise ValueError("The confidence reading lacks the selected instances")
+    axes = {}
+    for side in ("binder", "target"):
+        instance = selected.get(side)
+        label = instances.get(instance) if addressing == "role" else instance
+        if instance not in instances or label != result[f"{side}_role"]:
+            raise ValueError(f"The measured {side} axis contradicts the instance map")
+        indices = result[f"{side}_token_indices"]
+        axes[side] = {
+            "label": label,
+            "instances": [instance],
+            "token_count": len(indices),
+            "token_indices_sha256": identity(indices),
+        }
+    return {"addressing": addressing, "instances": dict(instances), **axes}
 
 
 def project_confidence(result: Mapping) -> tuple[Measurement, ...]:
@@ -227,9 +215,14 @@ def project_confidence(result: Mapping) -> tuple[Measurement, ...]:
         },
     }
     rows = []
+    gaps = {}
     for name, units, kind in SLOTS:
         value = result[name]
-        state, reason = (None, "") if value is not None else _gap(kind, result)
+        state, reason = None, ""
+        if value is None:
+            if kind not in gaps:
+                gaps[kind] = _gap(kind, result)
+            state, reason = gaps[kind]
         rows.append(
             make(
                 name,

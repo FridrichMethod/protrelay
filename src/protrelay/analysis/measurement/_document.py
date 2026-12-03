@@ -51,13 +51,10 @@ def read_measurement_document(source: Path | Mapping | str | bytes) -> list[Meas
     """
     if isinstance(source, Mapping):
         document = dict(source)
-        info = wire.check(document, KIND)
+        wire.check(document, KIND)
     else:
         data = Path(source).read_bytes() if isinstance(source, Path) else source
         document = wire.loads(data, KIND)
-        info = wire.check(document, KIND)
-    if not info.tagged:
-        raise wire.WireError(KIND, info.version, "kind", "a measurement set is explicit")
     return [
         Measurement(
             row["name"],

@@ -20,9 +20,9 @@ def forged(result, flag=False, drop=()):
     )
 
 
-def outcome(selected):
+def outcome(result, selected):
     inputs = {"prediction": "fold", "parent_backbone": selected.artifact.sha256}
-    return ParentOutcome("p", "fold", "pass", {"x": 1.0}, "e-v1", {}, inputs)
+    return ParentOutcome(result.member_id, "fold", "pass", {"x": 1.0}, "e-v1", {}, inputs)
 
 
 def assert_refused_as_native(tmp_path, result):
@@ -33,8 +33,13 @@ def assert_refused_as_native(tmp_path, result):
         backbone_input(selected, tool=result.tool, modes=["raw_native"])
     with pytest.raises(ValueError, match="needs a structure of mode"):
         require_modes(selected, ["raw_native"], step="LigandMPNN")
-    with pytest.raises(ValueError, match="Placeholder structure backbone"):
-        export_backbones([outcome(selected)], {"p": selected}, tmp_path / "export")
+    with pytest.raises(ValueError, match="raw native"):
+        export_backbones(
+            [outcome(result, selected)],
+            {result.member_id: result},
+            tmp_path / "export",
+            role="backbone",
+        )
     assert not (tmp_path / "export").exists()
 
 
@@ -74,8 +79,13 @@ def test_a_boltzgen_backbone_that_is_the_native_file_is_raw_native(tmp_path, pro
     assert backbone_input(selected, tool="boltzgen", modes=["raw_native"])["backbone_modes"] == [
         "raw_native"
     ]
-    exported = export_backbones([outcome(selected)], {"p": selected}, tmp_path / "export")
-    assert exported["p"].sha256 == selected.artifact.sha256
+    exported = export_backbones(
+        [outcome(honest, selected)],
+        {honest.member_id: honest},
+        tmp_path / "export",
+        role="backbone",
+    )
+    assert exported[honest.member_id].sha256 == selected.artifact.sha256
 
 
 def test_contradicting_evidence_is_never_taken_for_raw_native(tmp_path, producers):

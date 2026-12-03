@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from protrelay.contracts import Artifact
+from protrelay.contracts import Artifact, WireError
 from protrelay.pipeline import (
     ParentOutcome,
     read_scores,
@@ -46,7 +46,7 @@ def test_a_score_receipt_is_parsed_from_the_bytes_that_were_verified(tmp_path, m
     assert read_scores(artifact) == [outcome()]
     assert len(opened) == 1
     # A receipt that changed since it was verified is refused, and a bare path is not verified.
-    Path(artifact.path).write_text(json.dumps({"schema_version": 1, "outcomes": []}) + "\n")
+    Path(artifact.path).write_text(json.dumps({"schema_version": 2, "kind": "score_batch", "outcomes": []}) + "\n")
     with pytest.raises(ValueError, match="Content changed for scores"):
         read_scores(artifact)
     assert read_scores(Path(artifact.path)) == []
@@ -95,5 +95,12 @@ def test_a_staged_member_that_changed_is_refused(tmp_path):
 @pytest.mark.parametrize("parent", ["", None, 3])
 def test_a_blank_staged_parent_identity_is_refused(tmp_path, parent):
     with pytest.raises(ValueError, match="Invalid parent identity"):
-        stage_parents({parent: source(tmp_path)}, tmp_path / "bundle")
+        stage_parents({"valid": source(tmp_path), parent: source(tmp_path)}, tmp_path / "bundle")
+    assert not (tmp_path / "bundle").exists()
+
+
+def test_staging_requires_an_artifact_wire_role_before_publication(tmp_path):
+    malformed = source(tmp_path, role=None)
+    with pytest.raises(WireError, match=r"members\.p\.role"):
+        stage_parents({"p": malformed}, tmp_path / "bundle")
     assert not (tmp_path / "bundle").exists()

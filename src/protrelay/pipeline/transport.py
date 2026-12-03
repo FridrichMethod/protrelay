@@ -205,7 +205,6 @@ def read_checkpoint(directory: Path, *, views: Path | None = None) -> tuple[dict
     very bytes of ``return.json`` that were verified. The artifacts point at
     ``objects/<sha256>`` unless ``views`` names a directory: then each is replaced
     by a suffixed view of the same bytes (same role, same digest) that tools can read.
-    A bundle written with the old path names reads the same way.
     """
     from protrelay.execution.checkpoints import object_locator
 

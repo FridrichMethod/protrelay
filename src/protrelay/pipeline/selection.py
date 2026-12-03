@@ -16,7 +16,7 @@ artifacts: each is selected under its own role, kind and mode.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from protrelay.contracts import Artifact, ToolResult
@@ -81,21 +81,6 @@ class Selected:
         return not (self.placeholder_flag is False and self.native_sha256 == self.artifact.sha256)
 
 
-def _native_digest(declaration, artifacts: Iterable[Artifact]) -> str | None:
-    """The digest of the one artifact that the declaration lists as a raw native structure."""
-    if declaration is None:
-        return None
-    digests = set()
-    for artifact in artifacts:
-        try:
-            output, _ = declaration.output(artifact.role)
-        except KeyError:
-            continue
-        if (output.kind, output.mode) == ("structure", "raw_native"):
-            digests.add(artifact.sha256)
-    return digests.pop() if len(digests) == 1 else None
-
-
 def _describe(role, kind, mode, dimensions, alias_format):
     parts = [f"role {role!r}"] if role is not None else []
     if alias_format is not None:
@@ -129,13 +114,14 @@ def select_artifacts(
         raise ValueError(f"Unknown alias direction {alias_direction!r}")
     if isinstance(source, ToolResult):
         artifacts = source.artifacts
-        tool = tool or source.tool
+        if tool is not None and tool != source.tool:
+            raise ValueError("The selected tool differs from the producer of the result")
+        tool = source.tool
         flag = source.metadata.get("sequence_is_placeholder")
         flag = flag if isinstance(flag, bool) else None
     else:
         artifacts, flag = tuple(source), None
     declaration = _declaration(tool)
-    native = _native_digest(declaration, artifacts)
     wanted = {k: str(v) for k, v in dimensions.items()}
     if (kind or mode or wanted or alias_format) and declaration is None:
         raise ValueError(f"Selecting by declared purpose needs a known tool, not {tool!r}")
@@ -153,6 +139,7 @@ def select_artifacts(
                 f"in {alias_format!r} ({alias_direction})"
             ) from None
     found = []
+    native = set()
     for artifact in artifacts:
         output, values = None, {}
         if declaration is not None:
@@ -160,6 +147,8 @@ def select_artifacts(
                 output, values = declaration.output(artifact.role)
             except KeyError:
                 pass
+        if output is not None and (output.kind, output.mode) == ("structure", "raw_native"):
+            native.add(artifact.sha256)
         if designated is not None:
             if output is not designated:
                 continue
@@ -171,7 +160,10 @@ def select_artifacts(
             continue
         if any(values.get(k) != v for k, v in wanted.items()):
             continue
-        found.append(Selected(artifact, output, values, None, flag, native))
+        found.append(Selected(artifact, output, values, placeholder_flag=flag))
+    if len(native) == 1:
+        digest = native.pop()
+        return [replace(entry, native_sha256=digest) for entry in found]
     return found
 
 
@@ -214,14 +206,7 @@ def select_artifact(
         return chosen
     artifacts = source.artifacts if isinstance(source, ToolResult) else source
     path = stage_inputs(artifacts, [chosen.artifact.role])[chosen.artifact.role]
-    return Selected(
-        chosen.artifact,
-        chosen.output,
-        chosen.dimensions,
-        path,
-        chosen.placeholder_flag,
-        chosen.native_sha256,
-    )
+    return replace(chosen, path=path)
 
 
 def declared_roles(tool: str, *, kind: str | None = None, mode: str | None = None) -> list[str]:

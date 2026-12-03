@@ -28,10 +28,10 @@ ROWS = (
 )
 
 
-def test_the_document_is_explicit_version_one_and_round_trips_every_record():
+def test_the_document_is_explicit_version_two_and_round_trips_every_record():
     document = measurement_document(ROWS)
-    assert document["kind"] == "measurement_set" and document["schema_version"] == 1
-    assert wire.check(document, "measurement_set").tagged is True
+    assert document["kind"] == "measurement_set" and document["schema_version"] == 2
+    wire.check(document, "measurement_set")
     text = json.dumps(document, sort_keys=True, allow_nan=False)
     assert read_measurement_document(json.loads(text)) == list(ROWS)
     assert [m.availability for m in read_measurement_document(document)] == [
@@ -64,12 +64,12 @@ def test_building_a_document_does_not_change_its_records_or_alias_them():
 def test_readers_refuse_a_wrong_document():
     good = measurement_document(ROWS)
     untagged = {k: v for k, v in good.items() if k != "kind"}
-    with pytest.raises(wire.WireError, match="explicit"):
+    with pytest.raises(wire.WireError, match="kind"):
         read_measurement_document(untagged)
     for change, match in (
         ({"kind": "score_batch"}, "kind"),
         ({"schema_version": True}, "schema_version"),
-        ({"schema_version": 2}, "schema_version"),
+        ({"schema_version": 1}, "schema_version"),
         ({"measurements": "none"}, "measurements"),
         ({"outcomes": []}, "outcomes"),
     ):
@@ -86,6 +86,12 @@ def test_readers_refuse_a_wrong_document():
     duplicate = '{"kind":"measurement_set","schema_version":1,"schema_version":1,"measurements":[]}'
     with pytest.raises(wire.WireError, match="duplicate"):
         read_measurement_document(duplicate)
+
+
+def test_writer_reports_invalid_measurement_fields_before_emitting_a_document():
+    row = Measurement("rmsd", 1.0, "angstrom", 123, {}, ())
+    with pytest.raises(wire.WireError, match=r"measurements\[0\]\.evaluator"):
+        measurement_document([row])
 
 
 def test_a_record_that_contradicts_its_state_is_refused_on_read():
