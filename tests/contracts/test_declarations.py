@@ -425,17 +425,29 @@ def slot_spec(declaration, target, leaf):
 
 
 def shard_for(label, spec, inputs=()):
-    return {
-        "schema_version": 1,
+    protocol = {"dtype": "fp32"}
+    if label == "opendde":
+        protocol["model_assets"] = sha256(b"fixture model inventory").hexdigest()
+    shard = {
+        "kind": "shard",
+        "schema_version": 2,
         "shard_id": "s",
         "tool": label,
-        "protocol": {"dtype": "fp32"},
+        "protocol": protocol,
         "members": [{"member_id": "m", "spec": spec}],
         "inputs": list(inputs),
         "requirements": {"size": 1, "stageable_sites": ["local"]},
         "timeout": 20,
-        "execution_mode": "validated",
     }
+    if label == "rfd4" and "members" in spec:
+        shard["members"] = [{"member_id": "m"}]
+        shard["unit_spec"] = {
+            **spec,
+            "members": [dict(spec["members"][0], member_id="m")],
+            "batch_size": 1,
+            "seed": 0,
+        }
+    return shard
 
 
 SLOT_CASES = [
@@ -446,7 +458,7 @@ SLOT_CASES = [
 
 
 @pytest.mark.parametrize(("label", "field"), SLOT_CASES)
-def test_every_declared_slot_refuses_an_unbound_locator_and_binds_a_declared_one(label, field):
+def test_every_declared_slot_requires_a_reference_and_follows_its_digest(label, field):
     from protrelay.execution import task_identity
     from protrelay.execution.protocol import input_evidence
 
@@ -459,11 +471,14 @@ def test_every_declared_slot_refuses_an_unbound_locator_and_binds_a_declared_one
     declared = [{"role": "ref", "path": "/staged/ref.dat", "sha256": sha256(data).hexdigest()}]
     by_locator = shard_for(label, slot_spec(declaration, slot, "/staged/ref.dat"), declared)
     by_reference = shard_for(label, slot_spec(declaration, slot, {"$artifact": "ref"}), declared)
-    key = task_identity(by_locator)
-    assert key == task_identity(by_reference)
+    with pytest.raises(ValueError, match="Unbound scientific file input"):
+        task_identity(by_locator)
+    key = task_identity(by_reference)
+    moved = [{**declared[0], "path": "/relocated/ref.dat"}]
+    assert task_identity(by_reference | {"inputs": moved}) == key
     changed = [{**declared[0], "sha256": sha256(b"other").hexdigest()}]
-    assert task_identity(shard_for(label, by_reference["members"][0]["spec"], changed)) != key
-    report = input_evidence(by_locator)
+    assert task_identity(by_reference | {"inputs": changed}) != key
+    report = input_evidence(by_reference)
     assert report["content_verification"] == "declared file slots bound to input digests"
     assert any(row["state"] == "bound" and row["role"] == "ref" for row in report["slots"])
     assert {row["state"] for row in report["slots"]} <= {"bound", "inline"}
@@ -526,7 +541,7 @@ def test_declared_inputs_are_consumed_by_ligandmpnn_and_stability(tmp_path):
 
     assert [s.field for s in tools.declaration("ligandmpnn")] == ["backbone"]
     pdb = tmp_path / "x.pdb"
-    pdb.write_text("END\n")
+    pdb.write_bytes((Path(__file__).parents[1] / "fixtures/handoff/design_clean.pdb").read_bytes())
     inv = ligandmpnn.prepare(
         dict(
             backbone=str(pdb),
@@ -653,7 +668,7 @@ def test_single_file_adapters_read_exactly_their_declared_file(tmp_path, monkeyp
 
     (tmp_path / "in").mkdir()
     pdb = tmp_path / "in" / "x.pdb"
-    pdb.write_text("END\n")
+    pdb.write_bytes((Path(__file__).parents[1] / "fixtures/handoff/design_clean.pdb").read_bytes())
     a3m = tmp_path / "in" / "c.a3m"
     a3m.write_text(">query\nAGT\n")
     cases = {
