@@ -78,8 +78,9 @@ array entry on the same inputs. It adds `evaluator`, `producer`,
 `plddt_definition`, `parameters` (roles, cutoffs, comparison, frame policy,
 interface residues, formula), `inputs` (`confidence_group_digest`) and
 `confidence_source`, which echoes the evidence of the reading: producer, variant,
-model, revision and whether each is `observed`, `declared` or `unknown`
-(`model_basis`, `revision_basis`), layout, pLDDT definition and scale, PAE unit and availability,
+model, revision and where each comes from: `observed` (the checkout revision the worker
+checked), `binding` (the model name the binding declared), `declared` (the caller's
+statement) or `unknown` (`model_basis`, `revision_basis`), layout, pLDDT definition and scale, PAE unit and availability,
 pair ipTM and frame availability, global ipTM and pTM, draw, native rank, result
 state, group digest, addressing and the instance map. The consumer persists
 these fields with its measurement. A pLDDT of definition `native_token` and one

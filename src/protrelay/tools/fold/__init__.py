@@ -66,6 +66,34 @@ def _same_model(tool: str, left: str, right: str) -> bool:
     )
 
 
+def _fixed_models(tool: str) -> list[set[str]]:
+    """The spellings of each model name that the adapter of `tool` fixes.
+
+    A name the caller selects (a specification field, as for Protenix and OpenDDE) is not
+    fixed, so the adapter declaration cannot say which name is right and nothing is listed.
+    """
+    fixed = []
+    for model in declaration(tool).model:
+        if model.kind == "name" and model.fixed is not None:
+            name = model.fixed.format(label=tool)
+            fixed.append(
+                {name}.union(*(set(group) for group in model.equivalents if name in group))
+            )
+    return fixed
+
+
+def _check_recorded_model(tool: str, recorded: str | None) -> None:
+    """Refuse a recorded model name that the adapter of the result tool never runs."""
+    if recorded is None:
+        return
+    for spellings in _fixed_models(tool):
+        if recorded not in spellings:
+            raise ValueError(
+                f"The model {recorded!r} that the worker recorded for this result is not a model "
+                f"of {tool} (it runs {sorted(spellings)})"
+            )
+
+
 def _same_revision(left: str, right: str) -> bool:
     """Equal, or one is an abbreviation (seven or more hexadecimal digits) of the other."""
     short, full = sorted((left.lower(), right.lower()), key=len)
@@ -74,8 +102,12 @@ def _same_revision(left: str, right: str) -> bool:
     )
 
 
-def _resolved(kind, same, declared, recorded) -> tuple[str | None, str]:
-    """The value of a reading and where it comes from; a contradiction is an error."""
+def _resolved(kind, same, declared, recorded, basis) -> tuple[str | None, str]:
+    """The value of a reading and where it comes from; a contradiction is an error.
+
+    `basis` names the source of a recorded value: "observed" for what the worker checked,
+    "binding" for what the binding declared and the worker copied.
+    """
     if recorded is None:
         return declared, "unknown" if declared is None else "declared"
     if declared is not None and not same(declared, recorded):
@@ -83,7 +115,7 @@ def _resolved(kind, same, declared, recorded) -> tuple[str | None, str]:
             f"The declared {kind} {declared!r} contradicts the {kind} {recorded!r} that the "
             "worker recorded for this result"
         )
-    return recorded, "observed"
+    return recorded, basis
 
 
 def read_confidence(
@@ -102,11 +134,14 @@ def read_confidence(
     select files. `instances` is the trusted molecular instance map and must agree
     with the molecule the result was prepared for. `variant`, when given, must be
     the adapter label of the result (for example "esmfold2-full"). The model name and
-    the source revision are read from the record of the worker, `execution.source.model_name`
-    and `execution.source_revision`, and are "observed" in the reading. A `model` or
-    `revision` the caller supplies is "declared"; it is used when the result carries no
-    record, and a value that contradicts the record is an error (an adapter label and its
-    registry name are one model, an abbreviated revision is the same revision).
+    the source revision are read from the record of the worker. `execution.source.model_name`
+    is the binding's declaration of its model, copied into the record, so its basis is
+    "binding"; `execution.source_revision` is the checkout HEAD that the worker observed, so
+    its basis is "observed". A recorded model name that the adapter of `result.tool` fixes
+    to another model is an error. A `model` or `revision` the caller supplies is
+    "declared"; it is used when the result carries no record, and a value that contradicts
+    the record is an error (an adapter label and its registry name are one model, an
+    abbreviated revision is the same revision).
 
     Validation order: result and draw state, SHA-256 of every file of the draw, then
     the native decoder with its token, chain and axis maps, then role labels against
@@ -141,10 +176,13 @@ def read_confidence(
     key_of = {instance: key for key, instance in keys.items()}
     native = replace(native, tokens=[{**t, "role": key_of[t["chain"]]} for t in native.tokens])
     recorded_model, recorded_revision = _recorded(result)
+    _check_recorded_model(result.tool, recorded_model)
     model, model_basis = _resolved(
-        "model", lambda a, b: _same_model(result.tool, a, b), model, recorded_model
+        "model", lambda a, b: _same_model(result.tool, a, b), model, recorded_model, "binding"
     )
-    revision, revision_basis = _resolved("revision", _same_revision, revision, recorded_revision)
+    revision, revision_basis = _resolved(
+        "revision", _same_revision, revision, recorded_revision, "observed"
+    )
     reading = describe_confidence(
         native,
         producer=result.tool.partition("-")[0],

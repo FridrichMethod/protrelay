@@ -89,12 +89,20 @@ rank. `instances` is the trusted molecular instance
 map, either the `Molecule` or `{instance_id: role}`, and must equal the
 molecule the result was prepared for. `variant`, when given, must equal
 `result.tool`, for example `esmfold2-full`. The model name and the source revision are
-read from the record the worker wrote for the run, `execution.source.model_name` and
-`execution.source_revision` of `result.metadata`. A `model` or `revision` that the caller
-supplies is a declaration: it is used when the result carries no record, and a value that
-contradicts the record raises `ValueError`. An adapter label and its registry name (for
-example `esmfold2-fast` and `biohub/ESMFold2-Fast`) are one model, and an abbreviated
-revision of seven or more hexadecimal digits is the same revision as the full one.
+read from the record the worker wrote for the run. `execution.source.model_name` is the
+binding's declaration of its model, copied into the record, so it is not an observation
+(basis `binding`); `execution.source_revision` is the checkout HEAD that the worker
+observed (basis `observed`). A recorded model name that the adapter of `result.tool` fixes
+to another model, by the `fixed` value of its model declaration and the spellings that it
+groups, raises `ValueError`: an `esmfold2-full` result does not read with the name of
+`esmfold2-fast` or of another tool's model. A model that the caller selects in the
+specification (Protenix, OpenDDE) is not fixed by the adapter, so its recorded name is read
+as written. A `model` or `revision` that the caller supplies is a declaration: it is used
+when the result carries no record, and a value that contradicts the record raises
+`ValueError`. An adapter label and its registry name (for example `esmfold2-fast` and
+`biohub/ESMFold2-Fast`) are one model, and an abbreviated revision of seven or more
+hexadecimal digits is the same revision as the full one; the model keeps the spelling of the
+record.
 
 The read validates, in order: the result is not rejected and the chosen draw is
 `complete`; the SHA-256 of every file of the draw; the native decoder with its
@@ -116,7 +124,7 @@ The returned `ConfidenceReading` holds the decoded `NativeConfidence` as
 | `draw`, `native_rank`, `result_state`, `group_digest` | Draw identity, the result state, and a digest of the draw's role-to-SHA-256 map. |
 | `addressing`, `instances` | `role` when roles are unique; `instance` when a role repeats. `native.tokens[i]["role"]` then holds the instance ID. |
 | `model`, `revision` | The value the worker recorded, else the value the caller declared, else `None`. A declaration that agrees with the record reads as the recorded spelling. |
-| `model_basis`, `revision_basis` | `observed` (the worker's record), `declared` (the caller's statement without a record) or `unknown`. `describe_confidence` marks a supplied value `declared`. |
+| `model_basis`, `revision_basis` | `observed` (the checkout revision that the worker checked), `binding` (the model name that the binding declared and the worker recorded), `declared` (the caller's statement without a record) or `unknown`. `describe_confidence` marks a supplied value `declared`. |
 
 Availability takes three values. `present`: values were read and validated.
 `absent`: the layout defines the quantity but the native files lack it, such as

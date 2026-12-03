@@ -131,9 +131,11 @@ PRESENT = "present"
 ABSENT = "absent"
 UNAVAILABLE = "unavailable"
 UNKNOWN = "unknown"
-# Where a model name or a revision of a reading comes from: the record the worker wrote for
-# the run, the caller's statement, or nowhere.
+# Where a model name or a revision of a reading comes from: what the worker observed of the
+# run (the checkout HEAD), what the binding declared and the worker recorded (the model
+# name), the caller's statement, or nowhere.
 OBSERVED = "observed"
+BINDING = "binding"
 DECLARED = "declared"
 
 # What each native layout reports as pLDDT per token. A native token value is the
@@ -162,8 +164,9 @@ class ConfidenceReading:
     does not establish is the string "unknown" (or None for optional identifiers).
 
     `model_basis` and `revision_basis` say where `model` and `revision` come from:
-    "observed" for the record of the worker, "declared" for a value the caller stated
-    without such a record, "unknown" when there is none.
+    "observed" for what the worker checked (the checkout revision), "binding" for the
+    declaration of the binding that the worker recorded (the model name), "declared" for a
+    value the caller stated without such a record, "unknown" when there is none.
     """
 
     native: NativeConfidence

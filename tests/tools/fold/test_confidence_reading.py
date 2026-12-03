@@ -825,3 +825,41 @@ def test_native_chains_must_be_exactly_the_requested_instances():
     for chains in (("A",), ("A", "B", "C"), ("A", "C"), ("C", "D")):
         with pytest.raises(ValueError, match="chain instances differ"):
             _request.validate_instances(native_tokens(*chains), molecule)
+
+
+def with_record(result, model=None, revision=None):
+    """The result with the record a worker writes of the run: binding source and checkout."""
+    execution = {"source": {} if model is None else {"model_name": model}}
+    if revision is not None:
+        execution["source_revision"] = revision
+    return ToolResult(
+        result.member_id,
+        result.tool,
+        result.state,
+        result.artifacts,
+        {**result.metadata, "execution": execution},
+    )
+
+
+def test_a_boltz_record_names_the_boltz_model_and_no_other(tmp_path):
+    molecule, inv = boltz_group(tmp_path, [0])
+    result = boltz.collect(inv, "m")
+    reading = read_confidence(with_record(result, "boltz2_conf", "a" * 40), 0, instances=molecule)
+    assert (reading.model, reading.model_basis) == ("boltz2_conf", "binding")
+    assert (reading.revision, reading.revision_basis) == ("a" * 40, "observed")
+    for model in ("biohub/ESMFold2", "esmfold2-fast", "opendde_v1", "boltz"):
+        with pytest.raises(ValueError, match=rf"model {model!r}.*not a model of boltz"):
+            read_confidence(with_record(result, model), 0, instances=molecule)
+
+
+@pytest.mark.parametrize("adapter", [protenix, opendde], ids=["protenix", "opendde"])
+def test_a_model_that_the_caller_selects_is_not_cross_checked_against_the_adapter(
+    tmp_path, adapter
+):
+    # The model name of these adapters is a specification field, so the declaration of the
+    # adapter cannot tell which name is right; the record is read as the binding wrote it.
+    molecule = two_proteins()
+    result = adapter.collect(protenix_group(adapter, tmp_path, molecule), "m")
+    for model in ("protenix-v2", "opendde_v1", "a-model-the-adapter-never-heard-of"):
+        reading = read_confidence(with_record(result, model), 0, instances=molecule)
+        assert (reading.model, reading.model_basis) == (model, "binding")

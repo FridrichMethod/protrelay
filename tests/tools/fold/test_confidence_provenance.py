@@ -1,5 +1,8 @@
 """The model and revision of a confidence reading come from the worker's record, not a guess.
 
+The model name is the binding's declaration, copied into the record (basis "binding"); the revision
+is the checkout HEAD the worker observed (basis "observed"). A caller's value is "declared".
+
 Fixture evidence: the shard worker runs with a CPU stand-in for the native launch, which writes
 the native files of an ESMFold2 draw and returns the provenance a launch records. No model ran.
 """
@@ -136,7 +139,7 @@ def test_the_model_and_revision_recorded_by_the_worker_are_read_by_default(tmp_p
     assert result.metadata["execution"]["source_revision"] == SHA
     reading = read_confidence(result, 0, instances=MOLECULE)
     assert (reading.model, reading.revision) == (MODEL, SHA)
-    assert (reading.model_basis, reading.revision_basis) == ("observed", "observed")
+    assert (reading.model_basis, reading.revision_basis) == ("binding", "observed")
 
 
 def test_a_reading_without_a_record_keeps_what_the_caller_declared(tmp_path, monkeypatch):
@@ -153,16 +156,18 @@ def test_a_reading_without_a_record_keeps_what_the_caller_declared(tmp_path, mon
     assert (mixed.revision, mixed.revision_basis) == (SHA, "observed")
 
 
-def test_a_declaration_that_agrees_with_the_record_is_observed(tmp_path, monkeypatch):
+def test_a_declaration_that_agrees_with_the_record_keeps_the_basis_of_the_record(
+    tmp_path, monkeypatch
+):
     result = worker_result(tmp_path, monkeypatch, recorded())
     same = read_confidence(result, 0, instances=MOLECULE, model=MODEL, revision=SHA)
     assert (same.model, same.revision) == (MODEL, SHA)
-    assert (same.model_basis, same.revision_basis) == ("observed", "observed")
+    assert (same.model_basis, same.revision_basis) == ("binding", "observed")
     # The adapter label and the registry name spell one model; a short revision names the
     # same checkout.
     label = read_confidence(result, 0, instances=MOLECULE, model="esmfold2-fast", revision=SHA[:12])
     assert (label.model, label.revision) == (MODEL, SHA)
-    assert (label.model_basis, label.revision_basis) == ("observed", "observed")
+    assert (label.model_basis, label.revision_basis) == ("binding", "observed")
 
 
 @pytest.mark.parametrize(
@@ -194,11 +199,18 @@ def test_a_record_that_names_no_usable_value_does_not_decide(tmp_path, monkeypat
 
 def test_the_basis_reaches_the_metrics_and_the_measurement_records(tmp_path, monkeypatch):
     result = worker_result(tmp_path, monkeypatch, recorded())
-    observed = read_confidence(result, 0, instances=MOLECULE)
+    recorded_reading = read_confidence(result, 0, instances=MOLECULE)
     declared = replace(
-        observed, model_basis="declared", revision_basis="declared", model="m-x", revision="r-1"
+        recorded_reading,
+        model_basis="declared",
+        revision_basis="declared",
+        model="m-x",
+        revision="r-1",
     )
-    for reading, model, basis in ((observed, MODEL, "observed"), (declared, "m-x", "declared")):
+    for reading, model, model_basis, revision_basis in (
+        (recorded_reading, MODEL, "binding", "observed"),
+        (declared, "m-x", "declared", "declared"),
+    ):
         metrics = confidence_metrics_from_reading(
             reading,
             binder_role="binder",
@@ -209,13 +221,13 @@ def test_the_basis_reaches_the_metrics_and_the_measurement_records(tmp_path, mon
         source = metrics["confidence_source"]
         assert (source["model"], source["model_basis"], source["revision_basis"]) == (
             model,
-            basis,
-            basis,
+            model_basis,
+            revision_basis,
         )
         for row in project_confidence(metrics):
             assert row.parameters["model"] == model
-            assert row.parameters["model_basis"] == basis
-            assert row.parameters["revision_basis"] == basis
+            assert row.parameters["model_basis"] == model_basis
+            assert row.parameters["revision_basis"] == revision_basis
 
 
 def test_describing_a_native_object_names_a_supplied_model_as_declared(tmp_path, monkeypatch):
@@ -226,3 +238,45 @@ def test_describing_a_native_object_names_a_supplied_model_as_declared(tmp_path,
     named = describe_confidence(native, model="m-x", revision="r-1")
     assert (named.model_basis, named.revision_basis) == ("declared", "declared")
     assert asdict(named)["model"] == "m-x"
+
+
+@pytest.mark.parametrize(
+    ("tool", "accepted", "refused"),
+    [
+        (
+            "esmfold2-fast",
+            ["esmfold2-fast", "biohub/ESMFold2-Fast"],
+            ["biohub/ESMFold2", "esmfold2-full", "boltz2_conf", "opendde_v1", "other"],
+        ),
+        (
+            "esmfold2-full",
+            ["esmfold2-full", "biohub/ESMFold2"],
+            ["biohub/ESMFold2-Fast", "esmfold2-fast", "boltz2_conf", "protenix-v2"],
+        ),
+    ],
+)
+def test_a_recorded_model_must_be_a_model_of_the_tool_of_the_result(
+    tmp_path, monkeypatch, tool, accepted, refused
+):
+    for index, model in enumerate(accepted):
+        result = worker_result(tmp_path / f"ok{index}", monkeypatch, recorded(model), tool=tool)
+        reading = read_confidence(result, 0, instances=MOLECULE)
+        # The recorded spelling is kept; the binding may name the label or the registry name.
+        assert (reading.variant, reading.model, reading.model_basis) == (tool, model, "binding")
+    for index, model in enumerate(refused):
+        result = worker_result(tmp_path / f"no{index}", monkeypatch, recorded(model), tool=tool)
+        assert result.state == "complete"
+        with pytest.raises(ValueError, match=rf"model {model!r}.*not a model of {tool}"):
+            read_confidence(result, 0, instances=MOLECULE)
+        # Neither a matching declaration nor the typed entry reads around the contradiction.
+        with pytest.raises(ValueError, match="not a model of"):
+            read_confidence(result, 0, instances=MOLECULE, model=model)
+        with pytest.raises(ValueError, match="not a model of"):
+            read_confidence(result, 0, instances=MOLECULE, variant=tool)
+
+
+def test_a_record_without_a_model_is_not_refused_by_the_tool_declaration(tmp_path, monkeypatch):
+    result = worker_result(tmp_path, monkeypatch, recorded(model=None), tool="esmfold2-full")
+    reading = read_confidence(result, 0, instances=MOLECULE)
+    assert (reading.model, reading.model_basis) == (None, "unknown")
+    assert (reading.revision, reading.revision_basis) == (SHA, "observed")
