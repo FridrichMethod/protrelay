@@ -283,6 +283,43 @@ def mask_from_request(settings: Mapping[str, Any]) -> Mask | None:
     )
 
 
+def request_chains(settings: Mapping[str, Any]) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """The FASTA chain order and the designed chains of a PDB call, or None when unknown.
+
+    The chain order is read from the input PDB, which must be at hand with the digest
+    `prepare` recorded and must be readable; the designed chains come from the request. A call
+    whose input is gone or changed leaves the answer open: it is a check, not a requirement.
+    """
+    resident = settings.get("resident")
+    request = resident.get("request") if isinstance(resident, Mapping) else None
+    if not isinstance(request, Mapping) or not request.get("input"):
+        return None
+    path = Path(request["input"])
+    if not path.is_file() or file_digest(path) != settings.get("backbone_sha256"):
+        return None
+    try:
+        sequences = read_numbering(path)[1]
+    except ValueError:
+        return None
+    designed = tuple(str(request["chains_to_design"]).split(","))
+    return tuple(sorted(chain for chain, _ in sequences)), designed
+
+
+def whole_chain_mask(
+    layout: tuple[tuple[str, ...], tuple[str, ...]], native_text: str
+) -> Mask | None:
+    """A mask that compares whole chains and places no residue, from `request_chains`.
+
+    The native sequences are those of the FASTA's own native record `native_text`, so it need
+    not spell the input PDB; None when it has another number of chains than the PDB.
+    """
+    order, designed = layout
+    parts = native_text.split(":")
+    if len(parts) != len(order):
+        return None
+    return Mask(order, tuple(zip(order, parts, strict=True)), designed, ())
+
+
 def as_statement(fixed: FixedPositions) -> dict[str, list[list[Any]]]:
     """`fixed` as the JSON-compatible `fixed_positions` a collected result carries."""
     return {chain: [[index, label] for index, label in pairs] for chain, pairs in fixed}

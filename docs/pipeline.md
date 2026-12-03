@@ -428,7 +428,12 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
 that is not released, a chain that is not designed, or a native record that differs from
 the structure's sequence (a call with a record) returns a `failed` result whose reason has
 the same text. A PDB call is placed from the input PDB, whose digest must be the one
-`prepare` recorded, and is checked only when the native record spells that PDB's sequence.
+`prepare` recorded, and its positions are checked only when the native record spells that
+PDB's sequence. A chain that is not designed is compared whole with the native record of
+the FASTA, with or without residue selectors and whether or not that record spells the PDB:
+the chain order comes from the input PDB (at hand, with the recorded digest), so a PDB call
+whose input file is gone or changed, or whose native record has another number of chains
+than the PDB, leaves the chains unchecked at `collect` and `sequence_view` is the check.
 The sequence is the one LigandMPNN reads, so a residue ProDy does not select (UNK, HYP, PCA,
 ORN, DAL, and so on) is not a position on either route. A native record that does not spell
 the PDB (a foreign FASTA, or a ProDy newer than 2.4.1, which also selects `ARN ASH GLH HISD

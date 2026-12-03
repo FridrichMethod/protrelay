@@ -143,7 +143,7 @@ def test_collect_publishes_the_record_for_cif_calls_only(tmp_path):
     plain = prepare(tmp_path, "design_clean.pdb", workdir="plain")
     fasta = Path(plain.expected["sequences"])
     fasta.parent.mkdir(parents=True)
-    fasta.write_text(">design_clean, seed=12\nAGS:AGS\n>design_clean, id=1, seed=12\nAGS:ASS\n")
+    fasta.write_text(">design_clean, seed=12\nAGS:AGS\n>design_clean, id=1, seed=12\nASS:AGS\n")
     result = ligandmpnn.collect(plain, "m")
     assert [a.role for a in result.artifacts] == ["sequences"]
     assert set(result.metadata) == {"draws", "groups", "backbone_sha256"}

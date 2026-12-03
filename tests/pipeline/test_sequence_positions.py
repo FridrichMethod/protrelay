@@ -169,6 +169,58 @@ def test_a_fixed_chain_that_a_draw_changes_is_refused_at_collect(tmp_path, selec
     assert call.collect("AAAA").state == "complete"
 
 
+@pytest.mark.parametrize("selectors", [{}, {"fixed_residues": ["A1"]}])
+def test_a_pdb_call_compares_the_chains_it_does_not_design_whole(tmp_path, selection, selectors):
+    """design_clean.pdb holds A (designed) and B: with or without selectors B stays native."""
+    invocation = selection.prepare(tmp_path, "design_clean.pdb", plan=ONE, **selectors)
+    view = {"chain_order": ["A", "B"], "designed_chains": ["A"]}
+    refused(
+        selection.collect(invocation, "AGS:AGS", [["AGS:ASS"]], temperature=0.1),
+        "fixed chain B differs from the native record",
+    )
+    refused(
+        selection.collect(invocation, "AGS:AGS", [["AGS:AG"]], temperature=0.1),
+        "chain B length differs from the native record",
+    )
+    ok = selection.collect(invocation, "AGS:AGS", [["ASS:AGS"]], temperature=0.1)
+    assert ok.state == "complete", ok.metadata
+    assert sequence_view(ok, **view).draws[0].sequences == {"A": "ASS", "B": "AGS"}
+    # the same draw in a FASTA that collect did not see is refused by the view as well
+    forged = selection.reregister(
+        ok,
+        tmp_path,
+        {"sequences": selection.fasta_text("AGS:AGS", ["AGS:ASS"], temperature=0.1, seed=111)},
+    )
+    forged = dataclasses.replace(forged, metadata={**forged.metadata, "draws": ["AGS:ASS"]})
+    with pytest.raises(ValueError, match="fixed chain B"):
+        sequence_view(forged, **view)
+
+
+def test_the_whole_chain_comparison_leaves_a_record_that_is_not_the_pdb_to_the_stand_ins(
+    tmp_path, selection
+):
+    """The native record is the reference, not the PDB: a stand-in with the PDB's chain count."""
+    invocation = selection.prepare(tmp_path, "design_clean.pdb", plan=ONE)
+    result = selection.collect(invocation, "WWWW:KK", [["AGSS:KK"]], temperature=0.1)
+    assert result.state == "complete", result.metadata
+    refused(
+        selection.collect(invocation, "WWWW:KK", [["AGSS:KA"]], temperature=0.1),
+        "fixed chain B differs from the native record",
+    )
+    # another number of chains than the PDB holds cannot be mapped to chains: left unchecked
+    assert selection.collect(invocation, "AGSS", [["GGSS"]], temperature=0.1).state == "complete"
+
+
+def test_a_pdb_call_without_its_input_at_hand_compares_nothing_whole(tmp_path, selection):
+    path = selection.write_pdb(
+        tmp_path / "two.pdb", [("A", 1, "", "GLY"), ("A", 2, "", "GLY"), ("B", 1, "", "GLY")]
+    )
+    invocation = selection.prepare(tmp_path, str(path), plan=ONE)
+    path.unlink()
+    result = selection.collect(invocation, "GG:G", [["GG:A"]], temperature=0.1)
+    assert result.state == "complete", result.metadata
+
+
 def test_the_numbering_of_multi_character_chains_names_the_source_residue(tmp_path, selection):
     call = {
         "chains": ("AA",),

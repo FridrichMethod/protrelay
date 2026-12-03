@@ -10,7 +10,13 @@ from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_dig
 from ._fasta import check_temperature, header_fields, native_seed, plan_entry
 from ._handoff import HandoffRecord as HandoffRecord
 from ._handoff import check_suffix, prepare_backbone, read_conversion, recorded_artifact
-from ._positions import as_statement, mask_from_record, mask_from_request
+from ._positions import (
+    as_statement,
+    mask_from_record,
+    mask_from_request,
+    request_chains,
+    whole_chain_mask,
+)
 
 __all__ = ["ADAPTER_API", "HandoffRecord", "collect", "prepare", "read_conversion"]
 
@@ -230,11 +236,17 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
             mask = mask_from_request(invocation.settings)
             if mask is not None and not all(mask.matches_native(rows[1]) for _, rows in texts):
                 mask = None
-        if mask is not None:
-            for name, lines in texts:
+        # Without positions (a call without residue selectors, or a native record that does
+        # not spell the PDB) the designed chains are still the only ones a draw may change, as
+        # `sequence_view` holds it: the other chains are compared whole with the native record.
+        layout = request_chains(invocation.settings) if mask is None else None
+        for name, lines in texts:
+            if mask is not None:
                 mask.check_native(lines[1], f"{name} native record")
+            checked = mask if layout is None else whole_chain_mask(layout, lines[1])
+            if checked is not None:
                 for i in range(2, len(lines), 2):
-                    mask.check(lines[i + 1], f"{name} record {i // 2}")
+                    checked.check(lines[i + 1], f"{name} record {i // 2}")
     except FileNotFoundError as error:
         return ToolResult(
             member_id, invocation.tool, "missing", metadata={"reason": str(error)}
