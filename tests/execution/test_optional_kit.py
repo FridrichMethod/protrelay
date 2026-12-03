@@ -12,7 +12,7 @@ import sys
 
 class NoKit:
     def find_spec(self, fullname, path, target=None):
-        if fullname in ("protrelay.integrations.sherlock_kit", "protrelay.execution.slurm"):
+        if fullname == "protrelay.integrations.sherlock_kit":
             raise AssertionError(f"Default CLI imported {fullname}")
 
 sys.meta_path.insert(0, NoKit())
@@ -46,12 +46,13 @@ def test_worker_checkpoints_and_replays_without_kit(tmp_path):
     python.symlink_to(sys.executable)
     checkpoint = tmp_path / "checkpoint"
     shard = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": "msa",
         "attempt": "first",
         "tool": "colabfold",
         "binding": {"kind": "executable", "entrypoint": str(python)},
-        "protocol": {"dtype": "cpu"},
+        "protocol": {"mode": "query-only"},
         "members": [
             {
                 "member_id": "member",

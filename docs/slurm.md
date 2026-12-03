@@ -47,12 +47,8 @@ request through `shk submit --dry-run`.
 protrelay sherlock-kit dry-run deployment/sherlock/profile.json --shk /path/to/shk
 ```
 
-Both `protrelay slurm dry-run FILE` and
-`python -m protrelay.execution.slurm dry-run FILE` accept the same
-`--shk` option. Use `--project-dir DIR` to override `kit_project`.
-To migrate a bare `sherlock` or `marlowe` argument, replace it with the path
-to your copy of `profile.json`. Replace `SiteProfile.example(site)` with
-`SiteProfile.load(Path("deployment") / site / "profile.json")`.
+Use `--project-dir DIR` to override `kit_project`. In Python load the
+same profile with `SiteProfile.load(path)`.
 
 Read the bound Kit's `shk --site SITE rules workstation` before site work. For
 Sherlock, verify the user's existing master with the project Kit's doctor, then
@@ -80,10 +76,7 @@ client = KitClient(profile, "/path/to/shk")
 `submit` and `status`, the batched `status_many`, and `collect`, which refuses until the
 backend has a `ReturnLocation` (or the campaign passes a collector). It depends on
 `protrelay.contracts.attempts` and is the Kit implementation behind
-`protrelay.integrations.sherlock_kit`. The modules of `protrelay.execution.slurm` and
-`python -m protrelay.execution.slurm` remain as compatibility imports of the same objects.
-The worker and the coordinator do not import either package, so a workstation or allocation
-without Kit never loads them.
+`protrelay.integrations.sherlock_kit`. The worker and local coordinator run independently of Kit.
 
 1. Call `client.capacity(job)` to read the union of configured partitions
    for the job shape.
@@ -94,7 +87,11 @@ without Kit never loads them.
    `Assignment`. Call `stage_workers(client, assignment, remote_inputs=...,
    remote_outputs=..., local_scratch=...)` with existing input and local scratch
    roots. It verifies registered inputs, translates artifact locators, checks
-   task identity and pushes one attempt-scoped tree through Kit. The returned
+   task identity and pushes one attempt-scoped tree through Kit. For native
+   documents with relative file references, staging preserves the declared files'
+   relative layout and checks the assembled bundle before transfer. A literal
+   path that cannot resolve in the bundle is rejected. An inline specification
+   can address the same input by artifact role. The returned
    `StagedWorkers` contains the remote manifests, output paths and input digest.
    Pass `returns=location, roles=["backbone"]` for a selected native
    return, or `roles=[], requires_score=True` with that location for on-site scoring.

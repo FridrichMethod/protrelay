@@ -8,7 +8,6 @@ import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Never
 
 
 @dataclass(frozen=True)
@@ -36,17 +35,6 @@ class SiteProfile:
             billed=data["billed"],
             requeue=data["requeue"],
             runtime_bindings=(path.parent / data["runtime_bindings"]).resolve(),
-        )
-
-    @classmethod
-    def example(cls, site: str, **kwargs) -> Never:
-        """Direct callers of the packaged examples to a project-owned profile."""
-        if site not in ("marlowe", "sherlock"):
-            raise ValueError(f"No example profile for {site}")
-        raise ValueError(
-            f"Copy examples/sherlock-kit/{site}/ from the ProtRelay source repository. "
-            "Load your copy with SiteProfile.load(Path('/path/to/profile.json')) or run "
-            "protrelay sherlock-kit dry-run /path/to/profile.json --shk /path/to/shk."
         )
 
 

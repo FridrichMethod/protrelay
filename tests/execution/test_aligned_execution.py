@@ -257,9 +257,8 @@ def test_rfd4_precision_mismatch_is_caught_by_the_validated_check(tmp_path):
 
 def recovered_row(tmp_path, monkeypatch, *, observed):
     """Recover a prepared BioEmu2 member whose collector reports one nested precision."""
-    from dataclasses import asdict
-
     from protrelay.execution import partial_return
+    from protrelay.execution.worker import _prepared_record, task_identity
 
     module = SimpleNamespace(
         collect=lambda inv, member: ToolResult(
@@ -301,7 +300,8 @@ def recovered_row(tmp_path, monkeypatch, *, observed):
     }
     write_json(directory / "request.json", shard)
     invocation = NativeInvocation("bioemu2", (), str(tmp_path))
-    write_json(directory / "prepared" / "m.json", asdict(invocation))
+    record = _prepared_record(invocation, "a", task_identity(shard), "m")
+    write_json(directory / "prepared" / "m.json", record)
     (row,) = partial_return(directory)["results"]
     return row
 

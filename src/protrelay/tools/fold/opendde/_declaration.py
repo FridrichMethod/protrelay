@@ -1,13 +1,13 @@
 """Declared inputs, model, settings, observations and emitted roles of the OpenDDE adapter."""
 
 from protrelay.contracts.roles import (
+    UNSET,
     Declaration,
     FileSlot,
     Misplaced,
     ModelField,
     ObservedField,
     OutputRole,
-    UNSET,
     per_draw,
 )
 
@@ -28,12 +28,12 @@ DECLARATION = Declaration(
         FileSlot("msa.*.paired", "alignment", (".a3m",), optional=True),
         FileSlot("msa.*.unpaired", "alignment", (".a3m",), optional=True),
     ),
-    # The model comes from the runtime map, or from the only model of the selected revision.
+    # The model comes from the runtime map, or from the first model of the selected revision.
     model=(
         ModelField(applied=("resident.request.model.name",), spec=("runtime.model_name",)),
         ModelField(
             "revision",
-            applied=("resident.request.runtime.source_sha",),
+            applied=("resident.request.model.source_sha",),
             spec=("runtime.source_sha",),
         ),
     ),
@@ -55,5 +55,10 @@ DECLARATION = Declaration(
         ObservedField("guided", "resident", "metrics.guidance"),
     ),
     outputs=OUTPUTS,
-    misplaced=(Misplaced("constraints", "constraint"),),
+    misplaced=(
+        Misplaced("constraints", "constraint"),
+        Misplaced("model", "runtime.model_name"),
+        Misplaced("model_name", "runtime.model_name"),
+        Misplaced("source_sha", "runtime.source_sha"),
+    ),
 )

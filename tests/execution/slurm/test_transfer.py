@@ -94,7 +94,8 @@ def test_terminal_partial_array_joins_compact_artifacts_on_separate_roots(tmp_pa
         ("first", "second", "unfinished"),
     )
     head = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "worker_result",
         "shard_id": "s",
         "task_id": "task",
         "attempt": "a-token",

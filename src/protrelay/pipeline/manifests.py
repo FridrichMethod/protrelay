@@ -119,23 +119,20 @@ class ResultStore:
             "prediction_id": prediction_id,
         }
         result_id = identity(key)
-        manifest = {
-            "schema_version": 1,
+        manifest = wire.tag({
             **key,
             "state": result.state,
             "artifacts": [asdict(asset) for asset in result.artifacts],
             "metadata": result.metadata,
             "attempt_id": attempt_id,
-        }
+        }, "result_manifest")
+        wire.check(manifest, "result_manifest")
         encoded = json.dumps(manifest, allow_nan=False, sort_keys=True)
-        # Paths and execution diagnostics can differ on a second host.
-        scientific_metadata = {k: v for k, v in result.metadata.items() if k != "execution"}
-        content = identity(
-            [
-                result.state,
-                sorted((a.role, a.sha256) for a in result.artifacts),
-                scientific_metadata,
-            ]
+        attempt_content = result.content_identity()
+        content = (
+            result.content_identity(include_execution=False)
+            if "execution" in result.metadata
+            else attempt_content
         )
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -145,7 +142,7 @@ class ResultStore:
             old_attempt = db.execute(
                 "SELECT content FROM attempt WHERE id=? AND attempt_id=?", (result_id, attempt_id)
             ).fetchone()
-            if old_attempt and old_attempt[0] != content:
+            if old_attempt and old_attempt[0] != attempt_content:
                 raise ValueError("Conflicting evidence for a recorded member attempt")
             terminal = {"complete", "rejected"}
             if (
@@ -166,7 +163,7 @@ class ResultStore:
                 )
             db.execute(
                 "INSERT OR IGNORE INTO attempt VALUES (?,?,?,?)",
-                (result_id, attempt_id, content, encoded),
+                (result_id, attempt_id, attempt_content, encoded),
             )
             db.executemany(
                 "INSERT OR IGNORE INTO parent VALUES (?,?)",
@@ -195,21 +192,3 @@ class ResultStore:
                 )
             ]
         return manifest
-
-    def view(self, result_id: str) -> dict:
-        """The stored manifest in its explicit form, computed when it is read.
-
-        The result carries ``kind`` and ``schema_version`` whether or not the stored row has a
-        tag, and a ``wire`` member that reports the stored form. Nothing is written back, so
-        the rows of a database written with the legacy writer, the content digests and the conflict
-        rules stay as they are.
-        """
-        manifest = self.manifest(result_id)
-        stored = wire.check(manifest, "result_manifest")
-        return wire.tag(manifest, "result_manifest") | {
-            "wire": {
-                "kind": stored.kind,
-                "version": stored.version,
-                "stored_tagged": stored.tagged,
-            }
-        }

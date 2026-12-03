@@ -21,7 +21,7 @@ entry points and a researcher can start at any of them.
 ```python
 from pathlib import Path
 from protrelay.contracts import Artifact, Component, Molecule
-from protrelay.pipeline import prediction_id, stage_inputs
+from protrelay.pipeline import prediction_id, sequence_view, stage_inputs
 from protrelay.tools.sequence import ligandmpnn
 from protrelay.tools.fold import opendde
 
@@ -37,7 +37,8 @@ prepared = ligandmpnn.prepare({
 designed = ligandmpnn.collect(prepared, "sequence-draw")
 if designed.state != "complete":
     raise ValueError(designed.metadata)
-apo = Molecule((Component("A", "protein", designed.metadata["draws"][0], "enzyme"),))
+sequence = sequence_view(designed).draw(0, 1).sequences["A"]
+apo = Molecule((Component("A", "protein", sequence, "enzyme"),))
 settings = {"dtype": "fp32", "samples_per_seed": 1}
 fold = opendde.prepare({"molecule": apo.to_dict(), "name": "apo", "seed": 7,
                        "settings": settings}, Path("fold"))
@@ -57,8 +58,7 @@ identical protein or ligand keep separate IDs and can share a logical role.
 observation through JSON. Represent a missing observation with `value=None`. A role is a
 non-empty string, `instances` name registered instances (an iterator is read once, so the
 instances written are the instances checked) and a value is a finite number or `None`. The
-writer applies `read_observation_summary` to the document it builds, in the untagged and the
-explicit form alike, and raises `ValueError` for anything that reader would refuse: a role that
+writer applies `read_observation_summary` to the document it builds and raises `ValueError` for anything that reader would refuse: a role that
 is not a string, a boolean, a string, a non-finite number or an integer outside the float range.
 A numpy scalar other than `float64` or a `Decimal` is refused with its type named; convert it
 with `float()`. What the writer returns therefore always reads back. The returned object counts
@@ -255,7 +255,7 @@ Specification entries of `ligandmpnn.prepare`:
 
 | Key | Meaning |
 | --- | --- |
-| `backbone` | A `.pdb`, `.cif` or `.mmcif` file. A PDB file is used as supplied and never rewritten; `prepare` reads it only when the call states `fixed_residues` or `redesigned_residues`, to refuse selectors that cannot be placed (see [Sequence view](#sequence-view-of-the-designed-draws)). The request, settings and artifacts of the call stay as they are for PDB input. An mmCIF file is converted into `<workdir>/backbone/<stem>.pdb`, and the native FASTA is named after that stem. A compressed object needs a decompressed view first (`view_result(..., decompress=...)`), and a stored checkpoint object (`objects/<sha256>`, no suffix) needs a suffixed view from `read_checkpoint(directory, views=...)` or `view_result`; the error for a file without a structure suffix names both. |
+| `backbone` | A `.pdb`, `.cif` or `.mmcif` file. Preparation preserves the input PDB bytes and records the chain and residue mapping for draw validation (see [Sequence view](#sequence-view-of-the-designed-draws)). An mmCIF file is converted into `<workdir>/backbone/<stem>.pdb`, and the native FASTA is named after that stem. A compressed object needs a decompressed view first (`view_result(..., decompress=...)`), and a stored checkpoint object (`objects/<sha256>`, no suffix) needs a suffixed view from `read_checkpoint(directory, views=...)` or `view_result`; the error for a file without a structure suffix names both. |
 | `backbone_origin` | Optional mapping `role`, `tool`, `kind`, `declared_mode`, `mode` and `sha256` that states what the file is. `mode` and `declared_mode` are one of the output modes or `unknown` (the default). A stated `sha256` must equal the file's digest. |
 | `backbone_modes` | Optional list of modes this call accepts; the effective mode of the backbone must be in it. |
 | `structure` | Conversion parameters of an mmCIF backbone (an error for a PDB backbone): `model`, `altloc`, `chain_map` and `selectors`. |
@@ -399,145 +399,26 @@ and they say nothing about model behavior.
 
 ### Sequence view of the designed draws
 
-`sequence_view(result, *, chain_order=None, designed_chains=None, record=None, seed=None)`
-reads the FASTA artifacts of a collected LigandMPNN result and returns an immutable
-`SequenceView`. It is computed when called: nothing is stored into the result, its files or
-its metadata, and every collected result reads the same way.
+Call `sequence_view(result)` to read the checksum-verified FASTA artifacts.
+Preparation records the input digest, chain order, residue mapping, draw plan
+and base seed for both direct PDB and converted mmCIF backbones. If supplied,
+`chain_order`, `designed_chains` and `seed` must agree with that evidence.
+For a converted structure, include the `structure_conversion` role when
+transporting the result.
 
-Each file is selected with `select_artifact`, so a file that changed since collection
-raises. The files are parsed in the order the chains are written in the FASTA records, with
-the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
-
-- The conversion record of an mmCIF call (found in the result, or passed as `record`)
-  supplies the chain order (`fasta_chain_order`, the sorted PDB chains), the designed
-  chains (`chains_to_design` as applied) and the native sequences each record must start
-  with. A stated `chain_order` or `designed_chains` (any iterable of chain IDs, read once)
-  must agree with it. A PDB call has no
-  record, so both must be stated. A result whose metadata says it converted an mmCIF
-  backbone but whose artifacts lack the `structure_conversion` role raises `ValueError`
-  unless `record` is passed. The error names the role and the way to request it: the
-  `roles` of the `return_checkpoint` list `structure_conversion` next to the sequence
-  roles, `declared_roles("ligandmpnn", kind="sequence") +
-  declared_roles("ligandmpnn", kind="document")`.
-- The draw plan of the result (`metadata["groups"]`) decides the files and draws. Each
-  entry needs integer `count` and `batches` of at least 1, an integer `seed_offset` of
-  either sign and a finite positive `temperature`; any other entry raises `ValueError`.
-  The native seed of a group is the base seed plus its offset and must lie in
-  1..2147483647, the rule `prepare`, `collect` and the view share (base seed 51 with
-  offset -1 draws with seed 50; seed 0 asks the native tool for a random seed and is
-  refused). A header that states a temperature other than the declared one, in the native
-  record or in a draw, raises `ValueError`; `collect` applies the same rule and returns a
-  `failed` result. A header without `T=` states none. The
-  result must hold exactly the FASTA roles of that plan (`sequences` for one group,
-  `sequences_0` ... for several) and each group must hold the draw IDs `1` to
-  `count * batches` once. A wrong number of files, a duplicate, missing or surplus draw ID,
-  a record with a different number of chains or a different chain length, a fixed chain
-  that differs from the native record, a seed that differs between groups, a residue
-  outside the 20 standard letters in any chain and a list of draws that differs from
-  `metadata["draws"]` raise `ValueError`.
-- A draw may change only the residues the request released for design. The native
-  grammar designs a residue of a designed PDB chain unless `fixed_residues` lists it, or,
-  with `redesigned_residues`, only when that list names it. The view places every
-  position of a chain a selector names on its residue (the `k`-th protein residue of the PDB
-  chain in the numbering table is position `k`, and the residues must spell the native
-  sequence; the table lists them in the order the vendor does, the file order of their CA
-  atoms) and refuses a draw that changes a position that is not released. The error
-  names the chain, the 1-based position, the residue (`B2, source AA:2` when the
-  handed-over structure names it otherwise) and the two amino acids. A call with a
-  conversion record is placed
-  from the record's numbering table and applied selectors (the caller's fixed residues,
-  the `added_fixed_residues` of a label chain that shares its author chain, and the
-  redesigned residues). A PDB call has no record: `prepare` and `collect` read the input PDB
-  when the call fixes or redesigns residues, and `collect` states the positions in
-  `metadata["fixed_positions"]` (`{"A": [[0, "A1"], ...]}`, absent when none), which the
-  view reads back; a result without it, as from a call without residue selectors, carries
-  no positions to check. A shape that is not that mapping raises `ValueError`.
-- The record's output digest must be the `backbone_sha256` of the result.
-
-`collect` applies the same rule before the result exists: a draw that changes a position
-that is not released, a chain that is not designed, or a native record that differs from
-the structure's sequence (a call with a record) returns a `failed` result whose reason has
-the same text. A PDB call is placed from the input PDB, whose digest must be the one
-`prepare` recorded, and its positions are checked only when the native record spells that
-PDB's sequence. A chain that is not designed is compared whole with the native record of
-the FASTA, with or without residue selectors and whether or not that record spells the PDB:
-the chain order comes from the input PDB (at hand, with the recorded digest), so a PDB call
-whose input file is gone or changed, or whose native record has another number of chains
-than the PDB, leaves the chains unchecked at `collect` and `sequence_view` is the check.
-The sequence is the one LigandMPNN reads, so a residue ProDy does not select (UNK, HYP, PCA,
-ORN, DAL, and so on) is not a position on either route. LigandMPNN reads a PDB with ProDy
-2.4.1, which keeps the atoms with a blank or an `A` alternate location and then those of
-occupancy above 0, and the table of a PDB call follows that reading: a residue is listed
-where the file writes its CA atom, a residue whose atoms all carry another alternate location
-(`B`, `1`) is no position, and a microheterogeneity
-(two residue names at one number) lists the residue on `A` atoms whichever comes first in
-the file. A residue whose kept atoms bear several names (a backbone on blank locations with
-a side chain on `A` of another name) is one position under the name of its CA atom. An mmCIF
-is converted with the `altloc` policy of the call and the converted PDB holds one conformer,
-which is what ProDy reads.
-
-A native record that does not spell the table leaves a PDB call unplaced: `collect` completes
-without the check and the result carries no `fixed_positions`, while an mmCIF call, whose
-record is at hand, fails. The causes known are a native record that is not LigandMPNN's
-reading of the input PDB (a FASTA of another structure or run, as a stand-in file is), a
-vendor environment whose ProDy is newer than 2.4.1, which also selects `ARN ASH GLH HISD HISE
-HISP LYN TYM` and writes `X` for them, and a PDB whose atom records gemmi, which reads the
-table, and ProDy read in different ways: a record type that is not written as `ATOM  ` or
-`HETATM` in capitals (`atom  `, `ATOMXX`) is skipped by ProDy and read by gemmi, so the table
-holds a residue the native record lacks. A layout that gemmi and ProDy read in the same fields
-is listed as ProDy lists it (compared with ProDy 2.4.1: alternate locations, occupancies,
-insertion codes, several chains and models, and the order of the CA atoms in the file). A call
-is placed whenever the native record spells the table, so a record that spells it by
-coincidence (another structure of the same sequence) is placed on the table's residues. The
-unplaced state is not a failure, because published results and the conformance probes
-complete in it: an unplaced call with stated selectors is unchecked. A consumer that stated
-`fixed_residues` or `redesigned_residues` sees it as `fixed_positions` absent from
-`result.metadata` (and `fixed_positions == ()` on every `DrawView`); the same absence also
-holds when no stated selector names a residue of a designed chain that LigandMPNN reads, so
-the consumer tells the two apart by comparing the native record with
-`read_numbering(pdb, altloc="prody")`.
-
-A protein residue without a CA atom, or with a CA atom of occupancy 0 (or one on an alternate
-location ProDy does not keep), is not in a FASTA sequence, so a chain that has one cannot be
-placed on residues. Only the chains the stated selectors need are placed. A designed chain
-that a selector names (the chain is the first character of its residue names) is placed, and a
-call that cannot place it is refused by `prepare`, before the native run: the numbering table
-comes from the input structure alone (the PDB as ProDy reads it, or the converted mmCIF), so
-no draw could change that. For a PDB call `prepare` reads the input file, which it never
-changes, when `fixed_residues` or `redesigned_residues` is stated; the error reads "Residue
-selectors cannot be checked in the draws: <the reason `collect` would give> (the input PDB
-decides this, so the call is refused before the native run)". The same holds when the file
-cannot be read as a table, which is refused by the numbering reader and not placed: a gzip
-stream that is not valid, text that is not ASCII, and an identity (chain, number, insertion
-code) that is not one residue. The identities that remain refused although ProDy reads them
-are a residue name ProDy does not select (UNK, HYP, ORN, a ligand or a water) at the number of
-a protein residue, an atom name repeated in the residue the conformers make (CB on the blank
-and the `A` location), two CA atoms of occupancy above 0 at one number, several names at one
-number of which none has a CA atom of occupancy above 0, a CA atom of occupancy 0 on blank
-locations beside a conformer of the same number, several residue names on blank locations
-without an alternate location to explain them, and a blank-location block of one residue name
-that the file writes again after another chain's run (gemmi keeps it as a second residue).
-The refusal names the identity; no layout in this list is placed.
-
-A PDB with a byte that is not ASCII, for example a UTF-8 character in a REMARK line, is
-refused once `fixed_residues` or `redesigned_residues` is stated: `prepare` raises the error
-above with "Structure text must be ASCII", and `collect` reads the file by the same rule. ProDy
-reads such a file when its bytes are UTF-8, and a call without residue selectors, which is not
-read, is prepared and completes with it. The numbering reader shares the ASCII rule with the
-PDB conversion, which republishes the bytes it read.
-
-Any other designed chain is decided by the selector grammar without residues: under
-`fixed_residues` it has no fixed position, and under `redesigned_residues` all its positions
-are fixed, named by their residues when the chain can be placed and labeled `not placed`
-otherwise (the error of a draw that changes one reads `chain A position 1 (not placed)`). A
-chain that is not designed is compared whole against the native record, so such a residue
-there does not affect the call.
+Collection and readback apply the same checks. For each group the native
+header and numbered draws must agree with the planned seed, temperature,
+chain layout and draw count. IDs run from 1 through `count * batches`. The
+validator places fixed and redesigned residues on the native record using the
+prepared mapping. A mismatch that prevents placement fails collection. Each
+draw must preserve the unreleased positions and the sequence of fixed chains.
+Use `view.draw(group, draw_id).sequences[chain]` to read one sequence.
 
 | Object | Content |
 | --- | --- |
 | `SequenceView` | `tool`, `member_id`, `chain_order`, `designed_chains`, `fixed_chains`, `source_chains` (FASTA chain and the chain name of the handed-over structure), `seed` (base seed), `backbone_sha256`, `record_sha256` (`None` for a PDB call) and `groups`. `draws` lists every draw in group and file order; `draw(group, draw_id)` returns one; `source_chain(chain)` the structure's chain name. |
 | `GroupView` | `group` (position in the draw plan), `role`, `sha256` of the FASTA, `expected_draws`, `seed`, `temperature`, `native` and `draws`. |
-| `DrawView` | `group`, `draw_id` (the native `id=` of the record), `index` (position over all groups, the position in `metadata["draws"]`), `seed` (the seed of the header), `temperature` (the temperature the request declared for the group), `chains`, `designed` and `fixed` as `(chain, sequence)` tuples in FASTA order, `native`, the native record of the group as `(chain, sequence)` (empty for a draw built by hand), and `observed_temperature`, the `T=` of the header (`None` for a header without one; a header that contradicts the declaration is refused, so a number equals `temperature`), and `fixed_positions`, per designed chain the `(index, residue name)` positions the request did not release (empty for a draw built by hand and for a call without residue selectors). `sequences` returns a new mapping. |
+| `DrawView` | `group`, `draw_id` (the native `id=` of the record), `index` (position over all groups), `seed` (the seed of the header), `temperature` (the temperature the request declared for the group), `chains`, `designed` and `fixed` as `(chain, sequence)` tuples in FASTA order, `native`, the native record of the group as `(chain, sequence)` (empty for a draw built by hand), and `observed_temperature`, the `T=` of the header (`None` for a header without one; a header that contradicts the declaration is refused, so a number equals `temperature`), and `fixed_positions`, per designed chain the `(index, residue name)` positions the request did not release (empty for a draw built by hand and for a call without residue selectors). `sequences` returns a new mapping. |
 
 A converted structure renames chains that are not one letter or digit: author chain `TT`
 mapped to PDB chain `T` is chain `T` in the FASTA, and `source_chain("T")` returns `TT`.
@@ -594,12 +475,11 @@ without a suffix. The structure digest is the same at every hop, the same design
 reaches the fold request in all three, and the sequence view, molecule and score are equal
 across them. This is fixture evidence for the connections between stages; no model ran.
 
-The same chain under `execution_mode` `validated`, with its registration and evidence, is
-described under [registering a validated chain](execution.md#registering-a-validated-chain).
+The [worker guide](execution.md#registering-a-validated-chain) describes shard registration for this chain.
 
 ## Collect and resume
 
-`read_worker_results(path, relocated=...)` reads the shared worker's version 1
+`read_worker_results(path, relocated=...)` reads the shared worker's version 2
 result JSON and verifies each file, optionally using a local digest-to-path
 map. The envelope carries the attempt's site-independent shard, task and
 protocol identities. Pass a globally unambiguous attempt ID to the store,
@@ -620,7 +500,7 @@ The SQLite transaction publishes files, state, attempt and parent edges together
 A conflicting terminal result for one member and protocol raises an error.
 A late failure preserves an existing terminal result. Verified duplicate
 imports add any new parent edges and keep a single attempt per attempt ID.
-The manifest carries schema version 1, tool and member, protocol, sequence
+The manifest carries schema version 2, tool and member, protocol, sequence
 and prediction IDs, parent IDs, all attempts and the named file locators and
 SHA-256 values. Import a verified file from its new location to update a
 locator. Keep the original evidence for each execution attempt in the database.
@@ -648,20 +528,14 @@ locator. Keep the original evidence for each execution attempt in the database.
    Read it through `read_scores(Artifact(...))` after the checksummed transfer.
    Changing any effective evaluator parameters or inputs produces a different
    score identity. A changed batch requires a fresh path.
-4. At the generation site, call `export_backbones(outcomes, backbones, directory)`
-   with the generation owner's parent-to-native-binder-backbone map. A map value is
-   an `Artifact` of role `backbone`, or a `Selected` raw artifact from
-   `select_artifact(result, kind="structure", mode="raw_native")`. Include each
-   known binder backbone digest under `inputs["parent_backbone"]` to bind a score
-   directly to that native file: the export refuses a file whose digest differs, and
-   an explicit selection requires the score to record the digest. A selection must be
-   native coordinates; a sequence-ready placeholder (the BoltzGen or PXDesign
-   `backbone` role when residues were replaced), a folded structure, a receipt or an
-   undeclared role raises. An `Artifact` carries no mode, so only a selection can
-   tell a placeholder from a native file. The export contains a manifest and the
-   native files for parents whose disposition is `pass`. Pass that bundle to the
-   downstream structural comparison. Raw confidence arrays stay at the folding site
-   under the consuming campaign's retention policy.
+4. The consumer selects outcomes using its own nomination criteria. Pass those
+   outcomes and their producing generation results to
+   `export_backbones(outcomes, generation_results, directory)`. Each outcome
+   names its parent and binds the expected native bytes in
+   `inputs["parent_backbone"]`. The export checks the producing member,
+   selects its raw native structure and verifies the digest. For a derived
+   chain or another ordinary file, validate the derivation in the consumer
+   and use `stage_parents` to transport the verified product.
 
 ## Read transported artifacts
 
@@ -721,125 +595,20 @@ preparation with identical digests.
 
 ## Wire documents
 
-Every persisted or transported document has a kind. `protrelay.contracts.wire` (standard
-library only; `WireError` and `Wire` are also exported by `protrelay.contracts`) holds the
-reader of each kind. `wire.check(document, kind)` and `wire.loads(text, kind)` validate a
-document and return the accepted form (`Wire(kind, version, tagged)`); `wire.tag(document,
-kind)` returns the explicit form.
+Public worker and pipeline documents require an integer `schema_version` of
+2 and a string `kind` matching the reader. The shared schema lives in
+`protrelay.contracts.wire`. Nested artifact and result rows use the fields of
+their containing document. Every result row carries `artifacts`, including
+`[]` for a member without files. Schema errors identify the failing field.
+A producer's native request, a runtime binding profile and a tool revision
+lock each use their own format.
 
-### Inventory
-
-| Kind | Document | Written by | Read by | Tag |
-| --- | --- | --- | --- | --- |
-| `shard` | Registered shard, worker `request.json`, `Coordinator` shard row | the consumer, `Coordinator.register` | `members_of`, `run_worker`, `Coordinator` | `schema_version` 1; `kind` only in the explicit form |
-| `worker_result` | Worker `results.json`, `partial_return`, checkpoint `return.json`, Kit return, local failure envelope | worker, `checkpoint_return`, `collect_returns`, local backend | `read_worker_results`, `read_checkpoint`, `Coordinator.accept_return` | `schema_version` 1; `kind` when the worker's request is explicit (Kit and local failure envelopes are untagged) |
-| `tool_result` (row) | Member record `members/<member>.json`, rows of every envelope, `Coordinator` return record | worker, `checkpoint_return` | `read_result`, readers of `worker_result` | none; a row inside a document |
-| `score_batch` | Score receipt | `write_scores` | `read_scores` | `schema_version` 1; `kind` with `tagged=True` |
-| `staged_parents` | Staged bundle `manifest.json` | `stage_parents`, `export_backbones` | `read_staged_parents` | `schema_version` 1; `kind` with `tagged=True` |
-| `observation_summary` | Observation denominators | `observation_summary` | `read_observation_summary` | `schema_version` 1; `kind` with `tagged=True` |
-| `measurement_set` | Sidecar of Measurement records | `measurement_document` | `read_measurement_document` | `kind` always (an untagged one is refused) |
-| `result_manifest` | `ResultStore` result and attempt manifest | `ResultStore.ingest` | `ResultStore.manifest`, `view` | `schema_version` 1; `kind` only in `view` |
-
-Documents outside these kinds keep their own readers. Prepared records
-(`prepared/<member>.json`), the worker lifecycle file, `SHA256SUMS` and the `Coordinator`
-attempt columns carry no version. The binding profile, the provisioning record, the MSA
-provenance, the structure conversion record, the BoltzGen and PXDesign placeholder receipts
-and the native driver requests carry `schema_version` and are read by their own family.
-`prediction_id` and `score_id` hash a preimage with an embedded `schema_version` 1; the preimage
-is an identity input, not a document, and does not change.
-
-### Reading
-
-A reader accepts exactly two forms of its kind:
-
-- An untagged document whose `schema_version` is the integer 1 and whose members have the
-  declared types. Such a document is read by the context of the reader and by its shape.
-  Archived data stays readable in this form.
-- A document with `kind` equal to the kind of the reader and an integer `schema_version` that
-  the kind supports (1).
-
-Everything else is a `WireError`, a `ValueError` whose message names the kind, the version when the
-document declares one (`shard (version 7): field ...`; a document that could not be read as JSON
-has none, and its message is `shard: field <document>: ...`) and the field. The refused cases are:
-
-- a `kind` string that names no kind or names another kind. A `kind` that is not a string (null,
-  a number, a boolean, a list or a mapping) is no tag: the document is untagged and the member is
-  an extension the readers of the legacy writer ignored, so a shard that keeps a consumer value
-  under `kind` stays readable. The error for a string names the member, the value and the kinds
-  a string may name;
-- a `schema_version` that is missing, not an integer (a bool, string, float or null), or not
-  supported, tagged or not;
-- a required member that is missing, or a member of the wrong type; a null member is a wrong type
-  unless the kind declares it nullable (the shard's optional members, the sequence and prediction
-  identities of a result manifest, an observation or measurement value, and the `parameters` and
-  `evidence` of a score outcome);
-- a member that belongs to another kind, in a tagged document (a tagged score receipt that
-  carries `members`), or in an untagged one that also holds every member the other kind requires
-  (a staged manifest handed to `read_scores`);
-- a duplicate member in the JSON text, at any depth, or a repeated `member_id` or `score_id` in
-  a list of rows. `wire.parse(data, name)` is the one strict parser: `wire.loads` is `parse`
-  followed by `check`, and a document that has no kind (a launch receipt, a worker lifecycle,
-  a prepared invocation) is read with `parse` alone. The command line reads the shard, binding,
-  specification and invocation files it is given the same way. The reply of the `shk` executable
-  (the Kit schema) and a site profile (a file a user writes) are not wire documents and keep the
-  plain JSON reader;
-- an unexpected member in a closed row (an artifact, a tool result, a score outcome);
-- text the JSON parser cannot read as a document: bytes that are not Unicode text, nesting
-  deeper than the interpreter's recursion limit, and an integer with more digits than
-  `sys.get_int_max_str_digits()` allows. `wire.loads` raises a `WireError` of the expected kind
-  at field `<document>` for each, so a caller catches one exception type.
-
-Finiteness is a rule of the declared numeric fields only. The literals `NaN`, `Infinity` and
-`-Infinity` parse to floats, and a member the kind leaves free-form (the `metadata` of a tool
-result, `parameters` and `evidence` of a score outcome, a shard's `protocol`, `binding` and
-`unit_spec`, the `molecule` of an observation summary, any `any`-typed member) keeps whatever
-value it holds at the wire level, because archived writers emitted them with `allow_nan` and those
-documents stay readable. A member declared `number` (an observation or measurement `value`)
-refuses `NaN`, both infinities and an integer beyond the float range with a `WireError`; the
-documents the current writers produce never contain a non-finite value. `read_scores` then
-applies the finite-scalar rule of `ParentOutcome` to `measurements` when it builds the outcomes.
-
-Ownership applies to the top-level members of a document. The tag names the kind of an explicit
-document, so the reader of a kind refuses a top-level member that another document kind declares
-and its own kind does not (a tagged shard that carries `metadata`, `state`, `artifacts`,
-`results`, `outcomes`, `task_id` or `attempts`, for example). An untagged document is read by the
-context of its reader and by its shape: a member that another kind declares is an extension of the
-document, which the readers of the legacy writer ignored, and stays readable (a registered shard
-with a top-level `metadata` is a shard). The reader refuses it only when the document also holds every
-member the other kind requires, each valid, and the members it requires beyond the reader's own
-kind are not empty collections, because such a document is two kinds at once (a score receipt
-that carries a populated `members` mapping of staged files). An empty list or mapping under the
-name of another kind's member says nothing about the document. A top-level member that no document
-kind declares is accepted, tagged or not: the document kinds are open, so a consumer's shard keeps
-its own members (a site name, a campaign record). Only the closed rows named above refuse every
-member they do not declare.
-
-A reader may lead the tag and version errors with its own sentence (`refusal`), which the
-readers above use for their existing messages (`Unsupported score manifest schema`,
-`Unsupported staged parent schema`, `Unsupported worker result schema`, `Unsupported shard
-schema`, `Unknown result manifest schema`). `read_observation_summary` also checks that the
-total and the observed count agree with the rows and that every row names known instances once.
-Documents built in memory may hold tuples where parsed JSON holds lists.
-
-### Writing
-
-A frozen path keeps writing untagged version 1 bytes. The explicit form is written only to a path
-the caller chooses for it:
-
-- `write_scores`, `stage_parents`, `export_backbones` and `observation_summary` take
-  `tagged=True`. A bundle or receipt that exists at a path is compared byte for byte, so an
-  explicit document at the path of an untagged one is a conflict, as any changed receipt is.
-- A worker writes `results.json`, the partial return and the checkpoint envelope in the form of
-  its request: a shard with `kind: "shard"` returns `kind: "worker_result"`; an untagged shard
-  returns untagged bytes. `task_id`, `protocol_id` and the return digest that `Coordinator` keeps
-  do not depend on the tag.
-- `ResultStore` never writes a tag into a row. `ResultStore.view(result_id)` returns the manifest
-  in the explicit form with a `wire` member that reports the stored form; the rows, the content
-  digests and the conflict rules are the same for a database written in either form. The
-  explicit form owns `kind`: `wire.tag` replaces a legacy `kind` extension member of the
-  document by the tag, in the view only.
-
-New provenance belongs in such a view or in an independent file next to the document, never in a
-terminal row that was already published. A repeated ingest of the same evidence leaves the stored
-bytes alone, and different artifact bytes, roles or scientific metadata for the same member and
-protocol raise `Conflicting terminal results`.
+| Kind | Producer or reader |
+| --- | --- |
+| `shard` | Coordinator registration, worker entry |
+| `worker_result` | Worker, partial return, checkpoint and Kit collection |
+| `result_manifest` | ResultStore and verified result views |
+| `score_batch` | write_scores and read_scores |
+| `staged_parents` | stage_parents, export_backbones and read_staged_parents |
+| `observation_summary` | observation_summary and read_observation_summary |
+| `measurement_set` | measurement_document and read_measurement_document |

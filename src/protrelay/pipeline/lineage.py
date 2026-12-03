@@ -73,12 +73,11 @@ def _value_refusal(value) -> str | None:
 
 
 def observation_summary(
-    molecule: Molecule, observations: Iterable[Observation], *, tagged: bool = False
+    molecule: Molecule, observations: Iterable[Observation]
 ) -> dict:
     """Keep each registered observation in the denominator through JSON readback.
 
-    The summary is untagged version 1 unless ``tagged`` adds the explicit ``kind``. A role is a
-    non-empty string, ``instances`` name registered instances (an iterator is read once) and a
+    A role is a non-empty string, ``instances`` name registered instances (an iterator is read once) and a
     value is a finite number or ``None``. The document is checked with
     ``read_observation_summary`` before it is returned, so what the writer returns always reads
     back and what the reader would refuse is a ``ValueError`` on write.
@@ -109,19 +108,18 @@ def observation_summary(
         keys.add(key)
         rows.append({"role": entry.role, "instances": list(names), "value": entry.value})
     summary = {
-        "schema_version": 1,
         "molecule": molecule.to_dict(),
         "observations": rows,
         "total": len(rows),
         "observed": sum(row["value"] is not None for row in rows),
     }
-    document = wire.tag(summary, "observation_summary") if tagged else summary
+    document = wire.tag(summary, "observation_summary")
     read_observation_summary(document)
     return document
 
 
 def read_observation_summary(source: Path | Mapping) -> dict:
-    """Read an observation summary, untagged or explicit, and check its denominators.
+    """Read an observation summary and check its denominators.
 
     ``source`` is a JSON file or an already parsed document. The registered molecule, the
     total and the observed count must agree with the rows, and every row must name known

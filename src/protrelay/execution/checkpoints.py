@@ -10,7 +10,7 @@ import uuid
 from dataclasses import asdict
 from pathlib import Path
 
-from protrelay.contracts import Artifact, file_digest, identity
+from protrelay.contracts import Artifact, file_digest, identity, wire
 from protrelay.contracts.roles import role_matches
 
 #: Directory of a checkpoint bundle that holds one file per artifact, named by its digest.
@@ -55,6 +55,7 @@ def checkpoint_return(
     The destination is a symlink to a complete immutable snapshot. A killed job
     leaves the last complete one readable. Snapshots share content-addressed data.
     """
+    wire.check(envelope, "worker_result")
     destination = Path(config["directory"])
     roles = config["roles"]
     if not destination.is_absolute() or not isinstance(roles, list):
@@ -76,7 +77,7 @@ def checkpoint_return(
             if any(role_matches(entry, art["role"]) for entry in roles)
         ]
         artifacts += derived.get(member, [])
-        metadata = dict(row["metadata"])
+        metadata = dict(row.get("metadata", {}))
         # Keep raw signal identities and site locators available for future reevaluation.
         metadata["native_files"] = row["artifacts"]
         state = row["state"]

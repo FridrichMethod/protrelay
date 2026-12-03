@@ -42,6 +42,15 @@ class _Variant:
         return getattr(self.module, key)
 
 
+def package_name(name: str) -> str:
+    """Resolve an execution label or adapter package name to its package."""
+    if name in TOOLS:
+        return TOOLS[name].rsplit(".", 1)[1]
+    if any(module.rsplit(".", 1)[1] == name for module in TOOLS.values()):
+        return name
+    raise ValueError(f"Unknown tool {name!r}")
+
+
 def declaration(name: str):
     """Return the adapter's declared inputs; only the declaration module is imported."""
     if name not in TOOLS:

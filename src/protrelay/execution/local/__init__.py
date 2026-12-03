@@ -178,8 +178,7 @@ class LocalBackend:
         error = detail.provenance.get("error") or detail.provenance.get(
             "local_worker", {}
         ).get("error")
-        return {
-            "schema_version": 1,
+        return wire.tag({
             "attempt": assignment.token,
             "shard_id": assignment.shard_id,
             "task_id": assignment.task_id,
@@ -194,4 +193,4 @@ class LocalBackend:
                 }
                 for m in assignment.admit
             ],
-        }
+        }, "worker_result")

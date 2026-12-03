@@ -68,11 +68,12 @@ def test_the_worker_refuses_an_unregistered_revision_before_preparing(tmp_path, 
     monkeypatch.setattr(tools, "adapter", lambda _: module)
     monkeypatch.setattr(runtime, "run_resident", lambda *a, **k: pytest.fail("dispatched"))
     shard = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": "fold",
         "tool": "opendde",
         "attempt": "registry",
-        "protocol": {"dtype": "cpu"},
+        "protocol": {"dtype": "bf16", "model_assets": "1" * 64},
         "binding": binding("0" * 40),
         "members": [{"member_id": "a", "spec": {}}],
         "requirements": {"size": 1, "stageable_sites": ["local"]},

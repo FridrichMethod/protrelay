@@ -9,16 +9,15 @@ from protrelay.execution import Coordinator, Observation, Resource
 
 def shard(name, ids, *, dtype="bf16", sites=("sherlock", "local", "third")):
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": name,
         "tool": "rfd4",
         "protocol": {"dtype": dtype},
         "requirements": {"stageable_sites": list(sites), "size": 17},
-        "members": [{"member_id": m, "spec": {}} for m in ids],
+        "members": [{"member_id": m} for m in ids],
         "unit_spec": {
-            "members": [
-                {"member_id": m, "requested_seed": i + 4} for i, m in enumerate(ids)
-            ],
+            "members": [{"member_id": m, "requested_seed": i + 4} for i, m in enumerate(ids)],
             "seed": 4,
             "batch_size": 2,
         },
@@ -51,7 +50,8 @@ class LostSubmit:
 
 def envelope(a, rows):
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "worker_result",
         "shard_id": a.shard_id,
         "protocol_id": identity(a.shard["protocol"]),
         "task_id": a.task_id,
@@ -134,9 +134,7 @@ def test_concurrent_claims_budget_and_raw_data_affinity(tmp_path):
         s["requirements"]["requires_site"] = "marlowe"
         c.register(s)
     billed = replace(
-        resource(
-            "marlowe", billed=True, core_hours_per_attempt=4, gpu_hours_per_attempt=1
-        ),
+        resource("marlowe", billed=True, core_hours_per_attempt=4, gpu_hours_per_attempt=1),
         slots=4,
     )
     assert not c.reserve([resource("local"), billed])
@@ -183,11 +181,12 @@ def test_advance_batches_one_site_and_returns_before_refill(tmp_path, monkeypatc
         def submit(self, a):
             return Observation("pending", check_after=60)
 
+        def status(self, assignment):
+            raise AssertionError("batched lookup expected")
+
         def status_many(self, assignments):
             seen.append(len(assignments))
-            return {
-                a.token: Observation("terminal", restartable=False) for a in assignments
-            }
+            return {a.token: Observation("terminal", restartable=False) for a in assignments}
 
         def collect(self, a):
             return envelope(a, [asdict(ToolResult(a.admit[0], "rfd4", "rejected"))])
@@ -201,7 +200,5 @@ def test_advance_batches_one_site_and_returns_before_refill(tmp_path, monkeypatc
     assert seen == [2] and [a.shard_id for a in new] == ["2"] and errors == {}
     pop = c.population("0")
     assert (
-        pop["total"] == 1
-        and pop["outstanding"] == []
-        and pop["accepted"][0]["state"] == "rejected"
+        pop["total"] == 1 and pop["outstanding"] == [] and pop["accepted"][0]["state"] == "rejected"
     )

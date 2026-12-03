@@ -71,13 +71,11 @@ def test_accessors_return_copies():
     assert revision.raw == snapshot
 
 
-def test_entry_is_one_concept_under_two_spellings():
+def test_entry_reads_the_declared_entrypoint():
     assert parse(document(entrypoint="python")).entry == "python"
-    assert parse(document(binding_entry="python")).entry == "python"
-    assert parse(document(entrypoint="python", binding_entry="python")).entry == "python"
     assert parse(document()).entry is None
-    with pytest.raises(ValueError, match="two different binding entries"):
-        _ = parse(document(entrypoint="python", binding_entry="python3")).entry
+    with pytest.raises(ValueError, match="binding_entry"):
+        parse(document(binding_entry="python"))
 
 
 def test_binding_kinds_default_to_none_stated():

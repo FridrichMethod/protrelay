@@ -154,3 +154,18 @@ def test_every_observed_dtype_key_is_checked_against_the_protocol(key):
         )
     agreeing = ToolResult("m", "boltz", "complete", (), {key: "float32"})
     check_observed(agreeing, Run({"resident": {key: "torch.float32"}}), protocol)
+
+
+def test_deployed_assets_are_verified_even_after_an_equal_size_replacement(tmp_path):
+    data, entry = asset()
+    path = tmp_path / "checkpoint"
+    path.write_bytes(data)
+    binding = {
+        "assets": {"checkpoint": str(path)},
+        "source": {"asset_digests": {"checkpoint": entry["sha256"]}},
+    }
+    protocol = {"model_assets": model_asset_fingerprint(binding)}
+    check_binding(binding, protocol, deployed=True)
+    path.write_bytes(bytes(reversed(data)))
+    with pytest.raises(ValueError, match="digest conflicts"):
+        check_binding(binding, protocol, deployed=True)

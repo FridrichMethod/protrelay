@@ -111,19 +111,6 @@ def select_revision(sha, lock_file=None):
     )
 
 
-def __getattr__(name):
-    """SOURCE_SHA is the only registered source sha, read lazily from lock.json."""
-    if name != "SOURCE_SHA":
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    rows = registered_revisions()
-    if len(rows) != 1:
-        raise AttributeError(
-            f"SOURCE_SHA is ambiguous with {len(rows)} registered BioEmu2 revisions; "
-            "select a revision by its source sha with protrelay.revisions.lock('bioemu2')"
-        )
-    return rows[0][1]
-
-
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()

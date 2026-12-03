@@ -649,20 +649,7 @@ ENVIRONMENTS = {
     for tool in ("bindcraft2", "rfd4")
 }
 
-# Tools whose registered revision is still their schema 1 revision. sha256 of
-# json.dumps(old, sort_keys=True, separators=(",", ":")) for the schema 1 file at
-# `git show 75cc0f72:src/protrelay/tools/<family>/<tool>/lock.json`. The schema 2 file minus its
-# schema_version and the per-revision id, adapter_api, guarded_files and environments keys,
-# with tool-level keys merged back into revisions[0], must reproduce exactly that document.
-SCHEMA1_DIGESTS = {
-    "pxdesign": "180c06aa3558d303c86a6f68e448423304097b59919d537c097f021406c81fad",
-    "ligandmpnn": "1f75064b41a7cd2a3bc61465c9c4ee5dbd3caba85730d420234a4638195989db",
-    "boltz": "1c6ac6e10b7554247ce4c9075f067395fed691144bbde5f3b2e095d83c759e8e",
-    "protenix": "9d6a460c1d4dbfd9edd8d4b5b467d5a006cd45b2224b6fb2efe5d54abb2d3d78",
-    "bioemu2": "4428a2f503666f2294aff7d27e74dd95e66ee2eef1df707bcac67732dde98914",
-}
 COLABFOLD_LOCK_SHA256 = "2346400328fcea5bcae4fc61be9aa17c6bcbf6eabd2e557584056dad325db4b4"
-ADDED_KEYS = {"id", "adapter_api", "guarded_files", "environments"}
 FROZEN_LOCK_FILES = {
     ("bindcraft2", "local-blackwell", "resolution.json"): (
         "a0e41a33fd17db12aec6ae3de046699ee173141c4dd4406d51324ae92033c129"
@@ -760,33 +747,11 @@ def test_guarded_digests_are_frozen():
             assert lock(tool).select(sha).guarded is None
 
 
-@pytest.mark.parametrize("tool", SCHEMA1_DIGESTS)
-def test_migration_preserved_every_schema_1_value(tool):
+@pytest.mark.parametrize("tool", ["rfd4", "bindcraft2", "pxdesign", "boltzgen"])
+def test_design_locks_declare_the_python_entrypoint(tool):
     registered = lock(tool)
-    assert len(registered.revisions) >= 1
-    revision = registered.select(HISTORY[tool][1])
-    assert registered.revisions[0] is revision
-    old = {
-        key: value
-        for key, value in registered.raw.items()
-        if key not in {"schema_version", "revisions"}
-    }
-    old.update({key: value for key, value in revision.raw.items() if key not in ADDED_KEYS})
-    canonical = json.dumps(old, sort_keys=True, separators=(",", ":")).encode()
-    assert digest(canonical) == SCHEMA1_DIGESTS[tool]
-
-
-def test_migration_additions_are_exactly_the_registry_keys():
-    for tool in SCHEMA1_DIGESTS:
-        raw = lock(tool).raw
-        assert raw["schema_version"] == 2 and "revisions" in raw
-        revision = raw["revisions"][0]
-        assert list(revision)[:2] == ["id", "adapter_api"]
-        extra = set(revision) & (ADDED_KEYS - {"id", "adapter_api"})
-        expected = {"guarded_files"} if tool in {"boltzgen", "ligandmpnn"} else set()
-        expected |= {"environments"} if tool in {"bindcraft2", "rfd4"} else set()
-        assert extra == expected, tool
-        assert len(raw["revisions"]) >= 1
+    assert registered.entry == "python"
+    assert registered.raw["entrypoint"] == registered.entry
 
 
 def test_colabfold_lock_is_unchanged_and_not_a_registry_entry():
@@ -859,7 +824,7 @@ def test_no_python_module_carries_a_source_or_asset_digest_literal():
 
 
 def test_no_python_module_assigns_a_removed_revision_constant():
-    """Only lazy read-only module __getattr__ shims may still answer to the old names."""
+    """Source and asset digests are selected from the registered revision."""
     assigned = []
     for path, tree in package_modules():
         for node in ast.walk(tree):
@@ -878,15 +843,10 @@ def test_no_python_module_assigns_a_removed_revision_constant():
     assert assigned == []
 
 
-def test_compat_shims_answer_from_the_lock_and_stay_read_only():
+def test_native_drivers_expose_revision_digests_only_through_selected_entries():
     from protrelay.tools.ensemble.bioemu2 import _bioemu2_driver as bioemu2
     from protrelay.tools.fold.opendde import _opendde_driver as opendde
 
-    assert bioemu2.SOURCE_SHA == lock("bioemu2").sole().sha
-    assert opendde.SOURCE_SHA == lock("opendde").sole().sha
-    assert opendde.CHECKPOINT_SHA == lock("opendde").sole().artifact("opendde.pt")["sha256"]
-    for module, name in ((bioemu2, "NOT_A_CONSTANT"), (opendde, "CHECKPOINT_SHA_V2")):
-        with pytest.raises(AttributeError):
-            getattr(module, name)
-    assert "SOURCE_SHA" not in vars(opendde) and "CHECKPOINT_SHA" not in vars(opendde)
-    assert "SOURCE_SHA" not in vars(bioemu2)
+    for module in (bioemu2, opendde):
+        for name in ("SOURCE_SHA", "CHECKPOINT_SHA"):
+            assert not hasattr(module, name)

@@ -328,7 +328,7 @@ class Chain:
         with mock.patch.object(runtime, "run_resident", self.launch):
             run_worker(manifest)
         prepared = json.loads((self.root / "out" / name / "prepared" / f"{label}.json").read_text())
-        invocation = NativeInvocation(**prepared)
+        invocation = NativeInvocation(**prepared["invocation"])
         if self.mode == "checkpoint":
             envelope, result = self.relocated(name)
         else:

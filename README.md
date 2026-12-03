@@ -12,11 +12,12 @@ failed, and missing results individually so interrupted shards can resume.
 
 ## Quick start
 
-Install the current GitHub `main` in your project's Python 3.11+ environment
-on Linux. The Python API and CLI are available from that environment.
+Build the CPU wheel from this checkout with `make wheel` and find it in `dist/`.
+Install the wheel in your project's Python 3.11+ environment on Linux.
+The wheel supplies both the Python API and the CLI.
 
 ```sh
-python -m pip install "protrelay @ git+https://github.com/FridrichMethod/protrelay.git"
+python -m pip install ./dist/protrelay-0.2.0-py3-none-any.whl
 protrelay tools
 ```
 
@@ -24,7 +25,7 @@ To run a local worker, download the [query-only example](examples/query_only.py)
 and run `python query_only.py`. It writes alignments for two supplied protein
 chains on CPU, without model weights, a GPU, or a network MSA search. Inspect
 `query-only-output/example-1/results.json` for the member's disposition,
-output paths, and checksums.
+output paths, and checksums. The two A3M query sequences are `AGT` and `SEP`.
 
 To run a supplied shard on your workstation or inside a Slurm allocation, use
 `protrelay worker /path/to/shard.json`. The same CPU installation works in

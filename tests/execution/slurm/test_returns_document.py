@@ -26,7 +26,8 @@ def scenario(tmp_path):
     location = ReturnLocation(str(tmp_path / "cluster"), tmp_path / "workstation")
     ((remote, _),) = location.dirs(assignment)
     head = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "worker_result",
         "shard_id": "s",
         "task_id": "task",
         "attempt": "a-token",

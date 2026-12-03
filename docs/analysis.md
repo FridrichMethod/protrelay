@@ -269,7 +269,7 @@ measurement of the outcome is an error.
 ### Sidecar document
 
 `measurement_document(measurements, source=None)` returns the explicit `measurement_set` document
-(`kind`, `schema_version` 1, `measurements`, optional `source`) of any records.
+(`kind`, `schema_version` 2, `measurements`, optional `source`) of any records.
 `read_measurement_document(path_or_document_or_text)` reads it as a list of `Measurement`
 records, refuses an untagged document, a wrong kind or version, an unexpected member in a record
 and a record whose state contradicts its value. A consumer writes the serialized document next

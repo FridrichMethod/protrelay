@@ -66,23 +66,23 @@ def _unreadable(error: WireError):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] in ("sherlock-kit", "slurm"):
+    if argv and argv[0] == "sherlock-kit":
         from .integrations.sherlock_kit.__main__ import main as kit_cli
 
-        return kit_cli(argv[1:], prog=f"protrelay {argv[0]}")
+        return kit_cli(argv[1:], prog="protrelay sherlock-kit")
 
     parser = argparse.ArgumentParser(prog="protrelay", description=__doc__)
     parser.add_argument("--version", action="version", version=version("protrelay"))
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("tools", help="List installed native adapters and model variants")
     commands.add_parser(
-        "sherlock-kit", aliases=["slurm"], help="Plan a Slurm array through a bound Kit executable"
+        "sherlock-kit", help="Plan a Slurm array through a bound Kit executable"
     )
     worker = commands.add_parser("worker", help="Run a finite shard on this host")
     worker.add_argument("shard", type=Path)
     preflight = commands.add_parser(
         "preflight",
-        help="Report diagnosable shard errors before submission without reading input files",
+        help="Check the shard, binding and locally available scientific documents before submission",
     )
     preflight.add_argument("shard", type=Path)
     preflight.add_argument("--binding", type=Path, help="Optional binding document (JSON)")
@@ -136,9 +136,11 @@ def main(argv=None):
         print(json.dumps([asdict(d) for d in found], indent=2, allow_nan=False))
         return 1 if any(d.severity == "error" for d in found) else 0
     elif args.command == "prepare":
-        result = asdict(
-            adapter(args.tool).prepare(_read_or_stop(args.spec, "spec"), args.workdir.resolve())
-        )
+        spec = _read_or_stop(args.spec, "spec")
+        try:
+            result = asdict(adapter(args.tool).prepare(spec, args.workdir.resolve()))
+        except ValueError as error:
+            parser.error(str(error))
     elif args.command == "collect":
         invocation = NativeInvocation(**_read_or_stop(args.invocation, "invocation"))
         if invocation.tool != args.tool:

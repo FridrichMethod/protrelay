@@ -42,8 +42,6 @@ def main(argv=None, *, prog=None):
     if not 1 <= options.array_count <= 1000:
         parser.error("--array-count must be between 1 and 1000")
     try:
-        if options.profile in {"sherlock", "marlowe"}:
-            SiteProfile.example(options.profile)
         profile = SiteProfile.load(Path(options.profile), project_dir=options.project_dir)
         client = KitClient(profile, options.shk)
         with tempfile.TemporaryDirectory() as temp:

@@ -23,7 +23,8 @@ def envelope(tmp_path, members=("m",)):
             }
         )
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "worker_result",
         "shard_id": "s",
         "attempt": "a",
         "task_id": "t",

@@ -292,16 +292,6 @@ def test_driver_reads_the_same_revisions_as_the_host_registry():
     assert driver._LOCK.is_file()
 
 
-def test_driver_source_sha_is_derived_from_the_lock(use_lock):
-    use_lock(_real_document())
-    assert driver.SOURCE_SHA == _first_sha()
-    use_lock(_two_revisions())
-    with pytest.raises(AttributeError, match="ambiguous with 2"):
-        driver.SOURCE_SHA  # noqa: B018
-    with pytest.raises(AttributeError, match="no attribute 'OTHER'"):
-        driver.OTHER  # noqa: B018
-
-
 def test_driver_selects_exactly_a_registered_adapter_api_supported_revision(tmp_path):
     document = _two_revisions(second_api=2)
     path = _lock_file(tmp_path, document)

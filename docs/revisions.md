@@ -14,8 +14,8 @@ live in the lock, not in Python; the remaining revision-bound literals are liste
 
 ## Lock file
 
-`schema_version` is 2. Tool-level keys are revision independent: `binding_kinds`,
-`binding_entry` and `entrypoint`. Everything else belongs to a revision.
+`schema_version` is 2. Tool-level keys are revision independent: `binding_kinds` and
+`entrypoint`. Everything else belongs to a revision.
 
 | Revision key | Meaning |
 | --- | --- |
@@ -79,7 +79,7 @@ a caller cannot change the cached registry.
 | `Revision.artifacts`, `artifact_ids`, `artifact(id)`, `models`, `model_ids`, `environments`, `guarded` | Registered assets, models, environment profiles and guard table. |
 | `Revision.documentation` | The documentation-only properties the revision states, by key: `bundled_source_weights`, `asset_policy`, `transitive_sources`, `metadata_overrides` and `source_snapshot_exceptions` (`DOCUMENTATION_KEYS`). No code decides anything from them; each also has a property of its own. |
 | `Lock.binding_kinds` | The binding kinds the tool states (empty when it states none). |
-| `Lock.entry` | The interpreter entry name, whichever spelling the lock uses (`entrypoint` or `binding_entry`). A lock that states both must state one value. |
+| `Lock.entry` | The interpreter entry name from `entrypoint`. |
 
 Source facts are selected by the exact 40-hex `source.sha` (`Lock.select`) and checked
 against the adapter's `ADAPTER_API`; no accessor selects by label, prefix or range.
@@ -99,12 +99,6 @@ naming the lock. `tests/contracts/test_native_readers.py` requires the three cop
 be identical, to refuse every document of a malformed-lock corpus that
 `protrelay.revisions` refuses, and to read every shipped lock as `protrelay.revisions`
 reads it. A driver copied out of the package must be copied with its `lock.json`.
-
-The only module-level shims are `_opendde_driver.SOURCE_SHA`,
-`_opendde_driver.CHECKPOINT_SHA` and `_bioemu2_driver.SOURCE_SHA`. They are read-only
-attributes computed on access from the only registered revision, and raise
-`AttributeError` naming `registered_revision(source_sha)` when several revisions are
-registered.
 
 ## What each tool checks
 

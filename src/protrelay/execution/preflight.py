@@ -12,28 +12,21 @@ check it did not make.
 
 from __future__ import annotations
 
-import json
 import math
 from pathlib import Path
 
 from .alignment import ERROR, INFO, WARNING, Diagnostic, align
 from .protocol import (
-    VALIDATED,
-    _input_table,
+    VERIFIED,
     _is_reference,
     _slots,
     bind_shard,
     check_binding,
     check_source_revision,
-    execution_mode,
-    input_evidence,
 )
 
 # Protocol keys whose comparison with a binding reads files on the host.
 ASSET_KEYS = frozenset({"model_assets", "asset_digests", "weight_sha256", "weight_role"})
-
-# Codes that a validated worker refuses and a legacy worker does not.
-LEGACY_WARNINGS = frozenset({"field_misplaced", "protocol_spelling"})
 
 NOT_CHECKED = (
     ("input_files", "Existence, readability and digests of the input files"),
@@ -46,8 +39,6 @@ NOT_CHECKED = (
 
 
 def _schema(shard, add):
-    from protrelay.tools import TOOLS
-
     from .worker import members_of
 
     if not isinstance(shard, dict):
@@ -55,13 +46,8 @@ def _schema(shard, add):
         return False
     try:
         members_of(shard)
-        execution_mode(shard)
-        json.dumps(shard, allow_nan=False)
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         add("schema", ERROR, "shard", f"Invalid shard: {type(error).__name__}: {error}")
-        return False
-    if shard["tool"] not in TOOLS:
-        add("schema", ERROR, "tool", f"Unknown tool {shard['tool']!r}")
         return False
     timeout = shard.get("timeout")
     if timeout is None:
@@ -92,33 +78,12 @@ def _schema(shard, add):
 
 def _inputs(shard, add):
     """Check the declared slots, roles and digests; return the specifications to compare."""
-    entries = [(f"members[{i}]", m["spec"]) for i, m in enumerate(shard["members"])]
-    if shard.get("unit_spec") is not None:
-        entries = [("unit_spec", shard["unit_spec"])]
-    if execution_mode(shard) != VALIDATED:
-        try:
-            _input_table(shard)
-        except ValueError as error:
-            add("inputs", ERROR, "inputs", str(error))
-        report = input_evidence(shard)
-        add("evidence", INFO, "inputs", report["content_verification"])
-        for row in report["slots"]:
-            if row["state"] == "unbound":
-                add(
-                    "file_slot",
-                    WARNING,
-                    f"{row['scope']} {row['field']}",
-                    "The slot is not bound to a declared input, so its content is outside "
-                    "the task identity",
-                )
-        return entries
     try:
-        _input_table(shard)
-        members, unit, evidence = bind_shard(shard)
+        bound, evidence = bind_shard(shard)
     except ValueError as error:
         add("file_slot", ERROR, "inputs", str(error))
-        return entries
-    add("evidence", INFO, "inputs", input_evidence(shard)["content_verification"])
+        return []
+    add("evidence", INFO, "inputs", VERIFIED)
     for row in evidence:
         if row.get("inspection") == "declared_only":
             add(
@@ -128,25 +93,7 @@ def _inputs(shard, add):
                 f"The files named inside document {row['role']!r} are declared only: this host "
                 f"did not inspect it ({row['reason']}); the host that runs the job reads it",
             )
-    for row in evidence:
-        named = row.get("named_not_read")
-        if named:
-            fields = [n["field"] for n in named]
-            shown = ", ".join(fields[:5]) + (", ..." if len(fields) > 5 else "")
-            add(
-                "path_named_not_read",
-                INFO,
-                f"{row['scope']} {row['field']}",
-                f"Document {row['role']!r} names {len(fields)} path-like string(s) that no "
-                f"field of the adapter reads ({shown}); the files they name, if any, are "
-                "outside the task identity",
-            )
     paths = {item["role"]: str(item["path"]) for item in shard.get("inputs", [])}
-    bound = (
-        [("unit_spec", unit)]
-        if unit is not None
-        else [(f"members[{i}]", spec) for i, spec in enumerate(members)]
-    )
     for scope, spec in bound:
         for slot in _slots(shard["tool"]):
             for path, value in slot.locate(spec):
@@ -171,7 +118,9 @@ def _binding(shard, binding, add):
         return
     stated = ASSET_KEYS & protocol.keys()
     try:
-        check_binding(binding, {k: v for k, v in protocol.items() if k not in ASSET_KEYS})
+        check_binding(
+            binding, {k: v for k, v in protocol.items() if k not in ASSET_KEYS}, tool=tool
+        )
     except ValueError as error:
         add("binding", ERROR, "binding", str(error))
     if stated:
@@ -208,18 +157,12 @@ def preflight(shard: dict, binding: dict | None = None) -> list[Diagnostic]:
     if _schema(shard, add):
         specs = _inputs(shard, add)
         _binding(shard, binding, add)
-        validated = execution_mode(shard) == VALIDATED
         for scope, spec in specs:
             for diagnostic in align(shard["tool"], spec, shard["protocol"], binding):
-                severity = diagnostic.severity
-                if diagnostic.code in LEGACY_WARNINGS and not validated:
-                    # A legacy worker runs the shard: it ignores a misplaced field and compares
-                    # a protocol spelling with the prepared one through the dtype normalizer.
-                    severity = WARNING
                 found.append(
                     Diagnostic(
                         diagnostic.code,
-                        severity,
+                        diagnostic.severity,
                         f"{scope} {diagnostic.subject}",
                         diagnostic.message,
                     )

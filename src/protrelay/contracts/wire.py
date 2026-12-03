@@ -1,25 +1,4 @@
-"""Versioned wire documents: tags, versions, required members and their types.
-
-Every persisted or transported document has a kind. A document may carry its kind in a
-top-level ``kind`` string beside an integer ``schema_version``. Documents written without a
-tag (untagged version 1) are read by the context of the reader and by their
-shape; a ``kind`` member that is not a string (null, a number, a collection) is no tag but a
-member of an untagged document, as a historical writer's extension. The reader of a kind
-accepts exactly:
-
-- an untagged document whose ``schema_version`` is the integer 1 and whose members have the
-  declared types, or
-- a document tagged with this kind, an integer ``schema_version`` that the kind supports and
-  members of the declared types.
-
-An explicit tag of another kind or of no known kind, an unsupported version, a boolean,
-string or float version, a member of the wrong type, a duplicate member, a tagged document
-that carries a member of another kind and an untagged document that holds the required
-members of two kinds are refused with an error that names the kind, the version and the
-field. An untagged document keeps any other member it carries: a historical writer's
-extension may share its name with a member of another kind. This module needs nothing
-beyond the standard library.
-"""
+"""Schemas and strict JSON readers for current ProtRelay wire documents."""
 
 from __future__ import annotations
 
@@ -33,8 +12,8 @@ from typing import Any
 TAG = "kind"
 #: Member that carries the integer version.
 VERSION = "schema_version"
-#: The only version any kind has; an untagged document is this version.
-CURRENT = 1
+#: Version of the public document envelope.
+CURRENT = 2
 
 
 class WireError(ValueError):
@@ -59,7 +38,6 @@ class Wire:
 
     kind: str
     version: int
-    tagged: bool
 
 
 @dataclass(frozen=True)
@@ -87,7 +65,6 @@ class Kind:
     fields: Mapping[str, Field]
     nested: bool = False
     closed: bool = False
-    versions: frozenset[int] = frozenset({CURRENT})
 
 
 def _kind(name, fields, **options):
@@ -105,7 +82,7 @@ _KINDS = [
             "member_id": _STR,
             "tool": _STR,
             "state": _STR,
-            "artifacts": Field("list", required=False, items="artifact"),
+            "artifacts": Field("list", items="artifact"),
             "metadata": Field("dict", required=False),
         },
         nested=True,
@@ -121,27 +98,59 @@ _KINDS = [
             "results": Field("list", items="tool_result", unique="member_id"),
         },
     ),
-    _kind("shard_member", {"member_id": _STR}, nested=True),
-    _kind("shard_input", {"role": _STR, "sha256": _STR, "path": Field("any")}, nested=True),
+    _kind("shard_protocol", {"settings": Field("dict", required=False)}, nested=True),
+    _kind("member_spec", {"runtime": Field("dict", required=False)}, nested=True),
+    _kind("unit_native_member", {"member_id": _STR}, nested=True),
+    _kind(
+        "unit_spec",
+        {
+            "members": Field("list", items="unit_native_member", unique="member_id"),
+            "batch_size": Field("int"),
+            "seed": Field("int"),
+            "runtime": Field("dict", required=False),
+        },
+        nested=True,
+    ),
+    _kind(
+        "shard_requirements",
+        {
+            "size": Field("int"),
+            "stageable_sites": Field("list", items="str"),
+        },
+        nested=True,
+    ),
+    _kind(
+        "shard_member",
+        {"member_id": _STR, "spec": Field("member_spec"), "lineage": Field("dict", required=False)},
+        nested=True,
+        closed=True,
+    ),
+    _kind(
+        "unit_member",
+        {"member_id": _STR, "lineage": Field("dict", required=False)},
+        nested=True,
+        closed=True,
+    ),
+    _kind("shard_input", _ROLE, nested=True, closed=True),
     _kind(
         "shard",
         {
             "shard_id": _STR,
             "tool": _STR,
-            "protocol": Field("dict"),
+            "protocol": Field("shard_protocol"),
             "members": Field("list", items="shard_member", unique="member_id"),
-            "admit": Field("list", required=False, items="str", nullable=True),
-            "attempt": Field("str", required=False, nullable=True),
-            "binding": Field("dict", required=False, nullable=True),
-            "inputs": Field("list", required=False, items="shard_input", nullable=True),
-            "requirements": Field("dict", required=False, nullable=True),
-            "unit_spec": Field("dict", required=False, nullable=True),
-            "max_attempts": Field("any", required=False),
-            "output_dir": Field("str", required=False, nullable=True),
-            "timeout": Field("any", required=False),
-            "local_lifecycle": Field("any", required=False),
-            "return_checkpoint": Field("dict", required=False, nullable=True),
-            "execution_mode": Field("str", required=False, nullable=True),
+            "admit": Field("list", required=False, items="str"),
+            "attempt": Field("str", required=False),
+            "binding": Field("dict", required=False),
+            "inputs": Field("list", required=False, items="shard_input"),
+            "requirements": Field("shard_requirements", required=False),
+            "unit_spec": Field("unit_spec", required=False),
+            "slurm_array_count": Field("int", required=False),
+            "max_attempts": Field("int", required=False),
+            "output_dir": Field("str", required=False),
+            "timeout": Field("number", required=False),
+            "local_lifecycle": Field("bool", required=False),
+            "return_checkpoint": Field("dict", required=False),
         },
     ),
     _kind(
@@ -153,10 +162,9 @@ _KINDS = [
             "disposition": _STR,
             "evaluator": _STR,
             "measurements": Field("dict"),
-            # ParentOutcome does not check these two members, so a receipt can hold a null.
-            "parameters": Field("dict", nullable=True),
+            "parameters": Field("dict"),
             "inputs": Field("dict"),
-            "evidence": Field("dict", required=False, nullable=True),
+            "evidence": Field("dict", required=False),
         },
         nested=True,
         closed=True,
@@ -231,12 +239,6 @@ DOCUMENTS = tuple(kind.name for kind in _KINDS if not kind.nested)
 
 _PRIMITIVES = {"str", "int", "number", "bool", "list", "dict", "any"}
 
-# A top-level member that one document kind declares and another does not may mark a mix.
-_OWNERS: dict[str, set[str]] = {}
-for _doc in DOCUMENTS:
-    for _name in KINDS[_doc].fields:
-        _OWNERS.setdefault(_name, set()).add(_doc)
-
 
 def is_number(value: Any) -> bool:
     """True for an int or float (not a bool) that is finite and within the float range."""
@@ -270,6 +272,9 @@ def _is(value: Any, type_: str) -> bool:
 def _check_value(value, spec: Field, ctx: _Context, path: str) -> None:
     if value is None and spec.nullable:
         return
+    if spec.type in KINDS:
+        _check_target(value, spec.type, ctx, path)
+        return
     if not _is(value, spec.type):
         raise ctx.error(path, f"expected {spec.type}, found {_describe(value)}")
     if spec.type == "list" and spec.items is not None:
@@ -295,6 +300,10 @@ def _check_target(value, target: str, ctx: _Context, path: str) -> None:
     kind = KINDS[target]
     if not isinstance(value, dict):
         raise ctx.error(path, f"expected a {target} object, found {_describe(value)}")
+    if not kind.nested:
+        for name, expected in ((TAG, kind.name), (VERSION, CURRENT)):
+            if type(value.get(name)) is not type(expected) or value[name] != expected:
+                raise ctx.error(f"{path}.{name}", f"expected {expected!r}")
     _check_members(value, kind, ctx, path)
 
 
@@ -305,36 +314,43 @@ def _check_members(document: Mapping, kind: Kind, ctx: _Context, path: str) -> N
             if spec.required:
                 raise ctx.error(f"{prefix}{name}", "required member is missing")
             continue
+        if kind.name == "shard" and name == "members" and "unit_spec" in document:
+            if document.get("tool") != "rfd4":
+                raise ctx.error("unit_spec", "ordered units require rfd4")
+            spec = Field("list", items="unit_member", unique="member_id")
         _check_value(document[name], spec, ctx, f"{prefix}{name}")
-    if kind.closed:
-        extra = sorted(set(document) - set(kind.fields))
+    if kind.name in {"tool_result", "result_manifest"} and document["state"] not in {
+        "complete",
+        "rejected",
+        "missing",
+        "failed",
+    }:
+        raise ctx.error(f"{prefix}state", "unknown native disposition")
+    if kind.closed or not kind.nested:
+        allowed = set(kind.fields) if kind.nested else {*kind.fields, TAG, VERSION}
+        extra = sorted(set(document) - allowed)
         if extra:
             raise ctx.error(f"{prefix}{extra[0]}", f"unexpected member of {kind.name}")
 
 
+def _json_values(value, ctx, path=""):
+    """Locate non-JSON values even inside open scientific settings or metadata."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ctx.error(path or "<document>", "object keys must be strings")
+            _json_values(item, ctx, f"{path}.{key}" if path else key)
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            _json_values(item, ctx, f"{path}[{index}]")
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise ctx.error(path, "non-finite number")
+    elif value is not None and not isinstance(value, (bool, str, int, float)):
+        raise ctx.error(path, f"not a JSON value: {type(value).__name__}")
+
+
 def _describe(value: Any) -> str:
     return "null" if value is None else type(value).__name__
-
-
-def _holds(document: Mapping, other: str, kind: str) -> bool:
-    """True when ``document`` holds the complete required content of the document kind ``other``.
-
-    Every member ``other`` declares must be valid, and every member it requires that ``kind``
-    does not declare must be present and, if it is a collection, not empty: an empty list or
-    mapping under the name of another kind's member says nothing about the document.
-    """
-    spec = KINDS[other]
-    for name, field in spec.fields.items():
-        if not field.required or name in KINDS[kind].fields:
-            continue
-        value = document.get(name)
-        if name not in document or (isinstance(value, (list, tuple, dict)) and not value):
-            return False
-    try:
-        _check_members(document, spec, _Context(other), "")
-    except WireError:
-        return False
-    return True
 
 
 class _Context:
@@ -362,52 +378,29 @@ def check(document: Any, kind: str, *, refusal: str | None = None) -> Wire:
     """
     spec = KINDS[kind]
     ctx = _Context(kind, refusal=refusal)
-    if not isinstance(document, Mapping) or not isinstance(document, dict):
+    if not isinstance(document, dict):
         raise ctx.error("<document>", f"expected an object, found {_describe(document)}")
+    if not spec.nested:
+        ctx.version = document.get(VERSION)
+    try:
+        _json_values(document, ctx)
+    except RecursionError:
+        raise ctx.error("<document>", "recursive or too deeply nested") from None
     if spec.nested:
         _check_members(document, spec, ctx, "")
-        return Wire(kind, CURRENT, False)
+        return Wire(kind, CURRENT)
     version = document.get(VERSION)
     ctx.version = version if isinstance(version, (int, str, float, bool)) else None
     if VERSION not in document:
         raise ctx.refuse(VERSION, "required member is missing")
     if not _is(version, "int"):
         raise ctx.refuse(VERSION, f"expected int, found {_describe(version)}")
-    # Only a string names a kind. The 75cc0f72 and 20672cd readers ignored every member they
-    # did not read, so a consumer's `kind` that is not a string is an extension member.
-    tagged = is_tagged(document)
-    if tagged:
-        tag = document[TAG]
-        if tag not in DOCUMENTS:
-            raise ctx.refuse(
-                TAG,
-                f"unknown kind {tag!r}; a string kind names one of {', '.join(DOCUMENTS)}, "
-                "a kind that is not a string is a member of an untagged document",
-            )
-        if tag != kind:
-            raise ctx.refuse(TAG, f"document is tagged {tag!r}")
-        if version not in spec.versions:
-            raise ctx.refuse(VERSION, f"unsupported version {version}")
-    elif version != CURRENT:
+    if version != CURRENT:
         raise ctx.refuse(VERSION, f"unsupported version {version}")
-    for name in document:
-        if name in spec.fields or name in (TAG, VERSION) or name not in _OWNERS:
-            continue
-        owners = sorted(_OWNERS[name])
-        # The tag names the kind, so a member of another kind has no place in the document.
-        # Without a tag the reader's kind decides, and a member of another kind is a legacy
-        # extension unless the document also holds everything that other kind requires.
-        if tagged:
-            raise ctx.error(name, f"member of {', '.join(owners)}, not of {kind}")
-        for other in owners:
-            if other != kind and _holds(document, other, kind):
-                raise ctx.error(
-                    name,
-                    f"member of {', '.join(owners)}, not of {kind}; the document also holds "
-                    f"the required members of {other}",
-                )
+    if document.get(TAG) != kind:
+        raise ctx.refuse(TAG, f"expected {kind!r}, found {document.get(TAG)!r}")
     _check_members(document, spec, ctx, "")
-    return Wire(kind, version, tagged)
+    return Wire(kind, version)
 
 
 def _no_duplicates(pairs):
@@ -430,8 +423,7 @@ def parse(data: str | bytes, name: str = "document") -> Any:
     resolves to its last value. Whatever the parser cannot read is a ``WireError`` named
     ``name`` at ``<document>``: bytes that are not Unicode text, nesting beyond the parser's
     recursion limit and an integer with more digits than Python converts. A ``NaN``,
-    ``Infinity`` or ``-Infinity`` literal parses to the float, because archived writers
-    emitted them. Use it for a document that has no kind (a launch receipt, a prepared
+    ``Infinity`` or ``-Infinity`` literal parses to the float, for opaque native documents. Use it for a document that has no kind (a launch receipt, a prepared
     invocation) and ``loads`` for one that has.
     """
     try:
@@ -451,40 +443,17 @@ def parse(data: str | bytes, name: str = "document") -> Any:
 
 
 def loads(data: str | bytes, kind: str, *, refusal: str | None = None) -> dict:
-    """Parse JSON text strictly and validate it as ``kind``; a duplicate member is an error.
-
-    ``parse`` reads the text, so what it cannot read is a ``WireError`` of ``kind`` at
-    ``<document>``. Only the members declared ``number`` must be finite, so free-form members
-    (metadata, parameters, protocol) stay readable.
-    """
+    """Parse and validate one current document, including finite values in open fields."""
     document = parse(data, kind)
     check(document, kind, refusal=refusal)
     return document
 
 
 def tag(document: Mapping, kind: str) -> dict:
-    """The explicit form of ``document``: its members under ``kind`` and the current version.
-
-    The tag owns ``kind``: a ``kind`` extension member of an untagged document is replaced.
-    """
+    """Construct the current envelope for a document body."""
     if kind not in DOCUMENTS:
         raise ValueError(f"No document kind {kind!r}")
     body = {k: v for k, v in document.items() if k not in (TAG, VERSION)}
-    return {TAG: kind, VERSION: CURRENT, **body}
-
-
-def is_tagged(document: Mapping) -> bool:
-    """True when the document carries an explicit ``kind`` string.
-
-    A ``kind`` member of another type belongs to an untagged document and is not a tag.
-    """
-    return isinstance(document.get(TAG), str)
-
-
-def follow(source: Mapping, document: Mapping, kind: str) -> dict:
-    """Write ``document`` in the form of ``source``: tagged as ``kind`` if the source is tagged.
-
-    A worker uses this so that a request in the explicit form returns an explicit envelope and
-    an untagged request returns untagged version 1 bytes.
-    """
-    return tag(document, kind) if is_tagged(source) else dict(document)
+    document = {TAG: kind, VERSION: CURRENT, **body}
+    check(document, kind)
+    return document

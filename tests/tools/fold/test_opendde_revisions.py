@@ -39,7 +39,11 @@ def revision(sha, *, id="rA", api=2, checkpoint=CHECKPOINT_A, models=("opendde_v
         "adapter_api": api,
         "source": {"url": "https://example.invalid/OpenDDE.git", "branch": "main", "sha": sha},
         "models": [{"id": name} for name in models],
-        "artifacts": [{"id": "opendde.pt", "kind": "hf_file", "sha256": checkpoint}],
+        "artifacts": [
+            {"id": "opendde.pt" if i == 0 else f"{name}.pt",
+             "kind": "hf_file", "model": name, "sha256": checkpoint}
+            for i, name in enumerate(models)
+        ],
     }
 
 
@@ -105,48 +109,8 @@ def test_registered_revision_matches_the_host_registry():
     for entry in registry.revisions:
         assert driver.registered_revision(entry.sha)["id"] == entry.id
     first = registry.revisions[0]
-    assert (
-        driver.checkpoint_sha256(driver.registered_revision(first.sha))
-        == (first.artifact("opendde.pt")["sha256"])
-    )
     assert driver.ADAPTER_API == {entry.adapter_api for entry in registry.revisions} == {2}
     assert first.model_ids == ("opendde_v2", "opendde_v1")
-
-
-def test_shim_values_follow_the_packaged_revision():
-    entry = revisions.lock("opendde").sole()
-    assert driver.SOURCE_SHA == entry.sha == V2_SHA
-    assert driver.CHECKPOINT_SHA == entry.artifact("opendde.pt")["sha256"]
-    assert not hasattr(driver, "NOT_A_REVISION_CONSTANT")
-    with pytest.raises(AttributeError, match="NOT_A_REVISION_CONSTANT"):
-        driver.NOT_A_REVISION_CONSTANT  # noqa: B018
-
-
-def test_shim_values_follow_a_lock_with_one_revision(tmp_path, monkeypatch):
-    write_lock(tmp_path / "lock.json", revision(SHA_A, id="rA"))
-    monkeypatch.setattr(driver, "__file__", str(tmp_path / "_opendde_driver.py"))
-    assert driver.SOURCE_SHA == SHA_A
-    assert driver.CHECKPOINT_SHA == CHECKPOINT_A
-    from protrelay.tools.fold.opendde._opendde_driver import CHECKPOINT_SHA, SOURCE_SHA
-
-    assert (SOURCE_SHA, CHECKPOINT_SHA) == (SHA_A, CHECKPOINT_A)
-    with pytest.raises(AttributeError, match="NOT_A_REVISION_CONSTANT"):
-        driver.NOT_A_REVISION_CONSTANT  # noqa: B018
-
-
-def test_shim_names_the_api_when_several_revisions_are_registered(tmp_path, monkeypatch):
-    write_lock(
-        tmp_path / "lock.json",
-        revision(SHA_A, id="rA"),
-        revision(SHA_B, id="rB", checkpoint=CHECKPOINT_B),
-    )
-    monkeypatch.setattr(driver, "__file__", str(tmp_path / "_opendde_driver.py"))
-    for name in ("SOURCE_SHA", "CHECKPOINT_SHA"):
-        with pytest.raises(AttributeError, match=r"registered_revision\(source_sha\)") as caught:
-            getattr(driver, name)
-        assert f"rA={SHA_A}" in str(caught.value) and f"rB={SHA_B}" in str(caught.value)
-    assert driver.registered_revision(SHA_B)["id"] == "rB"
-    assert driver.checkpoint_sha256(driver.registered_revision(SHA_B)) == CHECKPOINT_B
 
 
 def test_vendor_process_reads_the_sibling_lock_without_protrelay():
@@ -278,7 +242,7 @@ def test_checkpoint_without_a_registered_digest_is_refused(tmp_path, source):
     entry = revision(sha)
     entry["artifacts"][0]["sha256"] = None
     lock = write_lock(tmp_path / "lock.json", entry)
-    with pytest.raises(ValueError, match="registers no opendde.pt digest"):
+    with pytest.raises(ValueError, match="registers no checkpoint digest"):
         verify(binding, lock)
 
 
@@ -304,15 +268,6 @@ def test_launch_without_a_model_name_runs_the_first_registered_model(tmp_path, s
     empty = write_lock(tmp_path / "empty.json", revision(sha, checkpoint=digest, models=()))
     with pytest.raises(ValueError, match="registers no model"):
         driver.verify_binding(binding, lock_path=empty)
-
-
-def test_checkpoint_digest_is_looked_up_by_artifact_id():
-    entry = revision(SHA_A, id="rA", checkpoint=CHECKPOINT_A)
-    entry["artifacts"].insert(0, {"id": "other.bin", "kind": "hf_file", "sha256": "2" * 64})
-    assert driver.checkpoint_sha256(entry) == CHECKPOINT_A
-    entry["artifacts"] = [a for a in entry["artifacts"] if a["id"] != "opendde.pt"]
-    with pytest.raises(ValueError, match="registers no opendde.pt digest"):
-        driver.checkpoint_sha256(entry)
 
 
 def test_model_must_be_registered_for_the_selected_revision(tmp_path, source):
@@ -387,10 +342,10 @@ def test_native_arguments_name_the_model_of_the_bound_revision():
 
 def test_default_model_is_the_first_registered_model():
     entry = {"id": "r", "models": [{"id": "opendde_a"}, {"id": "opendde_b"}]}
-    assert driver.default_model(entry) == "opendde_a"
-    assert driver.default_model({"id": "r", "models": [{"id": "opendde_a"}]}) == "opendde_a"
+    assert driver.selected_model(entry) == "opendde_a"
+    assert driver.selected_model({"id": "r", "models": [{"id": "opendde_a"}]}) == "opendde_a"
     with pytest.raises(ValueError, match="registers no model"):
-        driver.default_model({"id": "r", "models": []})
+        driver.selected_model({"id": "r", "models": []})
 
 
 def request_model(spec, tmp_path):
@@ -403,10 +358,10 @@ def test_prepare_names_the_registered_model_of_the_packaged_revision(tmp_path):
     omitted = ({}, {"source_sha": V2_SHA}, runtime, {**runtime, "source_sha": V2_SHA})
     for index, declared in enumerate(omitted):
         resident = request_model({"runtime": declared}, tmp_path / str(index))
-        assert resident["request"]["model"] == {"name": "opendde_v2"}
-        assert resident["compatibility"]["model"] == {"name": "opendde_v2"}
+        assert resident["request"]["model"]["name"] == "opendde_v2"
+        assert resident["compatibility"]["model"]["name"] == "opendde_v2"
     other = request_model({"runtime": {"model_name": "opendde_v1"}}, tmp_path / "v1-weights")
-    assert other["request"]["model"] == {"name": "opendde_v1"}
+    assert other["request"]["model"]["name"] == "opendde_v1"
 
 
 def test_prepare_refuses_a_model_the_packaged_revision_does_not_register(tmp_path):
@@ -439,7 +394,7 @@ def test_a_runtime_model_name_does_not_bypass_the_revision_registry(tmp_path, pa
             tmp_path / "other",
         )
     resident = request_model({"runtime": {**named, "source_sha": SHA_A}}, tmp_path / "ok")
-    assert resident["request"]["model"] == {"name": "opendde_v1"}
+    assert resident["request"]["model"]["name"] == "opendde_v1"
 
 
 def test_prepare_refuses_an_unregistered_runtime_revision(tmp_path):
@@ -474,15 +429,15 @@ def test_prepare_selects_the_model_of_the_declared_revision(tmp_path, patched_re
         opendde.prepare({"molecule": molecule()}, work / "none")
     for index, (sha, name) in enumerate(((SHA_A, "opendde_v1"), (SHA_B, "opendde_v2"))):
         resident = request_model({"runtime": {"source_sha": sha}}, work / str(index))
-        assert resident["request"]["model"] == {"name": name}
+        assert resident["request"]["model"]["name"] == name
 
 
 def test_prepare_runs_the_first_model_unless_the_runtime_names_another(tmp_path, patched_registry):
     patched_registry(revision(SHA_A, models=("opendde_v1", "opendde_large")))
     resident = request_model({}, tmp_path / "first")
-    assert resident["request"]["model"] == {"name": "opendde_v1"}
+    assert resident["request"]["model"]["name"] == "opendde_v1"
     resident = request_model({"runtime": {"model_name": "opendde_large"}}, tmp_path / "named")
-    assert resident["request"]["model"] == {"name": "opendde_large"}
+    assert resident["request"]["model"]["name"] == "opendde_large"
     patched_registry(revision(SHA_A, models=()))
     with pytest.raises(ValueError, match="registers no model"):
         opendde.prepare({"molecule": molecule()}, tmp_path / "none")
@@ -528,7 +483,9 @@ def test_resident_verifies_and_launches_the_requested_model(
 
     def build_inference_config(arg_str, fill_required_with_null):
         seen["arguments"] = shlex.split(arg_str)
-        return Configs(dtype="bf16")
+        args = seen["arguments"]
+        return Configs(dtype="bf16", model_name=args[args.index("--model_name") + 1],
+                       load_checkpoint_path=args[args.index("--load_checkpoint_path") + 1])
 
     vendor = types.SimpleNamespace(
         init_logging=lambda: None,
@@ -545,6 +502,7 @@ def test_resident_verifies_and_launches_the_requested_model(
     monkeypatch.setattr(native_driver, "verify_binding", verify_binding)
     monkeypatch.setattr(native_driver, "offline_runner", lambda source: vendor)
     assets = {role: {"path": f"/a/{role}", "sha256": "0" * 64, "size": 1} for role in ROLES}
+    assets["checkpoint"]["sha256"] = CHECKPOINT_A
     spec = {
         "molecule": molecule(),
         "runtime": {
@@ -556,7 +514,7 @@ def test_resident_verifies_and_launches_the_requested_model(
     }
     request = request_model(spec, tmp_path / "prepared")["request"]
     adapter = resident.Adapter(request)
-    assert request["model"] == {"name": name}
+    assert request["model"]["name"] == name
     assert seen["verified"][1] == {"model_name": name}
     assert seen["verified"][0] == adapter.binding
     assert seen["arguments"][seen["arguments"].index("--model_name") + 1] == name
@@ -636,7 +594,7 @@ def test_native_arguments_leave_rigid_contact_to_the_native_default():
 def test_prepare_rejects_masked_positions_and_the_reserved_name(tmp_path):
     runtime = {"source_sha": V2_SHA, "model_name": "opendde_v2"}
     resident = request_model({"runtime": runtime}, tmp_path / "ok")
-    assert resident["request"]["model"] == {"name": "opendde_v2"}
+    assert resident["request"]["model"]["name"] == "opendde_v2"
     masked = Molecule((Component("A", "protein", "AXA", "enzyme"),)).to_dict()
     with pytest.raises(ValueError, match="masked backbone design position"):
         opendde.prepare({"molecule": masked, "runtime": runtime}, tmp_path / "masked")
@@ -686,14 +644,17 @@ def v2_resident(tmp_path, native_package, monkeypatch, *, share_configs=True):
 
     def build_inference_config(arg_str, fill_required_with_null):
         seen["arguments"] = shlex.split(arg_str)
+        args = seen["arguments"]
         return FakeConfigs(
             dtype="bf16",
+            model_name=args[args.index("--model_name") + 1],
+            load_checkpoint_path=args[args.index("--load_checkpoint_path") + 1],
             dump_dir="/first",
             input_json_path=None,
             seeds=[],
             sorted_by_ranking_score=False,
             model=types.SimpleNamespace(N_cycle=10),
-            sample_diffusion=types.SimpleNamespace(N_sample=5, N_step=200, guidance={}),
+            sample_diffusion=types.SimpleNamespace(N_sample=5, N_step=200, guidance={"rigid": {"contact": "auto"}}),
             infer_setting=types.SimpleNamespace(sample_diffusion_chunk_size=5),
         )
 
@@ -712,6 +673,7 @@ def v2_resident(tmp_path, native_package, monkeypatch, *, share_configs=True):
     monkeypatch.setattr(native_driver, "verify_binding", lambda binding, **kw: Path(tmp_path))
     monkeypatch.setattr(native_driver, "offline_runner", lambda source: vendor)
     assets = {role: {"path": f"/a/{role}", "sha256": "0" * 64, "size": 1} for role in ROLES}
+    assets["checkpoint"]["sha256"] = V2_CHECKPOINTS["opendde_v2.pt"]
     spec = {
         "molecule": molecule(),
         "runtime": {
@@ -736,12 +698,15 @@ def test_resident_runs_native_guidance_defaults_and_rebinds_each_request(
     Path(request["input"]).write_text(json.dumps(job))
     for index in range(2):
         again = {**request, "out": str(tmp_path / f"out{index}"), "seed": 7 + index}
+        again["settings"] = {**request["settings"], "samples_per_seed": index + 1}
         again["guided"] = bool(index)
         metrics = adapter.predict(again)
         _, dump_dir, seeds, base_dir, error_dir = adapter.runner.jobs[-1]
         assert (dump_dir, seeds, base_dir) == (again["out"], [7 + index], again["out"])
         assert error_dir == str(Path(again["out"]) / "ERR")
         assert adapter.runner.configs.sample_diffusion.guidance["enable"] is bool(index)
+        assert metrics["rigid_contact"] == "auto"
+        assert metrics["resolved_model"] == request["model"]
         assert metrics["native_features"] == {
             "sample_name": "sample",
             "N_asym": 2,
@@ -767,3 +732,105 @@ def test_resident_requires_exactly_one_native_job(tmp_path, native_package, monk
     Path(request["input"]).write_text(json.dumps([{"name": "a"}, {"name": "b"}]))
     with pytest.raises(RuntimeError, match="expected one job"):
         adapter.predict(request)
+
+
+def test_default_and_selected_model_agree_between_alignment_and_prepare(tmp_path):
+    from protrelay.execution.alignment import align
+
+    spec = {"molecule": molecule()}
+    for selected in ("opendde_v1", "opendde_v2"):
+        protocol = {"model": selected}
+        diagnostics = align("opendde", spec, protocol)
+        assert any(d.code == "model_conflict" for d in diagnostics) == (selected != "opendde_v2")
+        assert not [
+            d for d in align("opendde", spec, protocol, {"source": {"model_name": selected}})
+            if d.severity == "error"
+        ]
+        prepared = opendde.prepare({**spec, "runtime": {"model_name": selected}}, tmp_path / selected)
+        assert opendde.collect(prepared, "m").metadata["resolved_model"] == {
+            "name": selected, "source_sha": V2_SHA
+        }
+
+
+def test_checkpoint_is_part_of_task_prediction_and_resident_identity(tmp_path, opendde_fixture_bindings):
+    from protrelay.contracts import wire
+    from protrelay.execution import model_asset_fingerprint
+    from protrelay.execution.worker import task_identity
+    from protrelay.pipeline import prediction_id
+    from protrelay.runtime import Binding
+
+    mol = Molecule.from_dict(molecule())
+    keys = []
+    with opendde_fixture_bindings() as fixtures:
+        for checkpoint, registered_digest in V2_CHECKPOINTS.items():
+            binding = fixtures[checkpoint]
+            observed = Binding.parse({**binding, "kind": "executable", "entrypoint": "python"}).check_assets()
+            digest = observed["checkpoint"]
+            assert digest != registered_digest
+            protocol = {"dtype": "bf16", "model_assets": model_asset_fingerprint(binding)}
+            spec = {"molecule": mol.to_dict()}
+            shard = wire.tag({
+                "shard_id": "s", "tool": "opendde", "members": [{"member_id": "m", "spec": spec}],
+                "protocol": protocol,
+            }, "shard")
+            inv = opendde.prepare({**spec, "runtime": binding["native"]}, tmp_path / checkpoint)
+            assert opendde.collect(inv, "m").metadata["resolved_model"] == {
+                "name": "opendde_v2", "source_sha": V2_SHA, "checkpoint_sha256": digest
+            }
+            keys.append((task_identity(shard), prediction_id(mol, protocol),
+                         inv.settings["resident"]["compatibility"]))
+    for general, co in zip(*keys, strict=True):
+        assert general != co
+
+
+def test_resident_refuses_a_different_checkpoint_before_rebinding(tmp_path, native_package, monkeypatch):
+    resident, _, request = v2_resident(tmp_path, native_package, monkeypatch)
+    adapter = resident.Adapter(request)
+    other = copy.deepcopy(request)
+    other["runtime"]["assets"]["checkpoint"]["sha256"] = V2_CHECKPOINTS["opendde_v2_co.pt"]
+    with pytest.raises(ValueError, match="binding changed"):
+        adapter.predict(other)
+    assert not adapter.runner.jobs
+
+
+def test_prepare_refuses_a_checkpoint_for_a_different_model_before_writing(tmp_path):
+    assets = {role: {"path": f"/weights/{role}", "size": 1, "sha256": V1_CHECKPOINT}
+              for role in ROLES}
+    with pytest.raises(ValueError, match="checkpoint sha256.*opendde_v2"):
+        request_model({"runtime": {"source_sha": V2_SHA, "assets": assets}}, tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_prepare_bounds_the_seed_as_required_by_native_rng(tmp_path):
+    request_model({"seed": 2**32 - 1}, tmp_path / "last")
+    with pytest.raises(ValueError, match="32-bit"):
+        request_model({"seed": 2**32}, tmp_path / "outside")
+
+
+
+@pytest.mark.parametrize("field", ["model", "model_name", "source_sha"])
+def test_model_selection_at_an_unread_field_is_refused(field, tmp_path):
+    from protrelay.execution.alignment import align
+
+    spec = {"molecule": molecule(), field: "opendde_v1"}
+    with pytest.raises(ValueError, match=field):
+        opendde.prepare(spec, tmp_path)
+    assert any(d.subject == field and d.severity == "error" for d in align("opendde", spec, {}))
+
+
+@pytest.mark.parametrize("fingerprint", [None, "abc", "G" * 64])
+def test_registration_requires_the_model_asset_fingerprint(fingerprint, tmp_path):
+    from protrelay.contracts import wire
+    from protrelay.execution import Coordinator, preflight
+
+    protocol = {"dtype": "bf16"}
+    if fingerprint is not None:
+        protocol["model_assets"] = fingerprint
+    shard = wire.tag({
+        "shard_id": "s", "tool": "opendde", "protocol": protocol,
+        "members": [{"member_id": "m", "spec": {"molecule": molecule()}}],
+        "requirements": {"size": 1, "stageable_sites": ["cpu"]},
+    }, "shard")
+    with pytest.raises(ValueError, match="model_assets"):
+        Coordinator(tmp_path / "campaign.sqlite").register(shard)
+    assert any(d.severity == "error" and "model_assets" in d.message for d in preflight(shard))

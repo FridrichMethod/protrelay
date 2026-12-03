@@ -18,7 +18,7 @@ import pytest
 
 from protrelay import tools
 from protrelay.runtime import policy
-from protrelay.runtime.native import capability, contract
+from protrelay.runtime.native import capability
 
 TOOLS_DIR = Path(tools.__file__).resolve().parent
 LABELS = {}
@@ -248,7 +248,7 @@ def test_the_source_markers_tell_the_download_modes_apart():
 
 
 def test_every_guard_and_kernel_row_names_an_adapter_package():
-    assert set(capability.KERNELS) == set(capability.GUARDS) == set(contract.PACKAGES)
+    assert set(capability.KERNELS) == set(capability.GUARDS) == set(LABELS)
     assert capability.guard_facts("esmfold2-fast") is capability.GUARDS["esmfold2"]
     assert capability.kernel_facts("saprotdg") is capability.KERNELS["absolute_stability"]
 
@@ -279,7 +279,7 @@ def test_a_modified_file_hidden_from_status_is_reported_not_verified(checkout, f
     hide(checkout, flag)
     assert policy.source_state(checkout).modified == ()
     assert policy.source_state(checkout).hidden == ("tracked.py",)
-    report = policy.check_policy("opendde", binding(checkout, clean="tracked"), "validated")
+    report = policy.check_policy("opendde", binding(checkout, clean="tracked"))
     assert report["clean"] == "unverifiable"
 
 
@@ -305,7 +305,7 @@ def test_source_state_does_not_touch_the_index(checkout):
     before = (index.read_bytes(), index.stat().st_mtime_ns)
     time.sleep(0.05)
     policy.source_state(checkout)
-    policy.check_policy("opendde", binding(checkout, clean="all"), "validated")
+    policy.check_policy("opendde", binding(checkout, clean="all"))
     assert (index.read_bytes(), index.stat().st_mtime_ns) == before
 
 
@@ -371,7 +371,7 @@ def test_a_missing_or_unversioned_checkout_is_a_value_error(tmp_path):
         "source": {"checkout": str(tmp_path / "absent"), "capabilities": {"clean": "tracked"}}
     }
     with pytest.raises(ValueError, match="checkout"):
-        policy.check_policy("opendde", absent, "validated")
+        policy.check_policy("opendde", absent)
 
 
 def test_a_repository_without_a_commit_is_a_value_error(tmp_path):
@@ -393,7 +393,7 @@ def test_a_subdirectory_of_another_repository_is_not_a_checkout(checkout):
     nested = binding(checkout, clean="tracked")
     nested["source"]["checkout"] = str(inner)
     with pytest.raises(ValueError, match="not the root"):
-        policy.check_policy("opendde", nested, "validated")
+        policy.check_policy("opendde", nested)
     git(checkout, "add", "inner")
     git(checkout, "commit", "-qm", "inner")
     with pytest.raises(ValueError, match="not the root"):
@@ -455,47 +455,34 @@ def test_capabilities_round_trip_through_json():
     assert found == policy.Capabilities("all", "checkout", "consumed", True, ("ccd",), ())
 
 
-# The profile
-
-
-def test_the_legacy_profile_never_checks(checkout):
-    (checkout / "tracked.py").write_text("x = 2\n")
-    assert policy.check_policy("opendde", binding(checkout, clean="all")) == {}
-
-
-def test_an_unknown_profile_is_refused(checkout):
-    with pytest.raises(ValueError, match="profile"):
-        policy.check_policy("opendde", binding(checkout), "strict")
-
-
-def test_validated_profile_verifies_cleanliness_by_policy(checkout):
-    report = policy.check_policy("opendde", binding(checkout, clean="all"), "validated")
+def test_policy_verifies_cleanliness_by_policy(checkout):
+    report = policy.check_policy("opendde", binding(checkout, clean="all"))
     assert report["clean"] == "verified"
     (checkout / "new.py").write_text("y")
     assert (
-        policy.check_policy("opendde", binding(checkout, clean="tracked"), "validated")["clean"]
+        policy.check_policy("opendde", binding(checkout, clean="tracked"))["clean"]
         == "verified"
     )
     with pytest.raises(ValueError, match="untracked"):
-        policy.check_policy("opendde", binding(checkout, clean="all"), "validated")
+        policy.check_policy("opendde", binding(checkout, clean="all"))
     (checkout / "tracked.py").write_text("x = 2\n")
     with pytest.raises(ValueError, match="tracked changes"):
-        policy.check_policy("opendde", binding(checkout, clean="tracked"), "validated")
+        policy.check_policy("opendde", binding(checkout, clean="tracked"))
 
 
-def test_validated_profile_reports_what_it_cannot_prove(checkout):
+def test_policy_reports_what_it_cannot_prove(checkout):
     report = policy.check_policy(
-        "boltz", binding(checkout, imports="checkout", assets="consumed"), "validated"
+        "boltz", binding(checkout, imports="checkout", assets="consumed")
     )
     assert (report["imports"], report["assets"]) == ("unverifiable", "unverifiable")
     report = policy.check_policy(
-        "opendde", binding(checkout, imports="checkout", assets="consumed"), "validated"
+        "opendde", binding(checkout, imports="checkout", assets="consumed")
     )
     assert (report["imports"], report["assets"]) == ("declared", "declared")
 
 
-def test_validated_profile_without_declarations_adds_no_requirement(checkout):
-    report = policy.check_policy("boltz", binding(checkout), "validated")
+def test_policy_without_declarations_adds_no_requirement(checkout):
+    report = policy.check_policy("boltz", binding(checkout))
     assert set(report.values()) == {"not declared"}
 
 
@@ -504,40 +491,40 @@ def test_a_moved_head_fails_the_declared_cleanliness(checkout):
     (checkout / "tracked.py").write_text("x = 2\n")
     git(checkout, "commit", "-qam", "next")
     with pytest.raises(ValueError, match="revision changed"):
-        policy.check_policy("opendde", pinned, "validated")
+        policy.check_policy("opendde", pinned)
 
 
 def test_clean_needs_a_checkout():
     with pytest.raises(ValueError, match="checkout"):
         policy.check_policy(
-            "opendde", {"source": {"capabilities": {"clean": "tracked"}}}, "validated"
+            "opendde", {"source": {"capabilities": {"clean": "tracked"}}}
         )
 
 
 def test_the_msa_network_mode_is_intentional_and_exclusive_with_offline():
     msa = {"source": {"capabilities": {"network": ["msa"]}}}
-    assert policy.check_policy("colabfold", msa, "validated")["network"] == "declared"
+    assert policy.check_policy("colabfold", msa)["network"] == "declared"
     with pytest.raises(ValueError, match="no network mode"):
-        policy.check_policy("boltz", msa, "validated")
+        policy.check_policy("boltz", msa)
     both = {"source": {"capabilities": {"network": ["msa"], "offline": True}}}
     with pytest.raises(ValueError, match="not both"):
-        policy.check_policy("colabfold", both, "validated")
+        policy.check_policy("colabfold", both)
 
 
 def test_an_offline_msa_binding_sets_the_cache_only_option():
     offline = {"source": {"capabilities": {"offline": True}}}
     with pytest.raises(ValueError, match="native.offline"):
-        policy.check_policy("colabfold", offline, "validated")
+        policy.check_policy("colabfold", offline)
     ready = offline | {"native": {"offline": True}}
-    assert policy.check_policy("colabfold", ready, "validated")["offline"] == "declared"
+    assert policy.check_policy("colabfold", ready)["offline"] == "declared"
 
 
 def test_offline_caches_must_be_provided_by_the_binding():
     spec = {"source": {"capabilities": {"offline": True, "caches": ["ccd", "mols"]}}}
     with pytest.raises(ValueError, match=r"\['mols'\]"):
-        policy.check_policy("boltz", spec | {"assets": {"ccd": "/c"}}, "validated")
+        policy.check_policy("boltz", spec | {"assets": {"ccd": "/c"}})
     provided = spec | {"assets": {"ccd": "/c"}, "native": {"mols": 1}}
-    assert policy.check_policy("protenix", provided, "validated")["offline"] == "declared"
+    assert policy.check_policy("protenix", provided)["offline"] == "declared"
 
 
 @pytest.mark.parametrize("package", sorted(LABELS))
@@ -549,20 +536,21 @@ def test_offline_is_declared_only_where_the_tool_guards_downloads(package):
     offline = {"source": {"capabilities": {"offline": True}}}
     if guards.network:
         offline = offline | {"native": {"offline": True}}
-    report = policy.check_policy(label, offline, "validated")
+    report = policy.check_policy(label, offline)
     expected = "declared" if guards.download != "none" or guards.network else "unverifiable"
     assert report["offline"] == expected, package
 
 
-# Profile selection through the worker
+# End-to-end policy enforcement in the worker
 
 
-def shard(tmp_path, root, mode, **capabilities):
+def shard(tmp_path, root, **capabilities):
     spec = {
-        "schema_version": 1,
-        "shard_id": f"msa-{mode}",
+        "schema_version": 2,
+        "kind": "shard",
+        "shard_id": "msa",
         "tool": "colabfold",
-        "protocol": {"dtype": "cpu"},
+        "protocol": {"mode": "query-only"},
         "members": [
             {
                 "member_id": "a",
@@ -570,41 +558,34 @@ def shard(tmp_path, root, mode, **capabilities):
             }
         ],
         "requirements": {"size": 3, "stageable_sites": ["local"]},
-        "output_dir": str(tmp_path / mode),
+        "output_dir": str(tmp_path / "results"),
         "timeout": 20,
         "attempt": "one",
         "binding": binding(root, **capabilities),
     }
-    if mode == "validated":
-        spec["execution_mode"] = "validated"
-    manifest = tmp_path / f"{mode}.json"
+    manifest = tmp_path / "shard.json"
     manifest.write_text(json.dumps(spec))
     return manifest
 
 
-def test_a_declared_capability_binds_only_the_validated_profile(tmp_path, checkout):
+def test_worker_verifies_a_declared_clean_checkout(tmp_path, checkout):
     from protrelay.execution import run_worker
 
     (checkout / "tracked.py").write_text("x = 2\n")
-    legacy = run_worker(shard(tmp_path, checkout, "legacy", clean="tracked"))
-    assert [r["state"] for r in legacy["results"]] == ["complete"]
     with pytest.raises(ValueError, match="tracked changes"):
-        run_worker(shard(tmp_path, checkout, "validated", clean="tracked"))
+        run_worker(shard(tmp_path, checkout, clean="tracked"))
 
 
-def test_a_binding_without_capabilities_runs_in_both_profiles_with_a_dirty_checkout(
-    tmp_path, checkout
-):
+def test_worker_accepts_a_dirty_checkout_without_a_cleanliness_claim(tmp_path, checkout):
     from protrelay.execution import run_worker
 
     (checkout / "tracked.py").write_text("x = 2\n")
-    for mode in ("legacy", "validated"):
-        done = run_worker(shard(tmp_path, checkout, mode))
-        assert [r["state"] for r in done["results"]] == ["complete"], mode
+    done = run_worker(shard(tmp_path, checkout))
+    assert [r["state"] for r in done["results"]] == ["complete"]
 
 
-def test_a_clean_checkout_satisfies_the_validated_profile(tmp_path, checkout):
+def test_worker_accepts_a_verified_clean_checkout(tmp_path, checkout):
     from protrelay.execution import run_worker
 
-    done = run_worker(shard(tmp_path, checkout, "validated", clean="all"))
+    done = run_worker(shard(tmp_path, checkout, clean="all"))
     assert [r["state"] for r in done["results"]] == ["complete"]

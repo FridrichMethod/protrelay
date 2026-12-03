@@ -26,7 +26,7 @@ launcher = importlib.import_module("protrelay.runtime.launch")
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "opendde"
 SITES = ("opendde_sif.json", "opendde_venv.json")
 CONTENT = {
-    "checkpoint": b"opendde fixture checkpoint\n",
+    "checkpoint": b"OpenDDE CPU fixture opendde.pt\n",
     "ccd_components_file": b"data_fixture_components\n",
     "ccd_components_rdkit_mol_file": b"fixture rdkit molecule table\n",
 }
@@ -186,8 +186,13 @@ class Site:
 
 
 @pytest.fixture(params=SITES)
-def site(request, tmp_path, monkeypatch):
-    return Site(tmp_path, monkeypatch, request.param)
+def site(request, tmp_path, monkeypatch, opendde_fixture_bindings):
+    with opendde_fixture_bindings() as fixtures:
+        site = Site(tmp_path, monkeypatch, request.param)
+        assert fixtures["opendde.pt"]["source"]["asset_digests"]["checkpoint"] == (
+            site.binding["source"]["asset_digests"]["checkpoint"]
+        )
+        yield site
 
 
 def flat_with_receipt(site):
@@ -271,6 +276,7 @@ def test_resident_session_runs_members_with_one_representation(site):
 def runtime_of(site):
     native = site.binding["native"]
     return {
+        "model_name": native["model_name"],
         "source_dir": native["source_dir"],
         "source_sha": native["source_sha"],
         "asset_identity": native["asset_identity"],
@@ -436,43 +442,14 @@ def test_changed_files_are_rejected_before_any_member_starts(site):
     assert run.returncode == 0, run.stderr
 
 
-# --- request bytes ---------------------------------------------------------------------
-
-# SHA-256 of the request the resident process receives and of the native input file, below the
-# logical root /fixture-root. The record-form values were observed with the workaround above
-# applied after preparation; the flat-form values need none. Both are the values the
-# preparation and the launcher produced before the representation moved into the library.
-GOLDEN = {
-    "opendde_sif.json": {
-        "record": {
-            "request": "72e86c892d46ca7b9a788f4950e025fbdd05d664b802ea5b775be2827dcc178a",
-            "native_input": "af0dfb30b6cbd4ed5e272e99bc4ddcc7c4b0f2ddadcbad7ccb8ffeb83dcc8c25"
-        },
-        "flat": {
-            "request": "563008ea41bd29bc1010957e7164a8501dfa6009494f86a80bfe38160e791e6a",
-            "native_input": "af0dfb30b6cbd4ed5e272e99bc4ddcc7c4b0f2ddadcbad7ccb8ffeb83dcc8c25"
+def test_record_and_flat_forms_select_the_same_model_and_checkpoint(site):
+    record = site.prepare()
+    flat_binding = flat_with_receipt(site)
+    flat = site.prepare(binding=flat_binding)
+    for inv in (record, flat):
+        assert inv.settings["resident"]["request"]["model"] == {
+            "name": "opendde_v1",
+            "source_sha": site.binding["source"]["revision"],
+            "checkpoint_sha256": sha(CONTENT["checkpoint"]),
         }
-    },
-    "opendde_venv.json": {
-        "record": {
-            "request": "60daa47ea1d8275e4f7607d05ae91cfdcc638e61b9de571edd0083b33f71c7d5",
-            "native_input": "af0dfb30b6cbd4ed5e272e99bc4ddcc7c4b0f2ddadcbad7ccb8ffeb83dcc8c25"
-        },
-        "flat": {
-            "request": "361753e741e9675bd11f9cf51f65f802893baf7a1ff32cec321f6b63f8cb035e",
-            "native_input": "af0dfb30b6cbd4ed5e272e99bc4ddcc7c4b0f2ddadcbad7ccb8ffeb83dcc8c25"
-        }
-    }
-}
-
-
-def test_request_and_native_input_bytes_are_unchanged(site, request):
-    expected = GOLDEN[request.node.callspec.params["site"]]
-    assert site.digests(site.prepare()) == expected["record"]
-    assert site.digests(site.prepare(patch=consumer_patch)) == expected["record"]
-
-
-def test_flat_form_request_bytes_are_unchanged(site, request):
-    binding = flat_with_receipt(site)
-    inv = site.prepare(binding=binding)
-    assert site.digests(inv, binding) == GOLDEN[request.node.callspec.params["site"]]["flat"]
+    assert site.digests(record)["native_input"] == site.digests(flat, flat_binding)["native_input"]

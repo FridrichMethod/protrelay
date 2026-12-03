@@ -17,11 +17,9 @@ A *binding* states what its installation guarantees, in ``source["capabilities"]
              ``native`` key of the binding.
 ``network``  intentional network modes the installation permits (``"msa"``).
 
-Nothing here changes a legacy run. ``check_policy`` does nothing for the legacy profile; the
-``"validated"`` profile (a shard with ``execution_mode`` ``validated``) verifies what the
-host can verify and fails when a declared capability does not hold or contradicts the
-tool's facts. A capability the binding does not declare is reported as ``not declared`` and
-never fails.
+The host verifies declared capabilities before execution. The report distinguishes
+capabilities verified by the host, enforced by the native tool, unverifiable at the host
+and absent from the binding.
 """
 
 from __future__ import annotations
@@ -42,7 +40,6 @@ IMPORTS = ("checkout",)
 ASSETS = ("consumed",)
 NETWORK = ("msa",)
 KEYS = frozenset({"clean", "imports", "assets", "offline", "caches", "network"})
-VALIDATED = "validated"
 
 
 @dataclass(frozen=True)
@@ -67,7 +64,7 @@ class PrecisionFacts:
         """``(result, reason)`` for a requested dtype and the other requested settings."""
         if not self.declared:
             return "unsupported", f"{self.tool} applies no precision"
-        from protrelay.execution.alignment import capability
+        from protrelay.contracts.settings import capability
 
         return capability(self._declaration, "dtype", dtype, given)
 
@@ -272,20 +269,8 @@ def source_state(checkout: str | Path) -> SourceState:
     return SourceState(head, tuple(modified), tuple(untracked), tuple(hidden))
 
 
-def check_policy(tool: str, binding: dict, profile: str | None = None) -> dict[str, str]:
-    """Verify the capabilities a binding declares under an explicitly chosen profile.
-
-    The legacy profile (``None``) checks nothing and returns an empty report. Under
-    ``"validated"`` the result maps each capability to ``verified`` (the host proved it),
-    ``declared`` (it holds by the binding's word and the tool's own guard), ``unverifiable``
-    (declared, but neither host nor tool can prove it) or ``not declared``.
-    A declared capability that fails, or that contradicts the tool's facts, raises
-    ``ValueError``.
-    """
-    if profile is None:
-        return {}
-    if profile != VALIDATED:
-        raise ValueError(f"Unknown execution profile {profile!r}")
+def check_policy(tool: str, binding: dict) -> dict[str, str]:
+    """Verify the declared installation guarantees and report the evidence for each."""
     wanted = declared_capabilities(binding)
     guards: GuardFacts = guard_facts(tool)
     source = binding.get("source", {})

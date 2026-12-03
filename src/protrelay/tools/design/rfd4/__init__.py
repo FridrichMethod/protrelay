@@ -15,7 +15,7 @@ from protrelay.contracts import (
     file_digest,
     identity,
 )
-from .._assets import verify_bound_assets
+from ..._assets import verify_bound_assets
 from .._products import (
     chains,
     document,

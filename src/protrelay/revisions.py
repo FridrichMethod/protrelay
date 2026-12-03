@@ -29,7 +29,7 @@ from .tools import TOOLS
 SCHEMA_VERSION = 2
 NO_REVISIONS = frozenset({"colabfold"})
 TOOL_KEYS = frozenset(
-    {"schema_version", "binding_kinds", "binding_entry", "entrypoint", "revisions"}
+    {"schema_version", "binding_kinds", "entrypoint", "revisions"}
 )
 REVISION_KEYS = frozenset(
     {
@@ -203,9 +203,10 @@ def _validate(document: Any) -> None:
         and all(isinstance(kind, str) and kind for kind in document["binding_kinds"])
     ):
         raise ValueError("binding_kinds must be a list of strings")
-    for key in ("binding_entry", "entrypoint"):
-        if key in document and not (isinstance(document[key], str) and document[key]):
-            raise ValueError(f"{key} must be a non-empty string")
+    if "entrypoint" in document and not (
+        isinstance(document["entrypoint"], str) and document["entrypoint"]
+    ):
+        raise ValueError("entrypoint must be a non-empty string")
     revisions = document.get("revisions")
     if not isinstance(revisions, list) or not revisions:
         raise ValueError("A lock needs a non-empty revisions list")
@@ -350,17 +351,8 @@ class Lock:
 
     @property
     def entry(self) -> str | None:
-        """The interpreter entry name a binding uses, whichever key the lock spells it with.
-
-        Locks name the concept ``entrypoint`` or ``binding_entry``; a lock that states both
-        must state one value.
-        """
-        values = {self.binding[k] for k in ("entrypoint", "binding_entry") if k in self.binding}
-        if len(values) > 1:
-            raise ValueError(
-                f"{self.tool} lock states two different binding entries {sorted(values)}"
-            )
-        return next(iter(values), None)
+        """The interpreter entry name, if declared."""
+        return self.binding.get("entrypoint")
 
     def _registered(self) -> str:
         return ", ".join(f"{revision.id}={revision.sha}" for revision in self.revisions)

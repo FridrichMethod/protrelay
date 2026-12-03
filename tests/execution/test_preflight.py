@@ -20,15 +20,23 @@ FOLD = {"molecule": MOLECULE, "seed": 1, "settings": {"dtype": "fp32"}}
 
 def shard(tool="protenix", spec=None, protocol=None, **extra):
     base = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": "pre",
         "tool": tool,
-        "protocol": protocol or {"dtype": "fp32"},
+        "protocol": (
+            protocol
+            if protocol is not None
+            else ({} if tool == "ligandmpnn" else {"dtype": "fp32"})
+        )
+        | ({"model_assets": SHA} if tool == "opendde" else {}),
         "members": [{"member_id": "m", "spec": spec or FOLD}],
         "requirements": {"size": 1, "stageable_sites": ["local"]},
         "output_dir": "/scratch/out",
         "timeout": 60,
     }
+    if "unit_spec" in extra:
+        base["members"] = [{"member_id": "m"}]
     return base | extra
 
 
@@ -60,7 +68,6 @@ def test_preflight_needs_no_server_side_file():
         "ligandmpnn",
         {"backbone": {"$artifact": "a"}, "seed": 4, "chains_to_design": ["A"]},
         inputs=[{"role": "a", "path": "/does/not/exist/a.pdb", "sha256": SHA}],
-        execution_mode="validated",
     )
     binding = {
         "source": {"asset_receipt": "/does/not/exist/receipt.json", "checkout": "/nope"},
@@ -77,7 +84,7 @@ def test_preflight_needs_no_server_side_file():
     [
         lambda s: s.pop("protocol"),
         lambda s: s["protocol"].pop("dtype"),
-        lambda s: s.update(schema_version=2),
+        lambda s: s.update(schema_version=1),
         lambda s: s.update(tool="nope"),
         lambda s: s.update(execution_mode="strict"),
         lambda s: s.update(timeout=-1),
@@ -93,27 +100,24 @@ def test_schema_errors(mutate):
     assert [d.code for d in found].count("not_checked") == 6
 
 
-def test_validated_rejects_an_unbound_locator_and_legacy_only_warns():
+def test_preflight_rejects_an_unbound_locator():
     spec = {"backbone": "bare.pdb", "seed": 4, "chains_to_design": ["A"]}
     inputs = [{"role": "a", "path": "/staged/a.pdb", "sha256": SHA}]
-    legacy = preflight(shard("ligandmpnn", spec, inputs=inputs))
-    assert errors(legacy) == [] and "file_slot" in codes(legacy, "warning")
-    assert any(d.code == "evidence" and "no content-verification" in d.message for d in legacy)
-    strict = preflight(shard("ligandmpnn", spec, inputs=inputs, execution_mode="validated"))
+    strict = preflight(shard("ligandmpnn", spec, inputs=inputs))
     assert "file_slot" in codes(errors(strict))
 
 
 def test_an_input_digest_error_is_reported():
     spec = {"backbone": {"$artifact": "a"}, "seed": 4, "chains_to_design": ["A"]}
     bad = [{"role": "a", "path": "/staged/a.pdb", "sha256": "short"}]
-    found = preflight(shard("ligandmpnn", spec, inputs=bad, execution_mode="validated"))
+    found = preflight(shard("ligandmpnn", spec, inputs=bad))
     assert "file_slot" in codes(errors(found))
 
 
 def test_an_input_with_a_suffix_the_slot_does_not_read_is_a_warning():
     spec = {"backbone": {"$artifact": "a"}, "seed": 4, "chains_to_design": ["A"]}
     inputs = [{"role": "a", "path": "/staged/a.xyz", "sha256": SHA}]
-    found = preflight(shard("ligandmpnn", spec, inputs=inputs, execution_mode="validated"))
+    found = preflight(shard("ligandmpnn", spec, inputs=inputs))
     assert errors(found) == [] and "format" in codes(found, "warning")
 
 
@@ -163,7 +167,12 @@ def test_boltzgen_precision_combinations_carry_an_explicit_capability_result():
 
 def test_a_setting_the_adapter_does_not_declare_is_reported_as_unsupported():
     found = preflight(
-        shard("ligandmpnn", {"backbone": "x.pdb", "seed": 4, "chains_to_design": ["A"]})
+        shard(
+            "ligandmpnn",
+            {"backbone": {"$artifact": "a"}, "seed": 4, "chains_to_design": ["A"]},
+            protocol={"dtype": "fp32"},
+            inputs=[{"role": "a", "sha256": SHA, "path": "x.pdb"}],
+        )
     )
     assert {d.subject.split()[-1] for d in found if d.code == "setting_unsupported"} == {"dtype"}
     nested = preflight(shard(protocol={"dtype": "fp32", "settings": {"num_recycles": 3}}))

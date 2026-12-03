@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from protrelay.execution.slurm.jobs import SiteProfile
+from protrelay.integrations.sherlock_kit import SiteProfile
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 
@@ -46,12 +46,13 @@ def test_batch_script_runs_supplied_shard(tmp_path, monkeypatch):
     manifest = tmp_path / "CPU shard.json"
     spec = {"mode": "query-only", "chains": [{"id": "A", "sequence": "AGT"}]}
     shard = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": "cpu",
         "attempt": "batch",
         "tool": "colabfold",
         "binding": {"kind": "executable", "entrypoint": sys.executable},
-        "protocol": {"dtype": "cpu", "mode": "query-only"},
+        "protocol": {"mode": "query-only"},
         "members": [{"member_id": "example", "spec": spec}],
         "output_dir": str(tmp_path),
         "timeout": 30,

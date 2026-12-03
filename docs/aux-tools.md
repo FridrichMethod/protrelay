@@ -7,14 +7,15 @@ contains its deployment instructions and source/model references.
 
 ## LigandMPNN
 
-Supply one PDB backbone, chains_to_design, positive seed, and fixed_residues
+Supply a PDB or mmCIF backbone, chains_to_design, positive seed, and fixed_residues
 or redesigned_residues (PDB chain and author numbering). The omit_AA string
 defaults to empty. The consumer chooses residue exclusions. Use batch_size,
 number_of_batches and temperature, or a draw_plan containing count, batches,
 seed_offset and temperature per group. Each group starts its own native RNG
 schedule after the model has loaded; its native seed is the base seed plus the
 offset (either sign) and lies in 1..2147483647. The adapter reads the original FASTA
-and its numbered draws, and returns chain-separated sequences in native order. A draw
+and verifies the native record and numbered draws against the prepared structure.
+Use `sequence_view(result).draw(group, draw_id).sequences` for chain-separated readback. A draw
 may change only the residues the request released for design: collect refuses a draw
 that changes a fixed residue, a residue outside redesigned_residues or a chain that is
 not designed, and names the chain, the position and the residue.

@@ -12,7 +12,6 @@
         "HF_HUB_OFFLINE": "1",
         "OMP_NUM_THREADS": "2",
         "OPENBLAS_NUM_THREADS": "2",
-        "OPENDDE_RIGID_CONTACT": "off",
         "TRANSFORMERS_OFFLINE": "1",
         "WANDB_MODE": "disabled"
       },
@@ -33,8 +32,8 @@
           },
           "checkpoint": {
             "path": "/fixture-root/site/opendde/assets/opendde.pt",
-            "sha256": "ac9ccb37bd288550816b3c4c08b0dd56a8f9b442ef867f5dd5aaf39a5454ee12",
-            "size": 27
+            "sha256": "36d92138d2d569145c47b593e40833859f4fadfe58aafad485ef9df505e45c29",
+            "size": 31
           }
         },
         "assets": {
@@ -50,8 +49,8 @@
           },
           "checkpoint": {
             "path": "/fixture-root/site/opendde/assets/opendde.pt",
-            "sha256": "ac9ccb37bd288550816b3c4c08b0dd56a8f9b442ef867f5dd5aaf39a5454ee12",
-            "size": 27
+            "sha256": "36d92138d2d569145c47b593e40833859f4fadfe58aafad485ef9df505e45c29",
+            "size": 31
           }
         },
         "ccd_components_file": "/fixture-root/site/opendde/assets/components.cif",
@@ -62,18 +61,18 @@
         "import_module": "opendde",
         "model_name": "opendde_v1",
         "source_dir": "/fixture-root/site/opendde/source",
-        "source_sha": "9d0d9c975178074c1ce722d2d6eefac8b7057062"
+        "source_sha": "c6e3cdb41795fed8948e68999991c8779a642131"
       },
       "prefix": "/fixture-root/site/opendde/source/.venv",
       "source": {
         "asset_digests": {
           "ccd_components_file": "fb5cdbc02925894ff8260110c79f9f8a10d7d49bdfdb55f8bf5e0882af983a91",
           "ccd_components_rdkit_mol_file": "d65e378a2701a074097fe51df192b148d6966e62ce6807bc8d02f3c1bae29122",
-          "checkpoint": "ac9ccb37bd288550816b3c4c08b0dd56a8f9b442ef867f5dd5aaf39a5454ee12"
+          "checkpoint": "36d92138d2d569145c47b593e40833859f4fadfe58aafad485ef9df505e45c29"
         },
         "checkout": "/fixture-root/site/opendde/source",
         "model_name": "opendde_v1",
-        "revision": "9d0d9c975178074c1ce722d2d6eefac8b7057062"
+        "revision": "c6e3cdb41795fed8948e68999991c8779a642131"
       },
       "version_argv": [
         "--version"

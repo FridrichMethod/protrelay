@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from .attempts import Assignment as Assignment, Observation as Observation
 from .wire import Wire as Wire, WireError as WireError
+from .wire import check as _check_wire
 from .wire import is_number
 
 
@@ -110,6 +111,28 @@ class ToolResult:
     state: Literal["complete", "rejected", "failed", "missing"]
     artifacts: tuple[Artifact, ...] = ()
     metadata: dict[str, Any] = field(default_factory=dict)
+
+    def content_identity(self, *, include_execution: bool = True) -> str:
+        """Identify the returned evidence independently of its transport locators.
+
+        A checkpoint can retain a subset of the native files or add derived files.
+        Keep the actual outputs and the claimed native inventory independently so
+        that neither can conceal a change in the other. Across attempts, callers
+        can omit execution diagnostics that describe the host of that attempt.
+        """
+        outputs = sorted((asset.role, asset.sha256) for asset in self.artifacts)
+        metadata = dict(self.metadata)
+        if not include_execution:
+            metadata.pop("execution", None)
+        native = outputs
+        if "native_files" in metadata:
+            files = metadata.pop("native_files")
+            if not isinstance(files, (list, tuple)):
+                raise ValueError("metadata.native_files must be an artifact list")
+            for asset in files:
+                _check_wire(asset, "artifact")
+            native = sorted((asset["role"], asset["sha256"]) for asset in files)
+        return identity([self.member_id, self.tool, self.state, outputs, native, metadata])
 
 
 @dataclass(frozen=True)

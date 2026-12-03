@@ -88,21 +88,19 @@ def _system():
     return Molecule((Component("A", "protein", "ACD", "enzyme"),))
 
 
-@pytest.mark.parametrize("tagged", [False, True], ids=["untagged", "tagged"])
 @pytest.mark.parametrize("value", [True, False, "0.5", [1.0], {"v": 1}])
-def test_an_observation_summary_refuses_a_value_the_reader_would_refuse(value, tagged):
+def test_an_observation_summary_refuses_a_value_the_reader_would_refuse(value):
     with pytest.raises(ValueError, match="finite number or None"):
-        observation_summary(_system(), [Observation("site", ("A",), value)], tagged=tagged)
+        observation_summary(_system(), [Observation("site", ("A",), value)])
 
 
-@pytest.mark.parametrize("tagged", [False, True], ids=["untagged", "tagged"])
-def test_what_the_summary_writer_returns_the_reader_reads(tmp_path, tagged):
+def test_what_the_summary_writer_returns_the_reader_reads(tmp_path):
     values = [None, 0, 3, -1.5, 0.0, 1e308, 10**300, float("nan"), float("inf"), True, "x", [1]]
     written = 0
     for value in values:
         try:
             summary = observation_summary(
-                _system(), [Observation("site", ("A",), value)], tagged=tagged
+                _system(), [Observation("site", ("A",), value)]
             )
         except ValueError:
             continue
@@ -116,7 +114,7 @@ def test_what_the_summary_writer_returns_the_reader_reads(tmp_path, tagged):
 
 
 def test_the_reader_still_refuses_a_boolean_value_in_a_document_it_did_not_write(tmp_path):
-    summary = observation_summary(_system(), [Observation("site", ("A",), 1.0)], tagged=True)
+    summary = observation_summary(_system(), [Observation("site", ("A",), 1.0)])
     summary["observations"][0]["value"] = True
     with pytest.raises(WireError, match=r"observations\[0\]\.value: expected number, found bool"):
         read_observation_summary(summary)
@@ -131,25 +129,22 @@ def _two():
     )
 
 
-@pytest.mark.parametrize("tagged", [False, True], ids=["untagged", "tagged"])
 @pytest.mark.parametrize("role", [5, True, 1.5, None, b"site", ("site",), ["site"]], ids=repr)
-def test_an_observation_summary_refuses_a_role_the_reader_would_refuse(role, tagged):
+def test_an_observation_summary_refuses_a_role_the_reader_would_refuse(role):
     with pytest.raises(ValueError, match="role is a string, not"):
-        observation_summary(_system(), [Observation(role, ("A",), 1.0)], tagged=tagged)
+        observation_summary(_system(), [Observation(role, ("A",), 1.0)])
     with pytest.raises(ValueError, match="known molecular instances"):
-        observation_summary(_system(), [Observation("", ("A",), 1.0)], tagged=tagged)
+        observation_summary(_system(), [Observation("", ("A",), 1.0)])
 
 
-@pytest.mark.parametrize("tagged", [False, True], ids=["untagged", "tagged"])
-def test_a_role_that_is_a_string_is_written_and_read(tagged):
+def test_a_role_that_is_a_string_is_written_and_read():
     for role in ("site", "ipsae", "r\u00e9", np.str_("site")):
-        summary = observation_summary(_system(), [Observation(role, ("A",), 1.0)], tagged=tagged)
+        summary = observation_summary(_system(), [Observation(role, ("A",), 1.0)])
         assert read_observation_summary(summary) == summary
         assert type(summary["observations"][0]["role"]) in (str, np.str_)
         assert json.loads(json.dumps(summary))["observations"][0]["role"] == role
 
 
-@pytest.mark.parametrize("tagged", [False, True], ids=["untagged", "tagged"])
 @pytest.mark.parametrize(
     "make",
     [
@@ -161,13 +156,12 @@ def test_a_role_that_is_a_string_is_written_and_read(tagged):
     ],
     ids=["iterator", "generator", "map", "list", "tuple"],
 )
-def test_instances_given_as_a_one_shot_iterable_are_read_once(make, tagged):
+def test_instances_given_as_a_one_shot_iterable_are_read_once(make):
     # The written instances are what the check counted: a generator is not emptied by the
     # membership test and written as an empty list.
     summary = observation_summary(
         _two(),
         [Observation("site", make(("A", "B")), 0.5), Observation("site", make(("B",)), None)],
-        tagged=tagged,
     )
     assert [row["instances"] for row in summary["observations"]] == [["A", "B"], ["B"]]
     assert (summary["total"], summary["observed"]) == (2, 1)
@@ -175,7 +169,6 @@ def test_instances_given_as_a_one_shot_iterable_are_read_once(make, tagged):
     expected = observation_summary(
         _two(),
         [Observation("site", ("A", "B"), 0.5), Observation("site", ("B",), None)],
-        tagged=tagged,
     )
     assert summary == expected
 
@@ -254,8 +247,7 @@ INSTANCES = [("A",), ("B", "A"), ("A", "A"), ("Z",), (), "A", [1], (1,), None, 5
 VALUES = [None, 0, 0.5, -1e300, 10**300, 10**400, float("nan"), True, "1", np.float32(1), []]
 
 
-@pytest.mark.parametrize("tagged", [False, True], ids=["untagged", "tagged"])
-def test_whatever_the_summary_writer_returns_the_reader_reads(tagged, tmp_path):
+def test_whatever_the_summary_writer_returns_the_reader_reads(tmp_path):
     """Every combination is either refused on write or read back, from memory and from JSON."""
     written = refused = 0
     for role in ROLES:
@@ -267,7 +259,7 @@ def test_whatever_the_summary_writer_returns_the_reader_reads(tagged, tmp_path):
                         names = (n for n in instances)
                     try:
                         summary = observation_summary(
-                            _two(), [Observation(role, names, value)], tagged=tagged
+                            _two(), [Observation(role, names, value)]
                         )
                     except ValueError:
                         refused += 1

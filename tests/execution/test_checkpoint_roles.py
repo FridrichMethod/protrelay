@@ -29,7 +29,8 @@ def envelope(tmp_path, roles):
         files.append(asdict(Artifact.from_path(role, path)))
     row = {"member_id": "m", "tool": "boltz", "state": "complete", "metadata": {}}
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "worker_result",
         "shard_id": "s",
         "attempt": "a",
         "task_id": "t",

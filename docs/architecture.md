@@ -14,11 +14,23 @@ of filename preserves scientific identity when the content and role match.
 
 ```python
 from protrelay.contracts import Component, Molecule
+from protrelay.execution import model_asset_fingerprint
 from protrelay.pipeline import prediction_id
 
 molecule = Molecule((Component("A", "protein", "MSTK", "query"),))
-protocol = {"tool": "opendde", "seed": 7, "dtype": "fp32", "samples_per_seed": 1}
-protocol_id = prediction_id(molecule, protocol)
+# binding is the selected deployment's binding dictionary.
+protocol = {
+    "tool": "opendde",
+    "model": {
+        "source_sha": binding["source"]["revision"],
+        "name": binding["source"]["model_name"],
+    },
+    "model_assets": model_asset_fingerprint(binding),
+    "seed": 7,
+    "dtype": "fp32",
+    "samples_per_seed": 1,
+}
+prediction_key = prediction_id(molecule, protocol)
 ```
 
 For a prediction cache bind the concrete model revision, weights, input MSAs and

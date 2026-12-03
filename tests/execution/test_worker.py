@@ -12,10 +12,11 @@ from protrelay.execution.worker import partial_return, write_json
 
 def cpu_shard(tmp):
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": "msa",
         "tool": "colabfold",
-        "protocol": {"dtype": "cpu"},
+        "protocol": {"mode": "query-only"},
         "members": [
             {
                 "member_id": "a",
@@ -49,9 +50,7 @@ def test_installed_cpu_worker_launch(tmp_path):
     a3m = next(Artifact(**a) for a in row["artifacts"] if a["role"] == "a3m_E")
     assert a3m.verify().read_text() == ">query\nAGT\n"
     assert row["metadata"]["execution"]["binding_kind"] == "executable"
-    assert json.dumps(run_worker(manifest), sort_keys=True) == json.dumps(
-        envelope, sort_keys=True
-    )
+    assert json.dumps(run_worker(manifest), sort_keys=True) == json.dumps(envelope, sort_keys=True)
 
 
 def test_rfd4_retry_replays_full_order_and_accepts_missing_only(tmp_path, monkeypatch):
@@ -83,9 +82,10 @@ def test_rfd4_retry_replays_full_order_and_accepts_missing_only(tmp_path, monkey
     spec = cpu_shard(tmp_path) | {
         "attempt": "handoff",
         "tool": "rfd4",
+        "protocol": {"dtype": "bf16"},
         "binding": {},
         "unit_spec": unit,
-        "members": [{"member_id": m, "spec": {}} for m in ("p2", "p1", "p3")],
+        "members": [{"member_id": m} for m in ("p2", "p1", "p3")],
         "admit": ["p1"],
     }
     manifest = tmp_path / "manifest"
@@ -150,12 +150,14 @@ def test_scientific_path_must_be_declared_by_digest(tmp_path):
     spec = cpu_shard(tmp_path)
     source = tmp_path / "input.cif"
     source.write_text("native")
+    spec["tool"] = "ligandmpnn"
     spec["members"][0]["spec"]["backbone"] = str(source)
-    with pytest.raises(ValueError, match="Undeclared"):
+    with pytest.raises(ValueError, match="Unbound"):
         task_identity(spec)
     from dataclasses import asdict
 
     spec["inputs"] = [asdict(Artifact.from_path("backbone", source))]
+    spec["members"][0]["spec"]["backbone"] = {"$artifact": "backbone"}
     key = task_identity(spec)
     renamed = source.rename(tmp_path / "different.cif")
     spec["inputs"] = [asdict(Artifact.from_path("backbone", renamed))]
@@ -166,9 +168,7 @@ def test_scientific_path_must_be_declared_by_digest(tmp_path):
     assert task_identity(spec) != key
 
 
-def test_interrupted_worker_recovers_native_member_before_batch_return(
-    tmp_path, monkeypatch
-):
+def test_interrupted_worker_recovers_native_member_before_batch_return(tmp_path, monkeypatch):
     import multiprocessing
     import time
     import protrelay.tools as tools
@@ -177,9 +177,7 @@ def test_interrupted_worker_recovers_native_member_before_batch_return(
 
     # Fork a CLI-entry worker process with a stand-in that dies inside one compatible group.
     def prepare(spec, cwd):
-        return NativeInvocation(
-            "colabfold", (), str(cwd), {"native": str(cwd / "result")}
-        )
+        return NativeInvocation("colabfold", (), str(cwd), {"native": str(cwd / "result")})
 
     def collect(inv, member):
         path = Path(inv.expected["native"])
@@ -201,6 +199,7 @@ def test_interrupted_worker_recovers_native_member_before_batch_return(
     )
     monkeypatch.setattr(runtime, "run_resident", stall)
     spec = cpu_shard(tmp_path) | {
+        "protocol": {},
         "attempt": "interrupted",
         "binding": {},
         "members": [{"member_id": m, "spec": {}} for m in ("a", "b")],
@@ -234,25 +233,19 @@ def test_local_prefight_failure_survives_coordinator_restart(tmp_path):
 
     spec = cpu_shard(tmp_path / "out") | {
         "max_attempts": 1,
-        "inputs": [
-            {"role": "missing", "path": str(tmp_path / "absent"), "sha256": "0" * 64}
-        ],
+        "inputs": [{"role": "missing", "path": str(tmp_path / "absent"), "sha256": "0" * 64}],
     }
     c = Coordinator(tmp_path / "ledger")
     c.register(spec)
     binding = {"kind": "executable", "entrypoint": sys.executable}
-    local = Resource(
-        "local", {"colabfold": binding}, frozenset([identity(spec["protocol"])]), 1, 6
-    )
+    local = Resource("local", {"colabfold": binding}, frozenset([identity(spec["protocol"])]), 1, 6)
     state = tmp_path / "launch"
     executable = str(Path(sys.executable).with_name("protrelay"))
     original = LocalBackend(state, executable)
     (a,) = c.dispatch([local], {"local": original})
     restarted = LocalBackend(state, executable)
     deadline = time.monotonic() + 15
-    while (
-        observation := restarted.status(a)
-    ).state != "terminal" and time.monotonic() < deadline:
+    while (observation := restarted.status(a)).state != "terminal" and time.monotonic() < deadline:
         time.sleep(0.05)
     assert observation.state == "terminal" and not observation.restartable
     c.observe(a.token, observation)

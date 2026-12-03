@@ -378,11 +378,15 @@ def test_staging_preserves_request_and_splits_members(monkeypatch, tmp_path):
     source.write_bytes(b"coords")
     artifact = Artifact.from_path("structure", source)
     shard = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": "s",
-        "tool": "opendde",
-        "protocol": {"dtype": "fp32"},
-        "members": [{"member_id": key} for key in ["a", "b", "c"]],
+        "tool": "ligandmpnn",
+        "protocol": {},
+        "members": [
+            {"member_id": key, "spec": {"backbone": {"$artifact": "structure"}}}
+            for key in ["a", "b", "c"]
+        ],
         "inputs": [asdict(artifact)],
         "slurm_array_count": 2,
     }

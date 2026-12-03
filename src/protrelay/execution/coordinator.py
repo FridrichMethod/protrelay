@@ -8,7 +8,6 @@ import sqlite3
 import subprocess
 import time
 import uuid
-from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -18,8 +17,8 @@ from protrelay.contracts import Assignment, Observation, identity, wire
 from protrelay.contracts.attempts import AttemptRecord, lifecycle_after
 
 from .backends import batch_status, collector, require_backend
-from .protocol import LEGACY, VALIDATED
-from .worker import members_of, read_result, task_identity
+from .protocol import bind_shard, shard_identity
+from .worker import members_of, read_result
 
 
 @dataclass(frozen=True)
@@ -115,17 +114,8 @@ CREATE TABLE IF NOT EXISTS budgets (
 class Coordinator:
     """One SQLite file on the coordinator host is the authoritative ownership ledger."""
 
-    def __init__(self, database: Path, *, profile: str = LEGACY):
-        """Open or create the ledger.
-
-        ``profile="validated"`` enforces the backend protocol: every backend must provide
-        callable ``submit`` and ``status`` and must return ``Observation`` instances,
-        ``status_many`` must return a mapping of them and ``collect`` a dict. The default
-        keeps duck-typed backends and observations.
-        """
-        if profile not in (LEGACY, VALIDATED):
-            raise ValueError(f"Unknown execution profile: {profile}")
-        self.profile = profile
+    def __init__(self, database: Path):
+        """Open the ledger with validated execution backends and observations."""
         self.database = Path(database)
         self.database.parent.mkdir(parents=True, exist_ok=True)
         with self._transaction() as conn:
@@ -149,14 +139,15 @@ class Coordinator:
     def register(self, shard: dict):
         """Freeze the scientific request, including its native replay unit and protocol."""
         members = members_of(shard)
-        key = task_identity(shard)
+        bind_shard(shard)
+        key = shard_identity(shard)
         spec = _json(shard)
         if set(shard) & {"admit", "attempt", "binding"}:
             raise ValueError("Registration cannot preassign an attempt or binding")
-        req = shard["requirements"]
+        req = shard.get("requirements", {})
         if (
-            not req["stageable_sites"]
-            or type(req["size"]) is not int
+            not req.get("stageable_sites")
+            or type(req.get("size")) is not int
             or req["size"] < 1
         ):
             raise ValueError("Declare stageable sites and a positive native input size")
@@ -398,13 +389,12 @@ class Coordinator:
             )
 
     def _enforce(self, backends):
-        """Reject a backend that breaks the protocol when the validated profile is on."""
-        if self.profile == VALIDATED:
-            for site, backend in backends.items():
-                require_backend(site, backend)
+        """Require every configured backend to implement the execution protocol."""
+        for site, backend in backends.items():
+            require_backend(site, backend)
 
     def _observation(self, observed):
-        if self.profile == VALIDATED and not isinstance(observed, Observation):
+        if not isinstance(observed, Observation):
             raise ValueError("A backend must return an Observation")
         return observed
 
@@ -505,7 +495,7 @@ class Coordinator:
             if collect is not None:
                 try:
                     envelope = collect(a)
-                    if not isinstance(envelope, dict if self.profile == VALIDATED else Mapping):
+                    if not isinstance(envelope, dict):
                         raise ValueError("A collector must return a return envelope")
                     self.accept_return(a.token, dict(envelope), reconciled=True)
                 except (KeyError, TypeError) as exc:
@@ -544,13 +534,7 @@ class Coordinator:
             for result, row in zip(results, envelope["results"], strict=True):
                 if result.member_id not in a.admit or result.tool != a.shard["tool"]:
                     raise ValueError("Unexpected tool or member")
-                normalized = row | {
-                    "artifacts": [
-                        {"role": art.role, "sha256": art.sha256}
-                        for art in result.artifacts
-                    ]
-                }
-                digest = identity(normalized)
+                digest = result.content_identity()
                 old = conn.execute(
                     "SELECT digest FROM returns WHERE token=? AND member=?",
                     (token, result.member_id),

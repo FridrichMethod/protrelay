@@ -6,7 +6,16 @@ writes native inputs and returns the executable argument vector for a Python
 binding. Collect reads the upstream files and returns checksummed artifacts and
 a disposition. The worker owns attempts and timeouts. A caller can provide
 already prepared native YAML or JSON when its upstream accepts that format.
-Use absolute paths for files referenced inside the native document.
+Portable specifications address input files by artifact role. Raw documents
+use the paths their vendor format reads. Use
+`protrelay.tools.design.boltzgen.load_yaml` when editing a native design
+before submission. It rejects repeated explicit keys in each mapping and
+accepts explicit overrides of YAML merge keys. BoltzGen resolves files named
+in an included design relative to that design's directory. Preserve the
+chain and residue identifiers used by its bond and leaving-atom selections.
+
+BindCraft2 reads a scaffold in the `params.scaffold` field of its
+`Scaffold_Framework_RMSD` and `Scaffold_Sequence_Retained_Fraction` filters.
 
 | Tool | Native request | Readback |
 |---|---|---|

@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from .contract import package_of
+from protrelay.tools import package_name
 
 
 @dataclass(frozen=True)
@@ -104,8 +104,8 @@ GUARDS: dict[str, GuardFacts] = {
 
 
 def kernel_facts(label: str) -> KernelFacts:
-    return KERNELS[package_of(label)]
+    return KERNELS[package_name(label)]
 
 
 def guard_facts(label: str) -> GuardFacts:
-    return GUARDS[package_of(label)]
+    return GUARDS[package_name(label)]

@@ -12,12 +12,12 @@ import os
 import signal
 import socket
 import sqlite3
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from protrelay.contracts import Observation, ToolResult, identity
+from protrelay.contracts import Observation, identity
 from protrelay.execution import Coordinator, Resource
 from protrelay.execution.local import LocalBackend, process_identity
 from protrelay.integrations.sherlock_kit import (
@@ -35,12 +35,13 @@ MEMBERS = ("m1", "m2", "m3")
 
 def shard(name="S", *, output_dir, max_attempts=2):
     return {
-        "schema_version": 1,
+        "kind": "shard",
+        "schema_version": 2,
         "shard_id": name,
         "tool": "rfd4",
         "protocol": {"dtype": "bf16"},
         "requirements": {"stageable_sites": [SITE], "size": 3},
-        "members": [{"member_id": m, "spec": {}} for m in MEMBERS],
+        "members": [{"member_id": m} for m in MEMBERS],
         "unit_spec": {
             "members": [{"member_id": m, "requested_seed": i} for i, m in enumerate(MEMBERS)],
             "seed": 1,
@@ -62,9 +63,10 @@ def resource(slots=3):
 
 
 def envelope(a, members, state="rejected"):
-    rows = [asdict(ToolResult(m, "rfd4", state)) for m in members]
+    rows = [{"member_id": m, "tool": "rfd4", "state": state, "artifacts": []} for m in members]
     return {
-        "schema_version": 1,
+        "kind": "worker_result",
+        "schema_version": 2,
         "attempt": a.token,
         "shard_id": a.shard_id,
         "task_id": a.task_id,

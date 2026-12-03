@@ -16,10 +16,11 @@ from protrelay.cli import main
 from protrelay.contracts import WireError
 
 SHARD = {
-    "schema_version": 1,
+    "schema_version": 2,
+    "kind": "shard",
     "shard_id": "s",
     "tool": "colabfold",
-    "protocol": {"dtype": "cpu", "mode": "query-only"},
+    "protocol": {"mode": "query-only"},
     "members": [
         {
             "member_id": "m",
@@ -65,7 +66,7 @@ def test_preflight_still_reads_a_valid_shard(tmp_path, capsys):
 @pytest.mark.parametrize(
     ("old", "new", "member"),
     [
-        ('"protocol": {"dtype": "cpu", "mode": "query-only"}', None, "protocol"),
+        ('"protocol": {"mode": "query-only"}', None, "protocol"),
         ('"tool": "colabfold"', '"tool": "nope", "tool": "colabfold"', "tool"),
         ('"timeout": 60', '"timeout": 60, "timeout": 60', "timeout"),
         ('"sequence": "AGT"', '"sequence": "A1T", "sequence": "AGT"', "sequence"),
@@ -115,8 +116,8 @@ def test_preflight_matches_the_worker_on_the_same_bytes(tmp_path, capsys):
 
     text = duplicated(
         SHARD,
-        '"protocol": {"dtype": "cpu", "mode": "query-only"}',
-        '"protocol": {"dtype": "bf16"}, "protocol": {"dtype": "cpu", "mode": "query-only"}',
+        '"protocol": {"mode": "query-only"}',
+        '"protocol": {"dtype": "bf16"}, "protocol": {"mode": "query-only"}',
     )
     with pytest.raises(WireError, match="field protocol: duplicate member"):
         from protrelay.contracts import wire

@@ -26,6 +26,14 @@ class Adapter:
         self.binding = _opendde_driver.asset_binding(request["runtime"])
         model_name = request["model"]["name"]
         source = _opendde_driver.verify_binding(self.binding, model_name=model_name)
+        self.model = {
+            "name": model_name,
+            "source_sha": self.binding["source_sha"],
+            "checkpoint_sha256": self.binding["assets"]["checkpoint"]["sha256"],
+        }
+        for field, value in request["model"].items():
+            if self.model.get(field) != value:
+                raise ValueError(f"OpenDDE prepared model {field} conflicts with verified binding")
         self.native = _opendde_driver.offline_runner(source)
         self.native.init_logging()
         self.selection = None
@@ -55,6 +63,11 @@ class Adapter:
         configs = self.native.build_inference_config(
             arg_str=shlex.join(args[1:]), fill_required_with_null=True
         )
+        if (
+            configs.model_name != model_name
+            or Path(configs.load_checkpoint_path) != Path(self.binding["assets"]["checkpoint"]["path"])
+        ):
+            raise ValueError("OpenDDE native config selects another model or checkpoint")
         runner_type = self.native.InferenceRunner
         original_load = runner_type.load_checkpoint
         with patch.object(
@@ -106,6 +119,8 @@ class Adapter:
             raise ValueError(
                 "OpenDDE source or asset binding changed in a resident session"
             )
+        if any(self.model.get(key) != value for key, value in request["model"].items()):
+            raise ValueError("OpenDDE model changed in a resident session")
         configs = self._bind_request(request)
         trace = nullcontext(None)
         if self.selection is not None:
@@ -147,7 +162,9 @@ class Adapter:
             "samples_per_seed": configs.sample_diffusion.N_sample,
             "seeds": configs.seeds,
             "sorted_by_ranking_score": configs.sorted_by_ranking_score,
-            "guidance": request["guided"],
+            "guidance": configs.sample_diffusion.guidance["enable"],
+            "rigid_contact": configs.sample_diffusion.guidance["rigid"]["contact"],
+            "resolved_model": dict(self.model),
             "num_cycles": configs.model.N_cycle,
             "num_steps": configs.sample_diffusion.N_step,
             "native_draw_chunk_size": configs.infer_setting.sample_diffusion_chunk_size,

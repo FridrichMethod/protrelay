@@ -5,4 +5,5 @@ bindings (an Apptainer image and a venv), including the record form of the asset
 (`native.assets` with path, size and digest next to the plain `assets` locators). Every
 site path is replaced by a path below `/fixture-root`, which the tests substitute with a
 temporary directory. Sizes and digests describe the small stand-in files the tests write.
-The registered source revision is the real one; the source checkout is a plain directory.
+The fixture selects v1 weights under the registered v2 source revision. The source checkout is
+a plain directory. The CPU fixture registers the small stand-in checkpoint in a test-only lock.

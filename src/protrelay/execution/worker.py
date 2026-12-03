@@ -16,16 +16,14 @@ from protrelay.contracts import Artifact, NativeInvocation, ToolResult, WireErro
 from .alignment import check_aligned, check_observation
 from .checkpoints import checkpoint_return
 from .protocol import (
-    VALIDATED,
     bind_shard,
+    bound_native,
     check_binding,
     check_bound_spec,
     check_invocation,
     check_observed,
     check_source_revision,
-    execution_mode,
-    portable,
-    validated_identity,
+    shard_identity,
 )
 
 
@@ -57,9 +55,7 @@ def write_json(path: Path, value) -> None:
 
 
 def identifier(value: str) -> str:
-    if not isinstance(value, str) or not re.fullmatch(
-        r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value
-    ):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", value):
         raise ValueError("Invalid ID for local storage")
     return value
 
@@ -70,16 +66,26 @@ def members_of(shard: dict) -> list[str]:
     ids = [identifier(entry["member_id"]) for entry in shard["members"]]
     if not ids or len(ids) != len(set(ids)):
         raise ValueError("A finite shard needs distinct ordered members")
-    if not isinstance(shard["protocol"], dict) or not shard["protocol"].get("dtype"):
-        raise ValueError("Protocol requires the effective dtype")
+    from protrelay.tools import TOOLS, declaration
+
+    tool = shard["tool"]
+    protocol = shard["protocol"]
+    if tool not in TOOLS:
+        raise WireError("shard", wire.CURRENT, "tool", f"unknown tool {tool!r}")
+    if any(field.name == "dtype" for field in declaration(tool).settings):
+        if not protocol.get("dtype", protocol.get("settings", {}).get("dtype")):
+            raise ValueError("Protocol requires the effective dtype")
+    if tool == "opendde" and not re.fullmatch(
+        "[0-9a-f]{64}", str(protocol.get("model_assets", ""))
+    ):
+        raise ValueError("OpenDDE protocol.model_assets requires the model asset fingerprint")
+    if shard.get("slurm_array_count", 1) < 1:
+        raise ValueError("slurm_array_count must be positive")
     if shard["tool"] == "rfd4" and (len(ids) > 1 or "unit_spec" in shard):
         unit = shard.get("unit_spec", {})
-        if (
-            [entry["member_id"] for entry in unit.get("members", [])] != ids
-            or type(unit.get("seed")) is not int
-            or type(unit.get("batch_size")) is not int
-            or unit["batch_size"] <= 0
-        ):
+        if [entry["member_id"] for entry in unit.get("members", [])] != ids or unit.get(
+            "batch_size", 0
+        ) <= 0:
             raise ValueError(
                 "RFD4 replay requires seed, ordered members and the frozen native width"
             )
@@ -88,44 +94,63 @@ def members_of(shard: dict) -> list[str]:
 
 def task_identity(shard: dict) -> str:
     members_of(shard)
-    if execution_mode(shard) == VALIDATED:
-        return validated_identity(shard)
-    inputs = [
-        {"role": item["role"], "sha256": item["sha256"]}
-        for item in shard.get("inputs", [])
-    ]
-    roles = [item["role"] for item in inputs]
-    if len(set(roles)) != len(roles):
-        raise ValueError("Duplicate input artifact roles")
-    locators = {str(item["path"]): item["role"] for item in shard.get("inputs", [])}
-    members = portable(shard["members"], locators, roles)
-    unit = portable(shard.get("unit_spec"), locators, roles)
-    return identity(
-        {
-            "tool": shard["tool"],
-            "protocol": shard["protocol"],
-            "members": members,
-            "unit": unit,
-            "inputs": sorted(inputs, key=lambda x: x["role"]),
-        }
-    )
+    bind_shard(shard)
+    return shard_identity(shard)
 
 
-def _member_record(path: Path) -> dict:
-    """The member receipt at ``path``, parsed strictly as a ``tool_result`` row."""
-    return wire.loads(path.read_text(), "tool_result")
+def _member_record(path: Path, member: str, tool: str) -> dict:
+    """Read and verify a receipt against the member and tool that own its journal slot."""
+    row = wire.loads(path.read_bytes(), "tool_result")
+    for field, expected in (("member_id", member), ("tool", tool)):
+        if row[field] != expected:
+            raise WireError("tool_result", wire.CURRENT, field, f"expected {expected!r} in {path}")
+    read_result(row)
+    return row
+
+
+def _prepared_record(invocation: NativeInvocation, attempt: str, task_id: str, member: str) -> dict:
+    body = {
+        "attempt": attempt,
+        "task_id": task_id,
+        "member_id": member,
+        "invocation": asdict(invocation),
+    }
+    return body | {"sha256": identity(body)}
+
+
+def _read_prepared(path: Path, attempt: str, task_id: str, member: str) -> NativeInvocation:
+    """Verify the prepared arguments still belong to this member of this frozen attempt."""
+    row = wire.parse(path.read_bytes(), "prepared invocation")
+    keys = {"attempt", "task_id", "member_id", "invocation", "sha256"}
+    if not isinstance(row, dict) or set(row) != keys:
+        raise ValueError(f"Invalid prepared invocation record in {path}")
+    for field, expected in (("attempt", attempt), ("task_id", task_id), ("member_id", member)):
+        if row[field] != expected:
+            raise ValueError(f"Prepared invocation {field} differs from its owner in {path}")
+    digest = row.pop("sha256")
+    if identity(row) != digest:
+        raise ValueError(f"Prepared invocation digest mismatch in {path}")
+    try:
+        return NativeInvocation(**row["invocation"])
+    except TypeError as exc:
+        raise ValueError(f"Invalid prepared invocation arguments in {path}: {exc}") from None
 
 
 def read_result(row: dict) -> ToolResult:
     wire.check(row, "tool_result")
-    result = ToolResult(
-        **(row | {"artifacts": tuple(Artifact(**a) for a in row["artifacts"])})
-    )
+    result = ToolResult(**(row | {"artifacts": tuple(Artifact(**a) for a in row["artifacts"])}))
     if result.state not in {"complete", "failed", "rejected", "missing"}:
         raise ValueError("Unknown native disposition")
     for artifact in result.artifacts:
         artifact.verify()
     return result
+
+
+def _result_row(result: ToolResult) -> dict:
+    row = asdict(result)
+    wire.check(row, "tool_result")
+    # Match the JSON arrays and objects returned by journal readers on replay.
+    return json.loads(json.dumps(row, allow_nan=False))
 
 
 def _resolve(value, inputs):
@@ -138,11 +163,27 @@ def _resolve(value, inputs):
     return value
 
 
-def _prepare(module, spec, inputs, binding, workdir, protocol, *, validated_tool=None):
-    if validated_tool is not None:
+def _prepare(
+    module, spec, inputs, binding, workdir, protocol, *, validated_tool=None, inspected=False
+):
+    if validated_tool is None:
+        from protrelay.tools import TOOLS
+
+        validated_tool = next(
+            (
+                label
+                for label, name in TOOLS.items()
+                if name == getattr(module, "__name__", None)
+                and (not hasattr(module, "variant") or label.endswith(module.variant))
+            ),
+            None,
+        )
+        if validated_tool is None:
+            raise ValueError("A native prepare requires its adapter label")
+    if not inspected:
         check_bound_spec(validated_tool, spec, inputs)
     spec = _resolve(spec, inputs)
-    native = dict(binding.get("native", {}))
+    native = bound_native(validated_tool, binding)
     if binding.get("assets") and isinstance(native.get("assets"), dict):
         # Verify once, before any member is prepared, that record-form assets match the
         # registered inventory. The launcher presents the records; the request keeps locators.
@@ -163,14 +204,11 @@ def _prepare(module, spec, inputs, binding, workdir, protocol, *, validated_tool
         native["asset_identity"] = receipt
     supplied = spec.get("runtime", {})
     if any(supplied[k] != native[k] for k in native.keys() & supplied.keys()):
-        raise ValueError(
-            "Adapter runtime option conflicts with the bound native installation"
-        )
+        raise ValueError("Adapter runtime option conflicts with the bound native installation")
     prepared = spec | {"runtime": native | supplied}
     inv = module.prepare(prepared, workdir)
     check_invocation(inv, protocol, binding)
-    if validated_tool is not None:
-        check_aligned(validated_tool, prepared, protocol, binding, inv)
+    check_aligned(validated_tool, prepared, protocol, binding, inv)
     return inv
 
 
@@ -180,14 +218,11 @@ def _failure(tool, member, exc):
     )
 
 
-def _collected(
-    module, inv, member, run, tool, protocol, *, partial=False, validated_tool=None, policy=None
-):
+def _collected(module, inv, member, run, tool, protocol, *, partial=False, policy=None):
     try:
         result = module.collect(inv, member)
         check_observed(result, run, protocol)
-        if validated_tool is not None:
-            check_observation(validated_tool, result, run, protocol)
+        check_observation(tool, result, run, protocol)
         if result.member_id != member or result.tool != inv.tool:
             raise ValueError("Adapter returned another tool or member")
         if (
@@ -204,8 +239,6 @@ def _collected(
             artifact.verify()
     except (ValueError, TypeError, KeyError, RuntimeError, OSError) as exc:
         result = _failure(tool, member, exc)
-    # The source policy report of a validated run lives in the execution provenance, which no
-    # content digest covers; a legacy run records none.
     execution = run.provenance if policy is None else {**run.provenance, "policy": policy}
     return ToolResult(
         member,
@@ -260,15 +293,14 @@ def run_shard(shard: dict, directory: Path) -> dict:
 
 def _run(shard):
     from protrelay.runtime import launch, run_resident
-    from protrelay.runtime.policy import VALIDATED as PROFILE
     from protrelay.runtime.policy import check_policy
     from protrelay.tools import adapter
 
-    task_id = task_identity(shard)
     members = members_of(shard)
-    # A validated shard prepares the canonical, bound specifications its identity covers.
-    bound = bind_shard(shard)[:2] if execution_mode(shard) == VALIDATED else None
-    validated = shard["tool"] if bound else None
+    if absent := sorted({"attempt", "timeout", "output_dir", "binding"} - shard.keys()):
+        raise WireError("shard", wire.CURRENT, absent[0], "required by the worker")
+    bind_shard(shard, strict=True)
+    task_id = shard_identity(shard)
     attempt = identifier(shard["attempt"])
     admit = shard.get("admit", members)
     if not admit or len(set(admit)) != len(admit) or not set(admit) <= set(members):
@@ -287,57 +319,56 @@ def _run(shard):
         if artifact.role in inputs:
             raise ValueError("Duplicate input artifact role")
         inputs[artifact.role] = str(artifact.verify().resolve())
-    meta = wire.follow(
-        shard,
+    meta = wire.tag(
         {
-            "schema_version": 1,
             "shard_id": shard["shard_id"],
             "attempt": attempt,
             "protocol_id": identity(shard["protocol"]),
             "task_id": task_id,
+            "results": [],
         },
         "worker_result",
     )
     with (directory / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         frozen = directory / "request.json"
-        if (
-            frozen.exists()
-            and wire.loads(frozen.read_text(), "shard", refusal="Unsupported shard schema") != shard
-        ):
-            raise ValueError("Attempt token reused with changed request")
-        write_json(frozen, shard)
+        if frozen.exists():
+            stored = wire.loads(frozen.read_bytes(), "shard", refusal="Unsupported shard schema")
+            if identity(stored) != identity(shard):
+                raise ValueError("Attempt token reused with changed request")
+        else:
+            write_json(frozen, shard)
         records = directory / "members"
         records.mkdir(exist_ok=True)
         rows = {}
         for member in admit:
             record = records / f"{member}.json"
             if record.exists():
-                rows[member] = asdict(read_result(_member_record(record)))
+                rows[member] = _member_record(record, member, shard["tool"])
         module = adapter(shard["tool"])
         binding = shard["binding"]
-        check_binding(binding, shard["protocol"], deployed=True)
         check_source_revision(shard["tool"], binding, getattr(module, "ADAPTER_API", None))
-        policy = check_policy(shard["tool"], binding, PROFILE) if validated else None
+        check_binding(binding, shard["protocol"], tool=shard["tool"], deployed=True)
+        policy = check_policy(shard["tool"], binding)
         journal = directory / "prepared"
 
         def checkpoint():
             if config := shard.get("return_checkpoint"):
                 try:
-                    checkpoint_return(meta | {"results": list(rows.values())}, config)
+                    checkpoint_return(meta | {"results": [rows[m] for m in admit if m in rows]}, config)
                 except (OSError, ValueError, KeyError) as exc:
                     raise PublicationError("Cannot publish return checkpoint") from exc
 
         def remember(member, inv):
-            write_json(journal / f"{member}.json", asdict(inv))
+            row = _prepared_record(inv, attempt, task_id, member)
+            write_json(journal / f"{member}.json", row)
 
-        checkpoint()
-
-        def publish(result):
-            row = asdict(result)
+        def publish(result, *, update_checkpoint=True):
+            row = _result_row(result)
             write_json(records / f"{result.member_id}.json", row)
             rows[result.member_id] = row
-            checkpoint()
+            if update_checkpoint:
+                checkpoint()
 
         if journal.exists() and any(m not in rows for m in admit):
             for recovered in partial_return(directory)["results"]:
@@ -345,13 +376,11 @@ def _run(shard):
                     "complete",
                     "rejected",
                 ):
-                    publish(read_result(recovered))
+                    publish(read_result(recovered), update_checkpoint=False)
+        # Recover all verified members before replacing the last published checkpoint.
+        checkpoint()
         missing = [m for m in admit if m not in rows]
-        native = (
-            Path(tempfile.mkdtemp(prefix="native-", dir=directory))
-            if missing
-            else directory
-        )
+        native = Path(tempfile.mkdtemp(prefix="native-", dir=directory)) if missing else directory
         errors = (
             OSError,
             ValueError,
@@ -364,12 +393,13 @@ def _run(shard):
             try:
                 inv = _prepare(
                     module,
-                    bound[1] if bound else shard["unit_spec"],
+                    shard["unit_spec"],
                     inputs,
                     binding,
                     native,
                     shard["protocol"],
-                    validated_tool=validated,
+                    validated_tool=shard["tool"],
+                    inspected=True,
                 )
                 for member in missing:
                     remember(member, inv)
@@ -384,7 +414,6 @@ def _run(shard):
                             shard["tool"],
                             shard["protocol"],
                             partial=True,
-                            validated_tool=validated,
                             policy=policy,
                         )
                     )
@@ -394,7 +423,7 @@ def _run(shard):
                         publish(_failure(shard["tool"], member, exc))
         elif missing:
             prepared = []
-            for index, entry in enumerate(shard["members"]):
+            for entry in shard["members"]:
                 member = entry["member_id"]
                 if member in missing:
                     try:
@@ -402,12 +431,13 @@ def _run(shard):
                         workdir.mkdir()
                         inv = _prepare(
                             module,
-                            bound[0][index] if bound else entry["spec"],
+                            entry["spec"],
                             inputs,
                             binding,
                             workdir,
                             shard["protocol"],
-                            validated_tool=validated,
+                            validated_tool=shard["tool"],
+                            inspected=True,
                         )
                         remember(member, inv)
                         prepared.append((member, inv))
@@ -427,7 +457,6 @@ def _run(shard):
                                     run,
                                     shard["tool"],
                                     shard["protocol"],
-                                    validated_tool=validated,
                                     policy=policy,
                                 )
                             )
@@ -447,6 +476,7 @@ def _run(shard):
                         if member not in rows:
                             publish(_failure(shard["tool"], member, exc))
         document = meta | {"results": [rows[m] for m in admit]}
+        wire.check(document, "worker_result")
         write_json(directory / "results.json", document)
         return document
 
@@ -459,17 +489,16 @@ def partial_return(directory: Path) -> dict:
     from protrelay.runtime import Run
     from protrelay.tools import adapter
 
+    task_id = task_identity(shard)
     rows = []
-    for member in shard.get("admit", members_of(shard)):
+    for member in shard.get("admit", [entry["member_id"] for entry in shard["members"]]):
         record = directory / "members" / f"{member}.json"
         if record.exists():
-            row = _member_record(record)
-            read_result(row)
-            rows.append(row)
+            rows.append(_member_record(record, member, shard["tool"]))
             continue
         prepared = directory / "prepared" / f"{member}.json"
         if prepared.exists():
-            inv = NativeInvocation(**wire.parse(prepared.read_text(), "prepared invocation"))
+            inv = _read_prepared(prepared, shard["attempt"], task_id, member)
             evidence = {
                 "recovered_after_interruption": True,
                 "binding": identity(shard["binding"]),
@@ -484,7 +513,6 @@ def partial_return(directory: Path) -> dict:
                 shard["tool"],
                 shard["protocol"],
                 partial=True,
-                validated_tool=(shard["tool"] if execution_mode(shard) == VALIDATED else None),
             )
         else:
             result = ToolResult(
@@ -493,14 +521,12 @@ def partial_return(directory: Path) -> dict:
                 "missing",
                 metadata={"reason": "No prepared invocation or member receipt"},
             )
-        rows.append(json.loads(json.dumps(asdict(result))))
-    return wire.follow(
-        shard,
+        rows.append(_result_row(result))
+    return wire.tag(
         {
-            "schema_version": 1,
             "shard_id": shard["shard_id"],
             "attempt": shard["attempt"],
-            "task_id": task_identity(shard),
+            "task_id": task_id,
             "protocol_id": identity(shard["protocol"]),
             "results": rows,
         },

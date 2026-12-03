@@ -19,8 +19,7 @@ import pytest
 
 from protrelay import runtime, tools
 from protrelay.contracts import Component, Molecule
-from protrelay.execution import run_worker
-from protrelay.execution.protocol import model_asset_fingerprint
+from protrelay.execution import model_asset_fingerprint, run_worker
 from protrelay.execution.worker import write_json
 from protrelay.pipeline import (
     declared_roles,
@@ -40,8 +39,9 @@ FOLD_SETTINGS = {"dtype": "fp32"}
 class Direct:
     """Call the adapters in this process."""
 
-    def __init__(self, root, support):
+    def __init__(self, root, support, opendde_binding=None):
         self.root, self.support = root, support
+        self.opendde_binding = opendde_binding
         self.runtime = {
             "source_dir": str(root / "src"),
             "assets": {"checkpoint": str(root / "ligandmpnn.pt")},
@@ -64,10 +64,10 @@ class Direct:
 
     def fold(self, label, molecule):
         adapter = tools.adapter(label)
-        invocation = adapter.prepare(
-            {"molecule": molecule, "name": "fold", "seed": 0, "settings": FOLD_SETTINGS},
-            self.root / "fold",
-        )
+        spec = {"molecule": molecule, "name": "fold", "seed": 0, "settings": FOLD_SETTINGS}
+        if label == "opendde" and self.opendde_binding:
+            spec["runtime"] = self.opendde_binding["native"]
+        invocation = adapter.prepare(spec, self.root / "fold")
         request = Path(invocation.settings["resident"]["request"]["input"]).read_text()
         self.support.native_stub(invocation)
         return adapter.collect(invocation, "m"), request
@@ -113,7 +113,7 @@ class Worker:
 
     def shard(self, name, tool, spec, inputs=(), roles=None):
         binding = self.opendde_binding if tool == "opendde" else self.binding
-        protocol = {"dtype": "fp32"}
+        protocol = {"dtype": "fp32"} if tool in self.support.FOLDS else {}
         if tool == "opendde":
             protocol["model_assets"] = model_asset_fingerprint(binding)
         shard = {
@@ -147,7 +147,7 @@ class Worker:
 
     def request(self, name):
         journal = json.loads((self.root / "out" / name / "prepared" / "m.json").read_text())
-        return Path(journal["settings"]["resident"]["request"]["input"]).read_text()
+        return Path(journal["invocation"]["settings"]["resident"]["request"]["input"]).read_text()
 
     def sequence(self, selected):
         spec = {
@@ -252,7 +252,7 @@ def test_the_chain_agrees_in_direct_worker_and_checkpoint_modes(
 ):
     design = producers.rfd4()
     stages = {
-        "direct": Direct(tmp_path / "direct", support),
+        "direct": Direct(tmp_path / "direct", support, opendde_binding),
         "worker": Worker(tmp_path / "worker", support, monkeypatch, opendde_binding),
         "checkpoint": Checkpointed(tmp_path / "checkpoint", support, monkeypatch, opendde_binding),
     }

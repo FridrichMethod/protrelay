@@ -15,7 +15,6 @@ import subprocess
 from pathlib import Path
 
 ADAPTER_API = frozenset({2})
-CHECKPOINT_ARTIFACT = "opendde.pt"
 ASSET_ROLES = frozenset({"checkpoint", "ccd_components_file", "ccd_components_rdkit_mol_file"})
 _SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -108,62 +107,42 @@ def registered_revision(source_sha, lock_path=None):
     return _select(_revisions(lock_path), source_sha)
 
 
-def checkpoint_sha256(entry):
-    """Return the registered sha256 of the revision's checkpoint artifact."""
-    for artifact in entry.get("artifacts", []):
-        if artifact["id"] == CHECKPOINT_ARTIFACT:
-            digest = artifact.get("sha256")
-            if isinstance(digest, str):
-                return digest
-            break
-    raise ValueError(f"OpenDDE revision {entry['id']} registers no {CHECKPOINT_ARTIFACT} digest")
-
-
 def checkpoint_digests(entry, model_name):
-    """Return {artifact id: sha256} of the checkpoints a revision registers for the model.
-
-    An artifact names the model it serves with a ``model`` key. An artifact without one counts
-    only when it is ``opendde.pt``, the layout of a revision with one weight set, and then serves
-    every model the revision registers.
-    """
-    found, wanted = {}, []
-    for artifact in entry.get("artifacts", []):
-        serves = artifact.get("model")
-        if serves not in (None, model_name) or (
-            serves is None and artifact["id"] != CHECKPOINT_ARTIFACT
-        ):
-            continue
-        wanted.append(artifact["id"])
-        if isinstance(artifact.get("sha256"), str):
-            found[artifact["id"]] = artifact["sha256"]
+    """Return the checkpoint digests the revision explicitly associates with this model."""
+    found = {
+        asset["id"]: asset["sha256"]
+        for asset in entry.get("artifacts", ())
+        if asset.get("model") == model_name and isinstance(asset.get("sha256"), str)
+    }
     if not found:
-        raise ValueError(
-            f"OpenDDE revision {entry['id']} registers no "
-            f"{', '.join(wanted) or CHECKPOINT_ARTIFACT} digest"
-        )
+        raise ValueError(f"OpenDDE revision {entry['id']} registers no checkpoint digest for {model_name}")
     return found
 
 
-def default_model(entry):
-    """Return the model a request without model_name runs: the first one the revision registers."""
-    models = [model["id"] for model in entry.get("models", [])]
-    if not models:
+def selected_model(entry, name=None):
+    """Select the requested model, defaulting to the first model of the exact revision."""
+    names = [model["id"] for model in entry.get("models", [])]
+    if not names:
         raise ValueError(f"OpenDDE revision {entry['id']} registers no model")
-    return models[0]
-
-
-def __getattr__(name):
-    """Expose SOURCE_SHA and CHECKPOINT_SHA of the only registered revision."""
-    if name not in {"SOURCE_SHA", "CHECKPOINT_SHA"}:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    revisions = _revisions()
-    if len(revisions) != 1:
-        raise AttributeError(
-            f"{name} is ambiguous with {len(revisions)} registered OpenDDE revisions; "
-            f"select one with registered_revision(source_sha); registered: {_listing(revisions)}"
+    if name is None:
+        return names[0]
+    if name not in names:
+        raise ValueError(
+            f"OpenDDE model {name!r} is not registered for revision {entry['id']}; "
+            f"registered models: {names}"
         )
-    entry = revisions[0]
-    return entry["source"]["sha"] if name == "SOURCE_SHA" else checkpoint_sha256(entry)
+    return name
+
+
+def check_checkpoint(entry, model_name, digest):
+    """Require the declared digest to be a registered checkpoint of the selected model."""
+    expected = checkpoint_digests(entry, model_name)
+    if digest not in expected.values():
+        listing = ", ".join(f"{name} {value}" for name, value in expected.items())
+        raise ValueError(
+            f"OpenDDE checkpoint sha256 {digest} differs from {listing} "
+            f"of revision {entry['id']} model {model_name}"
+        )
 
 
 def verify_binding(binding, *, model_name=None, lock_path=None):
@@ -177,14 +156,7 @@ def verify_binding(binding, *, model_name=None, lock_path=None):
             f"OpenDDE revision {entry['id']} needs adapter_api {entry['adapter_api']}; "
             f"this adapter supports {sorted(ADAPTER_API)}"
         )
-    if model_name is None:
-        model_name = default_model(entry)
-    models = [model["id"] for model in entry.get("models", [])]
-    if model_name not in models:
-        raise ValueError(
-            f"OpenDDE model {model_name!r} is not registered for revision {entry['id']}; "
-            f"registered models: {models}"
-        )
+    model_name = selected_model(entry, model_name)
     revision = subprocess.check_output(
         ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
     ).strip()
@@ -202,13 +174,7 @@ def verify_binding(binding, *, model_name=None, lock_path=None):
         raise ValueError(
             f"OpenDDE binds asset roles {sorted(assets)}; expected {sorted(ASSET_ROLES)}"
         )
-    expected = checkpoint_digests(entry, model_name)
-    if assets["checkpoint"]["sha256"] not in expected.values():
-        listing = ", ".join(f"{name} {digest}" for name, digest in expected.items())
-        raise ValueError(
-            f"OpenDDE checkpoint sha256 {assets['checkpoint']['sha256']} differs from "
-            f"{listing} of revision {entry['id']}"
-        )
+    check_checkpoint(entry, model_name, assets["checkpoint"]["sha256"])
     for role, item in assets.items():
         with Path(item["path"]).open("rb") as handle:
             digest = hashlib.file_digest(handle, "sha256").hexdigest()
@@ -243,7 +209,7 @@ def native_arguments(
     if type(guided) is not bool:
         raise ValueError("OpenDDE guidance must be boolean")
     if model_name is None:
-        model_name = default_model(registered_revision(binding["source_sha"]))
+        model_name = selected_model(registered_revision(binding["source_sha"]))
     settings = settings or {}
     assets = binding["assets"]
     return [
@@ -313,25 +279,32 @@ def offline_runner(source):
     return native
 
 
+def asset_records(runtime):
+    """Read checkpoint and CCD records in native record or path-plus-receipt form."""
+    assets = runtime["assets"]
+    if set(assets) != ASSET_ROLES:
+        raise ValueError(f"OpenDDE runtime.assets requires roles {sorted(ASSET_ROLES)}")
+    if all(isinstance(value, dict) for value in assets.values()):
+        return assets
+    if not all(isinstance(value, str) for value in assets.values()):
+        raise ValueError("OpenDDE runtime.assets must contain all records or all paths")
+    if runtime.get("asset_inventory"):
+        inventory = runtime["asset_inventory"]
+    elif runtime.get("asset_identity"):
+        receipt = json.loads(Path(runtime["asset_identity"]).read_text())
+        inventory = receipt.get("identity", receipt)["assets"]
+    else:
+        raise ValueError("OpenDDE asset paths require asset_identity or asset_inventory")
+    return {
+        role: {"path": path, "sha256": inventory[role]["sha256"], "size": inventory[role]["size"]}
+        for role, path in assets.items()
+    }
+
+
 def asset_binding(runtime):
     """Resolve the registered source and checkpoint/CCD identities on this host."""
-    assets = runtime["assets"]
-    if all(isinstance(value, dict) for value in assets.values()):
-        return {
-            "source_dir": runtime["source_dir"],
-            "source_sha": runtime["source_sha"],
-            "assets": assets,
-        }
-    receipt = json.loads(Path(runtime["asset_identity"]).read_text())
     return {
         "source_dir": runtime["source_dir"],
         "source_sha": runtime["source_sha"],
-        "assets": {
-            key: {
-                "path": path,
-                "sha256": receipt.get("identity", receipt)["assets"][key]["sha256"],
-                "size": receipt.get("identity", receipt)["assets"][key]["size"],
-            }
-            for key, path in assets.items()
-        },
+        "assets": asset_records(runtime),
     }

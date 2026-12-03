@@ -11,12 +11,13 @@ def main():
     output = Path.cwd() / "query-only-output"
     output.mkdir(exist_ok=True)
     request = {
-        "schema_version": 1,
+        "kind": "shard",
+        "schema_version": 2,
         "shard_id": "two-query-alignments",
         "attempt": "example-1",
         "tool": "colabfold",
         "binding": {"kind": "executable", "entrypoint": sys.executable},
-        "protocol": {"dtype": "cpu", "mode": "query-only"},
+        "protocol": {"mode": "query-only"},
         "members": [
             {
                 "member_id": "two-chains",

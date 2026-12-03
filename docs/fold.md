@@ -5,8 +5,8 @@ member_id)`. Each preparation writes the native input, binds its declared
 molecular instances, and defines the expected draw files. The engine passes a
 fresh output directory and launches the packaged resident module in the bound
 native Python environment. Draw count and seed belong to each member. Compatible
-inputs can share a model load. A changed dtype, model, sampling configuration or
-binding starts another group. Boltz records diffusion ordinal separately from
+inputs can share a model load. The resident compatibility key includes the loaded model, precision and
+load-time configuration. Each request carries its own draw count and seed. Boltz records diffusion ordinal separately from
 confidence rank. OpenDDE and Protenix disable rank-sorted writing.
 
 ```python
@@ -26,8 +26,15 @@ For production measurements, specify the binding, checkpoint, dtype, sample
 settings and feature sources. Worker execution supplies the actual host binding.
 The `runtime.native` fields consumed by each model and its source/model lock
 are documented with the adapter in its installation recipe. OpenDDE takes its native
-model name from `runtime.model_name`, else from the registered revision selected by
-`runtime.source_sha` ([native revisions](revisions.md)).
+model name from `runtime.model_name` or the default of the registered revision.
+The v2 code supports both v1 and v2 weights. For a scientific shard, declare
+the bound model asset fingerprint in its protocol. The general and co v2
+checkpoints have distinct digests and prediction identities. Set
+`protocol["model_assets"] = model_asset_fingerprint(binding)`. Preparation
+records `name`, `source_sha` and the bound `checkpoint_sha256` in
+`metadata["resolved_model"]`. The resident receipt independently records the
+loaded model and the rigid-contact setting resolved from the upstream config.
+See [native revisions](revisions.md).
 
 Construct a ligand with `Component("L", "ligand", "ATP", "cofactor")` for a CCD
 entry or `Component("L", "ligand", "N[C@@H](C)C(=O)[O-]", "substrate", encoding="smiles")`
@@ -65,7 +72,7 @@ accepts an existing native alignment under `native`. All files and query
 sequences are checked during preparation.
 
 Read OpenDDE scores with `read_opendde_native_confidence(structure, full_path,
-summary_path, roles)` in the OpenDDE package. The role map associates observation
+summary_path, roles)` from `protrelay.tools.fold.opendde.confidence`. The role map associates observation
 IDs with author chain IDs. It can use one instance ID per copy in a homooligomer.
 The reader reports native residue/token order, atom-mean pLDDT on a 0-1 scale,
 PAE in angstrom when supplied, optional token frame validity and native
@@ -88,8 +95,10 @@ that still carries a rank (`<name>_model_<rank>`) must agree with the recorded
 rank. `instances` is the trusted molecular instance
 map, either the `Molecule` or `{instance_id: role}`, and must equal the
 molecule the result was prepared for. `variant`, when given, must equal
-`result.tool`, for example `esmfold2-full`. The model name and the source revision are
-read from the record the worker wrote for the run. `execution.source.model_name` is the
+`result.tool`, for example `esmfold2-full`. The reader reconciles the requested, prepared, bound and observed model
+identities. OpenDDE results can also supply the checkpoint digest with a
+`checkpoint_basis` of `declared` or `observed`. A contradictory digest is
+an error. `execution.source.model_name` is the
 binding's declaration of its model, copied into the record, so it is not an observation
 (basis `binding`); `execution.source_revision` is the checkout HEAD that the worker
 observed (basis `observed`). A recorded model name that the adapter of `result.tool` fixes
@@ -132,7 +141,8 @@ The returned `ConfidenceReading` holds the decoded `NativeConfidence` as
 | `draw`, `native_rank`, `result_state`, `group_digest` | Draw identity, the result state, and a digest of the draw's role-to-SHA-256 map. |
 | `addressing`, `instances` | `role` when roles are unique; `instance` when a role repeats. `native.tokens[i]["role"]` then holds the instance ID. |
 | `model`, `revision` | The value the worker recorded, else the value the caller declared, else `None`. A declaration that agrees with the record reads as the recorded spelling. |
-| `model_basis`, `revision_basis` | `observed` (the checkout revision that the worker checked), `binding` (the model name that the binding declared and the worker recorded), `declared` (the caller's statement without a record) or `unknown`. `describe_confidence` marks a supplied value `declared`. |
+| `model_basis`, `revision_basis`, `checkpoint_basis` | `observed` for a measured checkout or a resolved native model receipt, `binding` for a declaration from the binding, `declared` for a prepared or caller-supplied value, or `unknown`. |
+| `checkpoint_sha256` | Digest of the checkpoint when the prepared request or native model receipt supplies it. |
 
 Availability takes three values. `present`: values were read and validated.
 `absent`: the layout defines the quantity but the native files lack it, such as
@@ -156,11 +166,10 @@ alone: a label that is a key must map to the chain of its token, and with instan
 from an instance ID that is spelled like it, so a repeated role that equals an instance ID is
 refused until `instance_roles` is given.
 
-The per-format readers (`read_boltz_confidence`, `read_esmfold2_confidence`,
-`read_opendde_native_confidence`, `read_protenix_confidence`) and the `confidence`
-submodule are attributes of their adapter package. They load numpy and gemmi when
-first used, not when the package is imported. They are listed by `dir()`, resolve
-with `hasattr` and are delivered by a star import of the package.
+For raw files import the reader from the corresponding adapter's
+`confidence` module, for example
+`from protrelay.tools.fold.boltz.confidence import read_boltz_confidence`.
+For collected results use `protrelay.tools.fold.read_confidence`.
 
 `describe_confidence(native)` applies the same definitions to the object of a
 per-format reader. It reports producer, variant and anything else the object does not

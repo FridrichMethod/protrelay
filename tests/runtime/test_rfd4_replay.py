@@ -11,11 +11,7 @@ import gemmi
 import pytest
 
 from protrelay.contracts import identity
-from protrelay.runtime.native import contract
 from protrelay.tools.design import rfd4
-
-UNIT = contract.REPLAY["rfd4"]
-
 
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -96,10 +92,10 @@ def examples(invocation):
 def test_unit_keeps_registered_member_order_in_its_identity(tmp_path):
     forward = rfd4.prepare(unit_spec(tmp_path), tmp_path / "forward")
     again = rfd4.prepare(unit_spec(tmp_path), tmp_path / "again")
-    unit = forward.settings[UNIT.unit]
-    assert [m["member_id"] for m in unit[UNIT.members]] == ["a", "b", "c"]
-    assert forward.settings[UNIT.identity] == identity(unit)
-    assert again.settings[UNIT.identity] == forward.settings[UNIT.identity]
+    unit = forward.settings["replay"]
+    assert [m["member_id"] for m in unit["ordered_members"]] == ["a", "b", "c"]
+    assert forward.settings["replay_id"] == identity(unit)
+    assert again.settings["replay_id"] == forward.settings["replay_id"]
     # Swapping the two trailing members moves requested seeds: another stream, another unit.
     spec = unit_spec(tmp_path)
     spec["members"][1], spec["members"][2] = spec["members"][2], spec["members"][1]
@@ -108,10 +104,10 @@ def test_unit_keeps_registered_member_order_in_its_identity(tmp_path):
         spec["members"][1]["requested_seed"],
     )
     swapped = rfd4.prepare(spec, tmp_path / "swapped")
-    assert swapped.settings[UNIT.identity] != forward.settings[UNIT.identity]
+    assert swapped.settings["replay_id"] != forward.settings["replay_id"]
     for field, value in (("seed", 12), ("width", 3)):
         changed = rfd4.prepare(unit_spec(tmp_path, **{field: value}), tmp_path / f"changed-{field}")
-        assert changed.settings[UNIT.identity] != forward.settings[UNIT.identity]
+        assert changed.settings["replay_id"] != forward.settings["replay_id"]
 
 
 def test_every_member_of_a_complete_observation_is_collected_in_native_order(tmp_path):
@@ -125,7 +121,7 @@ def test_every_member_of_a_complete_observation_is_collected_in_native_order(tmp
         (0, 1),
         (1, 0),
     ]
-    assert {r.metadata["replay_id"] for r in results.values()} == {inv.settings[UNIT.identity]}
+    assert {r.metadata["replay_id"] for r in results.values()} == {inv.settings["replay_id"]}
 
 
 def test_a_prefix_of_the_registered_order_leaves_the_rest_missing(tmp_path):

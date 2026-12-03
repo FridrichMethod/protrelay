@@ -1,20 +1,17 @@
 # Install the CPU package and optional native tools
 
-In the consuming project's Python 3.11+ environment, install from the public
-Git default branch:
+Build the CPU wheel with `make wheel`. In the consuming project's Python
+3.11+ environment, install that artifact by its full filename.
 
 ```sh
-python -m pip install "protrelay @ git+https://github.com/FridrichMethod/protrelay.git"
+python -m pip install /path/to/protrelay-0.2.0-py3-none-any.whl
 ```
 
-A fresh install resolves the current commit on `main`. To refresh an existing
-environment even when the package version is unchanged, add `--force-reinstall`
-to the command. The installed `direct_url.json` records the resolved Git
-revision for run provenance.
-You can also install a built wheel directly. For development, run
-`make check` to build and install a wheel in an isolated test environment. To
-test a particular wheel, run `make WHEEL=/absolute/path/to/protrelay.whl check`
-using its full distribution filename. CPU installation includes adapter code,
+For a deployment pinned to published source, install the exact Git commit.
+The installed `direct_url.json` records the resolved revision. For development,
+`make check` builds and installs a wheel in an isolated test environment.
+Test a specific artifact with `make WHEEL=/absolute/path/to/FILENAME.whl check`.
+CPU installation includes adapter code,
 native drivers and small input resources. Supply upstream sources, model weights,
 databases and any required license separately.
 

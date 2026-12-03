@@ -66,7 +66,8 @@ def test_imports_relocated_worker_file_by_digest(tmp_path):
     receipt.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "kind": "worker_result",
+                "schema_version": 2,
                 "shard_id": "b",
                 "protocol_id": "fp32",
                 "task_id": "3",

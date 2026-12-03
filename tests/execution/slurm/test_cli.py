@@ -1,4 +1,4 @@
-"""Exercise Kit selection and compatibility through installed entry points."""
+"""Exercise offline Kit requests through installed entry points."""
 
 import json
 import subprocess
@@ -41,8 +41,7 @@ def invoke(command, *args, cwd):
     ("command", "override"),
     [
         (["protrelay.cli", "sherlock-kit"], False),
-        (["protrelay.cli", "slurm"], True),
-        (["protrelay.execution.slurm"], False),
+        (["protrelay.integrations.sherlock_kit"], True),
     ],
 )
 def test_cli_dispatches_offline_with_explicit_profile(tmp_path, profile, command, override):
@@ -112,29 +111,9 @@ def test_failed_version_probe_reports_status_and_stderr(tmp_path, profile):
     assert "Traceback" not in result.stderr
 
 
-@pytest.mark.parametrize("site", ["sherlock", "marlowe"])
-def test_retired_profile_shorthand_gives_copy_and_load_paths(tmp_path, site):
-    from protrelay.execution.slurm.jobs import SiteProfile
-
-    example = f"examples/sherlock-kit/{site}/"
-    result = invoke(["protrelay.cli", "slurm"], site, "--shk", "missing-shk", cwd=tmp_path)
+def test_missing_profile_reports_the_requested_file(tmp_path):
+    path = tmp_path / "missing-profile.json"
+    result = invoke(["protrelay.cli", "sherlock-kit"], path, "--shk", "missing-shk", cwd=tmp_path)
     assert result.returncode != 0
-    assert example in result.stderr
-    assert "dry-run /path/to/profile.json" in result.stderr
+    assert str(path) in result.stderr
     assert "Traceback" not in result.stderr
-    with pytest.raises(ValueError) as error:
-        SiteProfile.example(site, project_dir=tmp_path)
-    assert example in str(error.value)
-    assert "SiteProfile.load(" in str(error.value)
-
-
-def test_legacy_python_exports_forward_to_canonical_implementation():
-    from protrelay.execution import checkpoints, slurm
-    from protrelay.execution.slurm.jobs import SiteProfile
-    from protrelay.execution.slurm.returns import checkpoint_return
-    from protrelay.integrations import sherlock_kit
-
-    for name in slurm.__all__:
-        assert getattr(slurm, name) is getattr(sherlock_kit, name)
-    assert SiteProfile is sherlock_kit.SiteProfile
-    assert checkpoint_return is checkpoints.checkpoint_return

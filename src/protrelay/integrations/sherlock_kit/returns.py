@@ -73,8 +73,7 @@ def collect_returns(
     When ``views`` names a directory each is replaced by a suffixed view of the same bytes
     (same role, same digest) that tools can read.
     """
-    head = {
-        "schema_version": 1,
+    assignment_identity = {
         "attempt": assignment.token,
         "task_id": assignment.task_id,
         "shard_id": assignment.shard_id,
@@ -101,14 +100,12 @@ def collect_returns(
             raise ValueError("return.json differs from the digest the transfer verified")
         document = wire.loads(data, "worker_result", refusal="Unsupported worker result schema")
         for row in document["results"]:
-            if "artifacts" not in row:
-                raise ValueError("A returned member lacks its artifact list")
             for art in row["artifacts"]:
                 name = object_locator(art["sha256"])
                 if art["path"] != name or receipt["files"].get(name) != art["sha256"]:
                     raise ValueError("Artifact outside the verified return payload")
         provenance, results = worker_results(document, relocated=allowed)
-        if {"schema_version": 1, **provenance} != head:
+        if provenance != assignment_identity:
             raise ValueError("Unexpected returned assignment")
         admitted = set(assignment.admit[index::count])
         for result in results:
@@ -119,5 +116,7 @@ def collect_returns(
                 raise ValueError("Returned member was owned by another element or tool")
             if views is not None:
                 result = view_result(result, views).result
-            rows.append(asdict(result))
-    return head | {"results": rows}
+            row = asdict(result)
+            row["artifacts"] = list(row["artifacts"])
+            rows.append(row)
+    return wire.tag({**assignment_identity, "results": rows}, "worker_result")

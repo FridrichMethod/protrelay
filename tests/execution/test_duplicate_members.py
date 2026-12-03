@@ -36,9 +36,10 @@ PROTOCOL = {"dtype": "fp32"}
 
 def shard_document(out):
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": "q",
-        "tool": "foo",
+        "tool": "colabfold",
         "protocol": PROTOCOL,
         "members": [{"member_id": "m", "spec": {}}],
         "output_dir": str(out),
@@ -47,14 +48,26 @@ def shard_document(out):
 
 
 def resource():
-    binding = {"foo": {"kind": "executable", "entrypoint": "fake"}}
+    binding = {"colabfold": {"kind": "executable", "entrypoint": "fake"}}
     return Resource(SITE, binding, frozenset({identity(PROTOCOL)}), 1, 1)
 
 
 def envelope(a):
-    row = {"member_id": "m", "tool": "foo", "state": "complete", "artifacts": [], "metadata": {}}
+    row = {
+        "member_id": "m",
+        "tool": "colabfold",
+        "state": "complete",
+        "artifacts": [],
+        "metadata": {},
+    }
     head = {"shard_id": a.shard_id, "attempt": a.token, "task_id": a.task_id}
-    return {"schema_version": 1, **head, "protocol_id": identity(PROTOCOL), "results": [row]}
+    return {
+        "schema_version": 2,
+        "kind": "worker_result",
+        **head,
+        "protocol_id": identity(PROTOCOL),
+        "results": [row],
+    }
 
 
 def duplicated(document, where):
@@ -194,10 +207,11 @@ def test_the_public_reader_and_both_backends_refuse_the_same_bytes(tmp_path):
 
 def worker_request(tmp):
     return {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": "msa",
         "tool": "colabfold",
-        "protocol": {"dtype": "cpu"},
+        "protocol": {"mode": "query-only"},
         "members": [
             {
                 "member_id": "a",
@@ -356,7 +370,7 @@ def test_the_ledger_refuses_a_stored_document_with_a_duplicate_member(tmp_path, 
     assert ledger.population("q")["accepted"][0]["state"] == "complete"
     with closing(sqlite3.connect(ledger.database)) as db, db:
         (text,) = db.execute(f"SELECT {column} FROM {table}").fetchone()
-        key = '"tool": "foo"'
+        key = '"tool": "colabfold"'
         assert key in text
         db.execute(
             f"UPDATE {table} SET {column}=?", (text.replace(key, '"tool": "bar", ' + key, 1),)
@@ -366,7 +380,7 @@ def test_the_ledger_refuses_a_stored_document_with_a_duplicate_member(tmp_path, 
 
 
 def test_a_tool_result_row_is_read_strictly_where_it_is_used_alone():
-    row = ToolResult("m", "foo", "complete")
+    row = ToolResult("m", "colabfold", "complete")
     text = json.dumps(asdict(row))
     assert wire.loads(text, "tool_result")["state"] == "complete"
     with pytest.raises(WireError, match="field state: duplicate member"):

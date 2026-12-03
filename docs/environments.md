@@ -136,21 +136,11 @@ as soon as its native report is visible, even while later group members run.
 
 ## Native interface facts
 
-An adapter package reaches its vendor environment through up to four separate interfaces.
-`protrelay.runtime.native.contract` declares each as its own table with one row per adapter
-package (twelve packages, fourteen execution labels). A row is `None` where the package has
-no such interface, so a new adapter states what it does not have.
-
-| Table | Fact |
-| --- | --- |
-| `COLD` (`ColdArgv`) | The one-shot start. `packaged`: `prepare` puts a script that ships beside the adapter at `argv[0]`. `vendor`: `argv[0]` is a script of the bound checkout (LigandMPNN `run.py`). `none`: `argv` is empty because the tool only runs resident. |
-| `RESIDENT` (`ResidentMember`) | The resident batch protocol: the packaged module that defines `Adapter(request).predict(request)`, and its engine (`cpu`, `jax` or `torch`). Every request carries a nonnegative integer `seed`. The resident process answers each member with a record of `MEMBER_KEYS`, plus `device` and `metrics` on success or `error` on failure. |
-| `LOAD` (`LoadTime`) | Load-time compatibility: the adapter package exposes `ADAPTER_API`, the `adapter_api` levels it serves, and every registered revision's level must be in it (`check_source_revision`, `protrelay install`). `native_lock` names the native-side module that reads the sibling `lock.json` with the standard library. A tool without a vendor source has no registry. |
-| `REPLAY` (`OrderedReplay`) | The ordered replay unit. RFD4 records `settings["replay"]` (seed, batch size and the members in registered order) and `settings["replay_id"]`, the identity of the whole unit. `collect` accepts a member only when the observed native order is a prefix of the registered order, the resolved native seed and width equal the unit's, and every insertion event belongs to an observed member. |
-
-`contract.cold(label)`, `resident(label)`, `load_time(label)` and `replay(label)` take an
-execution label or a package name. The module uses the standard library only; a vendor
-process never imports it.
+A cold invocation carries the adapter's actual entry script and arguments.
+For resident execution, the prepared request identifies the module, engine,
+load-time settings and per-member seed. The registered tool revision and
+adapter's `ADAPTER_API` determine load compatibility. RFD4 records the root
+seed, width and ordered members of its replay unit in the prepared invocation.
 
 ### Resident module loader
 
@@ -214,11 +204,7 @@ network modes (`msa` for ColabFold). A binding states what its installation guar
 | `caches` | Names of provided caches; each is an asset role or a `native` key. |
 | `network` | Intentional network modes (`msa`). Only a tool that has the mode accepts it, and it excludes `offline`. |
 
-`protrelay.runtime.policy.check_policy(tool, binding, profile)` applies them. The legacy
-profile (`None`) checks nothing. A shard with `execution_mode` `validated` selects the
-`validated` profile: the worker verifies `clean` on the host (`verified`, or `unverifiable` for a checkout with hidden tracked files) and rejects contradictions
-before launch, records the report in `metadata["execution"]["policy"]` of each member result it collects (a
-legacy run records none; the field is outside every content digest), and reports `imports`, `assets` and `offline` as `declared` where the tool's own guard
-(or, for `offline`, its checked cache-only option) covers them and `unverifiable` where
-nothing does. A capability the binding does not declare is `not declared` and never fails. A binding without capability declarations keeps its legacy behavior.
-`Binding.check_source` compares HEAD only.
+The worker checks declared source capabilities before launch and records its
+report in `metadata["execution"]["policy"]`. A clean checkout can be verified
+on the host. Import, asset and offline declarations depend on the native
+guard in the selected adapter. Each capability carries its own evidence state.
