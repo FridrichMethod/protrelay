@@ -127,9 +127,16 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   selector. `to_dict` and `from_dict` round-trip the record as JSON.
 - `read_numbering(source, *, model=1, altloc="first")` reads a structure (PDB or mmCIF)
   into the numbering table and the `(chain, sequence)` pairs a LigandMPNN FASTA record
-  holds, with the chain IDs unchanged and nothing written. `_positions.place` puts each
-  position of a chain sequence on its residue and `fixed_positions` applies the native
-  selector grammar to it ([Sequence view](#sequence-view-of-the-designed-draws)).
+  holds, with the chain IDs unchanged and nothing written. `altloc` is a conversion
+  policy (`first`, `highest-occupancy`) or `prody`, which keeps the atoms ProDy 2.4.1 keeps
+  when LigandMPNN reads a PDB, those with a blank or an `A` alternate location. With `prody`
+  a residue none of whose atoms is kept is not in the table (every atom on `B`, or on `1`),
+  and of two residues that share a number (microheterogeneity) the one on `A` atoms is
+  listed, whichever the file lists first. A call with a PDB backbone reads the input PDB this
+  way, so its table is the vendor's reading of the file; `convert_to_pdb` takes the two
+  conversion policies only. `_positions.place` puts each position of a chain sequence on its
+  residue and `fixed_positions` applies the native selector grammar to it
+  ([Sequence view](#sequence-view-of-the-designed-draws)).
 
 `protrelay.tools.sequence.ligandmpnn._fasta.read_fasta(path, chain_order=...,
 designed_chains=..., expected_draws=..., seed=..., temperature=...,
@@ -439,15 +446,35 @@ the chain order comes from the input PDB (at hand, with the recorded digest), so
 whose input file is gone or changed, or whose native record has another number of chains
 than the PDB, leaves the chains unchecked at `collect` and `sequence_view` is the check.
 The sequence is the one LigandMPNN reads, so a residue ProDy does not select (UNK, HYP, PCA,
-ORN, DAL, and so on) is not a position on either route. A native record that does not spell
-the PDB (a foreign FASTA, or a ProDy newer than 2.4.1, which also selects `ARN ASH GLH HISD
-HISE HISP LYN TYM` and writes `X` for them) leaves a PDB call unplaced: `collect` completes
+ORN, DAL, and so on) is not a position on either route. LigandMPNN reads a PDB with ProDy
+2.4.1, which keeps the atoms with a blank or an `A` alternate location and then those of
+occupancy above 0, and the table of a PDB call follows that reading: a residue whose atoms
+all carry another alternate location (`B`, `1`) is no position, and a microheterogeneity
+(two residue names at one number) lists the residue on `A` atoms whichever comes first in
+the file. An mmCIF is converted with the `altloc` policy of the call and the converted PDB
+holds one conformer, which is what ProDy reads.
+
+A native record that does not spell the table leaves a PDB call unplaced: `collect` completes
 without the check and the result carries no `fixed_positions`, while an mmCIF call, whose
-record is at hand, fails. A protein residue without a CA atom, or with a CA atom of occupancy
-0, is not in a FASTA sequence, so a call that fixes or redesigns residues of a designed chain
-that has one cannot be placed: an mmCIF call is refused by `prepare` and a PDB call by
-`collect`. Only the designed chains are placed: a chain that is not designed is compared whole
-against the native record, so such a residue there does not affect the call.
+record is at hand, fails. The causes known are a native record that is not LigandMPNN's
+reading of the input PDB (a FASTA of another structure or run, as a stand-in file is) and a
+vendor environment whose ProDy is newer than 2.4.1, which also selects `ARN ASH GLH HISD HISE
+HISP LYN TYM` and writes `X` for them; a PDB layout that ProDy reads in another way than the
+table does would act in the same way, and none is known among alternate locations and
+occupancies. The unplaced state is not a failure, because published results and the
+conformance probes complete in it: an unplaced call with stated selectors is unchecked. A
+consumer that stated `fixed_residues` or `redesigned_residues` sees it as `fixed_positions`
+absent from `result.metadata` (and `fixed_positions == ()` on every `DrawView`); the same
+absence also holds when no stated selector names a residue of a designed chain that
+LigandMPNN reads, so the consumer tells the two apart by comparing the native record with
+`read_numbering(pdb, altloc="prody")`.
+
+A protein residue without a CA atom, or with a CA atom of occupancy 0 (or one on an alternate
+location ProDy does not keep), is not in a FASTA sequence, so a call that fixes or redesigns
+residues of a designed chain that has one cannot be placed: an mmCIF call is refused by
+`prepare` and a PDB call by `collect`. Only the designed chains are placed: a chain that is
+not designed is compared whole against the native record, so such a residue there does not
+affect the call.
 
 | Object | Content |
 | --- | --- |

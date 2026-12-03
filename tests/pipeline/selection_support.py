@@ -90,6 +90,52 @@ def write_cif(path, residues):
     return path
 
 
+BACKBONE = ("N", "CA", "C", "O")
+_BACKBONE_GEOMETRY = {"N": (-1.0, 0.0), "CA": (0.0, 0.0), "C": (1.0, 0.0), "O": (1.0, 1.0)}
+
+
+def conformer(altloc=" ", occupancy=1.0, atoms=BACKBONE):
+    """Atom rows `(atom, altloc, occupancy)` of one conformer; a blank `altloc` is no conformer."""
+    return [(atom, altloc, occupancy) for atom in atoms]
+
+
+def write_conformers(path, residues):
+    """A PDB, or for a `.cif` path an mmCIF, whose residues carry alternate locations.
+
+    `residues` lists `(chain, number, name, rows)` in file order, `rows` being the atom rows
+    `(atom, altloc, occupancy)` of the residue in file order (`conformer` builds them); two
+    items with one chain and number are the residues of a microheterogeneity. The geometry is
+    that of `write_pdb`: the k-th item of a chain sits at x = 3.8k.
+    """
+    lines, serial, counter, offsets = [], 0, {}, {}
+    for chain, number, name, rows in residues:
+        k = counter[chain] = counter.get(chain, -1) + 1
+        y = offsets.setdefault(chain, 10.0 * len(offsets))
+        entity = list(offsets).index(chain) + 1
+        for atom, altloc, occupancy in rows:
+            serial += 1
+            dx, dy = _BACKBONE_GEOMETRY[atom]
+            x = 3.8 * k + dx
+            if path.suffix == ".cif":
+                lines.append(
+                    f"ATOM {serial} {atom[0]} {atom} {'.' if altloc == ' ' else altloc} {name} "
+                    f"{chain} {entity} {k + 1} ? {x:.3f} {y + dy:.3f} 0.000 {occupancy:.2f} "
+                    f"20.00 {number} {chain} 1\n"
+                )
+            else:
+                field = f" {atom:<3s}"
+                lines.append(
+                    f"ATOM  {serial:5d} {field}{altloc}{name:>3s} {chain}{number:4d}    "
+                    f"{x:8.3f}{y + dy:8.3f}{0.0:8.3f}{occupancy:6.2f} 20.00          {atom[0]:>2s}  "
+                )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.suffix == ".cif":
+        path.write_text(_CIF_HEADER + "".join(lines) + "#\n")
+    else:
+        path.write_text("\n".join([*lines, "END", ""]))
+    return path
+
+
 def edit_ca(path, chain, number, occupancy=None):
     """Give the CA atom of residue `number` of `chain` the `occupancy`, or drop it when None.
 

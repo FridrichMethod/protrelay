@@ -40,6 +40,14 @@ COORDINATE_DECIMALS = 3
 #: Largest coordinate difference a round trip may show (half a unit of the last PDB decimal).
 COORDINATE_TOLERANCE = 0.5 * 10**-COORDINATE_DECIMALS + 1e-9
 ALTLOC_POLICIES = ("highest-occupancy", "first")
+#: The reading of a PDB's alternate locations that `read_numbering` takes in addition to the
+#: conversion policies: the atoms ProDy keeps when LigandMPNN reads the file (see `ALTLOCS_READ`).
+VENDOR_ALTLOC = "prody"
+#: The alternate locations ProDy keeps (`parsePDB` with its default `altloc="A"`): a blank one
+#: (`"\0"` in gemmi) and `A`. An atom with any other alternate location is not read, so a residue
+#: whose atoms all carry another one (`B`, `1`, ...) is not read at all, and of two residues that
+#: share a number (microheterogeneity) the one on `A` atoms is read, whichever the file lists first.
+ALTLOCS_READ = ("\0", "A")
 #: Characters LigandMPNN accepts as chain identifiers, in the order a chain map draws from them.
 CHAIN_CHARACTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -520,7 +528,11 @@ def choose_altloc(occupancies: Mapping[str, Sequence[float]], policy: str) -> st
 def _resolve_altlocs(
     entries: list[tuple[_Residue, list[tuple[str, _Atom]]]], policy: str
 ) -> tuple[list[_Residue], int, bool]:
-    """Apply the conformer policy per (chain, number, icode) group; reject identity conflicts."""
+    """Apply the conformer policy per (chain, number, icode) group; reject identity conflicts.
+
+    The `prody` policy keeps the atoms ProDy keeps (`ALTLOCS_READ`) and drops a residue none of
+    whose atoms is kept; the others keep one conformer per group (`choose_altloc`).
+    """
     groups: dict[tuple[str, int, str], list[tuple[_Residue, list[tuple[str, _Atom]]]]] = {}
     for entry in entries:
         residue = entry[0]
@@ -539,14 +551,21 @@ def _resolve_altlocs(
             raise StructureConversionError(
                 f"Residue identity {key[0]!r} {key[1]}{key[2]} is used by several residues ({names})"
             )
-        chosen = choose_altloc(occupancies, policy)
-        had_altloc = had_altloc or chosen is not None
+        if policy == VENDOR_ALTLOC:
+            wanted: tuple[str, ...] = ALTLOCS_READ
+            had_altloc = had_altloc or bool(occupancies)
+        else:
+            chosen = choose_altloc(occupancies, policy)
+            wanted = ("\0", chosen) if chosen is not None else ("\0",)
+            had_altloc = had_altloc or chosen is not None
         survivors = []
         for residue, atoms in group:
-            residue.atoms = [a for alt, a in atoms if alt == "\0" or alt == chosen]
+            residue.atoms = [a for alt, a in atoms if alt in wanted]
             dropped += len(atoms) - len(residue.atoms)
             if residue.atoms:
                 survivors.append(residue)
+        if not survivors and policy == VENDOR_ALTLOC:
+            continue
         if len(survivors) != 1:
             raise StructureConversionError(
                 f"Residue identity {key[0]!r} {key[1]}{key[2]} has conflicting residues "
@@ -769,7 +788,10 @@ def read_numbering(
 
     Returns the rows of `convert_to_pdb` for `source` with its chain IDs unchanged, and the
     `(chain, one-letter sequence)` pairs of its CA-bearing protein residues. Nothing is
-    written and the chain IDs are not checked against the PDB format.
+    written and the chain IDs are not checked against the PDB format. `altloc` is a
+    conversion policy (`first`, `highest-occupancy`) or `prody`, which keeps the atoms ProDy
+    keeps when LigandMPNN reads a PDB (`ALTLOCS_READ`): the rows and sequences are then the
+    vendor's whatever the file's alternate locations, which no conversion policy guarantees.
     """
     text, _, _ = _read_text(Path(source), max_decompressed_bytes)
     _, models = _read_models(text)

@@ -20,7 +20,7 @@ from typing import Any
 
 from protrelay.contracts import file_digest
 
-from ._structure import _ONE_LETTER, ResidueRecord, read_numbering
+from ._structure import _ONE_LETTER, VENDOR_ALTLOC, ResidueRecord, read_numbering
 
 #: `(chain, ((index, label), ...))`: the 0-based FASTA positions of a designed chain that the
 #: request does not release, each with the name of its residue.
@@ -259,7 +259,8 @@ def mask_from_request(settings: Mapping[str, Any]) -> Mask | None:
     """The mask of a call without a record (a PDB backbone), or None when it has no selectors.
 
     A call that fixes or redesigns residues is read from its input PDB, whose digest must be
-    the one `prepare` recorded; a call without residue selectors needs no placement.
+    the one `prepare` recorded, the way LigandMPNN reads it (`altloc="prody"`); a call without
+    residue selectors needs no placement.
     """
     resident = settings.get("resident")
     request = resident.get("request") if isinstance(resident, Mapping) else None
@@ -272,7 +273,7 @@ def mask_from_request(settings: Mapping[str, Any]) -> Mask | None:
     path = Path(request["input"])
     if file_digest(path) != settings.get("backbone_sha256"):
         raise PositionError("The input structure changed after preparation")
-    numbering, sequences = read_numbering(path)
+    numbering, sequences = read_numbering(path, altloc=VENDOR_ALTLOC)
     designed = tuple(str(request["chains_to_design"]).split(","))
     placed = place(numbering, sequences, designed)
     return Mask(
@@ -298,7 +299,7 @@ def request_chains(settings: Mapping[str, Any]) -> tuple[tuple[str, ...], tuple[
     if not path.is_file() or file_digest(path) != settings.get("backbone_sha256"):
         return None
     try:
-        sequences = read_numbering(path)[1]
+        sequences = read_numbering(path, altloc=VENDOR_ALTLOC)[1]
     except ValueError:
         return None
     designed = tuple(str(request["chains_to_design"]).split(","))
