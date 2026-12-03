@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 
 import numpy as np
 
 PLDDT_SCALES = ("0-1", "0-100", "unknown")
+_INTEGER_ID = re.compile(r"-?[0-9]{1,18}")
 
 
 def _selection(cutoff, comparison, frame_policy):
@@ -254,6 +256,14 @@ _SOURCE_FIELDS = (
 )
 
 
+def _canonical_residues(selection) -> list[str]:
+    """The unique residue IDs of a selection as strings, integer IDs by value, then the others."""
+    return sorted(
+        {str(r) for r in selection},
+        key=lambda text: (0, int(text), text) if _INTEGER_ID.fullmatch(text) else (1, 0, text),
+    )
+
+
 def _reading_instances(reading, supplied):
     """Return the instance map and addressing of a reading, or of a trusted caller map."""
     declared = dict(reading.instances)
@@ -370,7 +380,7 @@ def confidence_metrics_from_reading(
                 "frame_policy": frame_policy,
                 "interface_residues": None
                 if interface_residues is None
-                else [str(r) for r in interface_residues],
+                else _canonical_residues(interface_residues),
                 "ipsae_formula": result["ipsae_formula"],
             },
             "inputs": {"confidence_group_digest": reading.group_digest},

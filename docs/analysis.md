@@ -88,8 +88,12 @@ of definition `atom_mean` are not comparable across producers.
 `interface_residues` takes any iterable of residue IDs, a list, a set, an iterator or a
 generator, and the token stream of the array entry takes any iterable of token maps. Each is
 read once at the entry: the interface that is measured and the `interface_residues` of
-`parameters` are the same residues, in the order given, and an empty iterable is an empty
-selection, which differs from `None`.
+`parameters` are the same residues, and an empty iterable is an empty selection, which
+differs from `None`. The recorded `interface_residues` is canonical: the unique residue IDs
+as strings, integer IDs in numeric order followed by any other ID in text order. The order,
+the repeats and the container of the call (a list, a set, a generator) therefore do not
+change the record, and a set of strings gives the same serialized Measurement under every
+`PYTHONHASHSEED`.
 
 For each aligned residue, ipSAE retains partner residues satisfying the PAE
 cutoff. With partner count n, use d0 = max(1, 1.24 * (max(26,n)-15)^(1/3)-1.8).

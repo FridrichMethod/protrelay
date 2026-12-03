@@ -72,9 +72,8 @@ def test_the_computation_and_the_recorded_selection_use_the_same_residues(maker)
     assert result["binder_interface_residue_count"] == 2
     # Residues 1 and 3 hold pLDDT 0.5 and 0.25, which is 37.5 on the 0-100 scale.
     assert result["binder_interface_plddt"] == pytest.approx(37.5)
-    recorded = result["parameters"]["interface_residues"]
-    # A set has no order; every other maker records the order it was given.
-    assert (sorted(recorded) if maker == "set" else recorded) == ["1", "3"]
+    # The recorded selection is canonical, so a set and a list of the same residues agree.
+    assert result["parameters"]["interface_residues"] == ["1", "3"]
 
 
 def test_a_one_residue_iterator_is_not_recorded_as_empty():
