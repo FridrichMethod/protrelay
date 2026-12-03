@@ -3,6 +3,7 @@
 from protrelay.contracts.roles import (
     Declaration,
     FileSlot,
+    Misplaced,
     ModelField,
     ObservedField,
     OutputRole,
@@ -50,4 +51,8 @@ DECLARATION = Declaration(
         ObservedField("samples_per_seed", "resident", "metrics.num_samples"),
     ),
     outputs=OUTPUTS,
+    misplaced=(
+        Misplaced("boltz_templates", "templates", "Protenix reads one template file per instance"),
+        Misplaced("constraints", "constraint"),
+    ),
 )

@@ -25,6 +25,7 @@ from protrelay.contracts.roles import (
     ABSENT,
     UNSET,
     Declaration,
+    Misplaced,
     ModelField,
     SettingField,
     carrier_parts,
@@ -193,6 +194,53 @@ def capability(declaration: Declaration, name: str, value, context: dict):
     if unresolved is not None:
         return "unverifiable", f"The result depends on {unresolved}, which the request leaves open"
     return "supported", ""
+
+
+def misplaced_fields(declaration: Declaration) -> tuple[Misplaced, ...]:
+    """The specification paths whose value the adapter ignores, with where it reads it.
+
+    These are the declaration's own ``misplaced`` entries and, for each setting that names a
+    ``spec`` path, the other usual spellings of that setting: the bare name at the top level
+    and the name under ``settings``. A path that the adapter reads for another setting or for
+    its model is never listed.
+    """
+    read = {path for field in (*declaration.settings, *declaration.model) for path in field.spec}
+    declared = {entry.field for entry in declaration.misplaced}
+    derived = []
+    for setting in declaration.settings:
+        for stated in (setting.name, f"settings.{setting.name}"):
+            if setting.spec and stated not in read and stated not in declared:
+                derived.append(Misplaced(stated, setting.spec[0]))
+                declared.add(stated)
+    return (*declaration.misplaced, *derived)
+
+
+def _check_placement(declaration: Declaration, spec, requests):
+    """One ``field_misplaced`` error for each known field the specification states in vain."""
+    out = []
+    names = {s.name: s for s in declaration.settings}
+    for entry in misplaced_fields(declaration):
+        stated = _walk(spec, entry.field)
+        if stated is _MISSING:
+            continue
+        where = (
+            f"; state it at {entry.expected!r}"
+            if entry.expected
+            else f"; no field of {declaration.adapter} takes it"
+        )
+        message = (
+            f"Specification field {entry.field!r} is not read by {declaration.adapter} "
+            f"where it stands{where}"
+        )
+        setting = names.get(entry.field.rsplit(".", 1)[-1])
+        if setting is not None and setting.name in requests:
+            wanted = requests[setting.name][0]
+            if not _same(stated, wanted, setting.normalize):
+                message += f" (it states {stated!r} and the protocol states {wanted!r})"
+        if entry.reason:
+            message += f": {entry.reason}"
+        out.append(Diagnostic("field_misplaced", ERROR, entry.field, message))
+    return out
 
 
 def _label_name(field: ModelField, label: str):
@@ -423,6 +471,7 @@ def align(tool: str, spec: dict, protocol: dict, binding: dict | None = None, in
     declaration = declared(tool)
     requests, out = requested_settings(protocol, declaration)
     out = list(out)
+    out += _check_placement(declaration, spec, requests)
     for field in declaration.model:
         out += _check_model(field, tool, spec, protocol, binding, inv)
     names = {s.name: s for s in declaration.settings}

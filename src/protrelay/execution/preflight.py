@@ -192,12 +192,17 @@ def preflight(shard: dict, binding: dict | None = None) -> list[Diagnostic]:
     if _schema(shard, add):
         specs = _inputs(shard, add)
         _binding(shard, binding, add)
+        validated = execution_mode(shard) == VALIDATED
         for scope, spec in specs:
             for diagnostic in align(shard["tool"], spec, shard["protocol"], binding):
+                severity = diagnostic.severity
+                if diagnostic.code == "field_misplaced" and not validated:
+                    # A legacy worker runs the shard and ignores the field.
+                    severity = WARNING
                 found.append(
                     Diagnostic(
                         diagnostic.code,
-                        diagnostic.severity,
+                        severity,
                         f"{scope} {diagnostic.subject}",
                         diagnostic.message,
                     )

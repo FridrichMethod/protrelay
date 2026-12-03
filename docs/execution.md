@@ -144,6 +144,15 @@ launch:
 - A setting under `settings` that the adapter does not declare is an error: it is reported
   as unsupported and not applied. A top-level `dtype` or `seed` that the adapter does not
   declare is a warning.
+- A specification field that the adapter does not read where the specification states it is
+  an error with the field path and the path the adapter reads instead (`field_misplaced`):
+  a fold specification with `dtype` at the top level instead of under `settings`, a design
+  specification with `settings.dtype` instead of `dtype`, a BioEmu2 specification with
+  `dtype` instead of `profile.precision`, a Boltz specification with `templates` instead of
+  `boltz_templates`. The check covers the top-level and `settings` spellings of every declared
+  setting and the field names that `Declaration.misplaced` lists. When the field also
+  contradicts the protocol, the message states both values. Preflight reports the same
+  diagnostic as a warning for a legacy shard, whose worker ignores the field.
 - A requested value is checked against the declared capability rules. An `unsupported`
   result is an error. An `unverifiable` result is a warning and never blocks the launch.
 - After each member, the values the producer reports (`ObservedField`) are compared with

@@ -458,6 +458,29 @@ class Capability:
 
 
 @dataclass(frozen=True)
+class Misplaced:
+    """A specification field the adapter does not read where an author is likely to state it.
+
+    ``field`` is the path the specification states the value at, ``expected`` the path the
+    adapter reads instead (empty when no field of the adapter takes the value) and ``reason``
+    optional context. The value has no effect where it stands, so a validated shard that
+    states it there is refused. Every other spelling of a declared setting is derived from
+    the setting's ``spec`` paths and need not be listed.
+    """
+
+    field: str
+    expected: str = ""
+    reason: str = ""
+
+    def __post_init__(self):
+        for path in (self.field, self.expected):
+            if path and not re.fullmatch(_DOTTED, path):
+                raise ValueError(f"Invalid specification path {path!r}")
+        if not self.field or self.field == self.expected:
+            raise ValueError("A misplaced field differs from the path it belongs at")
+
+
+@dataclass(frozen=True)
 class Declaration:
     """What one adapter package reads, controls and produces.
 
@@ -465,7 +488,8 @@ class Declaration:
     revision fields, ``settings`` the executable settings with their prepared-request
     carriers, ``observed`` the values a producer reports and ``capabilities`` the requests
     whose execution the adapter cannot apply or prove. ``outputs`` lists every artifact role
-    the adapter emits; each entry takes this declaration's adapter as its producer. The
+    the adapter emits; each entry takes this declaration's adapter as its producer.
+    ``misplaced`` lists the fields that sibling adapters read and this one does not. The
     containers may be empty.
     """
 
@@ -476,6 +500,7 @@ class Declaration:
     observed: tuple[ObservedField, ...] = ()
     outputs: tuple[OutputRole, ...] = ()
     capabilities: tuple[Capability, ...] = ()
+    misplaced: tuple[Misplaced, ...] = ()
 
     def __post_init__(self):
         fields = [slot.field for slot in self.inputs]
@@ -493,6 +518,9 @@ class Declaration:
         for rule in self.capabilities:
             if rule.setting not in names or any(key not in names for key, _ in rule.given):
                 raise ValueError(f"Capability for undeclared setting {rule.setting!r}")
+        stated = [entry.field for entry in self.misplaced]
+        if len(set(stated)) != len(stated):
+            raise ValueError("Duplicate misplaced field")
         outputs = []
         for output in self.outputs:
             if output.producer not in ("", self.adapter):

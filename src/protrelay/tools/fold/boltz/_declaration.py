@@ -1,6 +1,13 @@
 """Declared inputs, model, settings, observations and emitted roles of the Boltz adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot, ModelField, OutputRole, per_draw
+from protrelay.contracts.roles import (
+    Declaration,
+    FileSlot,
+    Misplaced,
+    ModelField,
+    OutputRole,
+    per_draw,
+)
 
 from .. import _declared as common
 
@@ -40,4 +47,8 @@ DECLARATION = Declaration(
         common.seed(),
     ),
     outputs=OUTPUTS,
+    misplaced=(
+        Misplaced("templates", "boltz_templates", "Boltz also reads native.templates"),
+        Misplaced("constraint", "constraints"),
+    ),
 )

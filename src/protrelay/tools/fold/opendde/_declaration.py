@@ -3,6 +3,7 @@
 from protrelay.contracts.roles import (
     Declaration,
     FileSlot,
+    Misplaced,
     ModelField,
     ObservedField,
     OutputRole,
@@ -54,4 +55,5 @@ DECLARATION = Declaration(
         ObservedField("guided", "resident", "metrics.guidance"),
     ),
     outputs=OUTPUTS,
+    misplaced=(Misplaced("constraints", "constraint"),),
 )
