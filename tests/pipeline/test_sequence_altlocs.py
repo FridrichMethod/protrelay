@@ -153,7 +153,7 @@ def test_a_call_without_selectors_places_nothing_whatever_the_altlocs(tmp_path, 
     only = selection.conformer("B", 1.0)
     call = Call(selection, tmp_path, "pdb", {3: [residue(3, "SER", only)]})
     good = call.collect("AGVL", "WGVL")
-    assert good.state == "complete" and "fixed_positions" not in good.metadata
+    assert good.state == "complete" and not good.metadata.get("fixed_positions")
 
 
 @pytest.mark.parametrize(

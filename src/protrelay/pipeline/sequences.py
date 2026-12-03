@@ -3,7 +3,7 @@
 `sequence_view` reads the FASTA artifacts of a collected LigandMPNN result: each file is
 selected with `select_artifact` (so its digest is verified), parsed in the chain order
 LigandMPNN wrote it and checked against the conversion record of the backbone, the draw
-plan and the result's own `draws` metadata. The view is a tree of immutable objects keyed by
+plan and the prepared residue placement. The view is a tree of immutable objects keyed by
 group and native draw ID. It is computed on read; nothing is stored into the result.
 
 `apply_draw` takes the caller's `Molecule`, one `DrawView` and an explicit map from FASTA
@@ -16,11 +16,13 @@ the caller supplies the molecule and those choices and receives them back untouc
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from protrelay.contracts import Molecule, ToolResult
+from protrelay.tools.sequence import STANDARD_RESIDUES
 
 from .selection import select_artifact, select_artifacts
 
@@ -28,10 +30,7 @@ from .selection import select_artifact, select_artifacts
 # importing `protrelay.pipeline` does not load the adapter package.
 if TYPE_CHECKING:
     from protrelay.tools.sequence.ligandmpnn import HandoffRecord
-    from protrelay.tools.sequence.ligandmpnn._fasta import GroupSequences
 
-#: The residues a designed or fixed chain may contain; anything else (X, B, U, ...) is unknown.
-STANDARD_RESIDUES = frozenset("ACDEFGHIKLMNPQRSTVWY")
 _RECORD_ROLE = "structure_conversion"
 
 
@@ -40,7 +39,7 @@ class DrawView:
     """One draw: the sequence of every chain in FASTA order.
 
     `draw_id` is the native `id=` of the draw inside its group's file and `index` its
-    position over all groups, the position in the result's `draws` metadata. `chains` holds
+    position over all groups. `chains` holds
     `(chain, sequence)` for every chain of the record; `designed` and `fixed` split it.
     `native` is the native record of the draw's group, `(chain, sequence)` as LigandMPNN read
     the input structure (`X` for a residue it does not know); a draw built by hand may leave
@@ -149,7 +148,7 @@ def _same(name: str, given: Iterable[str] | None, recorded: Iterable[str]) -> tu
     """
     have = tuple(recorded)
     if given is not None and (stated := tuple(given)) != have:
-        raise ValueError(f"{name} {list(stated)} differs from the conversion record {list(have)}")
+        raise ValueError(f"{name} {list(stated)} differs from the prepared layout {list(have)}")
     return have
 
 
@@ -169,45 +168,15 @@ def _record(result: ToolResult, record: HandoffRecord | None) -> HandoffRecord |
             return None
         record = read_conversion(result)
     summary = result.metadata.get("structure_conversion")
-    if summary is not None and summary.get("record_sha256") != record.sha256:
+    if summary is not None and (
+        not isinstance(summary, dict) or summary.get("record_sha256") != record.sha256
+    ):
         raise ValueError("The conversion record differs from the one the result names")
     if result.metadata.get("backbone_sha256") != record.output["sha256"]:
         raise ValueError(
             "The conversion record describes another backbone than the PDB LigandMPNN read"
         )
     return record
-
-
-def _fixed_positions(
-    result: ToolResult,
-    record: HandoffRecord | None,
-    order: Sequence[str],
-    designed: Sequence[str],
-):
-    """The positions of the designed chains that the call does not release for design.
-
-    A call with a conversion record derives them from the record (numbering table, sequences
-    and applied selectors). A PDB call has no record: its collected result states them in
-    `fixed_positions` when the call fixed or redesigned residues, and a result without that
-    statement carries no positions to check.
-    """
-    from protrelay.tools.sequence.ligandmpnn._positions import mask_from_record, stated
-
-    if record is not None:
-        return mask_from_record(record).fixed
-    value = result.metadata.get("fixed_positions")
-    return () if value is None else stated(value, order, designed)
-
-
-def _check_residues(group: GroupSequences) -> None:
-    for draw in group.draws:
-        for chain, sequence in draw.chains:
-            for position, letter in enumerate(sequence, 1):
-                if letter not in STANDARD_RESIDUES:
-                    raise ValueError(
-                        f"Group {group.group} draw {draw.draw_id}: unknown residue {letter!r} "
-                        f"in chain {chain} at position {position}"
-                    )
 
 
 def sequence_view(
@@ -220,22 +189,13 @@ def sequence_view(
 ) -> SequenceView:
     """The verified, immutable view of the FASTA artifacts of a LigandMPNN `result`.
 
-    A call with an mmCIF backbone has a conversion record (found in `result`, or passed as
-    `record`): it supplies the chain order, the designed chains and the native sequences, and
-    a stated `chain_order` or `designed_chains` must agree with it. A call with a PDB
-    backbone has none, so both must be stated. `seed` is the base seed of the call; it
-    defaults to the seed the files say and every group must agree with it.
-
-    Raises `ValueError` for a result that is not a complete LigandMPNN result, a changed
-    file, a group or file count that differs from the draw plan, duplicate, missing or
-    surplus draw IDs, a wrong chain count, a changed fixed chain or length, a draw that
-    changes a position of a designed chain that the call did not release (a `fixed_residues`
-    entry, or a residue outside `redesigned_residues`; the error names the chain, the position
-    and its residue), an unknown residue, or draws that differ from the result's `draws`
-    metadata.
+    The prepared backbone supplies chain order, designed chains and residue placement.
+    For converted inputs the conversion record also identifies source chains. Explicit
+    `chain_order`, `designed_chains` and `seed` must agree with the prepared values.
+    FASTA artifacts are verified and read against the same rules used at collection.
     """
-    from protrelay.tools.sequence.ligandmpnn._fasta import native_seed, read_fasta, read_groups
-    from protrelay.tools.sequence.ligandmpnn._positions import check_fixed
+    from protrelay.tools.sequence.ligandmpnn._fasta import sequence_roles
+    from protrelay.tools.sequence.ligandmpnn._positions import mask_from_metadata, mask_from_record
 
     if result.tool != "ligandmpnn":
         raise ValueError(f"A sequence view needs a ligandmpnn result, not {result.tool!r}")
@@ -244,25 +204,21 @@ def sequence_view(
     plan = _plan(result)
     record = _record(result, record)
     if record is None:
-        if chain_order is None or designed_chains is None:
-            raise ValueError(
-                "A call without a conversion record (PDB backbone) needs chain_order and "
-                "designed_chains"
-            )
-        order, designed = tuple(chain_order), tuple(designed_chains)
-        native, source_chains = None, tuple((c, c) for c in order)
-        digest = result.metadata.get("backbone_sha256")
-        if not isinstance(digest, str):
-            raise ValueError("The result carries no backbone digest")
+        mask = mask_from_metadata(result.metadata)
+        source_chains = tuple((c, c) for c in mask.order)
     else:
-        order = _same("chain_order", chain_order, record.conversion.fasta_chain_order)
-        pdb = tuple(item["pdb"] for item in record.selectors["chains_to_design"])
-        designed = _same("designed_chains", designed_chains, pdb)
-        native = dict(record.conversion.chain_sequences)
-        source_chains = tuple((c, record.conversion.source_chain(c)) for c in order)
-        digest = record.output["sha256"]
-    fixed = _fixed_positions(result, record, order, designed)
-    expected = ["sequences"] if len(plan) == 1 else [f"sequences_{i}" for i in range(len(plan))]
+        mask = mask_from_record(record)
+        source_chains = tuple((c, record.conversion.source_chain(c)) for c in mask.order)
+    order = _same("chain_order", chain_order, mask.order)
+    designed = _same("designed_chains", designed_chains, mask.designed)
+    digest = result.metadata.get("backbone_sha256")
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("The result carries no valid backbone digest")
+    recorded_seed = result.metadata.get("seed")
+    if seed is not None and (type(seed) is not int or seed != recorded_seed):
+        raise ValueError(f"seed {seed!r} differs from prepared seed {recorded_seed!r}")
+    seed = recorded_seed
+    expected = sequence_roles(plan)
     held = sorted(a.role for a in select_artifacts(result, kind="sequence"))
     if held != sorted(expected):
         raise ValueError(
@@ -271,30 +227,13 @@ def sequence_view(
         )
     selected = [select_artifact(result, role=role) for role in expected]
     paths = [item.path for item in selected]
-    kwargs = {
-        "chain_order": order,
-        "designed_chains": designed,
-        "native_sequences": native,
-    }
-    if seed is None:
-        first = read_fasta(paths[0], group=0, **kwargs)
-        if first.draws[0].seed is None:
-            raise ValueError("The FASTA headers carry no seed; state seed explicitly")
-        seed = first.draws[0].seed - plan[0]["seed_offset"]
-    for entry in plan:
-        native_seed(seed, entry["seed_offset"])
-    groups = read_groups(paths, plan, seed=seed, **kwargs)
+    groups = mask.read(paths, plan, seed)
     views, index = [], 0
     for item, entry, parsed in zip(selected, plan, groups, strict=True):
-        _check_residues(parsed)
+        if parsed.sha256 != item.artifact.sha256:
+            raise ValueError(f"Content changed for {item.role}")
         draws = []
         for draw in parsed.draws:
-            check_fixed(
-                fixed,
-                dict(parsed.native),
-                dict(draw.chains),
-                f"Group {parsed.group} draw {draw.draw_id}",
-            )
             draws.append(
                 DrawView(
                     parsed.group,
@@ -307,7 +246,7 @@ def sequence_view(
                     draw.fixed,
                     parsed.native,
                     draw.temperature,
-                    fixed,
+                    mask.fixed,
                 )
             )
             index += 1
@@ -323,9 +262,6 @@ def sequence_view(
                 tuple(draws),
             )
         )
-    listed = [":".join(s for _, s in d.chains) for g in views for d in g.draws]
-    if result.metadata.get("draws") != listed:
-        raise ValueError("The draws in the result metadata differ from the FASTA files")
     return SequenceView(
         result.tool,
         result.member_id,

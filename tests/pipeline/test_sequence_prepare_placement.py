@@ -125,7 +125,7 @@ def test_a_table_the_input_cannot_give_is_refused_by_prepare_when_selectors_are_
     assert "has conflicting residues after conformer selection" in str(error.value)
     assert BEFORE in str(error.value)
     call = selection.prepare(tmp_path / "plain", str(path), plan=ONE)
-    assert selection.collect(call, "AGS", [["AWS"]], temperature=0.1).state == "complete"
+    assert selection.collect(call, "AGSC", [["AWSC"]], temperature=0.1).state == "complete"
 
 
 @pytest.mark.parametrize("content", [b"ATOM  caf\xc3\xa9\n", b"\x1f\x8b not a gzip stream"])
@@ -137,7 +137,8 @@ def test_an_input_the_table_cannot_read_is_refused_by_prepare_when_selectors_are
     with pytest.raises(ValueError, match=PREFIX) as error:
         selection.prepare(tmp_path, str(path), plan=ONE, fixed_residues=["A1"])
     assert BEFORE in str(error.value)
-    selection.prepare(tmp_path / "plain", str(path), plan=ONE)  # nothing to place: prepared
+    with pytest.raises(ValueError, match="Structure text must be ASCII|Invalid gzip structure"):
+        selection.prepare(tmp_path / "plain", str(path), plan=ONE)
 
 
 @pytest.mark.parametrize("selectors", [{"fixed_residues": ["A1"]}, {"redesigned_residues": ["A3"]}])

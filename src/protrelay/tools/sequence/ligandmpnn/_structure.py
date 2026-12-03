@@ -376,7 +376,9 @@ def _drain(stream: Any, limit: int | None, what: str) -> bytes:
     return b"".join(chunks)
 
 
-def _read_text(path: Path, limit: int | None) -> tuple[str, str, bool]:
+def _read_text(
+    path: Path, limit: int | None, *, pdb_remarks: bool = False
+) -> tuple[str, str, bool]:
     """The ASCII text of a structure file, the SHA-256 of the file's bytes and gzip or not.
 
     The file is read once and that read is what is hashed and parsed. A gzip stream (whatever
@@ -394,6 +396,10 @@ def _read_text(path: Path, limit: int | None) -> tuple[str, str, bool]:
         except (OSError, EOFError, zlib.error) as error:
             raise StructureConversionError(f"Invalid gzip structure: {error}") from None
     try:
+        if pdb_remarks and not raw.isascii():
+            # REMARK text has no bearing on the coordinates read by ProDy. Retain its bytes
+            # in the digest while allowing a UTF-8 remark in an otherwise ASCII PDB.
+            raw = b"\n".join(line for line in raw.split(b"\n") if line[:6] != b"REMARK")
         return raw.decode("ascii"), digest, compressed
     except UnicodeDecodeError:
         raise StructureConversionError("Structure text must be ASCII") from None
@@ -917,13 +923,52 @@ def read_numbering(
     and the protein residues of a chain are listed in the file order of their CA atoms
     (`_in_vendor_order`; an mmCIF has no file order to follow).
     """
-    text, _, _ = _read_text(Path(source), max_decompressed_bytes)
+    _, numbering, sequences = _read_numbering_with_digest(
+        source, model=model, altloc=altloc, max_decompressed_bytes=max_decompressed_bytes
+    )
+    return numbering, sequences
+
+
+def _read_numbering_with_digest(
+    source: Path | str,
+    *,
+    positions: bool = True,
+    model: int = 1,
+    altloc: str = "first",
+    max_decompressed_bytes: int | None = DEFAULT_MAX_DECOMPRESSED_BYTES,
+) -> tuple[str, tuple[ResidueRecord, ...], tuple[tuple[str, str], ...]]:
+    """Digest and numbering derived from the same input bytes."""
+    path = Path(source)
+    vendor_pdb = path.suffix.lower() == ".pdb" and altloc == VENDOR_ALTLOC
+    text, digest, _ = _read_text(path, max_decompressed_bytes, pdb_remarks=vendor_pdb)
+    if vendor_pdb:
+        # Gemmi also accepts record types such as ATOMXX that ProDy ignores.
+        text = "\n".join(
+            line
+            for line in text.split("\n")
+            if line[:4].upper() not in ("ATOM", "HETA") or line[:6].strip() in ("ATOM", "HETATM")
+        )
     _, models = _read_models(text, ordered=altloc == VENDOR_ALTLOC)
     if not isinstance(model, int) or not 1 <= model <= len(models):
         raise StructureConversionError(f"Structure has {len(models)} model(s); requested {model}")
+    if not positions:
+        # With no residue selectors only the CA stream matters. Several CA atoms at one
+        # author residue can have an unambiguous sequence and no unique numbering table.
+        assert vendor_pdb
+        atoms = sorted(
+            (atom.order, residue.chain, _ONE_LETTER.get(residue.name, "X"))
+            for residue, entries in models[model - 1]
+            if residue.name in PRODY_PROTEIN
+            for location, atom in entries
+            if location in ALTLOCS_READ and atom.name == "CA" and atom.occupancy > 0
+        )
+        letters: dict[str, list[str]] = {}
+        for _, chain, letter in atoms:
+            letters.setdefault(chain, []).append(letter)
+        return digest, (), tuple((c, "".join(seq)) for c, seq in letters.items())
     residues, _, _ = _resolve_altlocs(models[model - 1], altloc)
     identity = {chain: chain for chain in _chains_in_order(residues)}
-    return _numbering(residues, identity), _protein_sequences(residues, identity)
+    return digest, _numbering(residues, identity), _protein_sequences(residues, identity)
 
 
 def _publish(destination: Path, payload: bytes) -> None:

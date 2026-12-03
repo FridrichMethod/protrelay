@@ -12,6 +12,7 @@ The module is a pure library with no dependency outside the standard library.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
@@ -99,6 +100,7 @@ class GroupSequences:
 
     group: int
     path: str
+    sha256: str
     native: tuple[tuple[str, str], ...]
     draws: tuple[Draw, ...]
     temperature: float | None = None  # the `T=` of the native record's header
@@ -230,14 +232,20 @@ def read_fasta(
     if not designed or not set(designed) <= set(order):
         raise FastaError(f"designed chains {list(designed)} are not among {list(order)}")
     try:
-        records = _records(path.read_text(encoding="ascii"), path)
+        payload = path.read_bytes()
+        records = _records(payload.decode("ascii"), path)
     except UnicodeDecodeError:
         raise FastaError(f"{path}: FASTA must be ASCII") from None
     if not records:
         raise FastaError(f"{path}: no FASTA records")
     native_header, native_text = records[0]
-    if "id" in header_fields(native_header):
+    native_fields = header_fields(native_header)
+    if "id" in native_fields:
         raise FastaError(f"{path}: the first record is a draw; the native record is missing")
+    if seed is not None and "seed" in native_fields and native_fields["seed"] != seed:
+        raise FastaError(
+            f"{path}: native record seed {native_fields['seed']} differs from native seed {seed}"
+        )
     native = _split(native_text, order, f"{path} native record")
     native_temperature = check_temperature(native_header, temperature, f"{path} native record")
     if native_sequences is not None:
@@ -284,7 +292,19 @@ def read_fasta(
         _check_ids(seen, first_id, expected_draws, path)
     if not draws:
         raise FastaError(f"{path}: no draw records")
-    return GroupSequences(group, str(path), native, tuple(draws), native_temperature)
+    return GroupSequences(
+        group,
+        str(path),
+        hashlib.sha256(payload).hexdigest(),
+        native,
+        tuple(draws),
+        native_temperature,
+    )
+
+
+def sequence_roles(groups: Sequence) -> list[str]:
+    """The FASTA roles in draw-plan order, independent of serialized mapping key order."""
+    return ["sequences"] if len(groups) == 1 else [f"sequences_{i}" for i in range(len(groups))]
 
 
 def read_groups(

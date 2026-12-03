@@ -2,13 +2,15 @@ from pathlib import Path
 
 import pytest
 
+from protrelay.pipeline import sequence_view
 from protrelay.tools.sequence import ligandmpnn
 
 
 def test_supplied_backbone_and_two_native_draws(tmp_path):
     pdb = tmp_path / "monomer.pdb"
     pdb.write_text(
-        "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C\nEND\n"
+        "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C\n"
+        "ATOM      2  CA  PRO A   2       2.000   0.000   0.000  1.00 20.00           C\nEND\n"
     )
     spec = dict(
         backbone=str(pdb),
@@ -28,28 +30,33 @@ def test_supplied_backbone_and_two_native_draws(tmp_path):
     fasta.write_text(">monomer, seed=12\nAP\n>monomer, id=1, seed=12\nAY\n")
     assert ligandmpnn.collect(invocation, "M").state == "failed"
     fasta.write_text(fasta.read_text() + ">monomer, id=2, seed=12\nAC\n")
+    complete = fasta.read_text()
+    fasta.write_text(complete.replace("id=2", "id=99"))
+    invalid = ligandmpnn.collect(invocation, "M")
+    assert invalid.state == "failed" and "unexpected [99]" in invalid.metadata["reason"]
+    fasta.write_text(complete)
     result = ligandmpnn.collect(invocation, "M")
-    assert result.state == "complete"
-    assert result.metadata["draws"] == ["AY", "AC"]
+    assert result.state == "complete", result.metadata
+    assert "draws" not in result.metadata
+    assert [draw.sequences["A"] for draw in sequence_view(result).draws] == ["AY", "AC"]
     with pytest.raises(ValueError):
         ligandmpnn.prepare({**spec, "redesigned_residues": ["A1"]}, tmp_path)
 
 
-def test_conditioning_changes_native_model_group(tmp_path):
-    backbone = tmp_path / "x.pdb"
-    backbone.write_text("END\n")
+def test_conditioning_changes_native_model_group(tmp_path, pdb_spec):
+    backbone = Path(pdb_spec["backbone"])
     spec = dict(
         backbone=str(backbone),
         seed=11,
-        chains_to_design=["H"],
+        chains_to_design=["A"],
         source_dir=str(tmp_path),
         checkpoint=str(tmp_path / "checkpoint"),
     )
 
     def key(context):
-        return ligandmpnn.prepare(
-            {**spec, "use_side_chain_context": context}, tmp_path
-        ).settings["resident"]["compatibility"]
+        return ligandmpnn.prepare({**spec, "use_side_chain_context": context}, tmp_path).settings[
+            "resident"
+        ]["compatibility"]
 
     assert key(True) != key(False)
 

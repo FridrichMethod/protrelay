@@ -44,7 +44,7 @@ class Structure:
             native, [draw], temperature=0.1, seed=self.invocation.settings["seed"]
         )
         forged = self.selection.reregister(result, self.tmp_path, {"sequences": text})
-        return dataclasses.replace(forged, metadata={**forged.metadata, "draws": [draw]})
+        return forged
 
 
 @pytest.fixture(params=["pdb", "cif"])

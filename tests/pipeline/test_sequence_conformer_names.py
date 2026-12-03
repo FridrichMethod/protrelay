@@ -144,6 +144,9 @@ def test_the_mixed_residue_is_one_numbered_position_under_redesigned_residues(
         f"changed from {letter} to W",
     )
     good = call.collect(native, "AW" + native[2:])  # A2 changes, nothing else does
+    if letter == "X":
+        refused(good, "unknown residue", "position 3")
+        return
     assert good.state == "complete", good.metadata
     assert good.metadata["fixed_positions"] == {"A": [[0, "A1"], [2, "A3"], [3, "A4"], [4, "A5"]]}
 
@@ -230,11 +233,16 @@ def test_a_layout_the_table_cannot_hold_as_one_residue_stays_refused(tmp_path, s
 
 
 @pytest.mark.parametrize("kind", MIXED)
-def test_a_call_without_selectors_completes_on_every_such_layout(tmp_path, selection, kind):
+def test_a_call_without_selectors_keeps_native_ca_order_on_every_layout(tmp_path, selection, kind):
     items, _ = mixed(selection, kind)
     call = Call(selection, tmp_path, items)
-    good = call.collect("AGSVL", "AGWVL")
-    assert good.state == "complete" and "fixed_positions" not in good.metadata
+    expected = {
+        "two CA atoms": "AGSCVL",
+        "no CA of positive occupancy": "AGVL",
+    }.get(kind, "AGSVL")
+    good = call.collect(expected, "W" + expected[1:])
+    assert good.state == "complete", good.metadata
+    assert good.metadata["fixed_positions"] == {}
 
 
 # ---- randomized layouts against an independent reading of the PDB text ---------------------------
