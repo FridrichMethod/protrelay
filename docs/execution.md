@@ -115,7 +115,10 @@ bound, the outcomes for a file the host does not hold) and the one file it names
 of its own, in the field `native.entities[1].file.path>path`, bound by role and digest like the
 others and not followed again; its other path-like strings are listed with `named_not_read`
 under fields such as `native.entities[1].file.path>note`, and a specification that this host
-did not inspect is listed with its reason like any document.
+did not inspect is listed with its reason like any document. The listing visits each list
+and mapping of a document once, so the time it takes is linear in the document however deeply
+YAML aliases share nodes, and a string inside a node that several aliases share is listed once,
+at the first place in document order that reaches it.
 The names are part of the document's bytes, so relocating a named
 file changes the document and with it the task ID; supply the document inline, with each file
 as an `$artifact` reference, for an identity that does not depend on where the files live.

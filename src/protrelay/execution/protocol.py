@@ -321,24 +321,30 @@ def _named_files(content, declared, nested, show, document, *, strict=False, fol
                     f"mapping inside the document file {document!r}, not {value!r}"
                 )
 
-    unread = []
-
-    def sweep(value, path):
+    # Each list and mapping is visited once: YAML aliases share one object among many places,
+    # and a walk of every place takes time exponential in the depth of the aliases. A string in
+    # a shared node is listed at the first place that reaches it, in document order.
+    unread, seen = [], set()
+    pending = [(content, ())]
+    while pending:
+        value, path = pending.pop()
         if path in found:
-            return
+            continue
+        if isinstance(value, (list, dict)):
+            if id(value) in seen:
+                continue
+            seen.add(id(value))
         if isinstance(value, list):
-            for index, item in enumerate(value):
-                sweep(item, (*path, index))
+            pending.extend(
+                (item, (*path, index)) for index, item in reversed(list(enumerate(value)))
+            )
         elif isinstance(value, dict):
             if _is_reference(value):
                 unread.append((path, f"$artifact reference {value['$artifact']!r}"))
-                return
-            for key, item in value.items():
-                sweep(item, (*path, key))
+            else:
+                pending.extend((item, (*path, key)) for key, item in reversed(list(value.items())))
         elif isinstance(value, str) and (declared.owners(value) or _looks_like_path(value)):
             unread.append((path, value))
-
-    sweep(content, ())
     named = []
     for path, (kind, role, stated) in found.items():
         if path not in inspected:

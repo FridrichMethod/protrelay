@@ -110,6 +110,46 @@ def test_a_large_document_is_accepted_or_refused_alike_by_every_entry(bindcraft,
     assert all("too_large" in text for text in found.values()), found
 
 
+def bomb(path, levels):
+    """A YAML alias bomb: every level lists the one before it nine times, in 100 bytes."""
+    lines = ["entities:", "  - protein: {id: B, sequence: AGT}", "x-bomb:", "  - &a0 [x, x, x, x]"]
+    for level in range(1, levels):
+        lines.append(f"  - &a{level} [" + ", ".join([f"*a{level - 1}"] * 9) + "]")
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_an_alias_bomb_is_inspected_in_time_linear_in_the_document(tmp_path):
+    import time
+
+    document = bomb(tmp_path / "bomb.yaml", 7)
+    assert document.stat().st_size < 500
+    spec = {"native": {"$artifact": "design"}, "member_id": "m", "seed": 1}
+    shard = shard_of("boltzgen", spec, [declared("design", document)])
+    started = time.monotonic()
+    agree(outcomes(shard, tmp_path), accepted=True)
+    assert listed(shard) == []
+    # Nine to the sixth visits of one shared list took seconds in every entry.
+    assert time.monotonic() - started < 2.0
+
+
+def test_a_string_reached_through_an_alias_is_listed_once_at_its_first_location(tmp_path):
+    document = tmp_path / "shared.yaml"
+    document.write_text(
+        "entities:\n  - protein: {id: B, sequence: AGT}\n"
+        "first: &shared [see paper.txt, {deeper: notes/other.txt}]\n"
+        "second: *shared\n"
+        "third: [*shared, *shared]\n"
+    )
+    spec = {"native": {"$artifact": "design"}, "member_id": "m", "seed": 1}
+    shard = shard_of("boltzgen", spec, [declared("design", document)])
+    agree(outcomes(shard, tmp_path), accepted=True)
+    assert [(r["field"], r["named"]) for r in listed(shard)] == [
+        ("native.first[0]", "see paper.txt"),
+        ("native.first[1].deeper", "notes/other.txt"),
+    ]
+
+
 def test_the_bound_covers_a_real_rfd4_contract():
     assert protocol_module.MAX_DOCUMENT_BYTES >= 16 << 20
 
