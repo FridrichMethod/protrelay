@@ -88,8 +88,13 @@ that still carries a rank (`<name>_model_<rank>`) must agree with the recorded
 rank. `instances` is the trusted molecular instance
 map, either the `Molecule` or `{instance_id: role}`, and must equal the
 molecule the result was prepared for. `variant`, when given, must equal
-`result.tool`, for example `esmfold2-full`. `model` and `revision` are recorded
-as supplied, because the result does not carry them.
+`result.tool`, for example `esmfold2-full`. The model name and the source revision are
+read from the record the worker wrote for the run, `execution.source.model_name` and
+`execution.source_revision` of `result.metadata`. A `model` or `revision` that the caller
+supplies is a declaration: it is used when the result carries no record, and a value that
+contradicts the record raises `ValueError`. An adapter label and its registry name (for
+example `esmfold2-fast` and `biohub/ESMFold2-Fast`) are one model, and an abbreviated
+revision of seven or more hexadecimal digits is the same revision as the full one.
 
 The read validates, in order: the result is not rejected and the chosen draw is
 `complete`; the SHA-256 of every file of the draw; the native decoder with its
@@ -110,7 +115,8 @@ The returned `ConfidenceReading` holds the decoded `NativeConfidence` as
 | `global_iptm`, `global_ptm` and their availability | Copied from the native summary only when it carries a valid score. |
 | `draw`, `native_rank`, `result_state`, `group_digest` | Draw identity, the result state, and a digest of the draw's role-to-SHA-256 map. |
 | `addressing`, `instances` | `role` when roles are unique; `instance` when a role repeats. `native.tokens[i]["role"]` then holds the instance ID. |
-| `model`, `revision` | As supplied, else `None`. |
+| `model`, `revision` | The value the worker recorded, else the value the caller declared, else `None`. A declaration that agrees with the record reads as the recorded spelling. |
+| `model_basis`, `revision_basis` | `observed` (the worker's record), `declared` (the caller's statement without a record) or `unknown`. `describe_confidence` marks a supplied value `declared`. |
 
 Availability takes three values. `present`: values were read and validated.
 `absent`: the layout defines the quantity but the native files lack it, such as

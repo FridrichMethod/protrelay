@@ -29,7 +29,16 @@ _REQUIRED = (
 )
 _DIGEST = "confidence_group_digest="
 _ADDRESSING = ("role", "instance")
-_SOURCE = ("producer", "variant", "model", "revision", "draw", "native_rank")
+_SOURCE = (
+    "producer",
+    "variant",
+    "model",
+    "model_basis",
+    "revision",
+    "revision_basis",
+    "draw",
+    "native_rank",
+)
 
 
 def _slots() -> list[tuple[str, str, str]]:

@@ -131,6 +131,10 @@ PRESENT = "present"
 ABSENT = "absent"
 UNAVAILABLE = "unavailable"
 UNKNOWN = "unknown"
+# Where a model name or a revision of a reading comes from: the record the worker wrote for
+# the run, the caller's statement, or nowhere.
+OBSERVED = "observed"
+DECLARED = "declared"
 
 # What each native layout reports as pLDDT per token. A native token value is the
 # representative-atom score the model emits for the token; an atom mean averages the
@@ -156,6 +160,10 @@ class ConfidenceReading:
     field that is not supplied. Global ipTM and pTM are present only when the native
     summary carries a valid score and unavailable otherwise. A field that evidence
     does not establish is the string "unknown" (or None for optional identifiers).
+
+    `model_basis` and `revision_basis` say where `model` and `revision` come from:
+    "observed" for the record of the worker, "declared" for a value the caller stated
+    without such a record, "unknown" when there is none.
     """
 
     native: NativeConfidence
@@ -180,6 +188,8 @@ class ConfidenceReading:
     group_digest: str | None = None
     addressing: str = UNKNOWN
     instances: Mapping[str, str] = field(default_factory=dict)
+    model_basis: str = UNKNOWN
+    revision_basis: str = UNKNOWN
 
 
 def _global_score(summary: Mapping[str, Any], key: str) -> float | None:
@@ -223,6 +233,8 @@ def describe_confidence(
         variant=variant or UNKNOWN,
         model=model,
         revision=revision,
+        model_basis=UNKNOWN if model is None else DECLARED,
+        revision_basis=UNKNOWN if revision is None else DECLARED,
         layout=layout,
         plddt_definition=PLDDT_DEFINITIONS.get(layout, UNKNOWN),
         plddt_scale="0-1",

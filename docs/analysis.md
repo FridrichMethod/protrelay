@@ -86,7 +86,8 @@ array entry on the same inputs. It adds `evaluator`, `producer`,
 `plddt_definition`, `parameters` (roles, cutoffs, comparison, frame policy,
 interface residues, formula), `inputs` (`confidence_group_digest`) and
 `confidence_source`, which echoes the evidence of the reading: producer, variant,
-model, revision, layout, pLDDT definition and scale, PAE unit and availability,
+model, revision and whether each is `observed`, `declared` or `unknown`
+(`model_basis`, `revision_basis`), layout, pLDDT definition and scale, PAE unit and availability,
 pair ipTM and frame availability, global ipTM and pTM, draw, native rank, result
 state, group digest, addressing and the instance map. The consumer persists
 these fields with its measurement. A pLDDT of definition `native_token` and one
@@ -215,8 +216,8 @@ direction (`row_role` supplies the frames and `column_role` the partners), `pae_
 `comparison`, `frame_policy`, `formula` and `pae_unit` for ipSAE, the cutoff and comparison for a
 PAE coverage, the frame policy for PAE statistics, and for pLDDT the `plddt_definition`, the
 declared scale `plddt_scale_declared`, the reported scale `plddt_scale_reported` and the
-low-confidence threshold. Every confidence record also names the producer, variant, model,
-revision, draw, native rank and the `content_verification` label of the reading. The input
+low-confidence threshold. Every confidence record also names the producer, variant, model and
+revision with their bases, draw, native rank and the `content_verification` label of the reading. The input
 identity is `confidence_group_digest`; a reading without draw evidence has no input digest and
 says `no content-verification evidence`.
 

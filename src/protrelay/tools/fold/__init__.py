@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from protrelay.contracts import Molecule, ToolResult, identity
-from protrelay.tools import adapter
+from protrelay.tools import adapter, declaration
 
 from . import _request
 
@@ -43,6 +43,49 @@ def _declared_instances(instances: Molecule | Mapping[str, str]) -> dict[str, st
     return dict(instances)
 
 
+def _text(value) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _recorded(result: ToolResult) -> tuple[str | None, str | None]:
+    """The model name and the checkout revision that the worker recorded for the run."""
+    execution = result.metadata.get("execution")
+    execution = execution if isinstance(execution, Mapping) else {}
+    source = execution.get("source")
+    source = source if isinstance(source, Mapping) else {}
+    return _text(source.get("model_name")), _text(execution.get("source_revision"))
+
+
+def _same_model(tool: str, left: str, right: str) -> bool:
+    """Equal, or spellings that the declaration of the adapter groups as one model."""
+    return left == right or any(
+        left in group and right in group
+        for model in declaration(tool).model
+        if model.kind == "name"
+        for group in model.equivalents
+    )
+
+
+def _same_revision(left: str, right: str) -> bool:
+    """Equal, or one is an abbreviation (seven or more hexadecimal digits) of the other."""
+    short, full = sorted((left.lower(), right.lower()), key=len)
+    return short == full or (
+        len(short) >= 7 and set(short) <= set("0123456789abcdef") and full.startswith(short)
+    )
+
+
+def _resolved(kind, same, declared, recorded) -> tuple[str | None, str]:
+    """The value of a reading and where it comes from; a contradiction is an error."""
+    if recorded is None:
+        return declared, "unknown" if declared is None else "declared"
+    if declared is not None and not same(declared, recorded):
+        raise ValueError(
+            f"The declared {kind} {declared!r} contradicts the {kind} {recorded!r} that the "
+            "worker recorded for this result"
+        )
+    return recorded, "observed"
+
+
 def read_confidence(
     result: ToolResult,
     ordinal: int,
@@ -58,8 +101,12 @@ def read_confidence(
     artifact roles; Boltz's native confidence rank is reported, never used to
     select files. `instances` is the trusted molecular instance map and must agree
     with the molecule the result was prepared for. `variant`, when given, must be
-    the adapter label of the result (for example "esmfold2-full"). `model` and
-    `revision` are recorded as supplied; the result itself does not carry them.
+    the adapter label of the result (for example "esmfold2-full"). The model name and
+    the source revision are read from the record of the worker, `execution.source.model_name`
+    and `execution.source_revision`, and are "observed" in the reading. A `model` or
+    `revision` the caller supplies is "declared"; it is used when the result carries no
+    record, and a value that contradicts the record is an error (an adapter label and its
+    registry name are one model, an abbreviated revision is the same revision).
 
     Validation order: result and draw state, SHA-256 of every file of the draw, then
     the native decoder with its token, chain and axis maps, then role labels against
@@ -93,6 +140,11 @@ def read_confidence(
         raise ValueError(f"Draw {ordinal} record differs from its native files")
     key_of = {instance: key for key, instance in keys.items()}
     native = replace(native, tokens=[{**t, "role": key_of[t["chain"]]} for t in native.tokens])
+    recorded_model, recorded_revision = _recorded(result)
+    model, model_basis = _resolved(
+        "model", lambda a, b: _same_model(result.tool, a, b), model, recorded_model
+    )
+    revision, revision_basis = _resolved("revision", _same_revision, revision, recorded_revision)
     reading = describe_confidence(
         native,
         producer=result.tool.partition("-")[0],
@@ -103,6 +155,8 @@ def read_confidence(
     unique = len(set(declared.values())) == len(declared)
     return replace(
         reading,
+        model_basis=model_basis,
+        revision_basis=revision_basis,
         draw=ordinal,
         native_rank=row.get("native_rank"),
         result_state=result.state,

@@ -397,6 +397,8 @@ def confidence_metrics_from_reading(
             "inputs": {"confidence_group_digest": reading.group_digest},
             "confidence_source": {
                 **{name: getattr(reading, name) for name in _SOURCE_FIELDS},
+                "model_basis": getattr(reading, "model_basis", "unknown"),
+                "revision_basis": getattr(reading, "revision_basis", "unknown"),
                 "addressing": addressing,
                 "instances": declared,
                 "content_verification": VERIFIED
