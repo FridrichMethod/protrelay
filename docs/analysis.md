@@ -197,6 +197,7 @@ the denominator and a negative observation stays a value.
 | --- | --- | --- |
 | `project_confidence(result)` | `confidence_metrics_from_reading` | The 18 scalars: `ipsae_forward`, `ipsae_reverse`, `ipsae_min`, `ipsae_n0_<direction>`, four `pair_pae_<direction>_*` for each direction, `binder_plddt`, `target_plddt`, `binder_interface_plddt`, `binder_interface_residue_count`, `binder_low_confidence_fraction` |
 | `confidence_measurements(reading, **arguments)` | A `ConfidenceReading` | Measures with `confidence_metrics_from_reading`, then projects |
+| `restore_selection(record, reading)` | A confidence record and its `ConfidenceReading` | The token axes of the record's selection |
 | `project_pair_geometry(record, inputs=...)` | `pair_geometry` | `min_distance_A`, `max_vdw_overlap_A`, `contact_atom_pairs`, `severe_overlap_atom_pairs` |
 | `project_tmalign(record)` | `tmalign` | `tm_score_left`, `tm_score_right`, `coverage_left`, `coverage_right`, `aligned_length` |
 | `project_rmsd(value, mode=..., inputs=...)` | `rmsd`, `fitted_pose_rmsd` | `rmsd_A` under `kabsch-rmsd-v1` (`aligned`), `fixed-frame-rmsd-v1` (`fixed`) or `fitted-pose-rmsd-v1` (`fitted_pose`) |
@@ -212,6 +213,29 @@ low-confidence threshold. Every confidence record also names the producer, varia
 revision, draw, native rank and the `content_verification` label of the reading. The input
 identity is `confidence_group_digest`; a reading without draw evidence has no input digest and
 says `no content-verification evidence`.
+
+A role label is not an instance: two readings of the same native files can name different
+instances `binder` and `target`, and their scores then differ. Every confidence record
+therefore carries the selection it was computed on under `parameters["selection"]`:
+`addressing` (`role` or `instance`), the `instances` map `{instance_id: role}` of the reading,
+and for the `binder` and the `target` side its `label`, the `instances` behind the label, the
+`token_count` and the `token_indices_sha256` (`identity` of the ordered token indices) of
+its token axis. A directed record (`ipsae_forward`, `ipsae_reverse`, their partner counts and
+the PAE statistics) adds `row_instances` and `column_instances`, the instances that supply the
+frames and the partners; `ipsae_min` names both directions. The records of the interface
+(`binder_interface_plddt`, `binder_interface_residue_count`) add `interface_instance`, the
+binder instance to which `interface_residues` refer. Two records of the same native files with
+a different binder instance, direction or interface selection therefore differ in `parameters`
+as well as in `value`. `project_confidence` refuses a result whose reading lost its instance
+map or addressing.
+
+`restore_selection(record, reading)` rebuilds the token axes of a record from the
+`ConfidenceReading` of its native group: it returns the token indices of the `binder` and the
+`target` side and, for a directed record, of the `rows` and the `columns`. It refuses a record
+without a selection, a reading whose group digest or instance map differs from the record, an
+instance without tokens in the reading and a token axis whose count or digest differs. A
+record of a document that carries no selection is read and written back byte-for-byte like any
+other record; no reader adds to or drops a member of its `parameters`.
 
 The pLDDT scale comes from the reading. `project_confidence` refuses a result that carries no
 `confidence_source`, which is what a bare `confidence_metrics` call returns, and a result whose

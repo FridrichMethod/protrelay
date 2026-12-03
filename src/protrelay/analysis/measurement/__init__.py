@@ -5,7 +5,7 @@ from __future__ import annotations
 from protrelay.analysis.confidence import confidence_metrics_from_reading
 from protrelay.contracts import Measurement
 
-from ._confidence import project_confidence
+from ._confidence import project_confidence, restore_selection
 from ._document import measurement_document, read_measurement_document
 from ._scalars import project_outcome, project_pair_geometry, project_rmsd, project_tmalign
 
@@ -28,4 +28,5 @@ __all__ = [
     "project_rmsd",
     "project_tmalign",
     "read_measurement_document",
+    "restore_selection",
 ]

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Mapping
 
-from protrelay.contracts import Measurement
+from protrelay.contracts import Measurement, identity
 
 from ._common import make
 
@@ -22,8 +23,12 @@ _REQUIRED = (
     "ipsae_frame_policy",
     "binder_low_confidence_threshold",
     "binder_interface_residue_count",
+    "binder_token_indices",
+    "target_token_indices",
     "availability",
 )
+_DIGEST = "confidence_group_digest="
+_ADDRESSING = ("role", "instance")
 _SOURCE = ("producer", "variant", "model", "revision", "draw", "native_rank")
 
 
@@ -112,26 +117,77 @@ def _gap(kind: str, result: Mapping) -> tuple[str, str]:
     return "unavailable", "plddt_unavailable"
 
 
+def _label_instances(label: str, instances: Mapping, addressing: str) -> list[str]:
+    """Instance IDs behind a token label: its holders by role, or itself by instance."""
+    if addressing == "instance":
+        found = [label] if label in instances else []
+    else:
+        found = sorted(i for i, role in instances.items() if role == label)
+    if not found:
+        raise ValueError(f"Label {label!r} names no instance of the instance map of the reading")
+    return found
+
+
+def _side(label: str, instances: Mapping, addressing: str, indices) -> dict:
+    return {
+        "label": label,
+        "instances": _label_instances(label, instances, addressing),
+        "token_count": len(indices),
+        "token_indices_sha256": identity([int(i) for i in indices]),
+    }
+
+
+def _selection(result: Mapping, source: Mapping) -> dict:
+    """The instance map and the token axes of the binder and the target side of a result."""
+    instances, addressing = source.get("instances"), source.get("addressing")
+    if not isinstance(instances, Mapping) or not instances or addressing not in _ADDRESSING:
+        raise ValueError(
+            "The confidence result carries no instance map and addressing of its reading; "
+            "project the result of confidence_metrics_from_reading"
+        )
+    if (addressing == "role") != (len(set(instances.values())) == len(instances)):
+        raise ValueError("The addressing of the confidence result contradicts its instance map")
+    instances = {str(key): instances[key] for key in sorted(instances)}
+    return {
+        "addressing": addressing,
+        "instances": instances,
+        "binder": _side(
+            result["binder_role"], instances, addressing, result["binder_token_indices"]
+        ),
+        "target": _side(
+            result["target_role"], instances, addressing, result["target_token_indices"]
+        ),
+    }
+
+
 def project_confidence(result: Mapping) -> tuple[Measurement, ...]:
     """Measurement records of the scalars of ``confidence_metrics_from_reading``.
 
     There is one record for each of the 18 scalar keys of the result, whatever its state, so
     nothing leaves the denominator: an absent value is an ``unavailable`` or
     ``not_applicable`` record with a reason. The names are the keys of the result and every
-    value is the value of the result. Arrays (token indices), the pair scope and the instance
-    map stay in the result. The pLDDT scale comes from the reading that the result echoes under
+    value is the value of the result. Arrays (token indices) and the pair scope stay in the
+    result. The pLDDT scale comes from the reading that the result echoes under
     ``confidence_source``; a result without it, and a result whose scale or unit disagrees with
-    its reading, is refused. ``result`` is not changed.
+    its reading, is refused. Every record names the selection it was computed on under
+    ``parameters["selection"]``: the instance map of the reading with its addressing, and for
+    the binder and the target side the label, the instance IDs behind it and the count and
+    digest of its token axis. A directed record adds ``row_instances`` and ``column_instances``
+    and a record of the interface adds ``interface_instance``, so records of the same native
+    files with a different binder instance differ. A result whose reading lost its instance
+    map is refused. ``result`` is not changed.
     """
     source = _check(result)
     digest = source.get("group_digest")
-    inputs = () if digest is None else (f"confidence_group_digest={digest}",)
+    inputs = () if digest is None else (f"{_DIGEST}{digest}",)
     roles = (result["binder_role"], result["target_role"])
+    selection = _selection(result, source)
     base = {
         "binder_role": roles[0],
         "target_role": roles[1],
         **{key: source.get(key) for key in _SOURCE},
         "content_verification": source.get("content_verification"),
+        "selection": selection,
     }
     pae = {**base, "pae_unit": result["pae_units"], "frame_policy": result["ipsae_frame_policy"]}
     cutoff = {
@@ -146,15 +202,16 @@ def project_confidence(result: Mapping) -> tuple[Measurement, ...]:
     }
     formula = {"formula": result["ipsae_formula"]}
     interface = (result.get("parameters") or {}).get("interface_residues")
+    scoped = _interface_scope(selection, interface)
     parameters = {
-        "ipsae": lambda n: {**pae, **_scope(n, roles), **cutoff, **formula},
-        "n0": lambda n: {**pae, **_scope(n, roles), **cutoff, **formula},
+        "ipsae": lambda n: {**pae, **_scope(n, roles, selection), **cutoff, **formula},
+        "n0": lambda n: {**pae, **_scope(n, roles, selection), **cutoff, **formula},
         "min": lambda n: {**pae, "direction": "min", **cutoff, **formula},
-        "pae": lambda n: {**pae, **_scope(n, roles)},
-        "coverage": lambda n: {**pae, **_scope(n, roles), **cutoff},
+        "pae": lambda n: {**pae, **_scope(n, roles, selection)},
+        "coverage": lambda n: {**pae, **_scope(n, roles, selection), **cutoff},
         "plddt": lambda n: plddt,
-        "interface": lambda n: {**plddt, "interface_residues": interface},
-        "count": lambda n: {**base, "interface_residues": interface},
+        "interface": lambda n: {**plddt, "interface_residues": interface, **scoped},
+        "count": lambda n: {**base, "interface_residues": interface, **scoped},
         "low": lambda n: {
             **plddt,
             "low_confidence_threshold": result["binder_low_confidence_threshold"],
@@ -170,7 +227,7 @@ def project_confidence(result: Mapping) -> tuple[Measurement, ...]:
                 value,
                 units,
                 result["evaluator"],
-                parameters[kind](name),
+                copy.deepcopy(parameters[kind](name)),
                 inputs,
                 state=state,
                 reason=reason,
@@ -179,7 +236,86 @@ def project_confidence(result: Mapping) -> tuple[Measurement, ...]:
     return tuple(rows)
 
 
-def _scope(name: str, roles: tuple[str, str]) -> dict:
+def _scope(name: str, roles: tuple[str, str], selection: Mapping) -> dict:
     direction = _direction(name)
     first, second = roles if direction == "forward" else roles[::-1]
-    return {"direction": direction, "row_role": first, "column_role": second}
+    sides = ("binder", "target") if direction == "forward" else ("target", "binder")
+    return {
+        "direction": direction,
+        "row_role": first,
+        "column_role": second,
+        "row_instances": list(selection[sides[0]]["instances"]),
+        "column_instances": list(selection[sides[1]]["instances"]),
+    }
+
+
+def _interface_scope(selection: Mapping, interface) -> dict:
+    """The one instance that a residue selection of the interface refers to."""
+    if interface is None:
+        return {}
+    holders = selection["binder"]["instances"]
+    if len(holders) != 1:
+        raise ValueError("An interface residue selection requires a single binder instance")
+    return {"interface_instance": holders[0]}
+
+
+def restore_selection(record: Measurement, reading) -> dict[str, list[int]]:
+    """Token axes that a confidence ``record`` was computed on, rebuilt from its ``reading``.
+
+    ``reading`` is the ``ConfidenceReading`` of the native group the record names. The result
+    holds the token indices of the ``binder`` and the ``target`` side in native token order and,
+    for a directed record, the ``rows`` that supply the frames and the ``columns`` that supply
+    the partners. A record without a selection (one written before the selection was
+    recorded), a reading whose group digest or instance map differs from the record, an
+    instance without tokens and a token axis whose count or digest differs from the record are
+    refused.
+    """
+    parameters = record.parameters
+    selection = parameters.get("selection")
+    if selection is None:
+        raise ValueError(f"Measurement {record.name!r} has no instance selection")
+    recorded = next((i[len(_DIGEST) :] for i in record.inputs if i.startswith(_DIGEST)), None)
+    if recorded is not None and reading.group_digest != recorded:
+        raise ValueError("The group digest of the reading differs from the digest of the record")
+    declared = dict(reading.instances)
+    if declared and declared != dict(selection["instances"]):
+        raise ValueError(
+            "The instance map of the reading differs from the instance map of the record"
+        )
+    tokens = list(reading.native.tokens)
+    present = {t.get("chain") for t in tokens}
+
+    def axis(instances) -> list[int]:
+        absent = sorted(set(instances) - present)
+        if absent:
+            raise ValueError(f"Instance {absent[0]!r} of the record has no tokens in the reading")
+        return [
+            i
+            for i, t in enumerate(tokens)
+            if t.get("polymer") == "protein" and t.get("chain") in set(instances)
+        ]
+
+    restored = {}
+    for side in ("binder", "target"):
+        recorded_side = selection[side]
+        indices = axis(recorded_side["instances"])
+        if (
+            len(indices) != recorded_side["token_count"]
+            or identity(indices) != recorded_side["token_indices_sha256"]
+        ):
+            raise ValueError(f"The token axis of the {side} differs from the record")
+        restored[side] = indices
+    if "row_instances" in parameters:
+        first, second = (
+            ("binder", "target")
+            if parameters.get("direction") == "forward"
+            else ("target", "binder")
+        )
+        if (parameters["row_instances"], parameters["column_instances"]) != (
+            selection[first]["instances"],
+            selection[second]["instances"],
+        ):
+            raise ValueError("The rows and columns of the record differ from its selection")
+        restored["rows"] = restored[first]
+        restored["columns"] = restored[second]
+    return restored
