@@ -96,6 +96,12 @@ document states (it names a declared input when its `path` equals one, and other
 document's own bytes carry the digest). A value that is none of these, a named file that no
 input declares, an ambiguous locator and an `$artifact` reference at such a field are
 refused with the field path and the document, because the adapter reads the file as it is.
+A path there must be absolute: BindCraft2 and RFD4 resolve a relative or `~` path against the
+working directory of their process and BoltzGen against the staged copy of the document, none
+of which the checking host can know, so such a path is refused with its location and the
+same shard gets the same outcome from any working directory. An absolute path matches a
+declared input by its text or by its real path (links resolved); a declared locator that is
+itself relative is matched by text only.
 The task ID covers each named file through its declared input. Every other string of the
 document with the form of a file path, or equal to a declared input, is something no field of
 the adapter reads: it is never refused, appears in `paths_named_inside_bound_documents_not_covered`

@@ -393,3 +393,64 @@ def test_an_rfd4_contract_may_name_the_source_at_another_site(tmp_path):
         }
     ]
 
+
+# -- Relative paths ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text", ["target.pdb", "./target.pdb", "sub/../target.pdb", "~/target.pdb"]
+)
+def test_a_relative_path_at_a_read_field_is_refused_from_any_working_directory(
+    bindcraft, monkeypatch, text
+):
+    """The adapters resolve a relative path against the reader's process state, not the document."""
+    root, _, _, write, shard = bindcraft
+    path = write({"targets": [{"target_path": text}]}, "relative.json")
+    document = shard(path)
+    elsewhere = root / "elsewhere"
+    elsewhere.mkdir()
+    seen = []
+    for directory in (root, elsewhere, Path("/")):
+        monkeypatch.chdir(directory)
+        found = outcomes(document, root)
+        agree(found, accepted=False)
+        assert all(
+            "targets[0].target_path" in t and "absolute path" in t and repr(text) in t
+            for t in found.values()
+        ), found
+        seen.append(found)
+    assert seen[0] == seen[1] == seen[2]
+
+
+def test_a_relative_path_in_an_artifact_mapping_is_refused(bindcraft):
+    root, target, _, write, shard = bindcraft
+    entry = {"role": "t", "path": "target.pdb", "sha256": file_digest(target)}
+    path = write({"targets": [{"target_path": entry}]}, "relative-artifact.json")
+    found = outcomes(shard(path), root)
+    agree(found, accepted=False)
+    assert all("absolute path" in t for t in found.values()), found
+
+
+def test_a_declared_relative_locator_is_not_matched_by_the_working_directory(
+    bindcraft, monkeypatch
+):
+    """An absolute name is matched to a declared input by text or by real path, never by cwd."""
+    root, target, _, write, shard = bindcraft
+    path = write({"targets": [{"target_path": str(target)}]}, "absolute.json")
+    document = shard(path)
+    document["inputs"][1]["path"] = "target.pdb"  # a locator that is itself relative
+    results = []
+    for directory in (root, root / "elsewhere"):
+        directory.mkdir(exist_ok=True)
+        monkeypatch.chdir(directory)
+        results.append(outcomes(document, root))
+    assert results[0] == results[1]
+    assert all(v is not None and "Unbound scientific file input" in v for v in results[0].values())
+
+
+def test_an_absolute_path_that_reaches_a_declared_input_through_a_link_is_accepted(bindcraft):
+    root, target, _, write, shard = bindcraft
+    link = root / "link.pdb"
+    link.symlink_to(target)
+    path = write({"targets": [{"target_path": str(link)}]}, "linked.json")
+    agree(outcomes(shard(path), root), accepted=True)

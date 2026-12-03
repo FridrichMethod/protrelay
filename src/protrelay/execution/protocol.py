@@ -164,16 +164,23 @@ def _real(text):
 
 
 class _Declared:
-    """The declared input files of a shard, found by the text of a locator or by real path."""
+    """The declared input files of a shard, found by the text of a locator or by real path.
+
+    Only an absolute path has a real path: a relative one would resolve against the working
+    directory of the process that asks, and the answer must not depend on it.
+    """
 
     def __init__(self, files):
         self.text, self.real = {}, {}
         for role, path in files.items():
             self.text.setdefault(path, []).append(role)
-            self.real.setdefault(_real(path), []).append(role)
+            if path.startswith("/"):
+                self.real.setdefault(_real(path), []).append(role)
 
     def owners(self, value):
-        return self.text.get(value) or self.real.get(_real(value), [])
+        if value in self.text:
+            return self.text[value]
+        return self.real.get(_real(value), []) if value.startswith("/") else []
 
 
 def _named_files(content, declared, nested, show, document):
@@ -191,7 +198,17 @@ def _named_files(content, declared, nested, show, document):
     """
     found = {}
 
+    def absolute(path, value):
+        if not value.startswith("/"):
+            raise ValueError(
+                f"{show(path)} names {value!r} inside the document file {document!r}: an "
+                "adapter resolves a relative or ~ path against the process that reads it, "
+                "which no host can check in advance; name the declared input by its "
+                "absolute path"
+            )
+
     def owner(path, value):
+        absolute(path, value)
         owners = declared.owners(value)
         if len(owners) > 1:
             raise ValueError(
@@ -212,6 +229,7 @@ def _named_files(content, declared, nested, show, document):
                 found[path] = (slot.kind, owner(path, value), None)
             elif _is_artifact(value):
                 # The adapter verifies the file against the digest this document states.
+                absolute(path, value["path"])
                 named = owner(path, value["path"]) if declared.owners(value["path"]) else None
                 found[path] = (slot.kind, named, value["sha256"])
             else:
