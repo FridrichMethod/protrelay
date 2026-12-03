@@ -58,7 +58,7 @@ confidence files can omit those properties.
 | Package | Native input options and draw products |
 | --- | --- |
 | [OpenDDE](../src/protrelay/tools/fold/opendde/INSTALL.md) | Explicit protein/CCD entities, local paired and unpaired MSAs, optional `constraint` and `settings.guided`. Cycles, steps, seed, diffusion draws and dtype are recorded. Coordinates, summary and full data are keyed by draw ordinal. |
-| [ESMFold2](../src/protrelay/tools/fold/esmfold2/INSTALL.md) | `variant="fast"` or `"full"`. Full accepts per-protein local MSAs with `msa_policy` controlling selection and depth. Released models accept no structural template. Result includes CIF, confidence JSON with exact chain/token indices and NPZ arrays for each draw. |
+| [ESMFold2](../src/protrelay/tools/fold/esmfold2/INSTALL.md) | `variant="fast"` or `"full"`. Full accepts per-protein local MSAs. An explicit `msa_policy` selects and limits the supplied rows. Fast rejects both MSA inputs and `msa_policy`. Released models accept no structural template. Result includes CIF, confidence JSON with exact chain/token indices and NPZ arrays for each draw. |
 | [Boltz](../src/protrelay/tools/fold/boltz/INSTALL.md) | Explicit per-chain local alignments, `boltz_templates`, `constraints`, potential steering and draw count. The native writer's rank map associates each draw with its structure, pLDDT/PAE arrays and summary. |
 | [Protenix](../src/protrelay/tools/fold/protenix/INSTALL.md) | V2 plus the specified base checkpoints. Local MSA, native JSON template hits and distance constraints are optional. An explicit template file binds the aligned protein instance to its native template indices. Each draw retains its CIF, atom/token full data and summary. |
 

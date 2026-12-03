@@ -82,8 +82,10 @@ Each result records the tool disposition, artifacts and available native
 provenance. The worker atomically publishes member records and the final
 `<output_dir>/<attempt>/results.json`. Reentry to the same attempt verifies
 the immutable request and published artifacts before reuse. The worker reads the frozen
-request, the member records and the prepared invocations of an attempt with the strict
-wire parser: a member written twice in one of them is a `WireError`, never its last value.
+request, member receipts and prepared invocations with the strict wire parser.
+Recovery verifies the member, tool, attempt and task associated with a prepared
+invocation before reading its native files. A journal mismatch preserves the
+last valid checkpoint. Recovered rows follow the original admission order.
 
 ### Registering a validated chain
 

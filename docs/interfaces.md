@@ -19,8 +19,9 @@ digests and protocol inputs in identity keys; physical paths are locators.
 
 Each tool package keeps its scientific file inputs and its emitted artifact roles in a
 sibling module `_declaration.py` as a `protrelay.contracts.roles.Declaration`. Obtain it with
-`protrelay.tools.declaration(label)` for any execution label (`esmfold2-fast` and
-`esmfold2-full` share one declaration, as do `esm3dg` and `saprotdg`). The call
+`protrelay.tools.declaration(label)` for any execution label.
+ESMFold2 Fast and Full declare their respective MSA interfaces. The two stability labels
+share a declaration. The call
 imports the tool's package chain (`protrelay.tools.<family>.<tool>` and its parents) and
 the declaration module, which uses only standard-library descriptor types. No native
 environment is needed. The fold packages (`boltz`, `protenix`, `opendde`, `esmfold2`)
@@ -67,7 +68,8 @@ to a declared contract are not read.
 | ColabFold | `chains[].a3m` |
 | BioEmu2 | `msa.*`, `chemistry_contract`, `reference_structure` |
 | Boltz | `msa.*.native`, `msa.*.paired`, `msa.*.unpaired`, `boltz_templates[].cif`, `boltz_templates[].pdb`, `native.templates[].cif`, `native.templates[].pdb` |
-| ESMFold2, OpenDDE | `msa.*.paired`, `msa.*.unpaired` |
+| ESMFold2 Fast | No MSA inputs |
+| ESMFold2 Full, OpenDDE | `msa.*.paired`, `msa.*.unpaired` |
 | Protenix | `msa.*.paired`, `msa.*.unpaired`, `templates.*` |
 | ESM3dG, SaProtdG | `structure` |
 
