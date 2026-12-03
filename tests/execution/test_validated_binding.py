@@ -33,6 +33,12 @@ def shard(inputs=(), backbone="/staged/a.pdb", **extra):
     }
 
 
+class _Adapter:
+    @staticmethod
+    def prepare(spec, workdir):
+        raise AssertionError("a refused specification is never prepared")
+
+
 def item(role, path, data=b"ATOM\n"):
     return {"role": role, "path": str(path), "sha256": sha(data)}
 
@@ -90,6 +96,63 @@ def test_locator_and_artifact_reference_share_identity_and_content_changes_it():
 def test_artifact_reference_must_name_a_declared_role():
     with pytest.raises(ValueError, match="Undeclared artifact role"):
         task_identity(validated([], backbone={"$artifact": "backbone"}))
+
+
+def test_an_undeclared_role_is_refused_where_it_is_written_by_every_entry(tmp_path):
+    """The refusal names the role, the member or unit and the field, and the declared roles."""
+    declared = [item("backbone", "/staged/a.pdb")]
+    ghost = {"$artifact": "ghost"}
+    here = validated(declared, backbone=ghost)
+    where = [
+        "Undeclared artifact role 'ghost'",
+        "members[0] backbone",
+        "declared roles: ['backbone']",
+    ]
+    # A slot of a validated member, a field outside every slot, and a legacy shard.
+    elsewhere = validated(declared)
+    elsewhere["members"][0]["spec"]["note"] = {"nested": [ghost]}
+    legacy = shard(declared, backbone=ghost)
+    legacy_elsewhere = shard(declared)
+    legacy_elsewhere["members"][0]["spec"]["note"] = ghost
+    unit = validated([item("cif", "/staged/a.cif")]) | {"tool": "rfd4"}
+    unit["members"][0]["spec"] = {"annotated_cif": {"$artifact": "cif"}}
+    unit["unit_spec"] = {
+        "seed": 5,
+        "batch_size": 1,
+        "members": [{"member_id": "m", "annotated_cif": ghost}],
+    }
+    cases = {
+        "validated slot": (here, where),
+        "validated other field": (
+            elsewhere,
+            ["Undeclared artifact role 'ghost'", "members[0].spec.note.nested[0]"],
+        ),
+        "legacy slot": (legacy, ["Undeclared artifact role 'ghost'", "members[0].spec.backbone"]),
+        "legacy other field": (
+            legacy_elsewhere,
+            ["Undeclared artifact role 'ghost'", "members[0].spec.note"],
+        ),
+        "unit_spec": (
+            unit,
+            ["Undeclared artifact role 'ghost'", "unit_spec", "members[0].annotated_cif"],
+        ),
+    }
+    for name, (document, fragments) in cases.items():
+        with pytest.raises(ValueError) as caught:
+            task_identity(document)
+        for fragment in fragments:
+            assert fragment in str(caught.value), (name, fragment, str(caught.value))
+    # The worker's own check of a prepared specification locates it too.
+    with pytest.raises(ValueError, match=r"'ghost'.*specification backbone"):
+        _prepare(
+            _Adapter(),
+            {"backbone": ghost, "seed": 5},
+            {"backbone": "/staged/a.pdb"},
+            {},
+            tmp_path / "work",
+            {},
+            validated_tool="ligandmpnn",
+        )
 
 
 def test_inputs_need_a_content_digest_and_a_consistent_path():

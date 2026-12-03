@@ -74,7 +74,10 @@ contains `/` is not refused, and a file named by a string of another form is not
 task identity. Declare every file the task reads as an input.
 One physical path declared under two roles is ambiguous: write explicit `$artifact`
 references, which give the same ID for any input order. Two roles at one path with
-different digests are rejected.
+different digests are rejected. An `$artifact` reference to a role that no input declares is
+refused with the role, its place (`members[0] backbone` for a slot, `members[0].spec.note[0]`
+for any other field of a member, `unit_spec` for the unit) and the declared roles, by every
+entry and for legacy shards as well.
 
 `Coordinator.register`, `task_identity`, `protrelay worker` and the worker's preparation
 step each enforce the binding, and the worker prepares the canonical specification.

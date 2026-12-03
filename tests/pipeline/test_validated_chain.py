@@ -405,7 +405,7 @@ def test_a_mis_bound_file_is_refused_at_preflight_with_its_location(tmp_path, vc
         ),
         "undeclared role": (
             lambda s: s.__setitem__("backbone", {"$artifact": "no_such_role"}),
-            ["Undeclared artifact role"],
+            ["members[0] backbone", "Undeclared artifact role 'no_such_role'", "declared roles: ["],
         ),
         "absent slot": (
             lambda s: s.pop("backbone"),

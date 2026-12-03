@@ -10,15 +10,28 @@ from protrelay import revisions
 from protrelay.contracts import identity
 
 
-def portable(value, locators, roles):
+def _undeclared_role(role, where, roles):
+    """The refusal of an ``$artifact`` reference to a role that no input declares."""
+    return ValueError(
+        f"Undeclared artifact role {role!r} at {where}; declared roles: {sorted(roles)!r}"
+    )
+
+
+def portable(value, locators, roles, where=None):
+    """Map declared locators to references; ``where`` names ``value`` in a refusal.
+
+    Without ``where``, a list is the shard's ``members`` and a mapping is its ``unit_spec``.
+    """
+    if where is None:
+        where = "members" if isinstance(value, list) else "unit_spec"
     if isinstance(value, list):
-        return [portable(v, locators, roles) for v in value]
+        return [portable(v, locators, roles, f"{where}[{i}]") for i, v in enumerate(value)]
     if isinstance(value, dict):
         if value.keys() == {"$artifact"}:
             if value["$artifact"] not in roles:
-                raise ValueError("Undeclared artifact role")
+                raise _undeclared_role(value["$artifact"], where, roles)
             return value
-        return {k: portable(v, locators, roles) for k, v in value.items()}
+        return {k: portable(v, locators, roles, f"{where}.{k}") for k, v in value.items()}
     if isinstance(value, str):
         if value in locators:
             return {"$artifact": locators[value]}
@@ -274,7 +287,7 @@ def _bind_spec(tool, spec, table, scope, evidence, files=None):
             if _is_reference(value):
                 role = value["$artifact"]
                 if role not in roles:
-                    raise ValueError("Undeclared artifact role")
+                    raise _undeclared_role(role, where, roles)
             elif isinstance(value, str):
                 owners = by_path.get(value, [])
                 if not owners:
@@ -370,7 +383,8 @@ def bind_shard(shard):
     def canonical(spec, scope):
         bound = _bind_spec(shard["tool"], spec, table, scope, evidence, files)
         _reject_ambiguous(bound, ambiguous)
-        return portable(bound, locators, list(roles))
+        where = scope if scope == "unit_spec" else f"{scope}.spec"
+        return portable(bound, locators, list(roles), where)
 
     members = [
         canonical(entry["spec"], f"members[{i}]") for i, entry in enumerate(shard["members"])
@@ -415,7 +429,7 @@ def check_bound_spec(tool, spec, roles):
             if _is_reference(value):
                 role = value["$artifact"]
                 if role not in roles:
-                    raise ValueError("Undeclared artifact role")
+                    raise _undeclared_role(role, f"specification {_render(path)}", roles)
                 if slot.kind == "document":
                     declared = declared or _Declared({r: str(p) for r, p in roles.items()})
                     _document_files(
