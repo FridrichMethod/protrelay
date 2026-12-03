@@ -25,13 +25,22 @@ from protrelay.contracts.roles import (
     ABSENT,
     UNSET,
     Declaration,
-    Misplaced,
     ModelField,
     SettingField,
     carrier_parts,
 )
 
-from .protocol import _dtype, canonical_model, recorded_policy
+from protrelay.contracts.settings import (
+    accepted,
+    accepted_request,
+    capability,
+    equivalent_spellings,
+    normalized_value,
+    refusal,
+    same_value,
+)
+
+from .protocol import canonical_model, recorded_policy
 
 ERROR, WARNING, INFO = "error", "warning", "info"
 _MISSING = object()
@@ -83,21 +92,6 @@ def read_carrier(inv, locator: str) -> Any:
     return _MISSING
 
 
-def _canon(value, normalize):
-    if normalize == "dtype" and value is not None:
-        return _dtype(value)
-    return value
-
-
-def _same(left, right, normalize="", *, textual=False) -> bool:
-    left, right = _canon(left, normalize), _canon(right, normalize)
-    if textual:
-        return str(left) == str(right)
-    if isinstance(left, bool) or isinstance(right, bool):
-        return type(left) is type(right) and left == right
-    return left == right
-
-
 def _carried(inv, locators):
     """Read every locator; return the first present value and the disagreements."""
     present = []
@@ -113,7 +107,7 @@ def _disagreement(present, normalize):
         return None
     anchor = present[0]
     for other in present[1:]:
-        if not _same(anchor[1], other[1], normalize, textual=anchor[2] or other[2]):
+        if not same_value(anchor[1], other[1], normalize, textual=anchor[2] or other[2]):
             return anchor, other
     return None
 
@@ -153,7 +147,7 @@ def requested_settings(protocol: dict, declaration: Declaration):
         if name not in protocol:
             continue
         normalize = declared[name].normalize if name in declared else ""
-        if name in nested and not _same(nested[name], protocol[name], normalize):
+        if name in nested and not same_value(nested[name], protocol[name], normalize):
             problems.append(
                 Diagnostic(
                     "protocol_conflict",
@@ -167,123 +161,17 @@ def requested_settings(protocol: dict, declaration: Declaration):
     return found, problems
 
 
-def accepted(setting: SettingField, value) -> bool:
-    """Whether the adapter takes ``value`` as a specification value: it is a listed value.
-
-    The adapters check literal membership, so ``bf16-mixed`` is no ``bf16`` here. Any value is
-    accepted when the setting lists none. The dtype normalizer is for comparing two values
-    that mean one precision (a protocol value with a carried or observed one), never for
-    deciding whether a specification value reaches ``prepare``.
-    """
-    return not setting.values or any(_same(value, v) for v in setting.values)
-
-
-def _spelled(setting: SettingField, value):
-    """The listed values that ``value`` equals up to the setting's normalizer."""
-    if not setting.normalize:
-        return []
-    return [v for v in setting.values if _same(value, v, setting.normalize)]
-
-
-def accepted_request(setting: SettingField, value) -> bool:
-    """Whether a protocol or caller may request ``value`` for the setting.
-
-    A listed value, or the canonical spelling (``bf16``, ``fp32``) of a listed one: an
-    adapter that spells a precision otherwise (the BioEmu2 trainer precision ``32-true``)
-    is asked for it as ``fp32``. Any other spelling of a listed value is no request the
-    adapter takes.
-    """
-    if accepted(setting, value):
-        return True
-    return (
-        bool(setting.normalize)
-        and _canon(value, setting.normalize) == value
-        and bool(_spelled(setting, value))
-    )
-
-
-def _refusal(setting: SettingField, name: str, value) -> str:
-    text = f"The adapter accepts {name} in {list(setting.values)!r}, not {value!r}"
-    spelled = _spelled(setting, value)
-    return f"{text}; it spells {value!r} as {spelled[0]!r}" if spelled else text
-
-
-def capability(declaration: Declaration, name: str, value, context: dict):
-    """Return ``(result, reason)`` for a requested value of a declared setting.
-
-    A value outside the declared ``values`` is ``unsupported``. ``context`` maps setting names
-    to the values the request takes. The most specific rule whose conditions hold applies. A
-    rule that depends on a setting the context does not know makes the result ``unverifiable``.
-    This is the one answer that ``precision_facts``, preflight, the worker and
-    ``settings_report`` give for a requested value.
-    """
-    setting = declaration.setting(name)
-    if not accepted_request(setting, value):
-        return "unsupported", _refusal(setting, name, value)
-    best, unresolved = None, None
-    for rule in declaration.capabilities:
-        if rule.setting != name or not _same(rule.value, value, setting.normalize):
-            continue
-        holds = True
-        for key, expected in rule.given:
-            known = context.get(key, _UNKNOWN)
-            if known is _UNKNOWN:
-                unresolved = unresolved or key
-                holds = False
-            elif not _same(expected, known, declaration.setting(key).normalize):
-                holds = False
-        if holds and (best is None or len(rule.given) > len(best.given)):
-            best = rule
-    if best is not None:
-        return best.result, best.reason
-    if unresolved is not None:
-        return "unverifiable", f"The result depends on {unresolved}, which the request leaves open"
-    return "supported", ""
-
-
-def misplaced_fields(declaration: Declaration) -> tuple[Misplaced, ...]:
-    """The specification paths whose value the adapter ignores, with where it reads it.
-
-    These are the declaration's own ``misplaced`` entries and, for each setting that names a
-    ``spec`` path, the other usual spellings of that setting: the bare name at the top level
-    and the name under ``settings``. A path that the adapter reads for another setting or for
-    its model is never listed.
-    """
-    read = {path for field in (*declaration.settings, *declaration.model) for path in field.spec}
-    declared = {entry.field for entry in declaration.misplaced}
-    derived = []
-    for setting in declaration.settings:
-        for stated in (setting.name, f"settings.{setting.name}"):
-            if setting.spec and stated not in read and stated not in declared:
-                derived.append(Misplaced(stated, setting.spec[0]))
-                declared.add(stated)
-    return (*declaration.misplaced, *derived)
-
-
 def _check_placement(declaration: Declaration, spec, requests):
     """One ``field_misplaced`` error for each known field the specification states in vain."""
     out = []
     names = {s.name: s for s in declaration.settings}
-    for entry in misplaced_fields(declaration):
-        stated = _walk(spec, entry.field)
-        if stated is _MISSING:
-            continue
-        where = (
-            f"; state it at {entry.expected!r}"
-            if entry.expected
-            else f"; no field of {declaration.adapter} takes it"
-        )
-        message = (
-            f"Specification field {entry.field!r} is not read by {declaration.adapter} "
-            f"where it stands{where}"
-        )
+    for entry, stated in declaration.misplaced_values(spec):
+        message = entry.message(declaration.adapter)
         setting = names.get(entry.field.rsplit(".", 1)[-1])
         if setting is not None and setting.name in requests:
             wanted = requests[setting.name][0]
-            if not _same(stated, wanted, setting.normalize):
+            if not same_value(stated, wanted, setting.normalize):
                 message += f" (it states {stated!r} and the protocol states {wanted!r})"
-        if entry.reason:
-            message += f": {entry.reason}"
         out.append(Diagnostic("field_misplaced", ERROR, entry.field, message))
     return out
 
@@ -422,7 +310,7 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
     selected = _spec_value(spec, setting.spec)
     if inv is not None and present and selected is not _MISSING:
         anchor = present[0]
-        if not _same(selected, anchor[1], setting.normalize, textual=anchor[2]):
+        if not same_value(selected, anchor[1], setting.normalize, textual=anchor[2]):
             out.append(
                 Diagnostic(
                     "setting_rewritten",
@@ -434,13 +322,13 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
             )
     value = requested[0] if requested is not None else None
     protocol_bad = requested is not None and not accepted_request(setting, value)
-    spelled = protocol_bad and bool(_spelled(setting, value))
+    spelled = protocol_bad and bool(equivalent_spellings(setting, value))
     # A refused value that the protocol states the same way is reported once, as the
     # protocol's; a spelling the adapter maps stays an error of the specification.
     if (
         selected is not _MISSING
         and not accepted(setting, selected)
-        and not (protocol_bad and not spelled and _same(selected, value))
+        and not (protocol_bad and not spelled and same_value(selected, value))
     ):
         out.append(
             Diagnostic(
@@ -459,7 +347,7 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
                 "protocol_spelling" if spelled else "value_unsupported",
                 ERROR,
                 name,
-                _refusal(setting, name, value),
+                refusal(setting, name, value),
             )
         )
     else:
@@ -489,7 +377,7 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
             )
         else:
             anchor = present[0]
-            if not _same(value, anchor[1], setting.normalize, textual=anchor[2]):
+            if not same_value(value, anchor[1], setting.normalize, textual=anchor[2]):
                 out.append(
                     Diagnostic(
                         "setting_conflict",
@@ -521,7 +409,7 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
                     "unset and prepare then applies nothing",
                 )
             )
-        elif not _same(value, predicted, setting.normalize):
+        elif not same_value(value, predicted, setting.normalize):
             stated = _spec_value(spec, setting.spec) is not _MISSING
             how = f"selects {predicted!r} at {setting.spec[0]!r}" if stated else "defaults to"
             out.append(
@@ -616,9 +504,9 @@ def _observe(field, result, run):
 
 
 def _compare(setting, requested, observed):
-    if _canon(observed, setting.normalize) == "mixed":
+    if normalized_value(observed, setting.normalize) == "mixed":
         return "indeterminate"
-    return "consistent" if _same(requested, observed, setting.normalize) else "conflict"
+    return "consistent" if same_value(requested, observed, setting.normalize) else "conflict"
 
 
 def check_observation(tool: str, result, run, protocol: dict) -> None:
@@ -716,7 +604,7 @@ def settings_report(tool: str, protocol: dict, inv=None, result=None, run=None) 
                 row["applied"] = {"state": "dropped"}
             else:
                 locator, carried, textual = present[0]
-                same = _same(value, carried, setting.normalize, textual=textual)
+                same = same_value(value, carried, setting.normalize, textual=textual)
                 row["applied"] = {
                     "state": "applied" if same else "conflict",
                     "value": carried,

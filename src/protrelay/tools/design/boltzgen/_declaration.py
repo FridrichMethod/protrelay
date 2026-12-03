@@ -40,7 +40,6 @@ DECLARATION = Declaration(
             "native.entities[].file.path",
             "structure",
             (".cif", ".mmcif", ".pdb", ".yaml", ".yml"),
-            "many",
             optional=True,
             lists=True,
             include=Include((".yaml", ".yml"), "path", elements=True),

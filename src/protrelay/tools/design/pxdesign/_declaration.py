@@ -28,7 +28,6 @@ DECLARATION = Declaration(
             "native[].condition.structure_file",
             "structure",
             (".cif", ".pdb", ".gz"),
-            "many",
             optional=True,
         ),
     ),

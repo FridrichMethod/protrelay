@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from protrelay.tools.fold.esmfold2.confidence import read_esmfold2_confidence
 from protrelay.analysis.confidence import confidence_metrics_from_reading
 from protrelay.analysis.measurement import project_confidence
 from protrelay.contracts import Artifact, Component, Molecule, ToolResult
@@ -157,8 +158,8 @@ def test_the_direct_reader_resolves_the_names_only_with_an_instance_role_map(tmp
     keys = {"A": "A", "B": "B"}
     # Reader keys alone cannot say whether "B" is the instance B or the role B.
     with pytest.raises(ValueError, match="role label"):
-        esmfold2.read_esmfold2_confidence(*files, keys)
-    native = esmfold2.read_esmfold2_confidence(*files, keys, instance_roles={"A": "B", "B": "B"})
+        read_esmfold2_confidence(*files, keys)
+    native = read_esmfold2_confidence(*files, keys, instance_roles={"A": "B", "B": "B"})
     assert [t["role"] for t in native.tokens] == ["B", "B"]
     with pytest.raises(ValueError, match="role label"):
-        esmfold2.read_esmfold2_confidence(*files, keys, instance_roles={"A": "x", "B": "B"})
+        read_esmfold2_confidence(*files, keys, instance_roles={"A": "x", "B": "B"})

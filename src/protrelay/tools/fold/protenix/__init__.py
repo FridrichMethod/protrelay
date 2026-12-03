@@ -1,6 +1,7 @@
 """Protenix offline prediction on local MSAs and native template features."""
 
-from .. import _lazy, _request
+from .. import _request
+from ._declaration import DECLARATION
 from .input import native_job
 
 # adapter_api levels of the lock.json revisions that this adapter serves.
@@ -10,18 +11,9 @@ ADAPTER_API = frozenset({1})
 def prepare(spec, workdir):
     name, seed = _request.name_and_seed(spec)
     settings = _request.options(
-        spec,
-        {
-            "dtype": "bf16",
-            "num_cycles": 10,
-            "num_steps": 200,
-            "samples_per_seed": 1,
-            "use_template": bool(spec.get("templates")),
-            "use_msa": bool(spec.get("msa")),
-            "use_kernels": False,
-        },
+        spec, DECLARATION, use_template=bool(spec.get("templates")), use_msa=bool(spec.get("msa"))
     )
-    model = spec.get("model", "protenix-v2")
+    model = spec.get("model", DECLARATION.model[0].default)
     if model not in {
         "protenix-v2",
         "protenix_base_20250630_v1.0.0",
@@ -56,7 +48,3 @@ def read_draw(files, roles, components):
 
 def collect(invocation, member_id):
     return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))
-
-
-# The native readers need numpy and gemmi; importing the adapter must not.
-_lazy.attach(__name__, {"read_protenix_confidence": "confidence"}, ("confidence",))

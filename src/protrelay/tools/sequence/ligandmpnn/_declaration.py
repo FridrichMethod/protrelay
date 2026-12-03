@@ -47,8 +47,6 @@ DECLARATION = Declaration(
             "sequences_{group}",
             "sequence",
             "raw_native",
-            cardinality="many",
-            dimensions=("group",),
             formats=(".fa",),
         ),
         # The record of an mmCIF backbone conversion; a PDB backbone has none.

@@ -200,7 +200,7 @@ def test_only_a_document_slot_is_parsed():
 
     with pytest.raises(ValueError, match="document"):
         FileSlot("a.b", "structure", parse="json")
-    with pytest.raises(ValueError, match="json or yaml"):
+    with pytest.raises(ValueError, match="declared decoder"):
         FileSlot("a", "document", parse="toml")
 
 
@@ -304,7 +304,7 @@ def test_each_declaration_states_which_values_are_no_file_and_which_fields_are_m
 def test_a_nullable_slot_selects_no_null_and_no_empty_string():
     from protrelay.contracts.roles import FileSlot
 
-    slot = FileSlot("a.f[].p", "structure", (), "many", optional=True, nullable=True)
+    slot = FileSlot("a.f[].p", "structure", (), optional=True, nullable=True)
     spec = {"a": {"f": [{"p": None}, {"p": ""}, {"p": "x.pdb"}, {"p": 0}, {"q": 1}]}}
     assert slot.locate(spec) == [(("a", "f", 2, "p"), "x.pdb"), (("a", "f", 3, "p"), 0)]
     seen = []
@@ -313,7 +313,7 @@ def test_a_nullable_slot_selects_no_null_and_no_empty_string():
     assert slot.within("a").nullable
     with pytest.raises(ValueError, match="optional slot"):
         FileSlot("a", "structure", nullable=True)
-    plain = FileSlot("a.f[].p", "structure", (), "many", optional=True)
+    plain = FileSlot("a.f[].p", "structure", (), optional=True)
     assert [v for _, v in plain.locate(spec)] == [None, "", "x.pdb", 0]
 
 
@@ -368,7 +368,7 @@ def test_each_declaration_states_which_slots_include_a_specification(package):
 def test_an_included_specification_is_a_slot_of_its_own_root():
     from protrelay.contracts.roles import FileSlot, Include
 
-    slot = FileSlot("doc.files[].path", "structure", (".cif",), "many", include=Include())
+    slot = FileSlot("doc.files[].path", "structure", (".cif",), include=Include())
     assert slot.included() == FileSlot("path", "structure", (".cif",), optional=True)
     assert slot.included().include is None
     assert slot.within("doc").include == slot.include
@@ -485,10 +485,8 @@ def test_required_slots_must_be_present(package):
 def test_slot_validation_and_addressing():
     with pytest.raises(ValueError, match="content kind"):
         FileSlot("a", "image")
-    with pytest.raises(ValueError, match="wildcards"):
-        FileSlot("a.*", "alignment")
-    with pytest.raises(ValueError, match="wildcards"):
-        FileSlot("a", "alignment", cardinality="many")
+    assert FileSlot("a.*", "alignment").cardinality == "many"
+    assert FileSlot("a", "alignment").cardinality == "one"
     with pytest.raises(ValueError, match="path"):
         FileSlot("a..b", "alignment")
     with pytest.raises(ValueError, match="suffix"):
@@ -499,15 +497,15 @@ def test_slot_validation_and_addressing():
         "chains": [{"a3m": "x.a3m"}, {"id": "B"}, {"a3m": {"$artifact": "r"}}],
         "msa": {"A": {"paired": "p"}, "B": {"unpaired": "u"}},
     }
-    assert FileSlot("chains[].a3m", "alignment", (), "many").locate(spec) == [
+    assert FileSlot("chains[].a3m", "alignment", ()).locate(spec) == [
         (("chains", 0, "a3m"), "x.a3m"),
         (("chains", 2, "a3m"), {"$artifact": "r"}),
     ]
-    assert FileSlot("msa.*.paired", "alignment", (), "many").locate(spec) == [
+    assert FileSlot("msa.*.paired", "alignment", ()).locate(spec) == [
         (("msa", "A", "paired"), "p")
     ]
     assert FileSlot("absent", "structure").locate(spec) == []
-    rewritten = FileSlot("msa.*.unpaired", "alignment", (), "many").rewrite(
+    rewritten = FileSlot("msa.*.unpaired", "alignment", ()).rewrite(
         spec, lambda path, value: value.upper()
     )
     assert rewritten["msa"]["B"]["unpaired"] == "U" and spec["msa"]["B"]["unpaired"] == "u"

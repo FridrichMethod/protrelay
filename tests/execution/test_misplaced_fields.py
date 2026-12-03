@@ -13,7 +13,7 @@ import pytest
 from protrelay import tools
 from protrelay.contracts import file_digest
 from protrelay.execution import preflight
-from protrelay.execution.alignment import align, misplaced_fields
+from protrelay.execution.alignment import align
 from protrelay.execution.protocol import bind_shard
 from protrelay.execution.worker import _prepare
 
@@ -29,10 +29,10 @@ def nest(path, value):
     return value
 
 
-def shard(tool, spec, protocol, inputs=(), mode="validated"):
+def shard(tool, spec, protocol, inputs=()):
     return {
-        "schema_version": 1,
-        "execution_mode": mode,
+        "schema_version": 2,
+        "kind": "shard",
         "tool": tool,
         "shard_id": "misplaced",
         "members": [{"member_id": "m", "spec": spec}],
@@ -102,7 +102,7 @@ def test_boltz_top_level_dtype_and_templates_are_refused_with_their_locations(te
 )
 def test_the_worker_preparation_refuses_each_misplaced_field(extra, message, template, tmp_path):
     request = shard("boltz", boltz_spec(**extra), {"dtype": "bf16"}, [template])
-    with pytest.raises(ValueError, match=rf"Prepared boltz request is not aligned.*{message}"):
+    with pytest.raises(ValueError, match=message):
         prepare(request, tmp_path / "work")
 
 
@@ -123,14 +123,14 @@ def test_boltz_canonical_positions_prepare_the_final_native_document(template, t
     ]
 
 
-def test_a_legacy_shard_is_not_refused_for_a_misplaced_field(tmp_path):
-    spec = boltz_spec(dtype="fp32")
-    request = shard("boltz", spec, {"dtype": "bf16"}, mode="legacy")
-    diagnostics = [d for d in preflight(request) if d.code == "field_misplaced"]
-    assert [(d.subject, d.severity) for d in diagnostics] == [("members[0] dtype", "warning")]
-    # The old preparation step ignores the field exactly as before.
-    invocation = tools.adapter("boltz").prepare(spec, tmp_path / "work")
-    assert invocation.settings["resident"]["request"]["settings"]["dtype"] == "bf16"
+@pytest.mark.parametrize(("extra", "canonical"), [
+    ({"dtype": "fp32"}, "settings.dtype"),
+    ({"templates": [{"pdb": "template.pdb"}]}, "boltz_templates"),
+])
+def test_direct_prepare_refuses_misplaced_fields_before_writing(tmp_path, extra, canonical):
+    with pytest.raises(ValueError, match=canonical):
+        tools.adapter("boltz").prepare(boltz_spec(**extra), tmp_path / "work")
+    assert not (tmp_path / "work").exists()
 
 
 # -- The same class in every adapter ------------------------------------------------------
@@ -143,7 +143,7 @@ def labels():
 def alternatives():
     """Every ``(label, stated path, expected path)`` the declarations derive."""
     for label in labels():
-        for entry in misplaced_fields(tools.declaration(label)):
+        for entry in tools.declaration(label).misplaced:
             yield label, entry.field, entry.expected
 
 
