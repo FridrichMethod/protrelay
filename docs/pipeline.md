@@ -251,6 +251,17 @@ Specification entries of `ligandmpnn.prepare`:
   one: `AA` is refused under `label` when no label asym has that ID, and a label asym
   that holds no protein residue (a ligand, an ion) cannot be designed.
 
+The designed set is what the caller named, never more. The native request designs every
+protein residue of the PDB chains in `chains_to_design`, except the listed `fixed_residues`,
+or only the listed `redesigned_residues`; a PDB chain is an author chain, so a label chain
+that is a part of an author chain would drag the other label chains of that author chain
+into the design. `prepare` compares the residues the request designs, computed from the
+numbering table, with the residues of the named chains that survive the selectors. The
+difference is added to the native `fixed_residues` after the caller's own entries and
+listed in the record as `selectors.added_fixed_residues` (absent when empty). With
+`redesigned_residues` the grammar cannot exclude them, and a call that would design a
+residue it did not name raises `ValueError` naming the residues.
+
 A selector that is ambiguous, names no residue, names a residue that is not a protein
 residue (a ligand, an ion, water), repeats a residue, names a residue whose insertion
 code is not a letter (the text `A5` plus code `1` would read as residue 51), or names a
@@ -288,7 +299,7 @@ without absolute paths, so its bytes depend only on the inputs and the stated po
 | `output` | `file` and `sha256` of the converted PDB |
 | `policies` | `model`, `altloc` (value, whether the caller set it, models in the input, whether conformers were present), `chain_map` (explicit entries and the applied map) and `selectors` (scheme) |
 | `numbering_sha256` and `conversion.numbering` | the bidirectional table: author and label chain, number and insertion code, residue name and kind, PDB chain, number and insertion code of every residue |
-| `selectors` | each `chains_to_design`, `fixed_residues` and `redesigned_residues` entry as given and as applied, with residue name and author and label identifiers |
+| `selectors` | each `chains_to_design`, `fixed_residues` and `redesigned_residues` entry as given and as applied, with residue name and author and label identifiers, and `added_fixed_residues` (residues fixed natively to keep the design inside the named label chains) when there are any |
 | `verification` | residue count, selector count, the coordinate tolerance and the largest shift, atom counts per category in the source and in the PDB, and the hetero residues |
 | `flags` | `placeholder_backbone`, `predicted_backbone`, `unknown_mode`, `nonstandard_protein_residue:<name>=<count>` and `unrecognized_polymer_residue:<name>=<count>` |
 | `conversion` | the `StructureConversion` of the [conversion library](#handoff-conversion-libraries): chain map, FASTA chain order, protein sequences and policies |

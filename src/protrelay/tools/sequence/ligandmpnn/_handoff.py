@@ -612,6 +612,92 @@ def _chains(conversion: StructureConversion, chains: list[str], scheme: str) -> 
     return out
 
 
+def _widened(
+    conversion: StructureConversion,
+    chains: list[str],
+    pdb_chains: list[str],
+    scheme: str,
+    fixed: list[tuple[str, str, ResidueRecord]],
+    redesigned: list[tuple[str, str, ResidueRecord]],
+) -> list[ResidueRecord]:
+    """The protein residues the native request would design that the caller did not authorize.
+
+    The native selector grammar designs a residue when its PDB chain is in `chains_to_design`
+    and, if `redesigned_residues` is given, it is listed there, or, if `fixed_residues` is
+    given, it is not listed. The caller authorized the residues of the chains it named in
+    `scheme` terms (author chains or label asym IDs) that survive the same two lists. A label
+    chain that is a part of an author chain makes the first set larger than the second.
+    """
+    named = set(chains)
+    native = set(pdb_chains)
+    held = {(row.auth_chain, row.auth_number, row.auth_icode) for _, _, row in fixed}
+    chosen = {(row.auth_chain, row.auth_number, row.auth_icode) for _, _, row in redesigned}
+    widened = []
+    for row in conversion.numbering:
+        key = (row.auth_chain, row.auth_number, row.auth_icode)
+        designed = key in chosen if chosen else key not in held
+        if row.kind != "protein" or row.pdb_chain not in native or not designed:
+            continue
+        if (row.label_asym_id if scheme == "label" else row.auth_chain) not in named:
+            widened.append(row)
+    return widened
+
+
+def _restrict(
+    conversion: StructureConversion,
+    chains: list[str],
+    pdb_chains: list[str],
+    scheme: str,
+    fixed: list[tuple[str, str, ResidueRecord]],
+    redesigned: list[tuple[str, str, ResidueRecord]],
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Native selectors that remove every residue the caller did not authorize, or an error.
+
+    Residues outside the named label chains that share a PDB chain with them are listed as
+    fixed (the selector the grammar offers for that); with `redesigned_residues` the
+    grammar cannot do that, so the call is refused naming the residues.
+    """
+    extra = _widened(conversion, chains, pdb_chains, scheme, fixed, redesigned)
+    if not extra:
+        return [], []
+    names = [f"{r.pdb_chain}{r.pdb_number}{r.pdb_icode}" for r in extra]
+    others = sorted({r.label_asym_id or "?" for r in extra})
+    where = (
+        f"Label chain(s) {sorted(set(chains))} share PDB chain(s) {sorted(set(pdb_chains))} "
+        f"with label chain(s) {others}, so the native request would also design"
+    )
+    shown = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+    if redesigned:
+        raise ValueError(
+            f"{where} {shown}, and redesigned_residues cannot exclude residues of a designed "
+            "chain: name those label chains in chains_to_design or drop their redesigned_residues"
+        )
+    unwritable = [
+        name
+        for name, row in zip(names, extra, strict=True)
+        if not re.fullmatch(r"[A-Za-z]?", row.pdb_icode)
+    ]
+    if unwritable:
+        raise ValueError(
+            f"{where} {shown}, and the insertion code of {unwritable[0]} cannot be written as a "
+            "fixed_residues selector"
+        )
+    listed = [
+        {
+            "pdb": name,
+            "residue_name": row.residue_name,
+            "auth": f"{row.auth_chain}:{row.auth_number}{row.auth_icode}",
+            "label": (
+                None
+                if row.label_asym_id is None or row.label_seq_id is None
+                else f"{row.label_asym_id}:{row.label_seq_id}"
+            ),
+        }
+        for name, row in zip(names, extra, strict=True)
+    ]
+    return names, listed
+
+
 def _flags(origin: dict[str, Any], conversion: StructureConversion, published) -> list[str]:
     flags = []
     if origin["mode"] == "placeholder":
@@ -699,6 +785,9 @@ def _convert(
         pdb_chains = _chains(conversion, chains, scheme)
         fixed_pdb, fixed_rows, fixed_listed = _selectors(conversion, fixed, scheme)
         designed_pdb, designed_rows, designed_listed = _selectors(conversion, redesigned, scheme)
+        added_pdb, added_listed = _restrict(
+            conversion, chains, pdb_chains, scheme, fixed_rows, designed_rows
+        )
         verification = verify_conversion(
             backbone, conversion, model=model, selections=fixed_rows + designed_rows
         )
@@ -738,6 +827,7 @@ def _convert(
             ],
             "fixed_residues": fixed_listed,
             "redesigned_residues": designed_listed,
+            **({"added_fixed_residues": added_listed} if added_listed else {}),
         },
         verification=verification,
         flags=tuple(flags),
@@ -749,7 +839,7 @@ def _convert(
     return PreparedBackbone(
         destination,
         pdb_chains,
-        fixed_pdb,
+        fixed_pdb + added_pdb,
         designed_pdb,
         {"structure_conversion": {"sidecar": str(sidecar), "sha256": file_digest(sidecar)}},
     )
