@@ -44,7 +44,10 @@ class DrawView:
     `(chain, sequence)` for every chain of the record; `designed` and `fixed` split it.
     `native` is the native record of the draw's group, `(chain, sequence)` as LigandMPNN read
     the input structure (`X` for a residue it does not know); a draw built by hand may leave
-    it empty.
+    it empty. `seed` is the seed the draw's header states. `temperature` is the temperature
+    the request declared for the draw's group and `observed_temperature` the one the header
+    states (`None` for a header without `T=`); the view refuses a header that contradicts the
+    declaration.
     """
 
     group: int
@@ -56,6 +59,7 @@ class DrawView:
     designed: tuple[tuple[str, str], ...]
     fixed: tuple[tuple[str, str], ...]
     native: tuple[tuple[str, str], ...] = ()
+    observed_temperature: float | None = None
 
     @property
     def sequences(self) -> dict[str, str]:
@@ -125,25 +129,12 @@ class SequenceView:
 
 
 def _plan(result: ToolResult) -> list[dict[str, Any]]:
+    from protrelay.tools.sequence.ligandmpnn._fasta import plan_entry
+
     groups = result.metadata.get("groups")
     if not isinstance(groups, list) or not groups:
         raise ValueError("The result carries no draw plan (metadata 'groups')")
-    plan = []
-    for entry in groups:
-        try:
-            count, batches = entry["count"], entry.get("batches", 1)
-            offset, temperature = entry["seed_offset"], entry["temperature"]
-        except (KeyError, TypeError):
-            raise ValueError("A draw plan entry lacks count, seed_offset or temperature") from None
-        if (
-            any(type(v) is not int or v < 0 for v in (count, batches, offset))
-            or min(count, batches) < 1
-        ):
-            raise ValueError(f"Invalid draw plan entry {entry!r}")
-        plan.append(
-            {"count": count, "batches": batches, "seed_offset": offset, "temperature": temperature}
-        )
-    return plan
+    return [plan_entry(entry) for entry in groups]
 
 
 def _same(name: str, given: Sequence[str] | None, recorded: Sequence[str]) -> tuple[str, ...]:
@@ -211,7 +202,7 @@ def sequence_view(
     surplus draw IDs, a wrong chain count, a changed fixed chain or length, an unknown
     residue, or draws that differ from the result's `draws` metadata.
     """
-    from protrelay.tools.sequence.ligandmpnn._fasta import read_fasta, read_groups
+    from protrelay.tools.sequence.ligandmpnn._fasta import native_seed, read_fasta, read_groups
 
     if result.tool != "ligandmpnn":
         raise ValueError(f"A sequence view needs a ligandmpnn result, not {result.tool!r}")
@@ -256,6 +247,8 @@ def sequence_view(
         if first.draws[0].seed is None:
             raise ValueError("The FASTA headers carry no seed; state seed explicitly")
         seed = first.draws[0].seed - plan[0]["seed_offset"]
+    for entry in plan:
+        native_seed(seed, entry["seed_offset"])
     groups = read_groups(paths, plan, seed=seed, **kwargs)
     views, index = [], 0
     for item, entry, parsed in zip(selected, plan, groups, strict=True):
@@ -273,6 +266,7 @@ def sequence_view(
                     draw.designed,
                     draw.fixed,
                     parsed.native,
+                    draw.temperature,
                 )
             )
             index += 1

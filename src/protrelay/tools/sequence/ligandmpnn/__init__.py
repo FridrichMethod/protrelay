@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import math
 import re
 from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
 
+from ._fasta import check_temperature, header_fields, native_seed, plan_entry
 from ._handoff import HandoffRecord as HandoffRecord
 from ._handoff import check_suffix, prepare_backbone, read_conversion, recorded_artifact
 
@@ -90,18 +90,14 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         ],
     )
     groups = [dict(batches=1) | group for group in groups]
-    if not groups or any(
-        type(g["count"]) is not int
-        or g["count"] < 1
-        or type(g["batches"]) is not int
-        or g["batches"] < 1
-        or type(g["seed_offset"]) is not int
-        or not 0 < seed + g["seed_offset"] < 2**31
-        or not math.isfinite(g["temperature"])
-        or g["temperature"] <= 0
-        for g in groups
-    ):
+    if not groups:
         raise ValueError("Invalid LigandMPNN native draw schedule")
+    for group in groups:
+        try:
+            plan_entry(group)
+            native_seed(seed, group["seed_offset"])
+        except ValueError as error:
+            raise ValueError(f"Invalid LigandMPNN native draw schedule: {error}") from None
     handoff = prepare_backbone(spec, backbone, directory, chains, fixed, designed)
     backbone, chains, fixed, designed = (
         handoff.path,
@@ -201,24 +197,23 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
             if len(lines) != 2 * (1 + group["count"] * group["batches"]):
                 raise ValueError("Incomplete number of native FASTA records")
             ids = set()
+            expected_seed = native_seed(invocation.settings["seed"], group["seed_offset"])
             for i in range(0, len(lines), 2):
                 header, sequence = lines[i : i + 2]
                 if not header.startswith(">") or not re.fullmatch(
                     r"[A-Z]+(:[A-Z]+)*", sequence
                 ):
                     raise ValueError("Invalid native FASTA")
+                check_temperature(header[1:], group["temperature"], f"{path.name} record {i // 2}")
                 if i:
-                    identifier = re.search(r", id=(\d+)(?:,|$)", header)
-                    observed_seed = re.search(r", seed=(\d+)(?:,|$)", header)
+                    fields = header_fields(header[1:])
                     if (
-                        not identifier
-                        or identifier[1] in ids
-                        or not observed_seed
-                        or int(observed_seed[1])
-                        != invocation.settings["seed"] + group["seed_offset"]
+                        "id" not in fields
+                        or fields["id"] in ids
+                        or fields.get("seed") != expected_seed
                     ):
                         raise ValueError("Duplicate draw or native seed mismatch")
-                    ids.add(identifier[1])
+                    ids.add(fields["id"])
                     draws.append(sequence)
             artifacts.append(Artifact.from_path(role, path))
         recorded = recorded_artifact(invocation)

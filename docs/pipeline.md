@@ -117,9 +117,13 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   selector. `to_dict` and `from_dict` round-trip the record as JSON.
 
 `protrelay.tools.sequence.ligandmpnn._fasta.read_fasta(path, chain_order=...,
-designed_chains=..., expected_draws=..., seed=..., native_sequences=...)` reads one
-LigandMPNN FASTA file and `read_groups(paths, groups, seed=..., ...)` reads every
-file of a draw plan. The first record is the native record; each later record
+designed_chains=..., expected_draws=..., seed=..., temperature=...,
+native_sequences=...)` reads one LigandMPNN FASTA file and
+`read_groups(paths, groups, seed=..., ...)` reads every file of a draw plan; a header
+`T=` other than the declared `temperature` raises, and `Draw.temperature` and
+`GroupSequences.temperature` hold the header values (`None` without `T=`).
+`native_seed(base, offset)` and `plan_entry(entry)` are the seed and draw-plan rules of
+`prepare`, `collect` and the view. The first record is the native record; each later record
 needs a unique `id`. Sequences are split by `:` along `chain_order`, designed
 chains are separated from fixed chains, and each fixed chain must equal the
 native record. Duplicate IDs, missing or surplus IDs (`first_id` selects zero-
@@ -349,8 +353,14 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
   roles, `declared_roles("ligandmpnn", kind="sequence") +
   declared_roles("ligandmpnn", kind="document")`.
 - The draw plan of the result (`metadata["groups"]`) decides the files and draws. Each
-  entry needs integer `count` and `batches` of at least 1, a non-negative integer
-  `seed_offset` and a `temperature`; any other entry raises `ValueError`. The
+  entry needs integer `count` and `batches` of at least 1, an integer `seed_offset` of
+  either sign and a finite positive `temperature`; any other entry raises `ValueError`.
+  The native seed of a group is the base seed plus its offset and must lie in
+  1..2147483647, the rule `prepare`, `collect` and the view share (base seed 51 with
+  offset -1 draws with seed 50; seed 0 asks the native tool for a random seed and is
+  refused). A header that states a temperature other than the declared one, in the native
+  record or in a draw, raises `ValueError`; `collect` applies the same rule and returns a
+  `failed` result. A header without `T=` states none. The
   result must hold exactly the FASTA roles of that plan (`sequences` for one group,
   `sequences_0` ... for several) and each group must hold the draw IDs `1` to
   `count * batches` once. A wrong number of files, a duplicate, missing or surplus draw ID,
@@ -364,7 +374,7 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
 | --- | --- |
 | `SequenceView` | `tool`, `member_id`, `chain_order`, `designed_chains`, `fixed_chains`, `source_chains` (FASTA chain and the chain name of the handed-over structure), `seed` (base seed), `backbone_sha256`, `record_sha256` (`None` for a PDB call) and `groups`. `draws` lists every draw in group and file order; `draw(group, draw_id)` returns one; `source_chain(chain)` the structure's chain name. |
 | `GroupView` | `group` (position in the draw plan), `role`, `sha256` of the FASTA, `expected_draws`, `seed`, `temperature`, `native` and `draws`. |
-| `DrawView` | `group`, `draw_id` (the native `id=` of the record), `index` (position over all groups, the position in `metadata["draws"]`), `seed`, `temperature` and `chains`, `designed` and `fixed` as `(chain, sequence)` tuples in FASTA order, and `native`, the native record of the group as `(chain, sequence)` (empty for a draw built by hand). `sequences` returns a new mapping. |
+| `DrawView` | `group`, `draw_id` (the native `id=` of the record), `index` (position over all groups, the position in `metadata["draws"]`), `seed` (the seed of the header), `temperature` (the temperature the request declared for the group), `chains`, `designed` and `fixed` as `(chain, sequence)` tuples in FASTA order, `native`, the native record of the group as `(chain, sequence)` (empty for a draw built by hand), and `observed_temperature`, the `T=` of the header (`None` for a header without one; a header that contradicts the declaration is refused, so a number equals `temperature`). `sequences` returns a new mapping. |
 
 A converted structure renames chains that are not one letter or digit: author chain `TT`
 mapped to PDB chain `T` is chain `T` in the FASTA, and `source_chain("T")` returns `TT`.

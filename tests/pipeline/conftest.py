@@ -130,3 +130,9 @@ def _load(name):
 def support():
     """Stand-in native outputs for the handoff chain (`handoff_support.py`)."""
     return _load("handoff_support")
+
+
+@pytest.fixture(scope="session")
+def selection():
+    """LigandMPNN calls and stand-in native FASTA files for the selection tests."""
+    return _load("selection_support")
