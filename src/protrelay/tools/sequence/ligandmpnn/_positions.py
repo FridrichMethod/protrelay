@@ -7,6 +7,8 @@ native amino acid. A FASTA chain sequence lists the protein residues that have a
 file order, so position `k` of a chain is the `k`-th row of the numbering table that is a
 protein residue of that PDB chain. This module places each position on its PDB residue,
 derives the positions a call fixes and checks a draw against them. It reads no FASTA file.
+A chain is placed when a stated selector names one of its protein residues: the grammar fixes
+or frees every other designed chain as a whole, which needs no residue.
 
 The module has no dependency outside the package.
 """
@@ -98,6 +100,44 @@ def place(
             sites.append(Site(index, name, _source(row, name)))
         placed[chain] = tuple(sites)
     return placed
+
+
+#: The name and label of a position of a chain that is fixed whole without being placed.
+NOT_PLACED = "not placed"
+
+
+def locate(
+    numbering: Iterable[ResidueRecord],
+    chain_sequences: Iterable[tuple[str, str]],
+    designed: Iterable[str],
+    fixed: Iterable[str] = (),
+    redesigned: Iterable[str] = (),
+) -> FixedPositions:
+    """The positions of the `designed` chains that the native selectors do not release.
+
+    The selectors are read as `fixed_positions` reads them (`redesigned` wins when given), and
+    only the chains they need are placed on residues: a designed chain is placed when a selector
+    names it (the chain is the first character of a residue name), and `PositionError` says so
+    when it cannot be. Every other designed chain is decided by the grammar alone: with `fixed`
+    it has no fixed position, and with `redesigned` all of its positions are fixed. The latter
+    carry the name of their residue when the chain can be placed and the label `NOT_PLACED`
+    when it cannot (a residue without a CA atom).
+    """
+    rows = [row for row in numbering if row.kind == "protein"]
+    sequences = tuple(chain_sequences)
+    designed, fixed, redesigned = tuple(designed), tuple(fixed), tuple(redesigned)
+    named = {name[:1] for name in (redesigned or fixed)}
+    placed = place(rows, sequences, [chain for chain in designed if chain in named])
+    if redesigned:
+        for chain, sequence in sequences:
+            if chain not in designed or chain in named:
+                continue
+            try:
+                placed.update(place(rows, [(chain, sequence)]))
+            except PositionError:
+                sites = (Site(index, NOT_PLACED, NOT_PLACED) for index in range(len(sequence)))
+                placed[chain] = tuple(sites)
+    return fixed_positions(placed, designed, fixed, redesigned)
 
 
 def fixed_positions(
@@ -248,8 +288,7 @@ def mask_from_record(record: Any) -> Mask:
     conversion = record.conversion
     held: FixedPositions = ()
     if fixed or redesigned:
-        placed = place(conversion.numbering, conversion.chain_sequences, designed)
-        held = fixed_positions(placed, designed, fixed, redesigned)
+        held = locate(conversion.numbering, conversion.chain_sequences, designed, fixed, redesigned)
     return Mask(
         tuple(conversion.fasta_chain_order), tuple(conversion.chain_sequences), designed, held
     )
@@ -275,12 +314,11 @@ def mask_from_request(settings: Mapping[str, Any]) -> Mask | None:
         raise PositionError("The input structure changed after preparation")
     numbering, sequences = read_numbering(path, altloc=VENDOR_ALTLOC)
     designed = tuple(str(request["chains_to_design"]).split(","))
-    placed = place(numbering, sequences, designed)
     return Mask(
         tuple(sorted(chain for chain, _ in sequences)),
         tuple(sorted(sequences)),
         designed,
-        fixed_positions(placed, designed, fixed, redesigned),
+        locate(numbering, sequences, designed, fixed, redesigned),
     )
 
 

@@ -421,11 +421,12 @@ the readers of [Handoff conversion libraries](#handoff-conversion-libraries):
 - A draw may change only the residues the request released for design. The native
   grammar designs a residue of a designed PDB chain unless `fixed_residues` lists it, or,
   with `redesigned_residues`, only when that list names it. The view places every
-  position of a chain on its residue (the `k`-th protein residue of the PDB chain in the
-  numbering table is position `k`, and the residues must spell the native sequence) and
-  refuses a draw that changes a position that is not released. The error names the chain,
-  the 1-based position, the residue (`B2, source AA:2` when the handed-over structure
-  names it otherwise) and the two amino acids. A call with a conversion record is placed
+  position of a chain a selector names on its residue (the `k`-th protein residue of the PDB
+  chain in the numbering table is position `k`, and the residues must spell the native
+  sequence) and refuses a draw that changes a position that is not released. The error
+  names the chain, the 1-based position, the residue (`B2, source AA:2` when the
+  handed-over structure names it otherwise) and the two amino acids. A call with a
+  conversion record is placed
   from the record's numbering table and applied selectors (the caller's fixed residues,
   the `added_fixed_residues` of a label chain that shares its author chain, and the
   redesigned residues). A PDB call has no record: `collect` reads the input PDB when the
@@ -470,11 +471,16 @@ LigandMPNN reads, so the consumer tells the two apart by comparing the native re
 `read_numbering(pdb, altloc="prody")`.
 
 A protein residue without a CA atom, or with a CA atom of occupancy 0 (or one on an alternate
-location ProDy does not keep), is not in a FASTA sequence, so a call that fixes or redesigns
-residues of a designed chain that has one cannot be placed: an mmCIF call is refused by
-`prepare` and a PDB call by `collect`. Only the designed chains are placed: a chain that is
-not designed is compared whole against the native record, so such a residue there does not
-affect the call.
+location ProDy does not keep), is not in a FASTA sequence, so a chain that has one cannot be
+placed on residues. Only the chains the stated selectors need are placed. A designed chain
+that a selector names (the chain is the first character of its residue names) is placed, and a
+call that cannot place it is refused: an mmCIF call by `prepare` and a PDB call by `collect`.
+Any other designed chain is decided by the selector grammar without residues: under
+`fixed_residues` it has no fixed position, and under `redesigned_residues` all its positions
+are fixed, named by their residues when the chain can be placed and labeled `not placed`
+otherwise (the error of a draw that changes one reads `chain A position 1 (not placed)`). A
+chain that is not designed is compared whole against the native record, so such a residue
+there does not affect the call.
 
 | Object | Content |
 | --- | --- |

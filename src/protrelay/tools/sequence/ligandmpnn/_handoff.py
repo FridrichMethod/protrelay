@@ -32,7 +32,7 @@ import gemmi
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
 from protrelay.contracts.roles import OUTPUT_MODES
 
-from ._positions import place
+from ._positions import locate
 from ._structure import (
     ALTLOC_POLICIES,
     CHAIN_CHARACTERS,
@@ -801,7 +801,13 @@ def _convert(
         )
         if fixed_pdb or designed_pdb or added_pdb:
             try:
-                place(conversion.numbering, conversion.chain_sequences, pdb_chains)
+                locate(
+                    conversion.numbering,
+                    conversion.chain_sequences,
+                    pdb_chains,
+                    fixed_pdb + added_pdb,
+                    designed_pdb,
+                )
             except ValueError as error:
                 raise ValueError(
                     f"Residue selectors cannot be checked in the draws: {error}"
