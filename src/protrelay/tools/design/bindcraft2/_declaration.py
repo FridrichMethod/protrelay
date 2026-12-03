@@ -9,6 +9,16 @@ from protrelay.contracts.roles import (
     SettingField,
 )
 
+
+def overrides(seed, project_folder):
+    """The settings that the adapter sets itself before it writes the settings document out."""
+    return {"campaign_seed": seed, "project_folder": project_folder}
+
+
+# The keys of the document that preparation replaces, taken from the mapping it applies; a
+# non-finite number there is never written (the adapter's ``settings.update``).
+REPLACED = tuple(overrides(None, None))
+
 # The native settings object is a file or an inline document. The vendor opens three kinds of
 # its fields as structure files: each target (settings.py read_settings and
 # resolve_prepared_states), the binder scaffold (BinderSettings, resolved against the settings
@@ -34,6 +44,7 @@ DECLARATION = Declaration(
             finite=True,
             names=("core", "target", "modality", "mpnn_model"),
             mappings=("filters.*.params",),
+            replaced=REPLACED,
         ),
         FileSlot(
             "native.targets[].target_path",

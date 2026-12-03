@@ -221,16 +221,70 @@ def _holds_non_finite(content):
     return any(pattern in dump for pattern in _NON_FINITE_BYTES)
 
 
-def _json_finite(text):
+def _non_finite_floats(value):
+    """The NaNs and infinities inside ``value``, in the order of the parsed document."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                yield item
+        elif isinstance(item, dict):
+            stack.extend(reversed(list(item.values())))
+        elif isinstance(item, list):
+            stack.extend(reversed(item))
+
+
+def _named_refusal(text, content, replaced):
+    """Refuse the first non-finite number of ``text`` outside the ``replaced`` top-level keys.
+
+    ``content`` is the parsed text. The text is parsed again with hooks that name each such
+    number in the order of the text, and a number is skipped when it belongs to a replaced
+    key; the number of such numbers must then agree with the document, which a key that the
+    text repeats can upset, and the first one outside the keys is named from the document then.
+    """
+    named = []
+
+    def constant(name):
+        named.append(f"the number {name} is not a finite JSON number")
+        return json.loads(name)
+
+    def real(literal):
+        value = float(literal)
+        if not math.isfinite(value):
+            named.append(f"the number {literal} is out of range for a JSON float")
+        return value
+
+    json.loads(text, parse_constant=constant, parse_float=real)
+    owners = [key for key, value in content.items() for _ in _non_finite_floats(value)]
+    if len(owners) == len(named):
+        for key, message in zip(owners, named, strict=True):
+            if key not in replaced:
+                raise ValueError(message)
+        return
+    for key, value in content.items():
+        for number in _non_finite_floats(value) if key not in replaced else ():
+            name = "NaN" if math.isnan(number) else ("Infinity" if number > 0 else "-Infinity")
+            raise ValueError(f"the number {name} is not a finite JSON number")
+
+
+def _json_finite(text, replaced=()):
     """``json.loads(text)`` for text that holds no NaN, infinity or float beyond the range.
 
     The C scanner reads the text without a callback per number, and a refusal is found in the
     result; only a document that may hold one is read again with the hooks that raise the
-    ``ValueError`` naming the first such number in the text.
+    ``ValueError`` naming the first such number in the text. The top-level keys ``replaced`` are
+    not checked: the tool sets them itself before it writes the document out.
     """
     content = json.loads(text)
-    if _holds_non_finite(content):
+    checked = content
+    if replaced and isinstance(content, dict):
+        checked = {k: v for k, v in content.items() if k not in replaced}
+    if not _holds_non_finite(checked):
+        return content
+    if not replaced or not isinstance(content, dict):
         return json.loads(text, parse_constant=_constant, parse_float=_finite_float)
+    _named_refusal(text, content, replaced)
     return content
 
 
@@ -241,13 +295,14 @@ def _describe(content):
 
 
 @functools.lru_cache(maxsize=64)
-def _load_document(path, size, mtime_ns, parse, finite, shape):
+def _load_document(path, size, mtime_ns, parse, finite, shape, replaced=()):
     """``(sha256, content, error)`` of one settings document file; ``error`` is text or "".
 
     The text is decoded as UTF-8 and parsed as the adapter does (``json.load`` or
     ``yaml.safe_load`` of the text, so a byte-order mark or UTF-16 is no document of the JSON
-    rule), refuses a non-finite number when ``finite`` and a root that the adapter takes no
-    document with (``shape``: a mapping, or a mapping or a list).
+    rule), refuses a non-finite number when ``finite`` (outside the top-level keys ``replaced``)
+    and a root that the adapter takes no document with (``shape``: a mapping, or a mapping or a
+    list).
     """
     import yaml
 
@@ -259,7 +314,7 @@ def _load_document(path, size, mtime_ns, parse, finite, shape):
         if rule != "json":
             content = yaml.safe_load(text)
         elif finite:
-            content = _json_finite(text)
+            content = _json_finite(text, replaced)
         else:
             content = json.loads(text)
     except RecursionError:
@@ -491,11 +546,11 @@ def _is_artifact(value):
     )
 
 
-def _read_document(path, digest=None, parse=None, *, finite=False, shape="mapping"):
+def _read_document(path, digest=None, parse=None, *, finite=False, shape="mapping", replaced=()):
     """``(content, reason, detail)`` of a settings document file.
 
-    ``parse``, ``finite`` and ``shape`` are the rules of the adapter that reads the file
-    (``FileSlot.parse``, ``finite`` and ``shape``). The reason
+    ``parse``, ``finite``, ``shape`` and ``replaced`` are the rules of the adapter that reads the
+    file (``FileSlot.parse``, ``finite``, ``shape`` and ``replaced``). The reason
     is set when the document is not read: the host does not hold the file (``absent``), holds
     it with other bytes than the declared digest (``digest_differs``), the file exceeds
     ``MAX_DOCUMENT_BYTES`` (``too_large``) or its bytes are no document of that rule
@@ -509,7 +564,7 @@ def _read_document(path, digest=None, parse=None, *, finite=False, shape="mappin
         if stat.st_size > MAX_DOCUMENT_BYTES:
             return None, "too_large", ""
         found, content, error = _load_document(
-            str(path.resolve()), stat.st_size, stat.st_mtime_ns, parse, finite, shape
+            str(path.resolve()), stat.st_size, stat.st_mtime_ns, parse, finite, shape, replaced
         )
     except (OSError, ValueError):
         return None, "absent", ""
@@ -546,7 +601,7 @@ def _document_files(tool, slot, base, scope, role, path, digest, declared, *, st
         )
         return rows, unread, reason
     content, reason, detail = _read_document(
-        path, digest, slot.parse, finite=slot.finite, shape=slot.shape
+        path, digest, slot.parse, finite=slot.finite, shape=slot.shape, replaced=slot.replaced
     )
     if reason and (strict or reason in REFUSED_REASONS):
         raise ValueError(

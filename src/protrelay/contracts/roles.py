@@ -145,7 +145,9 @@ class FileSlot:
     ``nullable`` marks an optional file field at which the tool reads a null or an empty string as
     no file: the slot then selects nothing there. ``mappings`` lists the fields of a document that
     the tool takes as a mapping whenever they are present (a null is no mapping): a value of
-    another type makes the tool fail when it builds its settings.
+    another type makes the tool fail when it builds its settings. ``replaced`` lists the top-level
+    keys of a ``finite`` document that the tool sets itself before it writes the document out, so
+    that the finite-number rule does not apply to what the document holds there.
     """
 
     field: str
@@ -162,6 +164,7 @@ class FileSlot:
     names: tuple[str, ...] = ()
     nullable: bool = False
     mappings: tuple[str, ...] = ()
+    replaced: tuple[str, ...] = ()
 
     def __post_init__(self):
         wildcard = _is_wildcard(self.field)
@@ -185,6 +188,11 @@ class FileSlot:
             raise ValueError(f"Only a document states fields of its own: {self.field!r}")
         for name in (*self.names, *self.mappings):
             _segments(name)
+        if self.replaced and not self.finite:
+            raise ValueError(f"Only a finite document replaces fields of its own: {self.field!r}")
+        for name in self.replaced:
+            if len(_segments(name)) != 1 or _is_wildcard(name):
+                raise ValueError(f"A replaced field is a plain top-level key: {name!r}")
         if self.nullable and not self.optional:
             raise ValueError(f"Only an optional slot reads a null as no file: {self.field!r}")
 

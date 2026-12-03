@@ -368,6 +368,117 @@ def test_a_finite_document_is_parsed_without_a_callback_per_number(tmp_path, mon
     assert calls == [[], ["parse_constant", "parse_float"]]
 
 
+# BindCraft2 sets campaign_seed and project_folder itself before it writes the settings out, so
+# a non-finite number that the document holds there is replaced, never written. Every other key
+# is written, and a non-finite number there is refused as unparseable.
+RUNTIME = {
+    "source_dir": "/site/source",
+    "source_sha": "a" * 40,
+    "af_params_dir": "/site/af",
+    "mpnn_checkpoint": "/site/mpnn",
+    "asset_inventory": {},
+}
+LITERALS = ("NaN", "Infinity", "-Infinity", "1e999", "-1e999")
+
+
+def prepared(path, root):
+    """The settings that BindCraft2 preparation writes for the document ``path``."""
+    from protrelay.tools import adapter
+
+    work = root / f"work-{len(list(root.glob('work-*')))}"
+    spec = {"native": str(path), "member_id": "m", "seed": 7, "runtime": RUNTIME}
+    adapter("bindcraft2").prepare(spec, work)
+    return json.loads((work / "settings.json").read_text())
+
+
+def native_text(target, *, top="", entry=""):
+    """A BindCraft2 settings text; ``top`` and ``entry`` are extra members as JSON text."""
+    return f'{{"max_trajectories": 1, "targets": [{{"target_path": "{target}"{entry}}}]{top}}}'
+
+
+@pytest.mark.parametrize("literal", LITERALS)
+def test_a_non_finite_number_in_a_key_the_adapter_overwrites_is_accepted(bindcraft, literal):
+    from protrelay.tools.design.bindcraft2._declaration import REPLACED
+
+    root, target, _, write, shard = bindcraft
+    for key in REPLACED:
+        path = write(native_text(target, top=f', "{key}": {literal}'), f"{key}.json")
+        agree(outcomes(shard(path), root), accepted=True)
+        assert not isinstance(prepared(path, root)[key], float)
+
+
+def test_the_declared_overwritten_keys_are_the_keys_that_preparation_replaces(bindcraft):
+    from protrelay.tools.design.bindcraft2._declaration import REPLACED
+
+    root, target, _, write, _ = bindcraft
+    document = {"max_trajectories": 1, "note": "n", "targets": [{"target_path": str(target)}]}
+    document.update({key: "sentinel" for key in REPLACED})
+    written = prepared(write(document, "all.json"), root)
+    changed = {k for k in {*written, *document} if written.get(k) != document.get(k)}
+    assert set(REPLACED) <= changed <= {*REPLACED, "targets"}
+
+
+@pytest.mark.parametrize("literal", LITERALS)
+def test_a_non_finite_number_in_a_key_the_adapter_writes_is_refused(bindcraft, literal):
+    root, target, _, write, shard = bindcraft
+    for text in (
+        native_text(target, top=f', "x": {literal}'),
+        native_text(target, entry=f', "name": [{literal}]'),
+    ):
+        found = outcomes(shard(write(text, "written.json")), root)
+        agree(found, accepted=False)
+        assert all("unparseable" in message and literal in message for message in found.values())
+
+
+def test_the_refusal_names_the_first_number_outside_the_overwritten_keys(bindcraft):
+    root, target, _, write, shard = bindcraft
+    cases = {
+        ', "campaign_seed": NaN, "x": 1e999': "the number 1e999 is out of range",
+        ', "x": NaN, "campaign_seed": Infinity': "the number NaN is not a finite",
+        ', "project_folder": [Infinity], "campaign_seed": 1e999, "y": -Infinity': (
+            "the number -Infinity is not a finite"
+        ),
+        ', "campaign_seed": 1e999, "x": {"campaign_seed": -1e999}': (
+            "the number -1e999 is out of range"
+        ),
+    }
+    for top, expected in cases.items():
+        found = outcomes(shard(write(native_text(target, top=top), "mixed.json")), root)
+        agree(found, accepted=False)
+        assert all(expected in message for message in found.values()), (top, found)
+
+
+def test_a_repeated_key_is_judged_by_the_value_the_adapter_keeps(bindcraft):
+    """The adapter reads a repeated key as its last value, so a discarded number is not written."""
+    root, target, _, write, shard = bindcraft
+    kept = write(native_text(target, top=', "x": NaN, "x": 1.5'), "kept.json")
+    assert adapter_reads_json(kept, root)
+    agree(outcomes(shard(kept), root), accepted=True)
+    # A discarded number that shares the text with a number that is written: the written one is named.
+    mixed = native_text(target, top=', "campaign_seed": NaN, "campaign_seed": 3, "x": -Infinity')
+    found = outcomes(shard(write(mixed, "mixed2.json")), root)
+    agree(found, accepted=False)
+    assert all("the number -Infinity is not a finite" in text for text in found.values()), found
+    again = native_text(
+        target, top=', "campaign_seed": NaN, "campaign_seed": 3, "y": 1e999, "y": 2'
+    )
+    agree(outcomes(shard(write(again, "again.json")), root), accepted=True)
+    both = native_text(target, top=', "campaign_seed": 1e999, "campaign_seed": 2, "x": NaN')
+    found = outcomes(shard(write(both, "both.json")), root)
+    agree(found, accepted=False)
+    assert all("the number NaN is not a finite" in text for text in found.values()), found
+
+
+def test_a_non_finite_number_in_an_inline_document_stays_refused(bindcraft):
+    root, target, _, _, _ = bindcraft
+    for key in ("campaign_seed", "project_folder"):
+        native = {"max_trajectories": 1, "targets": [{"target_path": str(target)}]}
+        native[key] = float("nan")
+        spec = {"native": native, "member_id": "m", "seed": 1}
+        document = shard_of("bindcraft2", spec, [declared("target", target)])
+        agree(outcomes(document, root), accepted=False)
+
+
 def test_a_pxdesign_document_may_be_an_array_but_not_a_scalar(tmp_path):
     def shard(data):
         path = tmp_path / "px.json"

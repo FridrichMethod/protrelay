@@ -7,6 +7,7 @@ import re
 import gemmi
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, identity
+from ._declaration import overrides
 from .._products import (
     chains,
     document,
@@ -60,7 +61,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     rt = spec["runtime"]
     workdir = workspace(workdir)
     native, receipt = workdir / "native", workdir / "receipt.json"
-    settings.update(campaign_seed=seed, project_folder=str(native), targets=targets)
+    settings.update(overrides(seed, str(native)), targets=targets)
     args = [
         "--source",
         rt["source_dir"],

@@ -105,7 +105,12 @@ for them `NaN`, `Infinity` and a number beyond the float range (`FileSlot.finite
 unparseable as at the adapter; the BioEmu2 contract is read and not written out, and YAML takes
 `.nan`. The JSON text is read by the C scanner of `json.loads` with no callback per number, the
 parsed document is checked for a NaN or an infinity in one C-speed pass, and only a document that
-holds one is read again with the hooks that name the first such number in the text. The
+holds one is read again with the hooks that name the first such number in the text. The rule
+skips the top-level keys that the adapter sets itself before it writes the document out
+(`FileSlot.replaced`: `campaign_seed` and `project_folder` of BindCraft2, taken from the mapping
+that `prepare` applies), so a `NaN` there is accepted, and a key that the text repeats is judged
+by the last value, which the adapter keeps; a non-finite number at any other key is refused, in
+a document file only (an inline document is canonical JSON and carries no such number). The
 authoritative set of files is what the adapter reads: the nested slots of its declaration,
 `native.targets[].target_path`, `native.binder_scaffold` and the `scaffold` parameter of each
 filter (`native.filters.*.params.scaffold`) of BindCraft2, `native.entities[].file.path` of BoltzGen (a

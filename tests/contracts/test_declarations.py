@@ -250,6 +250,8 @@ def test_a_document_slot_states_names_by_field_path():
 # takes as a mapping whenever they are present.
 NULLABLE = {"bindcraft2": ("native.binder_scaffold", "native.filters.*.params.scaffold")}
 MAPPINGS = {"bindcraft2": {"native": ("filters.*.params",)}}
+# The top-level keys of a finite document that the adapter sets itself before it writes it out.
+REPLACED = {"bindcraft2": {"native": ("campaign_seed", "project_folder")}}
 
 
 @pytest.mark.parametrize("package", packages())
@@ -259,6 +261,8 @@ def test_each_declaration_states_which_values_are_no_file_and_which_fields_are_m
     assert tuple(s.field for s in slots if s.nullable) == NULLABLE.get(package, ())
     observed = {s.field: s.mappings for s in slots if s.mappings}
     assert observed == MAPPINGS.get(package, {})
+    replaced = {s.field: s.replaced for s in slots if s.replaced}
+    assert replaced == REPLACED.get(package, {})
 
 
 def test_a_nullable_slot_selects_no_null_and_no_empty_string():
@@ -275,6 +279,20 @@ def test_a_nullable_slot_selects_no_null_and_no_empty_string():
         FileSlot("a", "structure", nullable=True)
     plain = FileSlot("a.f[].p", "structure", (), "many", optional=True)
     assert [v for _, v in plain.locate(spec)] == [None, "", "x.pdb", 0]
+
+
+def test_a_replaced_field_is_a_top_level_key_of_a_finite_document():
+    from protrelay.contracts.roles import FileSlot
+
+    slot = FileSlot("doc", "document", parse="json", finite=True, replaced=("seed",))
+    assert slot.replaced == ("seed",)
+    for bad in ("a.b", "a.*", "a[]", "a b"):
+        with pytest.raises(ValueError, match="top-level key|Invalid"):
+            FileSlot("doc", "document", parse="json", finite=True, replaced=(bad,))
+    with pytest.raises(ValueError, match="finite document"):
+        FileSlot("doc", "document", parse="json", replaced=("seed",))
+    with pytest.raises(ValueError, match="fields of its own"):
+        FileSlot("doc", "structure", replaced=("seed",))
 
 
 def test_a_document_slot_states_the_fields_that_must_be_mappings():
