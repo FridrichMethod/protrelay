@@ -3,6 +3,7 @@
 import functools
 import hashlib
 import json
+import math
 import re
 from pathlib import Path
 from typing import NamedTuple
@@ -155,20 +156,53 @@ def _check_inline_paths(value, by_path, where):
         )
 
 
+def _constant(name):
+    raise ValueError(f"the number {name} is not a finite JSON number")
+
+
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"the number {text} is out of range for a JSON float")
+    return value
+
+
+def _describe(content):
+    if isinstance(content, dict):
+        return "a mapping"
+    return "a list" if isinstance(content, list) else "a scalar or null"
+
+
 @functools.lru_cache(maxsize=64)
-def _load_document(path, size, mtime_ns, parse):
-    """``(sha256, content, error)`` of one settings document file; ``error`` is text or ""."""
+def _load_document(path, size, mtime_ns, parse, finite, shape):
+    """``(sha256, content, error)`` of one settings document file; ``error`` is text or "".
+
+    The text is decoded as UTF-8 and parsed as the adapter does (``json.load`` or
+    ``yaml.safe_load`` of the text, so a byte-order mark or UTF-16 is no document of the JSON
+    rule), refuses a non-finite number when ``finite`` and a root that the adapter takes no
+    document with (``shape``: a mapping, or a mapping or a list).
+    """
     import yaml
 
     data = Path(path).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     rule = parse or ("json" if Path(path).suffix.lower() == ".json" else "yaml")
     try:
-        return digest, (json.loads(data) if rule == "json" else yaml.safe_load(data)), ""
+        text = data.decode("utf-8")
+        if rule != "json":
+            content = yaml.safe_load(text)
+        elif finite:
+            content = json.loads(text, parse_constant=_constant, parse_float=_finite_float)
+        else:
+            content = json.loads(text)
     except RecursionError:
         return digest, None, "nesting too deep"
     except (ValueError, yaml.YAMLError) as error:
         return digest, None, (str(error).splitlines() or [type(error).__name__])[0]
+    if not isinstance(content, (dict, list) if shape == "container" else dict):
+        taken = "a mapping or a list" if shape == "container" else "a mapping"
+        return digest, None, f"the document is {_describe(content)}, not {taken}"
+    return digest, content, ""
 
 
 def _real(text):
@@ -371,10 +405,11 @@ def _is_artifact(value):
     )
 
 
-def _read_document(path, digest=None, parse=None):
+def _read_document(path, digest=None, parse=None, *, finite=False, shape="mapping"):
     """``(content, reason, detail)`` of a settings document file.
 
-    ``parse`` is the rule of the adapter that reads the file (``FileSlot.parse``). The reason
+    ``parse``, ``finite`` and ``shape`` are the rules of the adapter that reads the file
+    (``FileSlot.parse``, ``finite`` and ``shape``). The reason
     is set when the document is not read: the host does not hold the file (``absent``), holds
     it with other bytes than the declared digest (``digest_differs``), the file exceeds
     ``MAX_DOCUMENT_BYTES`` (``too_large``) or its bytes are no document of that rule
@@ -388,7 +423,7 @@ def _read_document(path, digest=None, parse=None):
         if stat.st_size > MAX_DOCUMENT_BYTES:
             return None, "too_large", ""
         found, content, error = _load_document(
-            str(path.resolve()), stat.st_size, stat.st_mtime_ns, parse
+            str(path.resolve()), stat.st_size, stat.st_mtime_ns, parse, finite, shape
         )
     except (OSError, ValueError):
         return None, "absent", ""
@@ -423,7 +458,9 @@ def _document_files(tool, slot, base, scope, role, path, digest, declared, *, st
             strict=strict,
         )
         return rows, unread, reason
-    content, reason, detail = _read_document(path, digest, slot.parse)
+    content, reason, detail = _read_document(
+        path, digest, slot.parse, finite=slot.finite, shape=slot.shape
+    )
     if reason and (strict or reason in REFUSED_REASONS):
         raise ValueError(
             f"Document {role!r} at {where} cannot be inspected: {reason}"

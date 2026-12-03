@@ -15,7 +15,15 @@ DECLARATION = Declaration(
     # The native specification is a list of tasks; a task names its target structure at
     # condition.structure_file.
     inputs=(
-        FileSlot("native", "document", (".json",), inline=True, parse="json"),
+        FileSlot(
+            "native",
+            "document",
+            (".json",),
+            inline=True,
+            parse="json",
+            finite=True,
+            shape="container",
+        ),
         FileSlot(
             "native[].condition.structure_file",
             "structure",

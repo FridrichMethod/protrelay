@@ -87,6 +87,13 @@ A settings document bound to a file names its files by its own bytes. A host tha
 the file with its declared `sha256` reads it as the adapter does (`FileSlot.parse`: JSON for
 BindCraft2, PXDesign, RFD4 and BioEmu2, whatever the suffix, and YAML for BoltzGen), at most
 `protocol.MAX_DOCUMENT_BYTES` (32 MiB; an RFD4 contract takes about 2 KB per residue). The
+bytes are decoded as UTF-8 text, as the adapters read them, so a byte-order mark or UTF-16 is no
+JSON document (YAML text skips a leading byte-order mark, as `yaml.safe_load` does), and the
+root must be what the adapter takes: a mapping, or for PXDesign a mapping or a list.
+BindCraft2, PXDesign and RFD4 write the document out again as JSON with `allow_nan=False`, so
+for them `NaN`, `Infinity` and a number beyond the float range (`FileSlot.finite`) are as
+unparseable as at the adapter; the BioEmu2 contract is read and not written out, and YAML takes
+`.nan`. The
 authoritative set of files is what the adapter reads: the nested slots of its declaration,
 `native.targets[].target_path`, `native.binder_scaffold` and the `scaffold` parameter of each
 filter (`native.filters.*.params.scaffold`) of BindCraft2, `native.entities[].file.path` of BoltzGen (a

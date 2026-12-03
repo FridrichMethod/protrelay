@@ -166,6 +166,35 @@ def test_every_document_slot_names_how_its_adapter_parses_it(package):
     assert observed == PARSE.get(package, {})
 
 
+# The documents an adapter writes out again as JSON with allow_nan=False (``finite``) and the
+# roots it takes beyond the default mapping (``shape``).
+READ_RULES = {
+    "bindcraft2": {"native": (True, "mapping")},
+    "pxdesign": {"native": (True, "container")},
+    "rfd4": {"source_spec": (True, "mapping"), "contract": (True, "mapping")},
+}
+
+
+@pytest.mark.parametrize("package", packages())
+def test_each_declaration_states_how_its_documents_are_read(package):
+    (label,) = [k for k, v in tools.TOOLS.items() if v.endswith("." + package)][:1]
+    observed = {
+        s.field.removeprefix("members[]."): (s.finite, s.shape)
+        for s in tools.declaration(label).inputs
+        if s.kind == "document" and (s.finite, s.shape) != (False, "mapping")
+    }
+    assert observed == READ_RULES.get(package, {})
+
+
+def test_a_read_rule_belongs_to_a_json_document():
+    from protrelay.contracts.roles import FileSlot
+
+    with pytest.raises(ValueError, match="finite-number"):
+        FileSlot("a", "document", parse="yaml", finite=True)
+    with pytest.raises(ValueError, match="shape"):
+        FileSlot("a", "document", parse="json", shape="scalar")
+
+
 def test_only_a_document_slot_is_parsed():
     from protrelay.contracts.roles import FileSlot
 

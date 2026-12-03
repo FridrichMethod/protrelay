@@ -18,7 +18,7 @@ from protrelay.contracts.roles import (
 DECLARATION = Declaration(
     "bindcraft2",
     inputs=(
-        FileSlot("native", "document", (".json",), inline=True, parse="json"),
+        FileSlot("native", "document", (".json",), inline=True, parse="json", finite=True),
         FileSlot(
             "native.targets[].target_path",
             "structure",

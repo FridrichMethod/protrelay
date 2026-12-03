@@ -220,6 +220,124 @@ def test_a_document_the_host_cannot_read_is_still_declared_only(bindcraft):
     assert "absent" in found["worker"]
 
 
+# What each adapter reads a document with: text mode, so a byte-order mark or another encoding
+# is no document; json.load for BindCraft2, PXDesign, RFD4 and BioEmu2, yaml.safe_load for
+# BoltzGen. BindCraft2, PXDesign and RFD4 write the document out again with allow_nan=False.
+REFUSED_JSON = {
+    "bom": b'\xef\xbb\xbf{"max_trajectories": 1}',
+    "utf16": '{"max_trajectories": 1}'.encode("utf-16"),
+    "scalar": b"1",
+    "null": b"null",
+    "array": b"[1]",
+    "nan": b'{"max_trajectories": 1, "x": NaN}',
+    "infinity": b'{"max_trajectories": 1, "x": [-Infinity]}',
+    "overflow": b'{"max_trajectories": 1, "x": 1e999}',
+}
+
+
+def adapter_reads_json(path, scratch):
+    """Whether BindCraft2 preparation reads ``path`` and writes its settings out again."""
+    from protrelay.tools.design._products import document, write_json
+
+    try:
+        write_json(scratch / "settings.json", dict(document(path)))
+    except (ValueError, TypeError):
+        return False
+    finally:
+        (scratch / "settings.json").unlink(missing_ok=True)
+    return True
+
+
+@pytest.mark.parametrize("name", sorted(REFUSED_JSON))
+def test_a_json_document_the_adapter_cannot_read_is_unparseable_in_every_entry(bindcraft, name):
+    root, _, _, _, shard = bindcraft
+    path = root / f"{name}.json"
+    path.write_bytes(REFUSED_JSON[name])
+    assert not adapter_reads_json(path, root)
+    found = outcomes(shard(path, bound=False), root)
+    agree(found, accepted=False)
+    assert all("unparseable" in text and "'native'" in text for text in found.values()), found
+    with pytest.raises(ValueError, match="unparseable"):
+        input_evidence(shard(path, bound=False))
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b'{"max_trajectories": 1}', b'{"max_trajectories": 1, "x": 1e308, "y": [-1.5e-300]}'],
+)
+def test_a_json_document_the_adapter_reads_is_accepted_in_every_entry(bindcraft, data):
+    root, _, _, _, shard = bindcraft
+    path = root / "ok.json"
+    path.write_bytes(data)
+    assert adapter_reads_json(path, root)
+    agree(outcomes(shard(path, bound=False), root), accepted=True)
+
+
+def test_a_pxdesign_document_may_be_an_array_but_not_a_scalar(tmp_path):
+    def shard(data):
+        path = tmp_path / "px.json"
+        path.write_bytes(data)
+        spec = {"native": {"$artifact": "native"}, "member_id": "m", "seed": 1}
+        return shard_of("pxdesign", spec, [declared("native", path)])
+
+    agree(outcomes(shard(b'[{"name": "t"}]'), tmp_path), accepted=True)
+    agree(outcomes(shard(b'{"name": "t"}'), tmp_path), accepted=True)
+    for data in (b"1", b'"text"', b"null", b'[{"name": NaN}]', b"\xef\xbb\xbf[]"):
+        found = outcomes(shard(data), tmp_path)
+        agree(found, accepted=False)
+        assert all("unparseable" in text for text in found.values()), (data, found)
+
+
+def test_a_bioemu2_contract_is_read_as_the_adapter_reads_it(tmp_path):
+    """The contract is not written out again, so a non-finite number is not refused."""
+    msa, reference = tmp_path / "a.a3m", tmp_path / "ref.pdb"
+    msa.write_text(">A\nAGT\n")
+    reference.write_text(ATOM)
+
+    def shard(data):
+        contract = tmp_path / "contract.json"
+        contract.write_bytes(data)
+        spec = {
+            "msa": {"A": {"$artifact": "msa"}},
+            "chemistry_contract": {"$artifact": "contract"},
+            "reference_structure": {"$artifact": "reference"},
+        }
+        inputs = [
+            declared("msa", msa),
+            declared("contract", contract),
+            declared("reference", reference),
+        ]
+        return shard_of("bioemu2", spec, inputs)
+
+    def refusals(data):
+        found = outcomes(shard(data), tmp_path)
+        found.pop("preflight")
+        return found
+
+    agree(refusals(b'{"atom_order": [1], "x": NaN}'), accepted=True)
+    for data in (b"1", b"[]", b'\xef\xbb\xbf{"atom_order": []}', '{"a": 1}'.encode("utf-16")):
+        found = refusals(data)
+        agree(found, accepted=False)
+        assert all("unparseable" in text for text in found.values()), (data, found)
+
+
+def test_a_boltzgen_document_is_read_as_yaml_text(tmp_path):
+    def shard(data):
+        path = tmp_path / "design.yaml"
+        path.write_bytes(data)
+        spec = {"native": {"$artifact": "design"}, "member_id": "m", "seed": 1}
+        return shard_of("boltzgen", spec, [declared("design", path)])
+
+    entities = b"entities:\n  - protein: {id: A, sequence: AGT}\n"
+    # yaml.safe_load of the text skips a leading byte-order mark, and .nan is a float there.
+    agree(outcomes(shard(b"\xef\xbb\xbf" + entities), tmp_path), accepted=True)
+    agree(outcomes(shard(entities + b"x: .nan\n"), tmp_path), accepted=True)
+    for data in (b"1", b"", b"- a\n- b\n", entities.decode().encode("utf-16"), b"a: [unclosed"):
+        found = outcomes(shard(data), tmp_path)
+        agree(found, accepted=False)
+        assert all("unparseable" in text for text in found.values()), (data, found)
+
+
 # -- What a document names but no adapter field reads ------------------------------------------
 
 
