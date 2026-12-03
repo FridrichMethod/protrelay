@@ -281,7 +281,8 @@ class FileSlot:
 
         A ``nullable`` slot selects no null and no empty string. With ``once`` a list or mapping
         that several places of a parsed document share (YAML aliases) is walked, and its files
-        reported, at the first place that reaches it, so the work is linear in the document.
+        reported, at the first place that reaches it, so the work is linear in the number of
+        distinct nodes of the document and not in the places that name them.
         """
         found: list[tuple[tuple, Any]] = []
         seen: set | None = set() if once else None
@@ -329,7 +330,7 @@ class FileSlot:
         return found
 
     def unmapped(self, content: Any) -> list[tuple[tuple, Any]]:
-        """Return ``(path, value)`` for every field of ``mappings`` that is present and no mapping."""
+        """Return ``(path, value)`` for each field of ``mappings`` present as a non-mapping."""
         found: list[tuple[tuple, Any]] = []
 
         def collect(path, value):

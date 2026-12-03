@@ -173,20 +173,21 @@ def _check_document(slot, content, base, scope=""):
     only a bare name is a name. ``slot.mappings`` are the fields that the tool takes as a mapping
     whenever they are present. ``base`` is the place of the document in ``scope``, for the message.
     """
+    lead = f"{scope} " if scope else ""
     for path, value in slot.unmapped(content):
         where = _render((*base, *path))
         raise ValueError(
-            f"{scope + ' ' if scope else ''}{where} is {_clip(repr(value), 60)}, not a mapping: the "
-            "tool reads it as a mapping of parameters and raises a TypeError when it builds its "
-            "settings; omit the key or give a mapping"
+            f"{lead}{where} is {_clip(repr(value), 60)}, not a mapping: the tool reads it as a "
+            "mapping of parameters and raises a TypeError when it builds its settings; omit the "
+            "key or give a mapping"
         )
     named = slot.named(content)
     for path, name in named:
         if "/" in name or "\\" in name:
             where = _render((*base, *path))
             raise ValueError(
-                f"{scope + ' ' if scope else ''}{where} names {name!r}, a path: the tool builds the path of a file of its "
-                "own installation from this field, so a path would make it read the file it "
+                f"{lead}{where} names {name!r}, a path: the tool builds the path of a file of "
+                "its own installation from this field, so a path would make it read the file it "
                 "spells, which no declared input binds; give the bare name of a file the tool "
                 "ships (no '/' or '\\')"
             )
@@ -534,14 +535,14 @@ def _named_files(
     adapter's nested file slots select: a path string must equal a declared input
     (``digest`` is None), an ``{role, path, sha256}`` mapping states the digest of its file, which
     is ``digest``, and names ``role`` when its path is a declared input (else ``role`` is None; a
-    stated digest that differs from the declared one is refused), and any other value is refused. A file of a slot that includes a
-    specification (``FileSlot.include``) is read when ``follow`` and the file it names comes
-    next in ``named``. ``unread``
-    lists ``(path, text)`` for every other string that has the form of a file path or equals a
-    declared input. The adapter does not read those fields, so they are evidence of what the
-    document says, never a refusal. ``show`` renders a path inside the document for an error
-    message; ``strict`` refuses an included specification that this host cannot read. A path in
-    ``names`` is a field the tool reads as a name (``FileSlot.names``), so it is not listed.
+    stated digest that differs from the declared one is refused), and any other value is refused.
+    A file of a slot that includes a specification (``FileSlot.include``) is read when ``follow``
+    and the file it names comes next in ``named``. ``unread`` lists ``(path, text)`` for every
+    other string that has the form of a file path or equals a declared input. The adapter does
+    not read those fields, so they are evidence of what the document says, never a refusal.
+    ``show`` renders a path inside the document for an error message; ``strict`` refuses an
+    included specification that this host cannot read. A path in ``names`` is a field the tool
+    reads as a name (``FileSlot.names``), so it is not listed.
     """
     found = {}
 
