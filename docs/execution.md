@@ -120,7 +120,9 @@ published members. Native preparation and new processes use fresh directories.
 Each result records the tool disposition, artifacts and available native
 provenance. The worker atomically publishes member records and the final
 `<output_dir>/<attempt>/results.json`. Reentry to the same attempt verifies
-the immutable request and published artifacts before reuse.
+the immutable request and published artifacts before reuse. The worker reads the frozen
+request, the member records and the prepared invocations of an attempt with the strict
+wire parser: a member written twice in one of them is a `WireError`, never its last value.
 
 ## Alignment of protocol, binding and prepared request
 
@@ -309,7 +311,11 @@ collectors=...)`. A pass groups due status checks by site, reconciles verified
 terminal returns, then assigns newly available capacity. Supply a collector
 callback per remote site that retrieves the complete declared return.
 LocalBackend has a built-in collector. A failed transfer retains its owner and
-the pass returns the token and error alongside the other new assignments.
+the pass returns the token and error alongside the other new assignments. The local
+collector, the Kit collector and the ledger read a return, a launch receipt, a worker
+lifecycle or a stored document with the same strict parser, so bytes that repeat a member
+(`"state": "failed"` followed by `"state": "complete"`, say) are refused by every backend and
+the attempt keeps its owner.
 `campaign.population(shard_id)` returns the original denominator, unique
 admitted member records in their frozen order and outstanding IDs.
 

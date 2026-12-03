@@ -417,30 +417,41 @@ class _Duplicate(Exception):
     pass
 
 
+def parse(data: str | bytes, name: str = "document") -> Any:
+    """Parse JSON text strictly, without checking a kind: a duplicate member is an error.
+
+    Every reader of raw wire bytes goes through this parser, so a member written twice never
+    resolves to its last value. Whatever the parser cannot read is a ``WireError`` named
+    ``name`` at ``<document>``: bytes that are not Unicode text, nesting beyond the parser's
+    recursion limit and an integer with more digits than Python converts. A ``NaN``,
+    ``Infinity`` or ``-Infinity`` literal parses to the float, because archived writers
+    emitted them. Use it for a document that has no kind (a launch receipt, a prepared
+    invocation) and ``loads`` for one that has.
+    """
+    try:
+        return json.loads(data, object_pairs_hook=_no_duplicates)
+    except _Duplicate as exc:
+        raise WireError(name, None, str(exc.args[0]), "duplicate member") from None
+    except json.JSONDecodeError as exc:
+        raise WireError(name, None, "<document>", f"not JSON: {exc.msg}") from None
+    except UnicodeDecodeError as exc:
+        raise WireError(
+            name, None, "<document>", f"not JSON: undecodable bytes ({exc.reason})"
+        ) from None
+    except RecursionError:
+        raise WireError(name, None, "<document>", "not JSON: nested too deeply") from None
+    except ValueError as exc:  # an integer with more digits than int() converts
+        raise WireError(name, None, "<document>", f"not JSON: {exc}") from None
+
+
 def loads(data: str | bytes, kind: str, *, refusal: str | None = None) -> dict:
     """Parse JSON text strictly and validate it as ``kind``; a duplicate member is an error.
 
-    Whatever the parser cannot read is a ``WireError`` of ``kind`` at ``<document>``: bytes
-    that are not Unicode text, nesting beyond the parser's recursion limit and an integer
-    with more digits than Python converts. A ``NaN``, ``Infinity`` or ``-Infinity`` literal
-    parses to the float, because archived writers emitted them; only the members declared
-    ``number`` must be finite, so free-form members (metadata, parameters, protocol) stay
-    readable.
+    ``parse`` reads the text, so what it cannot read is a ``WireError`` of ``kind`` at
+    ``<document>``. Only the members declared ``number`` must be finite, so free-form members
+    (metadata, parameters, protocol) stay readable.
     """
-    try:
-        document = json.loads(data, object_pairs_hook=_no_duplicates)
-    except _Duplicate as exc:
-        raise WireError(kind, None, str(exc.args[0]), "duplicate member") from None
-    except json.JSONDecodeError as exc:
-        raise WireError(kind, None, "<document>", f"not JSON: {exc.msg}") from None
-    except UnicodeDecodeError as exc:
-        raise WireError(
-            kind, None, "<document>", f"not JSON: undecodable bytes ({exc.reason})"
-        ) from None
-    except RecursionError:
-        raise WireError(kind, None, "<document>", "not JSON: nested too deeply") from None
-    except ValueError as exc:  # an integer with more digits than int() converts
-        raise WireError(kind, None, "<document>", f"not JSON: {exc}") from None
+    document = parse(data, kind)
     check(document, kind, refusal=refusal)
     return document
 

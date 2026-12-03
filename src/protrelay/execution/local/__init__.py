@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import fcntl
-import json
 import math
 import socket
 import subprocess
@@ -13,7 +12,7 @@ from typing import Literal
 
 from protrelay.contracts.attempts import Assignment, Observation
 from ..worker import partial_return, write_json
-from protrelay.contracts import identity
+from protrelay.contracts import identity, wire
 
 
 LaunchState = Literal["intent", "submitted", "not_submitted"]
@@ -111,7 +110,7 @@ class LocalBackend:
         receipt = self.state / assignment.token / "submission.json"
         if not receipt.is_file():
             return Observation("unknown", check_after=1)
-        saved = json.loads(receipt.read_text())
+        saved = wire.parse(receipt.read_text(), "launch receipt")
         if saved["host"] != socket.gethostname():
             return Observation("unknown", check_after=5)
         if saved["state"] == "not_submitted":
@@ -123,7 +122,9 @@ class LocalBackend:
         if child is not None and child.poll() is not None:
             self.children.pop(assignment.token, None)
         lifecycle = receipt.with_name("worker.json")
-        worker = json.loads(lifecycle.read_text()) if lifecycle.is_file() else {}
+        worker = (
+            wire.parse(lifecycle.read_text(), "worker lifecycle") if lifecycle.is_file() else {}
+        )
         if worker and worker.get("attempt") != assignment.token:
             raise ValueError("Worker lifecycle identifies a different local attempt")
         pid = worker.get("pid", pid)
@@ -166,7 +167,9 @@ class LocalBackend:
         directory = Path(assignment.shard["output_dir"]) / assignment.token
         completed = directory / "results.json"
         if completed.exists():
-            return json.loads(completed.read_text())
+            return wire.loads(
+                completed.read_text(), "worker_result", refusal="Unknown result manifest schema"
+            )
         if (directory / "request.json").is_file():
             return partial_return(directory)
         detail = self.status(assignment)

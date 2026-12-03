@@ -200,18 +200,18 @@ class Coordinator:
         ).fetchone()
         if row is None:
             raise KeyError(token)
-        shard = json.loads(row["spec"]) | {"binding": json.loads(row["binding"])}
+        shard = wire.parse(row["spec"], "shard") | {"binding": wire.parse(row["binding"], "binding")}
         return Assignment(
             token,
             row["site"],
             row["shard_id"],
             row["task_id"],
             shard,
-            tuple(json.loads(row["admit"])),
+            tuple(wire.parse(row["admit"], "admit")),
             row["job_id"],
-            json.loads(row["next"]),
+            wire.parse(row["next"], "next"),
             row["check_at"],
-            json.loads(row["provenance"]),
+            wire.parse(row["provenance"], "provenance"),
         )
 
     def assignment(self, token):
@@ -303,7 +303,7 @@ class Coordinator:
                     ):
                         continue
                     for row in ready:
-                        shard = json.loads(row["spec"])
+                        shard = wire.parse(row["spec"], "shard")
                         if row["attempts"] >= shard.get(
                             "max_attempts", 2
                         ) or not r.accepts(shard, queued[r.site]):
@@ -577,7 +577,7 @@ class Coordinator:
         """Every returned disposition, including failed attempts, in admission order."""
         with self._transaction() as conn:
             return [
-                json.loads(r[0])
+                wire.parse(r[0], "tool_result")
                 for r in conn.execute(
                     """SELECT r.record FROM returns r
                     JOIN attempts a ON r.token=a.token WHERE a.shard_id=? ORDER BY r.rowid""",
@@ -593,7 +593,7 @@ class Coordinator:
             ).fetchone()
             if row is None:
                 raise KeyError(shard_id)
-            members = members_of(json.loads(row["spec"]))
+            members = members_of(wire.parse(row["spec"], "shard"))
             accepted = dict(
                 conn.execute(
                     """SELECT a.member,r.record FROM accepted a JOIN returns r
@@ -603,6 +603,8 @@ class Coordinator:
             )
             return {
                 "total": len(members),
-                "accepted": [json.loads(accepted[m]) for m in members if m in accepted],
+                "accepted": [
+                    wire.parse(accepted[m], "tool_result") for m in members if m in accepted
+                ],
                 "outstanding": [m for m in members if m not in accepted],
             }

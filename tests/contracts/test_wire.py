@@ -399,6 +399,34 @@ def test_duplicate_members_are_refused():
         wire.loads(nested, "staged_parents")
 
 
+def test_parse_is_the_strict_parser_for_a_document_without_a_kind():
+    assert wire.parse('{"a": [1, {"b": 2}], "c": null}', "lifecycle") == {
+        "a": [1, {"b": 2}],
+        "c": None,
+    }
+    assert wire.parse("[1, 2]") == [1, 2]
+    for text, field in (
+        ('{"state": "running", "state": "terminal"}', "state"),
+        ('{"a": [{"b": 1, "b": 1}]}', "b"),
+    ):
+        with pytest.raises(WireError, match=f"field {field}: duplicate member") as raised:
+            wire.parse(text, "lifecycle")
+        assert (raised.value.kind, raised.value.version) == ("lifecycle", None)
+        assert raised.value.reason == "duplicate member"
+    with pytest.raises(WireError, match="not JSON") as raised:
+        wire.parse(b"\xff", "receipt")
+    assert raised.value.kind == "receipt" and raised.value.field == "<document>"
+    # Archived writers emitted non-finite literals; the parser keeps reading them.
+    assert wire.parse('{"x": NaN}')["x"] != wire.parse('{"x": NaN}')["x"]
+    # `loads` is `parse` followed by `check`, so both name the same duplicate.
+    text = json.dumps(scores()).replace('"score_id"', '"score_id": "a", "score_id"', 1)
+    with pytest.raises(WireError) as direct:
+        wire.parse(text, "score_batch")
+    with pytest.raises(WireError) as via_loads:
+        wire.loads(text, "score_batch")
+    assert str(direct.value) == str(via_loads.value)
+
+
 def test_unparseable_text_is_a_wire_error():
     with pytest.raises(WireError, match="not JSON"):
         wire.loads("{", "score_batch")

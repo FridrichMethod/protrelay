@@ -590,7 +590,10 @@ field. The refused cases are:
 - a member that belongs to another kind, in a tagged document (a tagged score receipt that
   carries `members`), or in an untagged one that also holds every member the other kind requires
   (a staged manifest handed to `read_scores`);
-- a duplicate member in the JSON text, or a repeated `member_id` or `score_id` in a list of rows;
+- a duplicate member in the JSON text, at any depth, or a repeated `member_id` or `score_id` in
+  a list of rows. `wire.parse(data, name)` is the one strict parser: `wire.loads` is `parse`
+  followed by `check`, and a document that has no kind (a launch receipt, a worker lifecycle,
+  a prepared invocation) is read with `parse` alone;
 - an unexpected member in a closed row (an artifact, a tool result, a score outcome);
 - text the JSON parser cannot read as a document: bytes that are not Unicode text, nesting
   deeper than the interpreter's recursion limit, and an integer with more digits than

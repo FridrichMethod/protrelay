@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 from functools import cached_property
 from pathlib import Path
 
-from protrelay.contracts import file_digest
+from protrelay.contracts import file_digest, wire
 
 from .jobs import SiteProfile, Submission
 
@@ -240,7 +240,10 @@ class KitClient:
         record = {"remote": remote, "manifest_sha256": digest, "files": payload}
         receipt = local.with_name(f".{local.name}.protrelay-digests.json")
         if reply["action"] == "already_present":
-            if not receipt.is_file() or json.loads(receipt.read_text()) != record:
+            if (
+                not receipt.is_file()
+                or wire.parse(receipt.read_text(), "payload receipt") != record
+            ):
                 raise KitError(
                     "Local payload cannot be reverified; pull into a fresh destination"
                 )

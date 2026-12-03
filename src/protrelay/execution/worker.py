@@ -111,6 +111,11 @@ def task_identity(shard: dict) -> str:
     )
 
 
+def _member_record(path: Path) -> dict:
+    """The member receipt at ``path``, parsed strictly as a ``tool_result`` row."""
+    return wire.loads(path.read_text(), "tool_result")
+
+
 def read_result(row: dict) -> ToolResult:
     wire.check(row, "tool_result")
     result = ToolResult(
@@ -277,7 +282,10 @@ def _run(shard):
     with (directory / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         frozen = directory / "request.json"
-        if frozen.exists() and json.loads(frozen.read_text()) != shard:
+        if (
+            frozen.exists()
+            and wire.loads(frozen.read_text(), "shard", refusal="Unsupported shard schema") != shard
+        ):
             raise ValueError("Attempt token reused with changed request")
         write_json(frozen, shard)
         records = directory / "members"
@@ -286,7 +294,7 @@ def _run(shard):
         for member in admit:
             record = records / f"{member}.json"
             if record.exists():
-                rows[member] = asdict(read_result(json.loads(record.read_text())))
+                rows[member] = asdict(read_result(_member_record(record)))
         module = adapter(shard["tool"])
         binding = shard["binding"]
         check_binding(binding, shard["protocol"], deployed=True)
@@ -426,7 +434,9 @@ def _run(shard):
 
 def partial_return(directory: Path) -> dict:
     """Snapshot durable member receipts after a worker is confirmed terminal."""
-    shard = json.loads((directory / "request.json").read_text())
+    shard = wire.loads(
+        (directory / "request.json").read_text(), "shard", refusal="Unsupported shard schema"
+    )
     from protrelay.runtime import Run
     from protrelay.tools import adapter
 
@@ -434,13 +444,13 @@ def partial_return(directory: Path) -> dict:
     for member in shard.get("admit", members_of(shard)):
         record = directory / "members" / f"{member}.json"
         if record.exists():
-            row = json.loads(record.read_text())
+            row = _member_record(record)
             read_result(row)
             rows.append(row)
             continue
         prepared = directory / "prepared" / f"{member}.json"
         if prepared.exists():
-            inv = NativeInvocation(**json.loads(prepared.read_text()))
+            inv = NativeInvocation(**wire.parse(prepared.read_text(), "prepared invocation"))
             evidence = {
                 "recovered_after_interruption": True,
                 "binding": identity(shard["binding"]),
