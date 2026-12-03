@@ -218,7 +218,9 @@ def _failure(tool, member, exc):
     )
 
 
-def _collected(module, inv, member, run, tool, protocol, *, partial=False, policy=None):
+def _collected(
+    module, inv, member, run, tool, protocol, *, partial=False, policy=None, container=None
+):
     try:
         result = module.collect(inv, member)
         check_observed(result, run, protocol)
@@ -240,6 +242,8 @@ def _collected(module, inv, member, run, tool, protocol, *, partial=False, polic
     except (ValueError, TypeError, KeyError, RuntimeError, OSError) as exc:
         result = _failure(tool, member, exc)
     execution = run.provenance if policy is None else {**run.provenance, "policy": policy}
+    if container is not None:
+        execution = {**execution, "container": container}
     return ToolResult(
         member,
         tool,
@@ -292,7 +296,7 @@ def run_shard(shard: dict, directory: Path) -> dict:
 
 
 def _run(shard):
-    from protrelay.runtime import launch, run_resident
+    from protrelay.runtime import check_container, launch, run_resident
     from protrelay.runtime.policy import check_policy
     from protrelay.tools import adapter
 
@@ -349,6 +353,7 @@ def _run(shard):
         binding = shard["binding"]
         check_source_revision(shard["tool"], binding, getattr(module, "ADAPTER_API", None))
         check_binding(binding, shard["protocol"], tool=shard["tool"], deployed=True)
+        container = check_container(binding, os.environ)
         policy = check_policy(shard["tool"], binding)
         journal = directory / "prepared"
 
@@ -415,6 +420,7 @@ def _run(shard):
                             shard["protocol"],
                             partial=True,
                             policy=policy,
+                            container=container,
                         )
                     )
             except errors as exc:
@@ -458,6 +464,7 @@ def _run(shard):
                                     shard["tool"],
                                     shard["protocol"],
                                     policy=policy,
+                                    container=container,
                                 )
                             )
 

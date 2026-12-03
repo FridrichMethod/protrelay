@@ -125,3 +125,75 @@ def test_physical_size_is_verified_on_site(tmp_path):
     assert binding.registered_assets()["weights"]["size"] == 9
     with pytest.raises(ValueError, match="Changed native asset size"):
         binding.check_assets()
+
+
+def _object(digit, path):
+    return {"path": path, "sha256": digit * 64, "size": 1}
+
+
+def _deployed_profile(tmp_path, **source):
+    """Write a profile whose `fold` label is deployed as a container and `plain` is not."""
+    binding = {"kind": "conda", "prefix": "/opt/protrelay/fold/env/prefix", "entrypoint": "python"}
+    if source:
+        binding["source"] = source
+    profile = tmp_path / "profile.json"
+    profile.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "bindings": {
+                    "fold": binding,
+                    "plain": {"kind": "executable", "entrypoint": "true"},
+                },
+                "site_runtime": {
+                    "apptainer": "/usr/bin/apptainer",
+                    "sources": ["/store"],
+                    "node_cache": "$TMPDIR/objects",
+                    "job_dir": "$TMPDIR/job",
+                },
+                "controller": _object("c", "objects/controller"),
+                "containers": {
+                    "fold": {
+                        "image": _object("a", "objects/fold-image"),
+                        "bundles": [{**_object("b", "objects/fold-weights"), "guest": "/assets/fold"}],
+                        "gpu": False,
+                    }
+                },
+            }
+        )
+    )
+    return profile
+
+
+def test_load_binding_states_container_identity(tmp_path):
+    from protrelay.runtime.deployment import Deployment
+
+    profile = _deployed_profile(tmp_path, revision="r")
+    binding = load_binding(profile, "fold")
+    expected = Deployment.load(profile).identity("fold")
+    assert binding.source["container"] == expected
+    assert expected == {
+        "image": "a" * 64,
+        "controller": "c" * 64,
+        "bundles": {"/assets/fold": "b" * 64},
+    }
+    assert binding.source["revision"] == "r"
+    assert "container" not in load_binding(profile, "plain").source
+    stated = _deployed_profile(tmp_path, container=expected)
+    assert load_binding(stated, "fold").source["container"] == expected
+
+
+def test_load_binding_refuses_a_conflicting_identity(tmp_path):
+    other = {"image": "f" * 64, "controller": "c" * 64, "bundles": {"/assets/fold": "b" * 64}}
+    profile = _deployed_profile(tmp_path, container=other)
+    with pytest.raises(ValueError, match="container"):
+        load_binding(profile, "fold")
+
+
+def test_load_binding_without_sections_is_unchanged(tmp_path):
+    profile = tmp_path / "profile.json"
+    stated = {"kind": "executable", "entrypoint": "true", "source": {"revision": "r"}}
+    profile.write_text(json.dumps({"schema_version": 1, "bindings": {"fold": stated}}))
+    binding = load_binding(profile, "fold")
+    assert "container" not in binding.source
+    assert binding == Binding.parse(stated)

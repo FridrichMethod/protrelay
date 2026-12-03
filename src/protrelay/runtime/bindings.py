@@ -13,6 +13,8 @@ from typing import Any
 
 from protrelay.contracts import file_digest
 
+from .deployment import Deployment
+
 
 @lru_cache(maxsize=1024)
 def _observed_digest(path: Path, stamp: tuple[int, ...]) -> str:
@@ -229,11 +231,23 @@ class Binding:
 
 
 def load_binding(profile: Path, tool: str) -> Binding:
-    """Resolve a named installation from a deployment profile."""
+    """Resolve a named installation from a deployment profile.
+
+    When the profile deploys `tool` as a container, the binding states that container's
+    identity as `source.container`, so a worker can compare it with what its launcher reports.
+    """
     payload = json.loads(Path(profile).read_text())
     if payload.get("schema_version") != 1:
         raise ValueError("Unsupported binding profile")
-    return Binding.parse(payload["bindings"][tool])
+    values = payload["bindings"][tool]
+    deployment = Deployment.parse(payload)
+    if deployment is not None and tool in deployment.containers:
+        expected = deployment.identity(tool)
+        source = dict(values.get("source", {}))
+        if source.setdefault("container", expected) != expected:
+            raise ValueError(f"Binding {tool} states another container identity than its profile")
+        values = {**values, "source": source}
+    return Binding.parse(values)
 
 
 def environment(binding: Binding) -> dict[str, str]:

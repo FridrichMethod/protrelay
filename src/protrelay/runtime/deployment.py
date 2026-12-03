@@ -5,6 +5,9 @@ its `bindings`: `site_runtime` (how a launcher on the site finds Apptainer, the 
 sources, the node cache and the job directory), `controller` (the controller object
 mounted at `/ctl`) and `containers` (per label: the image, its bundles, its kernel seeds
 and its GPU requirements). The three sections are all present or all absent.
+
+A launcher exports the identity of the container it started as `PROTRELAY_CONTAINER_*`
+variables; `check_container` compares them with the identity a binding states.
 """
 
 from __future__ import annotations
@@ -12,6 +15,7 @@ from __future__ import annotations
 import itertools
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -263,3 +267,48 @@ class Deployment:
             "controller": self.controller.sha256,
             "bundles": {bundle.guest: bundle.object.sha256 for bundle in container.bundles},
         }
+
+
+def _launcher_bundles(text: str) -> dict[str, str]:
+    """Parse `PROTRELAY_CONTAINER_BUNDLES`: `guest=sha256` joined by ",", empty for none."""
+    bundles: dict[str, str] = {}
+    for entry in text.split(",") if text else ():
+        guest, separator, sha256 = entry.partition("=")
+        if not separator or not guest or guest in bundles:
+            raise ValueError(f"PROTRELAY_CONTAINER_BUNDLES has an invalid entry: {entry!r}")
+        bundles[guest] = sha256
+    return bundles
+
+
+def check_container(binding: Mapping, environ: Mapping[str, str]) -> dict | None:
+    """Compare the container identity a binding states with the one its launcher reports.
+
+    A binding states the identity as `source.container`; a launcher reports it in the
+    `PROTRELAY_CONTAINER_*` variables. Neither returns None. Both must agree on the image,
+    the controller and the bundles; the observed identity is returned with the label, the
+    node, the GPU model and the kernel seed (None when the launcher reports none).
+    """
+    expected = binding.get("source", {}).get("container")
+    inside = "PROTRELAY_CONTAINER_IMAGE" in environ
+    if expected is None and not inside:
+        return None
+    if expected is None or not inside:
+        raise ValueError(
+            "Container identity is stated by the binding and reported by the launcher together"
+        )
+    if not isinstance(expected, Mapping):
+        raise ValueError("Binding source.container must be an object")  # noqa: TRY004
+    observed = {
+        "image": environ["PROTRELAY_CONTAINER_IMAGE"],
+        "controller": environ.get("PROTRELAY_CONTAINER_CONTROLLER"),
+        "bundles": _launcher_bundles(environ.get("PROTRELAY_CONTAINER_BUNDLES", "")),
+    }
+    for key, value in observed.items():
+        if expected.get(key) != value:
+            raise ValueError(f"Container {key} differs from the binding")
+    return observed | {
+        "label": environ.get("PROTRELAY_CONTAINER_LABEL"),
+        "node": environ.get("PROTRELAY_CONTAINER_NODE"),
+        "gpu_model": environ.get("PROTRELAY_CONTAINER_GPU_MODEL") or None,
+        "seed": environ.get("PROTRELAY_CONTAINER_SEED") or None,
+    }
