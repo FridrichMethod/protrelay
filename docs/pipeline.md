@@ -668,7 +668,10 @@ field. The refused cases are:
 - a duplicate member in the JSON text, at any depth, or a repeated `member_id` or `score_id` in
   a list of rows. `wire.parse(data, name)` is the one strict parser: `wire.loads` is `parse`
   followed by `check`, and a document that has no kind (a launch receipt, a worker lifecycle,
-  a prepared invocation) is read with `parse` alone;
+  a prepared invocation) is read with `parse` alone. The command line reads the shard, binding,
+  specification and invocation files it is given the same way. The reply of the `shk` executable
+  (the Kit schema) and a site profile (a file a user writes) are not wire documents and keep the
+  plain JSON reader;
 - an unexpected member in a closed row (an artifact, a tool result, a score outcome);
 - text the JSON parser cannot read as a document: bytes that are not Unicode text, nesting
   deeper than the interpreter's recursion limit, and an integer with more digits than

@@ -1,0 +1,183 @@
+"""The command line reads the files it is given with the strict wire parser.
+
+``json.loads`` keeps the last of two equal members, so ``protrelay preflight`` on a shard that
+names its protocol twice judged only the second one while the worker, which reads the same file
+with the strict loader, refuses it. ``preflight``, ``prepare`` and ``collect`` read the shard,
+the binding, the specification and the invocation through ``wire.parse``.
+"""
+
+import json
+import subprocess
+import sys
+
+import pytest
+
+from protrelay.cli import main
+from protrelay.contracts import WireError
+
+SHARD = {
+    "schema_version": 1,
+    "shard_id": "s",
+    "tool": "colabfold",
+    "protocol": {"dtype": "cpu", "mode": "query-only"},
+    "members": [
+        {
+            "member_id": "m",
+            "spec": {"mode": "query-only", "chains": [{"id": "A", "sequence": "AGT"}]},
+        }
+    ],
+    "requirements": {"size": 1, "stageable_sites": ["local"]},
+    "output_dir": "/tmp/x",
+    "timeout": 60,
+}
+SPEC = {"mode": "query-only", "chains": [{"id": "A", "sequence": "AGT"}]}
+
+
+def duplicated(document, old, new):
+    """The JSON text of ``document`` with the text ``old`` replaced by ``new`` once."""
+    text = json.dumps(document)
+    assert old in text
+    return text.replace(old, new, 1)
+
+
+def preflight(tmp_path, capsys, shard_text, binding_text=None):
+    shard = tmp_path / "shard.json"
+    shard.write_text(shard_text)
+    argv = ["preflight", str(shard)]
+    if binding_text is not None:
+        binding = tmp_path / "binding.json"
+        binding.write_text(binding_text)
+        argv += ["--binding", str(binding)]
+    status = main(argv)
+    return status, json.loads(capsys.readouterr().out)
+
+
+def errors(found):
+    return [row for row in found if row["severity"] == "error"]
+
+
+def test_preflight_still_reads_a_valid_shard(tmp_path, capsys):
+    status, found = preflight(tmp_path, capsys, json.dumps(SHARD))
+    assert status == 0 and not errors(found)
+    assert [row["code"] for row in found][-6:] == ["not_checked"] * 6
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "member"),
+    [
+        ('"protocol": {"dtype": "cpu", "mode": "query-only"}', None, "protocol"),
+        ('"tool": "colabfold"', '"tool": "nope", "tool": "colabfold"', "tool"),
+        ('"timeout": 60', '"timeout": 60, "timeout": 60', "timeout"),
+        ('"sequence": "AGT"', '"sequence": "A1T", "sequence": "AGT"', "sequence"),
+    ],
+    ids=["protocol", "tool", "equal-values", "inside-member-spec"],
+)
+def test_preflight_reports_a_repeated_shard_member_as_a_schema_error(
+    tmp_path, capsys, old, new, member
+):
+    if new is None:
+        new = '"protocol": {"dtype": "bf16"}, ' + old
+    status, found = preflight(tmp_path, capsys, duplicated(SHARD, old, new))
+    assert status == 1
+    (error,) = errors(found)
+    assert (error["code"], error["subject"]) == ("schema", "shard")
+    assert f"field {member}: duplicate member" in error["message"]
+    # The report keeps the shape of every preflight: the checks it could not make end it.
+    assert [row["code"] for row in found][-6:] == ["not_checked"] * 6
+
+
+def test_preflight_reports_a_shard_that_is_not_json_as_a_schema_error(tmp_path, capsys):
+    status, found = preflight(tmp_path, capsys, '{"schema_version": 1,')
+    assert status == 1
+    (error,) = errors(found)
+    assert (error["code"], error["subject"]) == ("schema", "shard")
+    assert "not JSON" in error["message"]
+
+
+def test_preflight_reports_a_repeated_binding_member_as_a_binding_error(tmp_path, capsys):
+    binding = {"kind": "executable", "entrypoint": "/bin/true"}
+    status, found = preflight(tmp_path, capsys, json.dumps(SHARD), json.dumps(binding))
+    assert not [row for row in errors(found) if row["code"] == "schema"]
+    status, found = preflight(
+        tmp_path,
+        capsys,
+        json.dumps(SHARD),
+        duplicated(binding, '"kind": "executable"', '"kind": "container", "kind": "executable"'),
+    )
+    assert status == 1
+    (error,) = errors(found)
+    assert (error["code"], error["subject"]) == ("binding", "binding")
+    assert "field kind: duplicate member" in error["message"]
+
+
+def test_preflight_matches_the_worker_on_the_same_bytes(tmp_path, capsys):
+    from protrelay.execution.worker import members_of
+
+    text = duplicated(
+        SHARD,
+        '"protocol": {"dtype": "cpu", "mode": "query-only"}',
+        '"protocol": {"dtype": "bf16"}, "protocol": {"dtype": "cpu", "mode": "query-only"}',
+    )
+    with pytest.raises(WireError, match="field protocol: duplicate member"):
+        from protrelay.contracts import wire
+
+        members_of(wire.loads(text, "shard"))
+    status, found = preflight(tmp_path, capsys, text)
+    assert status == 1 and "field protocol: duplicate member" in errors(found)[0]["message"]
+
+
+def test_prepare_refuses_a_repeated_specification_member_and_writes_nothing(tmp_path, capsys):
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps(SPEC))
+    assert main(["prepare", "colabfold", str(good), "--workdir", str(tmp_path / "ok")]) is None
+    assert json.loads(capsys.readouterr().out)["tool"] == "colabfold"
+    # The first value is not a sequence; the last would be, and was the one prepare used.
+    bad = tmp_path / "bad.json"
+    bad.write_text(duplicated(SPEC, '"sequence": "AGT"', '"sequence": "A1T", "sequence": "AGT"'))
+    work = tmp_path / "refused"
+    with pytest.raises(WireError, match="spec .*field sequence: duplicate member"):
+        main(["prepare", "colabfold", str(bad), "--workdir", str(work)])
+    assert not work.exists()
+    # Equal values in different members are no repeated member.
+    twice = tmp_path / "twice.json"
+    twice.write_text(
+        json.dumps(
+            SPEC | {"chains": [{"id": "A", "sequence": "AGT"}, {"id": "B", "sequence": "AGT"}]}
+        )
+    )
+    assert main(["prepare", "colabfold", str(twice), "--workdir", str(tmp_path / "t")]) is None
+
+
+def test_collect_refuses_a_repeated_invocation_member(tmp_path, capsys):
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps(SPEC))
+    main(["prepare", "colabfold", str(spec), "--workdir", str(tmp_path / "w")])
+    prepared = capsys.readouterr().out
+    good = tmp_path / "good.json"
+    good.write_text(prepared)
+    assert main(["collect", "colabfold", str(good), "--member", "m"]) is None
+    assert json.loads(capsys.readouterr().out)["state"] == "missing"
+    # The first `tool` names another adapter, which `collect` would refuse; the last was used.
+    bad = tmp_path / "bad.json"
+    assert '"tool": "colabfold"' in prepared
+    bad.write_text(
+        prepared.replace('"tool": "colabfold"', '"tool": "boltz", "tool": "colabfold"', 1)
+    )
+    with pytest.raises(WireError, match="invocation .*field tool: duplicate member"):
+        main(["collect", "colabfold", str(bad), "--member", "m"])
+    capsys.readouterr()
+
+
+def test_the_exit_status_of_a_refused_file_is_the_one_of_an_unreadable_file(tmp_path):
+    """A refused file still ends the command with status 1 and the error on stderr."""
+    spec = tmp_path / "spec.json"
+    spec.write_text(duplicated(SPEC, '"mode": "query-only"', '"mode": "x", "mode": "query-only"'))
+    run = [sys.executable, "-I", "-m", "protrelay.cli"]
+    done = subprocess.run(
+        [*run, "prepare", "colabfold", str(spec), "--workdir", str(tmp_path / "w")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1 and done.stdout == ""
+    assert "duplicate member" in done.stderr

@@ -9,9 +9,27 @@ from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
 
-from .contracts import NativeInvocation
+from .contracts import NativeInvocation, WireError, wire
 from .revisions import UnregisteredRevision
 from .tools import TOOLS, adapter
+
+
+def _read(path: Path, name: str):
+    """Parse a JSON file the command takes; a repeated member is an error, not its last value."""
+    return wire.parse(path.read_text(), name)
+
+
+def _unreadable(error: WireError):
+    """The preflight report for a shard or binding file the strict parser refuses."""
+    from .execution.alignment import ERROR, INFO, Diagnostic
+    from .execution.preflight import NOT_CHECKED
+
+    if error.kind == "shard":
+        found = [Diagnostic("schema", ERROR, "shard", f"Invalid shard: WireError: {error}")]
+    else:
+        message = f"Invalid {error.kind} document: WireError: {error}"
+        found = [Diagnostic("binding", ERROR, "binding", message)]
+    return found + [Diagnostic("not_checked", INFO, name, text) for name, text in NOT_CHECKED]
 
 
 def main(argv=None):
@@ -70,16 +88,21 @@ def main(argv=None):
     elif args.command == "preflight":
         from .execution import preflight as run_preflight
 
-        binding = json.loads(args.binding.read_text()) if args.binding else None
-        found = run_preflight(json.loads(args.shard.read_text()), binding)
+        try:
+            shard = _read(args.shard, "shard")
+            binding = _read(args.binding, "binding") if args.binding else None
+        except WireError as error:
+            found = _unreadable(error)
+        else:
+            found = run_preflight(shard, binding)
         print(json.dumps([asdict(d) for d in found], indent=2, allow_nan=False))
         return 1 if any(d.severity == "error" for d in found) else 0
     elif args.command == "prepare":
         result = asdict(
-            adapter(args.tool).prepare(json.loads(args.spec.read_text()), args.workdir.resolve())
+            adapter(args.tool).prepare(_read(args.spec, "spec"), args.workdir.resolve())
         )
     elif args.command == "collect":
-        invocation = NativeInvocation(**json.loads(args.invocation.read_text()))
+        invocation = NativeInvocation(**_read(args.invocation, "invocation"))
         if invocation.tool != args.tool:
             parser.error("Invocation and adapter identify different tools")
         result = asdict(adapter(args.tool).collect(invocation, args.member))

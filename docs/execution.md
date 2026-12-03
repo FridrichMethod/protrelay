@@ -284,7 +284,12 @@ exits with status 1 when one is an error. It reads the shard, the adapter declar
 packaged revision registry and the optional binding document. It opens no asset and no input
 file other than a settings document that the checking host holds with its declared digest
 (see [validated execution mode](#validated-execution-mode)), so no server-side file is
-needed. It checks:
+needed. The command reads the shard and the binding with the strict wire parser: a member
+written twice or a file that is not JSON is reported as one `schema` error (shard) or `binding`
+error (binding document), followed by the `not_checked` entries, and the command exits with
+status 1. `protrelay prepare` and `protrelay collect` read the specification and the invocation
+the same way and stop with a `WireError` (status 1) before the adapter runs. The preflight
+checks are:
 
 - the shard schema, the execution mode, the worker fields and the registration requirements;
 - the declared file slots, roles and digests (validated mode), or the unbound slots that
