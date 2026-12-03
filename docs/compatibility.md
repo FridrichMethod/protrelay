@@ -88,6 +88,32 @@ The wheel digest is checked before the wheel is imported. `--site DIR` writes
 with an existing old install, and without either option the installed package
 writes, which the vocabulary snapshot and the candidate comparison use.
 
+## Shards with consumer members
+
+`tests/compat/legacy_extension` is the same sample set written with a registered shard that also
+carries top-level members of a consumer: `metadata`, `state`, `artifacts`, `results` and
+`outcomes`. Each name is also a member that another document kind declares. The 75cc0f72 readers
+ignored every top-level member they did not use, so such a shard is a valid historical document
+and the installed build reads it by the context of its reader and by its shape. Regenerate with:
+
+```bash
+python tests/compat/legacy_writer.py --extension \
+    --wheel protrelay-0.1.1-py3-none-any.whl --out tests/compat/legacy_extension
+```
+
+`replay.py` runs every check of the plain sample over it and five checks of its own: the task
+identity, `Coordinator.population` over the committed SQLite file, `partial_return` of both
+finished attempts and of an attempt whose member receipt never left the worker, and a worker
+resume of both. `test_legacy_extension.py` also has the installed build run the same shard
+and reread what it wrote.
+
+`tests/compat/extension_sweep.py` adds each member name that another document kind declares to a
+legacy document of every kind, one at a time and with four extension values, and reads it through
+the public reader of its kind (`members_of` and `task_identity`, `read_worker_results`,
+`read_scores`, `read_staged_parents`, `read_observation_summary`, `ResultStore.manifest`).
+`test_wire_extensions.py` requires every case to read. A legacy document merged with the members
+of another kind is refused exactly when it also reads as that kind.
+
 ## Replay
 
 `tests/compat/replay.py` holds the checks. They read only a scratch copy of the
@@ -115,8 +141,11 @@ run over its own samples.
 
 Set `PROTRELAY_LEGACY_SITE` to a directory that holds an old `protrelay`
 package. `tests/compat/test_live_replay.py` then rewrites the samples with that
-install in a subprocess and runs every check over the result. Without the
-variable the run reports a skip that names the variable.
+install in a subprocess and runs every check over the result;
+`test_legacy_extension.py` does the same for the shard with consumer members, and
+`test_wire_extensions.py` runs the old install's own readers over every sweep case and requires
+the installed build to read each case the old one did. Without the variable the run reports a
+skip that names the variable.
 
 ## Frozen bytes
 

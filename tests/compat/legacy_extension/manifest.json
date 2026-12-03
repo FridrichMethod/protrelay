@@ -1,0 +1,166 @@
+{
+ "expected": {
+  "a3m_sha256": "d2c199cea4128b6357da5180e67e7f269173673904c217fe71aa974f4dba4c77",
+  "attempts": [
+   "00000000000000000000000000000001",
+   "00000000000000000000000000000002"
+  ],
+  "member_states": {
+   "1": {
+    "bad": "failed",
+    "ok": "complete"
+   },
+   "2": {
+    "bad": "failed",
+    "late": "complete"
+   }
+  },
+  "observation_summary": {
+   "molecule": {
+    "components": [
+     {
+      "instance_id": "A",
+      "kind": "protein",
+      "role": "sample",
+      "value": "AGT"
+     },
+     {
+      "instance_id": "B",
+      "kind": "protein",
+      "role": "x",
+      "value": "AGT"
+     }
+    ]
+   },
+   "observations": [
+    {
+     "instances": [
+      "A",
+      "B"
+     ],
+     "role": "ipsae",
+     "value": 0.75
+    },
+    {
+     "instances": [
+      "B",
+      "A"
+     ],
+     "role": "ipsae",
+     "value": null
+    },
+    {
+     "instances": [
+      "A"
+     ],
+     "role": "plddt",
+     "value": -1.5
+    }
+   ],
+   "observed": 2,
+   "schema_version": 1,
+   "total": 3
+  },
+  "population": {
+   "accepted": [
+    "ok",
+    "late"
+   ],
+   "outstanding": [
+    "bad"
+   ],
+   "total": 3
+  },
+  "prediction_ids": {
+   "bad": "94c29a4667d0be3c24534732d611bd52d7c6fe3bf486ee1daad599a29a9e174b",
+   "ghost": "9feede09d2e7357cd62266401ca9f68b87970e1756e4d4ed2004fea38ab8051f",
+   "late": "5e8f5a20cf334dc831ae87cf030890f9a407a40418395fa4ac4854588890f520",
+   "ok": "5e8f5a20cf334dc831ae87cf030890f9a407a40418395fa4ac4854588890f520"
+  },
+  "protocol_id": "7c74cfafb76b997d6dab8bad56eece4d931e38db5a4f28658142f829e26b458c",
+  "provenance_sha256": "484102ef5d52d11ecfc56461a0e1049d06869d390ee886ad245338752da521cd",
+  "result_attempts": {
+   "bad": [
+    "00000000000000000000000000000001",
+    "00000000000000000000000000000002"
+   ],
+   "ghost": [
+    "00000000000000000000000000000002"
+   ],
+   "late": [
+    "00000000000000000000000000000002"
+   ],
+   "ok": [
+    "00000000000000000000000000000001"
+   ]
+  },
+  "result_ids": {
+   "bad": "43f6c8564c9fca1561ac950a27c74a49e451b8e3710ba38aeb4e4a9efc286514",
+   "ghost": "0783d671418434ab4d7d0bb6aa5dc308fad896f75b5400b6a34a1bad36f230fb",
+   "late": "07cabfaf246c079e8e864a65940d9a14d18b2e72e690ad09fe81e25e8b31f29c",
+   "ok": "a959c88afb466e69a79299247374ef5b95a65a387b1e5f9e3b6b35a2d950f48b"
+  },
+  "score_ids": {
+   "p-missing": "25a664be295669ebf8134c64c0759e07ea03f0879c303d719a321bd1d6d6463e",
+   "p-negative": "37aa7086d3b5c04a7c4a73ef07662dc08b33289421caef34f27f8801823976ee",
+   "p-pass": "4804f6d1a9222e9f8ef1ba2db3eb62d1eb056242ab5488e6fd7f41ce9eee732f"
+  },
+  "score_receipt_sha256": "656a79b1b12290879a1f38ff23f2cc500496bb4761152b1bfc3a4969f8ddfff0",
+  "shard_extension": {
+   "artifacts": [],
+   "metadata": {
+    "assay_id": "example-1"
+   },
+   "outcomes": [],
+   "results": [],
+   "state": "queued"
+  },
+  "shard_id": "compat-shard",
+  "store_states": {
+   "bad": "failed",
+   "ghost": "missing",
+   "late": "complete",
+   "ok": "complete"
+  },
+  "task_id": "327a035f986cdf02fc1bc2498b5246c80e24ab8dddaf1d5faaa9b199b5fb9a80",
+  "task_id_recomputed": "327a035f986cdf02fc1bc2498b5246c80e24ab8dddaf1d5faaa9b199b5fb9a80"
+ },
+ "files": {
+  "checkpoint/SHA256SUMS": "745195a68b354484efeecb68c2ffe14e28a5b22e57ac4b9210f533a10a48088a",
+  "checkpoint/objects/656a79b1b12290879a1f38ff23f2cc500496bb4761152b1bfc3a4969f8ddfff0": "656a79b1b12290879a1f38ff23f2cc500496bb4761152b1bfc3a4969f8ddfff0",
+  "checkpoint/objects/d2c199cea4128b6357da5180e67e7f269173673904c217fe71aa974f4dba4c77": "d2c199cea4128b6357da5180e67e7f269173673904c217fe71aa974f4dba4c77",
+  "checkpoint/return.json": "cfcebb795464185f06f903c1912c959e430cd6f22c9db0ca60cff81be130e1db",
+  "coordinator.sqlite": "a2a5e3cd95c2db7661eae61168ebc1b9aa7b7e3d07e930f1e606916d85ccc693",
+  "scores/observations.json": "90b2190c5b8f1764d033f1868cc1f2540a48b354d2cb7840f58ee2aee870e739",
+  "scores/scores.json": "656a79b1b12290879a1f38ff23f2cc500496bb4761152b1bfc3a4969f8ddfff0",
+  "shard.json": "a69e75bad105b03241ae628a6f064603723fa784e9f05e0378cc81c7fd41dbee",
+  "staged/484102ef5d52d11ecfc56461a0e1049d06869d390ee886ad245338752da521cd.json": "484102ef5d52d11ecfc56461a0e1049d06869d390ee886ad245338752da521cd",
+  "staged/d2c199cea4128b6357da5180e67e7f269173673904c217fe71aa974f4dba4c77.a3m": "d2c199cea4128b6357da5180e67e7f269173673904c217fe71aa974f4dba4c77",
+  "staged/manifest.json": "4c758564ead0d3dea9257894451df1b60737e3f8ee165bf0c98bd6cb09cf1506",
+  "store.sqlite": "3bf1531de47245ba6832a91f7c9f95d8160d4c1dcf905943d54142e4a97b0550",
+  "worker/00000000000000000000000000000001/members/bad.json": "5f4ac4f2de42443ecdad468bbca1ccf2e37c130d4fc1eaf94c37f596533b5263",
+  "worker/00000000000000000000000000000001/members/ok.json": "1c43d0f857be04928940b84628b4426c6cab206a3319ffaa3237385e1f8f9976",
+  "worker/00000000000000000000000000000001/native-01/ok/A.a3m": "d2c199cea4128b6357da5180e67e7f269173673904c217fe71aa974f4dba4c77",
+  "worker/00000000000000000000000000000001/native-01/ok/msa.json": "484102ef5d52d11ecfc56461a0e1049d06869d390ee886ad245338752da521cd",
+  "worker/00000000000000000000000000000001/native-01/ok/request.json": "087a0d7e87cd868171fc99a7a8fb50e2a61d92b5e8d18c1863d9efedc2065711",
+  "worker/00000000000000000000000000000001/prepared/ok.json": "1440cf753918e0827c754eef17d6f7b46a3197f6a2af1edc82384113a8362891",
+  "worker/00000000000000000000000000000001/request.json": "6987cc9c225399701ad9756f3cf27a68629d4b3ac3e2d775a50423aff1091dad",
+  "worker/00000000000000000000000000000001/results.json": "b819b5b1a6615e66e88c3283cc264e13c31d4b6c7d7cfd4a6fc88edef46a2f14",
+  "worker/00000000000000000000000000000002/members/bad.json": "5f4ac4f2de42443ecdad468bbca1ccf2e37c130d4fc1eaf94c37f596533b5263",
+  "worker/00000000000000000000000000000002/members/late.json": "bddae37b444f9ca7971e490cdb7eaea1c88442d85988eafb90662c5d87dcbaf3",
+  "worker/00000000000000000000000000000002/native-02/late/A.a3m": "d2c199cea4128b6357da5180e67e7f269173673904c217fe71aa974f4dba4c77",
+  "worker/00000000000000000000000000000002/native-02/late/msa.json": "484102ef5d52d11ecfc56461a0e1049d06869d390ee886ad245338752da521cd",
+  "worker/00000000000000000000000000000002/native-02/late/request.json": "087a0d7e87cd868171fc99a7a8fb50e2a61d92b5e8d18c1863d9efedc2065711",
+  "worker/00000000000000000000000000000002/prepared/late.json": "91c7b5dd22ebebc7bb1f713aca25a8ca7e6344fb98f94d9aeaff825febebded2",
+  "worker/00000000000000000000000000000002/request.json": "0ed6391cae608960b0d09926769b4099f8a5ff9ac774dae409ec27ae1f257d42",
+  "worker/00000000000000000000000000000002/results.json": "71840f264699ec4a000813818535835582012ce0f9080e00211ec708599eefcf"
+ },
+ "format": 1,
+ "logical_root": "/tmp/protrelay-compat-legacy/work",
+ "writer": {
+  "kind": "wheel",
+  "source_sha": "75cc0f72264754cf9bb6e29a8a85395b436c04ee",
+  "wheel_name": "protrelay-0.1.1-py3-none-any.whl",
+  "wheel_sha256": "e9875fdb22598c0b0a6445b199d060e8f7236d3adea266047d822fee713dae00"
+ }
+}

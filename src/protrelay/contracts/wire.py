@@ -11,9 +11,12 @@ shape. The reader of a kind accepts exactly:
   members of the declared types.
 
 An explicit tag of another kind or of no known kind, an unsupported version, a boolean,
-string or float version, a member of the wrong type, a member that belongs to another kind
-and a duplicate member are refused with an error that names the kind, the version and the
-field. This module needs nothing beyond the standard library.
+string or float version, a member of the wrong type, a duplicate member, a tagged document
+that carries a member of another kind and an untagged document that holds the required
+members of two kinds are refused with an error that names the kind, the version and the
+field. An untagged document keeps any other member it carries: a historical writer's
+extension may share its name with a member of another kind. This module needs nothing
+beyond the standard library.
 """
 
 from __future__ import annotations
@@ -226,7 +229,7 @@ DOCUMENTS = tuple(kind.name for kind in _KINDS if not kind.nested)
 
 _PRIMITIVES = {"str", "int", "number", "bool", "list", "dict", "any"}
 
-# A top-level member that one document kind declares and another does not marks a mix.
+# A top-level member that one document kind declares and another does not may mark a mix.
 _OWNERS: dict[str, set[str]] = {}
 for _doc in DOCUMENTS:
     for _name in KINDS[_doc].fields:
@@ -311,6 +314,27 @@ def _describe(value: Any) -> str:
     return "null" if value is None else type(value).__name__
 
 
+def _holds(document: Mapping, other: str, kind: str) -> bool:
+    """True when ``document`` holds the complete required content of the document kind ``other``.
+
+    Every member ``other`` declares must be valid, and every member it requires that ``kind``
+    does not declare must be present and, if it is a collection, not empty: an empty list or
+    mapping under the name of another kind's member says nothing about the document.
+    """
+    spec = KINDS[other]
+    for name, field in spec.fields.items():
+        if not field.required or name in KINDS[kind].fields:
+            continue
+        value = document.get(name)
+        if name not in document or (isinstance(value, (list, tuple, dict)) and not value):
+            return False
+    try:
+        _check_members(document, spec, _Context(other), "")
+    except WireError:
+        return False
+    return True
+
+
 class _Context:
     """The kind a reader expects and the version its document declares, for error text."""
 
@@ -361,9 +385,21 @@ def check(document: Any, kind: str, *, refusal: str | None = None) -> Wire:
     elif version != CURRENT:
         raise ctx.refuse(VERSION, f"unsupported version {version}")
     for name in document:
-        if name not in spec.fields and name not in (TAG, VERSION) and name in _OWNERS:
-            owners = sorted(_OWNERS[name])
+        if name in spec.fields or name in (TAG, VERSION) or name not in _OWNERS:
+            continue
+        owners = sorted(_OWNERS[name])
+        # The tag names the kind, so a member of another kind has no place in the document.
+        # Without a tag the reader's kind decides, and a member of another kind is a legacy
+        # extension unless the document also holds everything that other kind requires.
+        if tagged:
             raise ctx.error(name, f"member of {', '.join(owners)}, not of {kind}")
+        for other in owners:
+            if other != kind and _holds(document, other, kind):
+                raise ctx.error(
+                    name,
+                    f"member of {', '.join(owners)}, not of {kind}; the document also holds "
+                    f"the required members of {other}",
+                )
     _check_members(document, spec, ctx, "")
     return Wire(kind, version, tagged)
 

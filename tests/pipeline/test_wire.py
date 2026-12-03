@@ -384,7 +384,7 @@ def test_checkpoint_refuses_other_documents_with_a_wire_error(tmp_path):
         (lambda d: d.update(kind="score_batch"), "field kind"),
         (lambda d: d.update(schema_version=True), "field schema_version"),
         (lambda d: d.pop("results") and None, "field results"),
-        (lambda d: d.update(outcomes=[]), "member of"),
+        (lambda d: d.update(kind="worker_result", outcomes=[]), "member of"),
     ):
         directory = tmp_path / f"case-{sha256(message.encode()).hexdigest()[:8]}"
         directory.mkdir()
@@ -473,7 +473,7 @@ def test_store_refuses_a_manifest_that_is_not_a_result_manifest(tmp_path):
         (lambda m: m.update(schema_version=True), "field schema_version"),
         (lambda m: m.update(kind="score_batch"), "field kind"),
         (lambda m: m.update(artifacts="x"), "field artifacts: expected list"),
-        (lambda m: m.update(outcomes=[]), "member of"),
+        (lambda m: m.update(kind="result_manifest", outcomes=[]), "member of"),
     ):
         directory = tmp_path / f"case-{sha256(message.encode()).hexdigest()[:8]}"
         directory.mkdir()

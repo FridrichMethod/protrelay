@@ -587,8 +587,9 @@ field. The refused cases are:
   unless the kind declares it nullable (the shard's optional members, the sequence and prediction
   identities of a result manifest, an observation or measurement value, and the `parameters` and
   `evidence` of a score outcome);
-- a member that belongs to another kind (a tagged score receipt that carries `members`, or
-  a staged manifest handed to `read_scores`);
+- a member that belongs to another kind, in a tagged document (a tagged score receipt that
+  carries `members`), or in an untagged one that also holds every member the other kind requires
+  (a staged manifest handed to `read_scores`);
 - a duplicate member in the JSON text, or a repeated `member_id` or `score_id` in a list of rows;
 - an unexpected member in a closed row (an artifact, a tool result, a score outcome);
 - text the JSON parser cannot read as a document: bytes that are not Unicode text, nesting
@@ -606,12 +607,20 @@ refuses `NaN`, both infinities and an integer beyond the float range with a `Wir
 documents the current writers produce never contain a non-finite value. `read_scores` then
 applies the finite-scalar rule of `ParentOutcome` to `measurements` when it builds the outcomes.
 
-Ownership applies to the top-level members of a document, tagged or not. The reader of a kind
-refuses a top-level member that another document kind declares and its own kind does not (a shard
-that carries `metadata`, `state`, `artifacts`, `results`, `outcomes`, `task_id` or `attempts`, for
-example). A top-level member that no document kind declares is accepted: the document kinds are
-open, so a consumer's shard keeps its own members (a site name, a campaign record), untagged or
-explicit. Only the closed rows named above refuse every member they do not declare.
+Ownership applies to the top-level members of a document. The tag names the kind of an explicit
+document, so the reader of a kind refuses a top-level member that another document kind declares
+and its own kind does not (a tagged shard that carries `metadata`, `state`, `artifacts`,
+`results`, `outcomes`, `task_id` or `attempts`, for example). An untagged document is read by the
+context of its reader and by its shape: a member that another kind declares is an extension of the
+document, which the readers of the legacy writer ignored, and stays readable (a registered shard
+with a top-level `metadata` is a shard). The reader refuses it only when the document also holds every
+member the other kind requires, each valid, and the members it requires beyond the reader's own
+kind are not empty collections, because such a document is two kinds at once (a score receipt
+that carries a populated `members` mapping of staged files). An empty list or mapping under the
+name of another kind's member says nothing about the document. A top-level member that no document
+kind declares is accepted, tagged or not: the document kinds are open, so a consumer's shard keeps
+its own members (a site name, a campaign record). Only the closed rows named above refuse every
+member they do not declare.
 
 A reader may lead the tag and version errors with its own sentence (`refusal`), which the
 readers above use for their existing messages (`Unsupported score manifest schema`,

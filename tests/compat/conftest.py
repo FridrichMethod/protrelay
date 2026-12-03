@@ -44,6 +44,13 @@ def sample(support, tmp_path):
     return support.Sample(tmp_path / "sample")
 
 
+@pytest.fixture
+def extension_sample(support, tmp_path):
+    """A scratch copy of the samples written for a shard that carries consumer members."""
+    shutil.copytree(HERE / "legacy_extension", tmp_path / "extension")
+    return support.Sample(tmp_path / "extension")
+
+
 @pytest.fixture(scope="session")
 def observation(probes):
     """One observation of the installed build, made in a separate process.

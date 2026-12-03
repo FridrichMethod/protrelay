@@ -45,7 +45,7 @@ def test_shard_reader_checks_tag_version_and_types():
         (lambda d: d.update(kind="worker_result"), "kind"),
         (lambda d: d.update(protocol=["dtype"]), "protocol"),
         (lambda d: d.update(members={"a": {}}), "members"),
-        (lambda d: d.update(results=[]), "results"),
+        (lambda d: d.update(kind="shard", results=[]), "results"),
         (lambda d: d["members"][0].update(member_id=5), "members[0].member_id"),
     ):
         document = request(Path("/tmp"))
@@ -53,6 +53,8 @@ def test_shard_reader_checks_tag_version_and_types():
         with pytest.raises(WireError) as raised:
             members_of(document)
         assert raised.value.kind == "shard" and raised.value.field == field
+    # Without a tag the reader's kind decides, so `results` is a consumer member.
+    assert members_of(request(Path("/tmp")) | {"results": []}) == ["a"]
     refused = request(Path("/tmp")) | {"schema_version": 2}
     with pytest.raises(ValueError, match="Unsupported shard schema"):
         members_of(refused)
@@ -252,7 +254,7 @@ def test_a_corrupted_member_record_is_a_wire_error_at_restart_and_snapshot(tmp_p
         (lambda d: d.update(kind="nothing"), "kind"),
         (lambda d: d.update(results={"m1": {}}), "results"),
         (lambda d: d.update(attempt=5), "attempt"),
-        (lambda d: d.update(outcomes=[]), "outcomes"),
+        (lambda d: d.update(kind="worker_result", outcomes=[]), "outcomes"),
         (lambda d: d["results"][0].update(state=["rejected"]), "results[0].state"),
         (lambda d: d["results"][0].update(extra=1), "results[0].extra"),
         (lambda d: d["results"].append(dict(d["results"][0])), "results[2].member_id"),
@@ -369,11 +371,19 @@ def test_a_consumer_shard_with_top_level_members_no_kind_declares_still_reads(tm
     coordinator.register(shard("A", ["m1"], tool="colabfold") | CONSUMER_EXTRAS)
 
 
-@pytest.mark.parametrize(
-    "owned", ["metadata", "state", "artifacts", "results", "outcomes", "task_id", "attempts"]
-)
-def test_an_untagged_shard_carrying_a_member_another_kind_declares_is_refused(owned):
+OWNED = ["metadata", "state", "artifacts", "results", "outcomes", "task_id", "attempts"]
+
+
+@pytest.mark.parametrize("owned", OWNED)
+def test_an_untagged_shard_carrying_a_member_another_kind_declares_is_read(owned):
     document = request(Path("/tmp")) | CONSUMER_EXTRAS | {owned: {}}
+    assert members_of(document) == ["a"]
+    assert task_identity(document) == task_identity(request(Path("/tmp")))
+
+
+@pytest.mark.parametrize("owned", OWNED)
+def test_a_tagged_shard_carrying_a_member_another_kind_declares_is_refused(owned):
+    document = request(Path("/tmp"), tagged=True) | CONSUMER_EXTRAS | {owned: {}}
     with pytest.raises(WireError, match=f"field {owned}: member of .*, not of shard") as raised:
         members_of(document)
     assert raised.value.kind == "shard"

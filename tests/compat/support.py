@@ -77,6 +77,18 @@ class Sample:
         shutil.copytree(self.directory, destination)
         return Sample(destination)
 
+    def relocate(self) -> None:
+        """Rewrite the host paths of the worker documents to this directory.
+
+        A worker document names its files by absolute path below the writer's root. After
+        the rewrite a worker reads its receipts, and the artifacts they name, in place.
+        Call it on a scratch copy only.
+        """
+        for path in self.path("worker").rglob("*.json"):
+            text = path.read_text()
+            if self.logical_root in text:
+                path.write_text(text.replace(self.logical_root, str(self.directory)))
+
 
 def message(exc_info) -> str:
     return str(exc_info.value)

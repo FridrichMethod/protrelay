@@ -16,6 +16,13 @@ receipt, a staged-parent bundle, a ResultStore SQLite file with ingested results
 attempt, and Coordinator register, attempt and return state. ``manifest.json`` records the
 writer revision, the wheel digest, the digest of every file and the identities the writer
 computed, as data.
+
+``--extension`` writes the same set with a shard that also carries top-level members of a
+consumer (``EXTENSION_MEMBERS``), the historical form of a shard with an extension field. The
+committed set is ``tests/compat/legacy_extension``::
+
+    python tests/compat/legacy_writer.py --extension --wheel PATH/protrelay-0.1.1-py3-none-any.whl \\
+        --out tests/compat/legacy_extension
 """
 
 from __future__ import annotations
@@ -39,6 +46,17 @@ HERE = Path(__file__).resolve().parent
 PROTOCOL = {"dtype": "cpu", "mode": "query-only"}
 FIXED_CLOCK = 1_700_000_000.0
 
+#: Top-level members a consumer added to its shard. Each name is also a member that another
+#: document kind declares (a result manifest, a worker return, a score receipt); the 75cc0f72
+#: readers ignored them, so a shard that carries them is a valid historical document.
+EXTENSION_MEMBERS = {
+    "metadata": {"assay_id": "example-1"},
+    "state": "queued",
+    "artifacts": [],
+    "results": [],
+    "outcomes": [],
+}
+
 
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -58,10 +76,10 @@ def interpreter_wrapper(path: Path) -> None:
     path.chmod(0o755)
 
 
-def shard_document(work: Path) -> dict:
+def shard_document(work: Path, extension: bool = False) -> dict:
     ok = {"mode": "query-only", "chains": [{"id": "A", "sequence": "AGT"}]}
     bad = {"mode": "query-only", "chains": [{"id": "A", "sequence": "AXT"}]}
-    return {
+    document = {
         "schema_version": 1,
         "shard_id": "compat-shard",
         "tool": "colabfold",
@@ -76,6 +94,7 @@ def shard_document(work: Path) -> dict:
         "timeout": 60,
         "max_attempts": 2,
     }
+    return document | EXTENSION_MEMBERS if extension else document
 
 
 class _FixedUuid(types.SimpleNamespace):
@@ -107,8 +126,11 @@ def deterministic_environment():
     tempfile_module.mkdtemp = mkdtemp
 
 
-def write_sample(root: Path, out: Path | None) -> dict:
-    """Write every sample below ``root/work`` and copy the result tree to ``out``."""
+def write_sample(root: Path, out: Path | None, extension: bool = False) -> dict:
+    """Write every sample below ``root/work`` and copy the result tree to ``out``.
+
+    With ``extension`` the registered shard also carries ``EXTENSION_MEMBERS``.
+    """
 
     from protrelay.contracts import Artifact, Component, Molecule, identity
     from protrelay.contracts import Observation as AttemptObservation
@@ -136,7 +158,7 @@ def write_sample(root: Path, out: Path | None) -> dict:
     wrapper = root / "bin" / "python"
     interpreter_wrapper(wrapper)
     binding = {"kind": "executable", "entrypoint": str(wrapper)}
-    shard = shard_document(work)
+    shard = shard_document(work, extension)
     write_json(work / "shard.json", shard)
     protocol_id = identity(PROTOCOL)
 
@@ -291,6 +313,8 @@ def write_sample(root: Path, out: Path | None) -> dict:
         "observation_summary": summary,
     }
     assert expected["task_id"] == expected["task_id_recomputed"]
+    if extension:
+        expected["shard_extension"] = EXTENSION_MEMBERS
     layout = {
         "worker": work / "worker",
         "checkpoint": bundle,
@@ -327,6 +351,11 @@ def main(argv=None) -> None:
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--wheel", help="the pinned 75cc0f72 wheel to unpack and import first")
     source.add_argument("--site", help="directory with an old protrelay package to import first")
+    parser.add_argument(
+        "--extension",
+        action="store_true",
+        help="register a shard that also carries the consumer members of EXTENSION_MEMBERS",
+    )
     parser.add_argument("--root", default=LOGICAL_ROOT, help="scratch root, must not exist")
     parser.add_argument("--out", required=True, help="directory that receives the sample files")
     args = parser.parse_args(argv)
@@ -353,7 +382,7 @@ def main(argv=None) -> None:
 
     if args.wheel and not Path(protrelay.__file__).resolve().is_relative_to(root / "site"):
         raise SystemExit(f"Imported {protrelay.__file__}, not the unpacked wheel")
-    summary = write_sample(root, out)
+    summary = write_sample(root, out, args.extension)
     manifest = {
         "format": MANIFEST_FORMAT,
         "writer": writer,

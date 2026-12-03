@@ -16,10 +16,17 @@ from types import SimpleNamespace
 import pytest
 
 CHECKS = []
+#: Checks of a sample whose shard carries members that another document kind also declares.
+EXTENSION_CHECKS = []
 
 
 def check(function):
     CHECKS.append(function)
+    return function
+
+
+def extension_check(function):
+    EXTENSION_CHECKS.append(function)
     return function
 
 
@@ -513,3 +520,108 @@ def task_identity_follows_role_and_digest(sample, tmp):
         task_identity(shard | {"protocol": {**shard["protocol"], "dtype": "fp32"}})
         != (sample.expected["task_id"])
     )
+
+
+# -- shards that carry members of another kind ---------------------------------------------------
+
+
+def _states(envelope):
+    return {row["member_id"]: row["state"] for row in envelope["results"]}
+
+
+def _as_json(document):
+    """The document as a reader of its file sees it: tuples of the worker become lists."""
+    return json.loads(json.dumps(document))
+
+
+@extension_check
+def extension_shard_and_task_identity(sample, tmp):
+    from protrelay.contracts import wire
+    from protrelay.execution.worker import members_of, task_identity
+
+    extension = sample.expected["shard_extension"]
+    shard = sample.shard()
+    assert extension.keys() <= shard.keys()
+    assert wire.check(shard, "shard") == wire.Wire("shard", 1, False)
+    assert members_of(shard) == ["ok", "bad", "late"]
+    assert task_identity(shard) == sample.expected["task_id"]
+    for token in sample.tokens:
+        request = json.loads(sample.path("worker", token, "request.json").read_text())
+        assert {k: request[k] for k in extension} == extension
+        assert task_identity(request) == sample.expected["task_id"]
+
+
+@extension_check
+def extension_coordinator_population(sample, tmp):
+    coordinator = _coordinator(sample)
+    expected = sample.expected
+    population = coordinator.population(expected["shard_id"])
+    assert population["total"] == expected["population"]["total"]
+    assert [r["member_id"] for r in population["accepted"]] == expected["population"]["accepted"]
+    assert population["outstanding"] == expected["population"]["outstanding"]
+    for token in sample.tokens:
+        assignment = coordinator.assignment(token)
+        assert assignment.task_id == expected["task_id"]
+        assert expected["shard_extension"].items() <= assignment.shard.items()
+    # The registered shard is the same document, and another one is not adopted.
+    coordinator.register(sample.shard())
+    with pytest.raises(ValueError, match="Registered shard changed"):
+        coordinator.register(sample.shard() | {"state": "running"})
+
+
+@extension_check
+def extension_partial_return_of_finished_attempts(sample, tmp):
+    from protrelay.execution import partial_return
+
+    sample.relocate()
+    for index, token in enumerate(sample.tokens):
+        directory = sample.path("worker", token)
+        snapshot = partial_return(directory)
+        written = json.loads((directory / "results.json").read_text())
+        assert snapshot["task_id"] == sample.expected["task_id"]
+        assert snapshot["attempt"] == token
+        assert _states(snapshot) == sample.expected["member_states"][str(index + 1)]
+        assert _as_json(snapshot["results"]) == written["results"]
+
+
+def _interrupt(sample, token, member):
+    """Leave the worker as a kill after native work but before the receipt would leave it."""
+    directory = sample.path("worker", token)
+    (directory / "members" / f"{member}.json").unlink()
+    (directory / "results.json").unlink()
+    assert (directory / "prepared" / f"{member}.json").is_file()
+    return directory
+
+
+@extension_check
+def extension_partial_return_of_an_interrupted_attempt(sample, tmp):
+    from protrelay.execution import partial_return
+
+    sample.relocate()
+    directory = _interrupt(sample, sample.tokens[1], "late")
+    snapshot = partial_return(directory)
+    assert _states(snapshot) == {"bad": "failed", "late": "complete"}
+    late = next(r for r in snapshot["results"] if r["member_id"] == "late")
+    assert late["metadata"]["execution"]["recovered_after_interruption"] is True
+    assert snapshot["task_id"] == sample.expected["task_id"]
+
+
+@extension_check
+def extension_worker_resume(sample, tmp):
+    from protrelay.execution import run_worker
+
+    sample.relocate()
+    first = sample.path("worker", sample.tokens[0])
+    before = json.loads((first / "results.json").read_text())
+    # Every receipt exists: the worker republishes the same results without native work.
+    assert _as_json(run_worker(first / "request.json")) == before
+    assert json.loads((first / "results.json").read_text()) == before
+    # A receipt that never left: the worker recovers it from the prepared invocation.
+    second = _interrupt(sample, sample.tokens[1], "late")
+    resumed = run_worker(second / "request.json")
+    assert _states(resumed) == sample.expected["member_states"]["2"]
+    assert resumed["task_id"] == sample.expected["task_id"]
+    late = next(r for r in resumed["results"] if r["member_id"] == "late")
+    assert late["metadata"]["execution"]["recovered_after_interruption"] is True
+    assert (second / "members" / "late.json").is_file()
+    assert json.loads((second / "results.json").read_text()) == _as_json(resumed)

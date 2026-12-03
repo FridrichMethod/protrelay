@@ -262,15 +262,102 @@ MIXED = {
 
 
 @pytest.mark.parametrize("kind", sorted(MIXED))
-def test_members_of_another_kind_are_refused_whatever_the_tag(kind):
+def test_a_tagged_document_refuses_members_another_kind_declares(kind):
     for name, value in MIXED[kind]:
-        for tagged in (False, True):
-            document = SAMPLES[kind]() | {name: value}
-            if tagged:
-                document["kind"] = kind
-            with pytest.raises(WireError, match=f"field {name}: member of") as raised:
-                wire.check(document, kind)
-            assert raised.value.kind == kind
+        document = wire.tag(SAMPLES[kind](), kind) | {name: value}
+        with pytest.raises(WireError, match=f"field {name}: member of") as raised:
+            wire.check(document, kind)
+        assert raised.value.kind == kind
+
+
+#: Values a consumer might have stored under an extension name: none is a valid member of
+#: the kind that declares the name.
+EXTENSIONS = ["legacy", 3, {"assay_id": "example-1"}, ["note"], None]
+
+
+def foreign_names(kind):
+    names = {name for doc in wire.DOCUMENTS for name in wire.KINDS[doc].fields}
+    return sorted(names - set(wire.KINDS[kind].fields))
+
+
+@pytest.mark.parametrize("kind", sorted(SAMPLES))
+def test_an_untagged_document_keeps_an_extension_member_another_kind_declares(kind):
+    legacy = SAMPLES[kind]()
+    for name in foreign_names(kind):
+        for value in EXTENSIONS:
+            document = legacy | {name: value}
+            assert wire.check(document, kind) == wire.Wire(kind, 1, False), (name, value)
+            assert wire.loads(json.dumps(document), kind) == document
+
+
+def test_an_untagged_document_keeps_the_members_a_historical_reader_ignored():
+    # The reviewer's case: a registered ColabFold shard whose top level carries `metadata`.
+    document = shard() | {"metadata": {"assay_id": "example-1"}}
+    assert wire.check(document, "shard") == wire.Wire("shard", 1, False)
+    # An empty collection under the name of another kind's required member is no content.
+    assert wire.check(scores() | {"members": {}}, "score_batch").kind == "score_batch"
+    assert wire.check(staged() | {"outcomes": []}, "staged_parents").kind == "staged_parents"
+    assert wire.check(shard() | {"outcomes": [], "measurements": []}, "shard").tagged is False
+
+
+def worker_members():
+    return {k: v for k, v in envelope().items() if k not in ("schema_version", "shard_id")}
+
+
+def shard_members():
+    return {k: v for k, v in shard().items() if k not in ("schema_version", "shard_id")}
+
+
+AMBIGUOUS = {
+    # a document that holds every required member of two kinds, not a stray name
+    "shard+worker_result": ("shard", shard() | worker_members(), "protocol_id"),
+    "worker_result+shard": ("worker_result", envelope() | shard_members(), "tool"),
+    "score_batch+staged_parents": ("score_batch", scores() | staged(), "members"),
+    "staged_parents+score_batch": ("staged_parents", staged() | scores(), "outcomes"),
+    "observation_summary+score_batch": (
+        "observation_summary",
+        summary() | {"outcomes": scores()["outcomes"]},
+        "outcomes",
+    ),
+    "shard+result_manifest": (
+        "shard",
+        shard() | manifest() | {"metadata": {"depths": [1]}, "members": shard()["members"]},
+        "member_id",
+    ),
+}
+
+
+@pytest.mark.parametrize("label", sorted(AMBIGUOUS))
+def test_an_untagged_document_with_the_required_members_of_two_kinds_is_refused(label):
+    kind, document, member = AMBIGUOUS[label]
+    with pytest.raises(WireError, match=f"field {member}: member of .*, not of {kind}") as raised:
+        wire.check(document, kind)
+    assert raised.value.kind == kind
+    assert "required members of" in str(raised.value)
+    # Each half alone is a plain document of its own kind.
+    assert wire.check(SAMPLES[kind](), kind).kind == kind
+
+
+def test_extension_members_do_not_relax_the_tag_the_version_or_duplicates():
+    extension = {"metadata": {"assay_id": "example-1"}}
+    for change, field in (
+        ({"schema_version": True}, "schema_version"),
+        ({"schema_version": 2}, "schema_version"),
+        ({"schema_version": "1"}, "schema_version"),
+        ({"kind": "worker_result"}, "kind"),
+        ({"kind": "unknown"}, "kind"),
+        ({"kind": "shard", "schema_version": 2}, "schema_version"),
+    ):
+        with pytest.raises(WireError) as raised:
+            wire.check(shard() | extension | change, "shard")
+        assert raised.value.field == field, change
+    text = json.dumps(shard() | extension)
+    with pytest.raises(WireError, match="field metadata: duplicate member"):
+        wire.loads(text.replace('"metadata"', '"metadata": {}, "metadata"'), "shard")
+    document = shard() | extension
+    document["members"][0]["member_id"] = 5
+    with pytest.raises(WireError, match=r"members\[0\]\.member_id"):
+        wire.check(document, "shard")
 
 
 def test_a_document_of_one_kind_read_as_another_names_the_missing_field():
