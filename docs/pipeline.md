@@ -707,8 +707,9 @@ A reader accepts exactly two forms of its kind:
 - A document with `kind` equal to the kind of the reader and an integer `schema_version` that
   the kind supports (1).
 
-Everything else is a `WireError`, a `ValueError` whose message names the kind, the version and the
-field. The refused cases are:
+Everything else is a `WireError`, a `ValueError` whose message names the kind, the version when the
+document declares one (`shard (version 7): field ...`; a document that could not be read as JSON
+has none, and its message is `shard: field <document>: ...`) and the field. The refused cases are:
 
 - a `kind` string that names no kind or names another kind. A `kind` that is not a string (null,
   a number, a boolean, a list or a mapping) is no tag: the document is untagged and the member is

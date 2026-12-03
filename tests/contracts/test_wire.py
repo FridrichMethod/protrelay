@@ -239,6 +239,24 @@ def test_missing_version_is_refused(kind):
         wire.check(document, kind)
 
 
+def test_the_error_text_names_a_version_only_when_the_document_declares_one():
+    """A document that could not be read has no version, and no placeholder stands in for it."""
+    with pytest.raises(WireError) as raised:
+        wire.parse("{", "shard")
+    assert str(raised.value) == f"shard: field <document>: {raised.value.reason}"
+    assert raised.value.reason.startswith("not JSON: ")
+    assert raised.value.version is None
+    document = scores()
+    del document["schema_version"]
+    with pytest.raises(WireError) as missing:
+        wire.check(document, "score_batch")
+    assert "(version" not in str(missing.value)
+    assert str(missing.value).startswith("score_batch: field schema_version: required")
+    with pytest.raises(WireError) as stated:
+        wire.check(scores() | {"schema_version": 7}, "score_batch")
+    assert str(stated.value).startswith("score_batch (version 7): field schema_version: ")
+
+
 def test_required_member_and_member_type_errors_name_the_field():
     document = scores()
     document["outcomes"][0]["measurements"] = []

@@ -365,12 +365,15 @@ file other than a settings document that the checking host holds with its declar
 needed. The command reads the shard and the binding with the strict wire parser: a member
 written twice, bytes that are not UTF-8 text or a file that is not JSON is reported as one
 `schema` error (shard) or `binding` error (binding document), followed by the `not_checked`
-entries, and the command exits with status 1. `protrelay prepare` and `protrelay collect` read
-the specification and the invocation the same way and stop with a `WireError` (status 1) before
-the adapter runs. A file that cannot be read at all (it does not exist, or is a directory) ends
-the three commands with the line `protrelay: cannot read the <shard|spec|invocation|binding> file
-PATH: <reason>` on standard error and status 1. The preflight
-checks are:
+entries, and the command exits with status 1. `protrelay worker`, `protrelay prepare` and
+`protrelay collect` read the shard, the specification and the invocation the same way and stop
+before the worker or the adapter runs with one line on standard error and status 1:
+`protrelay: the <shard|spec|invocation> file PATH is not valid: <kind>: field <field>: <reason>`
+for a file that is not UTF-8 text, not JSON or not a document of that kind. A file that cannot
+be read at all (it does not exist, or is a directory) ends the four commands with the line
+`protrelay: cannot read the <shard|spec|invocation|binding> file PATH: <reason>`. The library
+functions raise the `WireError` or `OSError` that these lines report: `execution.worker.read_shard`
+reads a shard file and `run_worker` runs one. The preflight checks are:
 
 - the shard schema, the execution mode, the worker fields and the registration requirements;
 - the declared file slots, roles and digests (validated mode), or the unbound slots that

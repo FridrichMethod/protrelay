@@ -49,8 +49,8 @@ class WireError(ValueError):
         self.version = version
         self.field = field
         self.reason = reason
-        shown = "?" if version is None else repr(version)
-        super().__init__(f"{kind} (version {shown}): field {field}: {reason}")
+        stated = "" if version is None else f" (version {version!r})"
+        super().__init__(f"{kind}{stated}: field {field}: {reason}")
 
 
 @dataclass(frozen=True)

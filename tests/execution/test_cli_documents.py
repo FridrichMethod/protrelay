@@ -135,7 +135,7 @@ def test_prepare_refuses_a_repeated_specification_member_and_writes_nothing(tmp_
     bad = tmp_path / "bad.json"
     bad.write_text(duplicated(SPEC, '"sequence": "AGT"', '"sequence": "A1T", "sequence": "AGT"'))
     work = tmp_path / "refused"
-    with pytest.raises(WireError, match="spec .*field sequence: duplicate member"):
+    with pytest.raises(SystemExit, match="spec file .*spec: field sequence: duplicate member"):
         main(["prepare", "colabfold", str(bad), "--workdir", str(work)])
     assert not work.exists()
     # Equal values in different members are no repeated member.
@@ -163,7 +163,7 @@ def test_collect_refuses_a_repeated_invocation_member(tmp_path, capsys):
     bad.write_text(
         prepared.replace('"tool": "colabfold"', '"tool": "boltz", "tool": "colabfold"', 1)
     )
-    with pytest.raises(WireError, match="invocation .*field tool: duplicate member"):
+    with pytest.raises(SystemExit, match="invocation file .*invocation: field tool: duplicate"):
         main(["collect", "colabfold", str(bad), "--member", "m"])
     capsys.readouterr()
 
@@ -219,29 +219,70 @@ def test_preflight_reports_bytes_that_are_no_text_as_a_located_schema_error(tmp_
     assert "undecodable bytes" in error["message"]
 
 
-def test_prepare_and_collect_stop_with_the_located_error_on_bytes_that_are_no_text(tmp_path):
+def worker_argv(path):
+    return ["worker", str(path)]
+
+
+def prepare_argv(path, tmp_path):
+    return ["prepare", "colabfold", str(path), "--workdir", str(tmp_path / "w")]
+
+
+def collect_argv(path, tmp_path):
+    return ["collect", "colabfold", str(path), "--member", "m"]
+
+
+COMMANDS = pytest.mark.parametrize(
+    ("noun", "build"),
+    [("shard", lambda p, t: worker_argv(p)), ("spec", prepare_argv), ("invocation", collect_argv)],
+    ids=["worker", "prepare", "collect"],
+)
+
+
+@COMMANDS
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        (b'{"mode": "\xff"}', "not JSON: undecodable bytes"),
+        ('{"a": 1}'.encode("utf-16"), "not JSON: undecodable bytes"),
+        (b'{"mode": ', "not JSON: "),
+        (b'{"mode": 1, "mode": 2}', "duplicate member"),
+    ],
+    ids=["invalid-utf8", "utf-16", "truncated", "repeated-member"],
+)
+def test_a_document_that_is_not_readable_json_is_one_line_with_status_one(
+    tmp_path, noun, build, data, reason
+):
     bad = tmp_path / "bad.json"
-    bad.write_bytes(b'{"mode": "\xff"}')
-    for argv in (
-        ["prepare", "colabfold", str(bad), "--workdir", str(tmp_path / "w")],
-        ["collect", "colabfold", str(bad), "--member", "m"],
-    ):
-        with pytest.raises(WireError, match="field <document>: not JSON: undecodable bytes"):
-            main(argv)
-        done = run_cli(*argv)
-        assert done.returncode == 1 and done.stdout == ""
-        assert "undecodable bytes" in done.stderr
+    bad.write_bytes(data)
+    done = run_cli(*build(bad, tmp_path))
+    assert done.returncode == 1 and done.stdout == ""
+    (line,) = done.stderr.strip().splitlines()
+    assert line.startswith(f"protrelay: the {noun} file {bad} is not valid: {noun}: ")
+    assert f"field <document>: {reason}" in line or f"field mode: {reason}" in line
+    assert "(version" not in line and "Traceback" not in done.stderr
     assert not (tmp_path / "w").exists()
+    with pytest.raises(SystemExit, match=f"the {noun} file"):
+        main(build(bad, tmp_path))
+
+
+@COMMANDS
+def test_a_directory_where_a_file_is_expected_is_one_line_with_status_one(tmp_path, noun, build):
+    done = run_cli(*build(tmp_path, tmp_path))
+    assert done.returncode == 1 and done.stdout == ""
+    assert done.stderr.strip().splitlines() == [
+        f"protrelay: cannot read the {noun} file {tmp_path}: Is a directory"
+    ]
 
 
 @pytest.mark.parametrize(
     ("noun", "argv"),
     [
+        ("shard", ["worker", "{missing}"]),
         ("shard", ["preflight", "{missing}"]),
         ("spec", ["prepare", "colabfold", "{missing}", "--workdir", "{work}"]),
         ("invocation", ["collect", "colabfold", "{missing}", "--member", "m"]),
     ],
-    ids=["preflight", "prepare", "collect"],
+    ids=["worker", "preflight", "prepare", "collect"],
 )
 def test_a_file_that_is_not_there_is_one_line_with_status_one(tmp_path, noun, argv):
     values = {"missing": str(tmp_path / "absent.json"), "work": str(tmp_path / "w")}

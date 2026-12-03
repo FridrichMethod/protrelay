@@ -14,6 +14,18 @@ from .revisions import UnregisteredRevision
 from .tools import TOOLS, adapter
 
 
+def _cannot_read(name: str, path: Path, error: OSError):
+    """The one line that ends a command whose ``name`` file cannot be opened."""
+    return SystemExit(f"protrelay: cannot read the {name} file {path}: {error.strerror or error}")
+
+
+def _not_valid(name: str, path: Path, error: WireError):
+    """The one line that ends a command whose ``name`` file the strict wire loader refuses."""
+    return SystemExit(
+        f"protrelay: the {name} file {path} is not valid: {' '.join(str(error).split())}"
+    )
+
+
 def _read(path: Path, name: str):
     """Parse a JSON file the command takes; a repeated member is an error, not its last value.
 
@@ -27,10 +39,16 @@ def _read(path: Path, name: str):
             name, None, "<document>", f"not JSON: undecodable bytes ({error.reason})"
         ) from None
     except OSError as error:
-        raise SystemExit(
-            f"protrelay: cannot read the {name} file {path}: {error.strerror or error}"
-        ) from None
+        raise _cannot_read(name, path, error) from None
     return wire.parse(text, name)
+
+
+def _read_or_stop(path: Path, name: str):
+    """``_read`` for a command that has no report to put the refusal in: one line, status 1."""
+    try:
+        return _read(path, name)
+    except WireError as error:
+        raise _not_valid(name, path, error) from None
 
 
 def _unreadable(error: WireError):
@@ -96,9 +114,15 @@ def main(argv=None):
     if args.command == "tools":
         result = [{"name": name, "module": module} for name, module in TOOLS.items()]
     elif args.command == "worker":
-        from .execution import run_worker
+        from .execution.worker import read_shard, run_shard
 
-        result = run_worker(args.shard)
+        try:
+            shard = read_shard(args.shard)
+        except WireError as error:
+            raise _not_valid("shard", args.shard, error) from None
+        except OSError as error:
+            raise _cannot_read("shard", args.shard, error) from None
+        result = run_shard(shard, args.shard.parent)
     elif args.command == "preflight":
         from .execution import preflight as run_preflight
 
@@ -113,10 +137,10 @@ def main(argv=None):
         return 1 if any(d.severity == "error" for d in found) else 0
     elif args.command == "prepare":
         result = asdict(
-            adapter(args.tool).prepare(_read(args.spec, "spec"), args.workdir.resolve())
+            adapter(args.tool).prepare(_read_or_stop(args.spec, "spec"), args.workdir.resolve())
         )
     elif args.command == "collect":
-        invocation = NativeInvocation(**_read(args.invocation, "invocation"))
+        invocation = NativeInvocation(**_read_or_stop(args.invocation, "invocation"))
         if invocation.tool != args.tool:
             parser.error("Invocation and adapter identify different tools")
         result = asdict(adapter(args.tool).collect(invocation, args.member))

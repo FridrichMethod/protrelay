@@ -12,7 +12,7 @@ import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
-from protrelay.contracts import Artifact, NativeInvocation, ToolResult, identity, wire
+from protrelay.contracts import Artifact, NativeInvocation, ToolResult, WireError, identity, wire
 from .alignment import check_aligned, check_observation
 from .checkpoints import checkpoint_return
 from .protocol import (
@@ -216,15 +216,34 @@ def _collected(
     )
 
 
+def read_shard(path: Path) -> dict:
+    """The frozen worker document at ``path``, read with the strict wire loader.
+
+    Bytes that are no UTF-8 text, text that is not JSON and a document that is no shard are a
+    located ``WireError`` of kind ``shard``; a file that cannot be opened is the ``OSError``.
+    """
+    try:
+        text = Path(path).read_text()
+    except UnicodeDecodeError as error:
+        raise WireError(
+            "shard", None, "<document>", f"not JSON: undecodable bytes ({error.reason})"
+        ) from None
+    return wire.loads(text, "shard", refusal="Unsupported shard schema")
+
+
 def run_worker(path: Path) -> dict:
     """Run a frozen worker document locally or inside its allocation."""
     path = Path(path)
-    shard = wire.loads(path.read_text(), "shard", refusal="Unsupported shard schema")
+    return run_shard(read_shard(path), path.parent)
+
+
+def run_shard(shard: dict, directory: Path) -> dict:
+    """Run the shard read by ``read_shard``; ``directory`` holds the document and its lifecycle."""
     if not shard.get("local_lifecycle"):
         return _run(shard)
     from .local import process_identity
 
-    lifecycle = path.parent / "worker.json"
+    lifecycle = Path(directory) / "worker.json"
     started = {"attempt": shard["attempt"], **process_identity(os.getpid())}
     write_json(lifecycle, started | {"state": "running"})
     try:
