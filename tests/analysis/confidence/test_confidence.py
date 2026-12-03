@@ -107,18 +107,19 @@ def test_default_scale_is_declared_in_the_output_not_inferred():
     "plddt",
     [(0.9, 0.8, 0.9), (0.9, 0.8, 1.0), (0.01, 0.0, 0.0), (1.0, 1.0, 1.0), (0.0, 0.0, 0.5)],
 )
-def test_an_undeclared_vector_that_fits_both_scales_is_refused(plddt):
-    with pytest.raises(ValueError, match="plddt_scale.*'0-1'.*'0-100'"):
-        _default_scale_measure(plddt)
-    with pytest.raises(ValueError, match="plddt_scale"):
-        _default_scale_measure(np.asarray(plddt))
+def test_an_undeclared_fraction_looking_vector_is_read_as_percent(plddt):
+    # The default scale is "0-100" whatever the values are; the entry never infers it.
+    for vector in (plddt, np.asarray(plddt)):
+        omitted = _default_scale_measure(vector)
+        assert omitted["raw_plddt_units"] == "0-100"
+        assert omitted["plddt_units"] == "0-100"
+        assert omitted["binder_plddt"] == pytest.approx(np.mean(plddt[:2]))
+        assert omitted["availability"]["plddt"] == "available"
+    assert _default_scale_measure(plddt) == _default_scale_measure(plddt, plddt_scale="0-100")
     # A declared scale is applied to the vector as given, on either scale.
     as_fraction = _default_scale_measure(plddt, plddt_scale="0-1")
     assert as_fraction["raw_plddt_units"] == "0-1"
     assert as_fraction["binder_plddt"] == pytest.approx(100 * np.mean(plddt[:2]))
-    as_percent = _default_scale_measure(plddt, plddt_scale="0-100")
-    assert as_percent["raw_plddt_units"] == "0-100"
-    assert as_percent["binder_plddt"] == pytest.approx(np.mean(plddt[:2]))
 
 
 @pytest.mark.parametrize(
@@ -131,13 +132,11 @@ def test_an_undeclared_vector_that_fits_both_scales_is_refused(plddt):
         tuple(np.array([0.9, 0.8, 1.0000001], dtype=np.float32)),
     ],
 )
-def test_an_undeclared_vector_within_rounding_noise_of_one_is_refused(plddt):
-    # A fraction whose arithmetic overshoots 1 by rounding noise is not evidence of percent.
-    with pytest.raises(ValueError, match="plddt_scale.*'0-1'.*'0-100'"):
-        _default_scale_measure(plddt)
-    with pytest.raises(ValueError, match="plddt_scale.*'0-1'.*'0-100'"):
-        _default_scale_measure(np.asarray(plddt))
-    # Declaring the percent scale reads the same numbers as percent.
+def test_a_vector_within_rounding_noise_of_one_is_read_on_the_declared_scale(plddt):
+    omitted = _default_scale_measure(plddt)
+    assert omitted["raw_plddt_units"] == "0-100"
+    assert omitted["target_plddt"] == pytest.approx(float(plddt[2]))
+    assert _default_scale_measure(np.asarray(plddt))["raw_plddt_units"] == "0-100"
     assert _default_scale_measure(plddt, plddt_scale="0-100")["raw_plddt_units"] == "0-100"
     # Declaring fractions rejects a value above 1.
     with pytest.raises(ValueError, match="outside the declared scale"):
@@ -146,7 +145,7 @@ def test_an_undeclared_vector_within_rounding_noise_of_one_is_refused(plddt):
 
 @pytest.mark.parametrize("plddt", [(0.9, -0.1, 0.9), (-0.5, 0.5, 0.5), (0.9, 0.8, -1e-3)])
 def test_an_undeclared_vector_with_a_negative_value_fits_neither_scale(plddt):
-    # The advice to declare a scale applies only when a declaration would make the vector valid.
+    # A negative value is outside both scales, declared or not.
     with pytest.raises(ValueError, match="outside the declared scale"):
         _default_scale_measure(plddt)
     for scale in ("0-1", "0-100"):
@@ -164,9 +163,8 @@ def test_an_undeclared_vector_clearly_above_one_is_read_as_percent(above):
     assert result["availability"]["plddt"] == "available"
 
 
-def test_a_fraction_vector_with_one_value_above_one_is_read_as_percent_unless_declared():
-    # The rule is a numeric test: one protein value above 1 makes the vector percent
-    # whatever the other values are, so a caller who holds fractions must declare them.
+def test_a_fraction_vector_with_one_value_above_one_is_percent_unless_declared():
+    # The default is "0-100" for every vector, so a caller who holds fractions declares "0-1".
     plddt = (0.5, 0.5, 1.5)
     assert _default_scale_measure(plddt)["raw_plddt_units"] == "0-100"
     with pytest.raises(ValueError, match="outside the declared scale"):
@@ -174,21 +172,26 @@ def test_a_fraction_vector_with_one_value_above_one_is_read_as_percent_unless_de
 
 
 @pytest.mark.parametrize("plddt", [(0.0, 0.0, 0.0), (1.5, 0.2, 0.3), (0.0, 0.0, 30.0)])
-def test_an_undeclared_vector_that_is_read_on_one_scale_only_is_measured(plddt):
+def test_an_undeclared_vector_is_measured_as_percent(plddt):
     result = _default_scale_measure(plddt)
     assert result["raw_plddt_units"] == "0-100"
     assert result["binder_plddt"] == pytest.approx(np.mean(plddt[:2]))
 
 
-def test_an_undeclared_vector_is_judged_on_its_protein_tokens_only():
+def test_the_default_scale_judges_the_protein_tokens_only():
     tokens = _tokens3() + [{"polymer": "ligand", "role": "x", "chain": "W", "residue": 1}]
-    with pytest.raises(ValueError, match="plddt_scale"):
+    result = confidence_metrics(
+        None, (90.0, 80.0, 90.0, 5000.0), tokens, binder_role="probe", target_role="site"
+    )
+    assert result["binder_plddt"] == pytest.approx(85.0)
+    # A protein value outside the default scale is refused; a ligand value is not looked at.
+    with pytest.raises(ValueError, match="outside the declared scale"):
         confidence_metrics(
-            None, (0.9, 0.8, 0.9, 90.0), tokens, binder_role="probe", target_role="site"
+            None, (90.0, 80.0, 190.0, 0.5), tokens, binder_role="probe", target_role="site"
         )
 
 
-def test_undeclared_scale_checks_only_protein_tokens_and_needs_no_vector():
+def test_the_default_scale_needs_no_vector_and_rejects_an_unknown_name():
     tokens = _tokens3() + [{"polymer": "ligand", "role": "x", "chain": "W", "residue": 1}]
     assert confidence_metrics(
         None, (90.0, 80.0, 90.0, 0.5), tokens, binder_role="probe", target_role="site"

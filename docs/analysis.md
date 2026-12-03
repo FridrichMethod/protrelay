@@ -43,20 +43,12 @@ with role, polymer, chain instance and residue ID. The adapter aligns native
 axes to this map before calling the measurement. The keyword arguments
 `binder_role` and `target_role` select the first and second protein roles.
 `plddt_scale` declares the units of the input vector: `"0-1"`, `"0-100"` or
-`"unknown"`. It is undeclared by default. Without a declaration, a vector with a
-protein value above 1 + 1e-6 or with only zeros is read as `"0-100"`, because a
-value clearly above 1 is not a fraction and zeros are the same on both scales; a
-vector whose largest finite protein value lies in (0, 1 + 1e-6] fits both scales
-and raises a `ValueError` that names `plddt_scale` and both choices. The
-tolerance of 1e-6 keeps fractions that overshoot 1 by float64 or float32
-rounding from being read as percent. The test looks at the largest protein value
-only: a fraction vector with one value of 1.5 among values of 0.5 is read as
-`"0-100"`, so a caller that holds fractions beyond the tolerance must declare
-`"0-1"`, which then rejects the value above 1. A declared scale always follows the
-declaration. pLDDT output uses 0-100 units and `raw_plddt_units` echoes the
-declaration, or `"0-100"` for an undeclared vector. An unknown scale is never guessed: the entry validates
-the axes, reports no pLDDT measurement, sets `plddt_units` to `None` and marks
-`availability["plddt"]` as `"unknown_scale"`. Missing PAE and missing pLDDT give
+`"unknown"`. It defaults to `"0-100"` and is never inferred from the values, so a
+caller that holds fractions declares `"0-1"`; a vector outside the declared scale
+is refused. pLDDT output uses 0-100 units and `raw_plddt_units` echoes the scale.
+An unknown scale is never guessed: the entry validates the axes, reports no pLDDT
+measurement, sets `plddt_units` to `None` and marks `availability["plddt"]` as
+`"unknown_scale"`. Missing PAE and missing pLDDT give
 independently unavailable measurements. Invalid numeric values on the selected
 PAE/protein axes raise an error.
 

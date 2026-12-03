@@ -7,8 +7,6 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 
 PLDDT_SCALES = ("0-1", "0-100", "unknown")
-# An undeclared vector whose largest protein value does not exceed this fits both scales.
-_FRACTION_CEILING = 1.0 + 1e-6
 
 
 def _selection(cutoff, comparison, frame_policy):
@@ -101,7 +99,7 @@ def confidence_metrics(
     *,
     binder_role: str,
     target_role: str,
-    plddt_scale: str | None = None,
+    plddt_scale: str = "0-100",
     pae_cutoff: float = 10.0,
     low_confidence_threshold: float = 70.0,
     interface_residues=None,
@@ -114,13 +112,9 @@ def confidence_metrics(
     The first role supplies the optional interface residue mask. Rows give alignment
     frames. Both directed PAE means, quantiles and coverage use the selected rows.
     pLDDT and PAE can be supplied independently. `plddt_scale` declares the units
-    of `plddt`: "0-1", "0-100", or "unknown", which reports no pLDDT measurement.
-    Left undeclared, a vector with a protein value above 1 + 1e-6 or with only zeros
-    is read as "0-100", and a vector whose largest protein value lies in (0, 1 + 1e-6]
-    is refused because it fits both scales; the tolerance keeps fractions whose
-    arithmetic overshoots 1 by rounding from being read as percent. The test is on
-    the largest value alone, so a caller holding fractions that may exceed the
-    tolerance must declare "0-1".
+    of `plddt`: "0-1", "0-100" (the default), or "unknown", which reports no pLDDT
+    measurement. The scale is never inferred from the values: a caller that holds
+    fractions must declare "0-1", and a vector outside the declared scale is refused.
     """
     # A token stream and a residue selection are read once here; the computation and the
     # selection recorded by the callers then see the same values.
@@ -128,9 +122,7 @@ def confidence_metrics(
     if interface_residues is not None:
         interface_residues = tuple(interface_residues)
     _selection(pae_cutoff, comparison, frame_policy)
-    if (
-        plddt_scale is not None and plddt_scale not in PLDDT_SCALES
-    ) or not 0 <= low_confidence_threshold <= 100:
+    if plddt_scale not in PLDDT_SCALES or not 0 <= low_confidence_threshold <= 100:
         raise ValueError("Invalid confidence scale or low-confidence threshold")
     proteins = np.asarray([t.get("polymer") == "protein" for t in tokens], dtype=bool)
     identities = [
@@ -169,24 +161,11 @@ def confidence_metrics(
             [str(t.get("residue")) in selected for t in tokens]
         )
     binder_mean = target_mean = low_fraction = interface_mean = None
-    declared = plddt_scale
-    plddt_scale = declared or "0-100"
     if plddt is not None:
         values = np.asarray(plddt, dtype=float)
         if values.shape != (size,) or not np.isfinite(values[proteins]).all():
             raise ValueError("Invalid protein confidence or confidence axes")
-        protein_values = values[proteins]
-        if (
-            declared is None
-            and protein_values.min() >= 0
-            and 0 < protein_values.max() <= _FRACTION_CEILING
-        ):
-            raise ValueError(
-                "Protein confidence lies in (0, 1] and fits both scales; declare "
-                "plddt_scale='0-1' (fractions) or plddt_scale='0-100' (percent)"
-            )
-        # An undeclared vector that passed the check above was read as 0-100: it has a
-        # protein value clearly above 1 or holds only zeros. "unknown" reports no pLDDT.
+        # "unknown" reports no pLDDT.
         if plddt_scale != "unknown":
             maximum = 1.0 if plddt_scale == "0-1" else 100.0
             if np.any((values[proteins] < 0) | (values[proteins] > maximum)):

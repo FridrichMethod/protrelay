@@ -245,9 +245,10 @@ def test_directions_are_not_symmetric_and_swapping_roles_swaps_them():
 
 
 def test_a_zero_one_plddt_of_point_nine_is_reported_as_ninety():
-    # The array entry refuses an undeclared 0-1 vector; the reading declares 0-1.
-    with pytest.raises(ValueError, match="plddt_scale"):
-        confidence_metrics(None, PLDDT, tokens(), binder_role="b", target_role="t", pae_cutoff=10.0)
+    # The array entry reads an undeclared vector as 0-100; the reading declares 0-1.
+    assert confidence_metrics(
+        None, PLDDT, tokens(), binder_role="b", target_role="t", pae_cutoff=10.0
+    )["binder_plddt"] == pytest.approx(np.mean(PLDDT[:3]))
     result = new_entry(dict(cutoff=10.0))
     assert result["binder_plddt"] == pytest.approx(100 * np.mean(PLDDT[:3]))
     single = reading_of(plddt=[0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9])
