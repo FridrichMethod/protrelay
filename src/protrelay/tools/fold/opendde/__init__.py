@@ -2,7 +2,8 @@
 
 from protrelay import revisions
 
-from .. import _lazy, _request
+from .. import _request
+from ._declaration import DECLARATION
 from ..protenix.input import native_job
 from ._opendde_driver import ADAPTER_API
 
@@ -54,16 +55,7 @@ def prepare(spec, workdir):
     name, seed = _request.name_and_seed(spec)
     model = _model_name(spec)
     settings = _request.options(
-        spec,
-        {
-            "dtype": "bf16",
-            "num_cycles": 10,
-            "num_steps": 200,
-            "samples_per_seed": 1,
-            "guided": bool(spec.get("constraint")),
-            "use_msa": bool(spec.get("msa")),
-            "use_kernels": False,
-        },
+        spec, DECLARATION, guided=bool(spec.get("constraint")), use_msa=bool(spec.get("msa"))
     )
     if spec.get("templates"):
         raise ValueError("This OpenDDE adapter accepts native constraints for guidance")
@@ -91,7 +83,3 @@ def read_draw(files, roles, components):
 
 def collect(invocation, member_id):
     return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, None))
-
-
-# The native readers need numpy and gemmi; importing the adapter must not.
-_lazy.attach(__name__, {"read_opendde_native_confidence": "confidence"}, ("confidence",))

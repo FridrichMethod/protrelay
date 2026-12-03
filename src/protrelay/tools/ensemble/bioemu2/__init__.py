@@ -20,6 +20,7 @@ from protrelay.contracts import (
 from protrelay.tools._precision import TRAINER_PRECISIONS
 from protrelay.tools.msa.colabfold import validate_a3m
 
+from ._declaration import DECLARATION
 from ._bioemu2_driver import ADAPTER_API
 
 # Model identity asset roles whose digests the lock registers, by artifact id.
@@ -112,6 +113,7 @@ def validate_profile(profile: dict) -> dict:
 
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
+    DECLARATION.validate_spec(spec)
     directory = workdir.resolve()
     directory.mkdir(parents=True, exist_ok=True)
     runtime = spec["runtime"]

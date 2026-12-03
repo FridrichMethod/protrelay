@@ -6,7 +6,7 @@ from protrelay.contracts.roles import Declaration, FileSlot, OutputRole, Setting
 # The adapter runs on CPU and has no model or precision.
 DECLARATION = Declaration(
     "colabfold",
-    inputs=(FileSlot("chains[].a3m", "alignment", (".a3m",), "many", optional=True),),
+    inputs=(FileSlot("chains[].a3m", "alignment", (".a3m",), optional=True),),
     settings=(
         SettingField(
             "mode",
@@ -20,8 +20,6 @@ DECLARATION = Declaration(
             "a3m_{chain}",
             "alignment",
             "raw_native",
-            cardinality="many",
-            dimensions=("chain",),
             formats=(".a3m",),
         ),
         OutputRole("provenance", "document", "receipt", formats=(".json",)),

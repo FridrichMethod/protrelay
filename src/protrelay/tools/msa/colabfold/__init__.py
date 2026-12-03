@@ -14,6 +14,7 @@ from protrelay.contracts import (
     identity,
 )
 
+from ._declaration import DECLARATION
 from .transport import (
     PROTOCOL_VERSION,
     _a3m_records,
@@ -46,6 +47,7 @@ def validate_paired_a3ms(alignments: list[str], sequences: list[str]) -> list[st
 
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
+    DECLARATION.validate_spec(spec)
     mode = spec["mode"]
     if mode not in {"paired", "unpaired", "query-only"}:
         raise ValueError("Unknown MSA mode")

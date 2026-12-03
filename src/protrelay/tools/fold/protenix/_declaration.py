@@ -26,9 +26,9 @@ OUTPUTS = per_draw(
 DECLARATION = Declaration(
     "protenix",
     inputs=(
-        FileSlot("msa.*.paired", "alignment", (".a3m",), "many", optional=True),
-        FileSlot("msa.*.unpaired", "alignment", (".a3m",), "many", optional=True),
-        FileSlot("templates.*", "template", (".json", ".a3m", ".hhr"), "many", optional=True),
+        FileSlot("msa.*.paired", "alignment", (".a3m",), optional=True),
+        FileSlot("msa.*.unpaired", "alignment", (".a3m",), optional=True),
+        FileSlot("templates.*", "template", (".json", ".a3m", ".hhr"), optional=True),
     ),
     # The adapter accepts the checkpoint names of its resident; the registry lists two of them.
     model=(

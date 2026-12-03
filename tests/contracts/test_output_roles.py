@@ -20,8 +20,6 @@ def test_a_template_matches_its_names_and_captures_dimension_values():
         "draw_{draw}_a3m_{chain}",
         "alignment",
         "raw_native",
-        cardinality="many",
-        dimensions=("draw", "chain"),
     )
     assert role.match("draw_2_a3m_H") == {"draw": "2", "chain": "H"}
     assert role.match("draw_x_a3m_H") is None and role.match("a3m_H") is None
@@ -42,12 +40,9 @@ def test_a_template_matches_its_names_and_captures_dimension_values():
         {"role": ""},
         {"role": "x", "kind": "image"},
         {"role": "x", "mode": "guess"},
-        {"role": "x", "cardinality": "many"},
-        {"role": "x_{draw}"},
-        {"role": "x_{draw}", "cardinality": "many", "dimensions": ("group",)},
-        {"role": "x_{nope}", "cardinality": "many", "dimensions": ("nope",)},
-        {"role": "x_{draw", "dimensions": ()},
-        {"role": "x_{draw}_{draw}", "cardinality": "many", "dimensions": ("draw", "draw")},
+        {"role": "x_{nope}"},
+        {"role": "x_{draw"},
+        {"role": "x_{draw}_{draw}"},
         {"role": "x", "formats": ("pdb",)},
         {"role": "x", "aliases": (RoleAlias("y", "f"), RoleAlias("y", "f"))},
     ],
@@ -104,7 +99,7 @@ def test_a_declaration_owns_its_outputs():
         "x",
         outputs=(
             OutputRole("a"),
-            OutputRole("b_{index}", cardinality="many", dimensions=("index",)),
+            OutputRole("b_{index}"),
         ),
     )
     assert {o.producer for o in declaration.outputs} == {"x"}
@@ -119,8 +114,8 @@ def test_a_declaration_owns_its_outputs():
     overlapping = Declaration(
         "x",
         outputs=(
-            OutputRole("a_{index}", cardinality="many", dimensions=("index",)),
-            OutputRole("a_{group}", cardinality="many", dimensions=("group",)),
+            OutputRole("a_{index}"),
+            OutputRole("a_{group}"),
         ),
     )
     with pytest.raises(ValueError, match="more than one output"):

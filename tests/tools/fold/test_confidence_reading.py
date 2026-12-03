@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from protrelay.tools.fold.esmfold2.confidence import read_esmfold2_confidence
 from protrelay.contracts import Component, Molecule, ToolResult
 from protrelay.execution.checkpoints import checkpoint_return
 from protrelay.pipeline import read_checkpoint, read_staged_parents, stage_parents
@@ -22,8 +23,8 @@ from protrelay.tools.fold import (
     read_confidence,
 )
 from protrelay.tools.fold.esmfold2.confidence import _check_asym_ids
-from protrelay.tools.fold.opendde import read_opendde_native_confidence
-from protrelay.tools.fold.protenix import read_protenix_confidence
+from protrelay.tools.fold.opendde.confidence import read_opendde_native_confidence
+from protrelay.tools.fold.protenix.confidence import read_protenix_confidence
 
 
 def two_proteins(binder="binder", target="target"):
@@ -113,7 +114,7 @@ def test_esmfold2_sidecar_with_exchanged_labels_is_not_complete(tmp_path, exchan
 
 
 def esmfold2_reader(inv, roles):
-    return esmfold2.read_esmfold2_confidence(
+    return read_esmfold2_confidence(
         Path(inv.expected["structure"]),
         Path(inv.expected["confidence_arrays"]),
         Path(inv.expected["confidence"]),
@@ -575,7 +576,7 @@ def copy_result(result):
 
 
 def test_pair_iptm_without_an_axis_map_is_unavailable_not_empty_zero(tmp_path):
-    from protrelay.tools.fold.boltz import read_boltz_confidence
+    from protrelay.tools.fold.boltz.confidence import read_boltz_confidence
 
     _, inv = boltz_group(tmp_path, [0])
     roles = {"binder": "A", "target": "B"}

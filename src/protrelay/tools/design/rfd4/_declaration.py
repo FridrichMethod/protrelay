@@ -17,14 +17,13 @@ from protrelay.tools._precision import DTYPES
 CCD_CODES = ("params.required_ccds", "source_inventory.atoms[].residue_name")
 
 
-def _row(prefix, cardinality):
+def _row(prefix):
     return (
-        FileSlot(prefix + "annotated_cif", "structure", (".cif",), cardinality, optional=True),
+        FileSlot(prefix + "annotated_cif", "structure", (".cif",), optional=True),
         FileSlot(
             prefix + "source_spec",
             "document",
             (".json",),
-            cardinality,
             optional=True,
             inline=True,
             parse="json",
@@ -34,7 +33,6 @@ def _row(prefix, cardinality):
             prefix + "contract",
             "document",
             (".json",),
-            cardinality,
             optional=True,
             inline=True,
             parse="json",
@@ -46,7 +44,6 @@ def _row(prefix, cardinality):
             prefix + "source_spec.*.input",
             "structure",
             (".cif",),
-            "many",
             optional=True,
         ),
     )
@@ -68,7 +65,7 @@ OUTPUTS = (
 # either an annotated CIF or a native source specification with its optional contract.
 DECLARATION = Declaration(
     "rfd4",
-    inputs=_row("", "one") + _row("members[].", "many"),
+    inputs=_row("") + _row("members[]."),
     # The replay unit records the model and the revision; the generation request file
     # (the second argument of the command) records the requested precision and kernel policy.
     model=(

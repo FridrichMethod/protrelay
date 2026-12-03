@@ -9,11 +9,13 @@ from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
 
+from ._declaration import DECLARATION
 # adapter_api levels of the lock.json revisions that this adapter serves.
 ADAPTER_API = frozenset({1})
 
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
+    DECLARATION.validate_spec(spec)
     backend = spec["variant"]
     model = {"esm3dg": "esm3", "saprotdg": "saprot"}[backend]
     ensemble = spec.get("ensemble", "augmented")

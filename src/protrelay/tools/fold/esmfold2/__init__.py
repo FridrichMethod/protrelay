@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-from .. import _lazy, _request
+from .. import _request
+from ._declaration import DECLARATION
 from . import _esmfold2_msa as msa_codec
 
 # adapter_api levels of the lock.json revisions that this adapter serves.
@@ -25,16 +26,7 @@ def prepare(spec, workdir):
         raise ValueError(
             "Released ESMFold2 checkpoints do not support structural templates"
         )
-    settings = _request.options(
-        spec,
-        {
-            "samples_per_seed": 1,
-            "dtype": "bf16",
-            "num_loops": 3,
-            "num_sampling_steps": 50,
-            "use_kernels": False,
-        },
-    )
+    settings = _request.options(spec, DECLARATION)
     msa = _request.features(spec, mol, "msa")
     if msa and variant != "full":
         raise ValueError("MSAs require ESMFold2 Full")
@@ -127,7 +119,3 @@ def _instance_roles(components):
 def collect(invocation, member_id):
     components = invocation.settings["molecule"]["components"]
     return _request.collect_draws(invocation, member_id, lambda p, r: read_draw(p, r, components))
-
-
-# The native readers need numpy and gemmi; importing the adapter must not.
-_lazy.attach(__name__, {"read_esmfold2_confidence": "confidence"}, ("confidence",))

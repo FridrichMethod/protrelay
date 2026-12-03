@@ -27,13 +27,13 @@ OUTPUTS = per_draw(
 DECLARATION = Declaration(
     "boltz",
     inputs=(
-        FileSlot("msa.*.native", "alignment", (".a3m", ".csv"), "many", optional=True),
-        FileSlot("msa.*.paired", "alignment", (".a3m",), "many", optional=True),
-        FileSlot("msa.*.unpaired", "alignment", (".a3m",), "many", optional=True),
-        FileSlot("boltz_templates[].cif", "template", (".cif",), "many", optional=True),
-        FileSlot("boltz_templates[].pdb", "template", (".pdb",), "many", optional=True),
-        FileSlot("native.templates[].cif", "template", (".cif",), "many", optional=True),
-        FileSlot("native.templates[].pdb", "template", (".pdb",), "many", optional=True),
+        FileSlot("msa.*.native", "alignment", (".a3m", ".csv"), optional=True),
+        FileSlot("msa.*.paired", "alignment", (".a3m",), optional=True),
+        FileSlot("msa.*.unpaired", "alignment", (".a3m",), optional=True),
+        FileSlot("boltz_templates[].cif", "template", (".cif",), optional=True),
+        FileSlot("boltz_templates[].pdb", "template", (".pdb",), optional=True),
+        FileSlot("native.templates[].cif", "template", (".cif",), optional=True),
+        FileSlot("native.templates[].pdb", "template", (".pdb",), optional=True),
     ),
     model=(ModelField(applied=("resident.request.model.name",), fixed="boltz2_conf"),),
     settings=(

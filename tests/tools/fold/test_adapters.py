@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from protrelay.tools.fold.opendde.confidence import read_opendde_native_confidence
 from protrelay.contracts import Component, Molecule
 from protrelay.tools.fold import boltz, esmfold2, opendde, protenix
 
@@ -110,14 +111,14 @@ def test_native_confidence_frames_axis_order_and_missing_pae(tmp_path):
         Path(inv.expected[k]) for k in ("structure", "full_confidence", "confidence")
     ]
     roles = {c["instance_id"]: c["instance_id"] for c in molecule()["components"]}
-    data = opendde.read_opendde_native_confidence(*args, roles)
+    data = read_opendde_native_confidence(*args, roles)
     assert [t["native_asym_id"] for t in data.tokens] == [3, 1, 5, 4]
     assert data.has_frame.tolist() == [True, True, True, False]
     assert data.pae[0, 1] == 10
     full = json.loads(args[1].read_text())
     full["token_pair_pde"] = full.pop("token_pair_pae")
     args[1].write_text(json.dumps(full))
-    assert opendde.read_opendde_native_confidence(*args, roles).pae is None
+    assert read_opendde_native_confidence(*args, roles).pae is None
     full["atom_plddt"][1] = 0.3
     args[1].write_text(json.dumps(full))
     assert opendde.collect(inv, "sample").state == "failed"
