@@ -100,26 +100,38 @@ def test_a_hidden_modified_file_records_clean_unverifiable(tmp_path, monkeypatch
     json.dumps(row)
 
 
-def test_the_recorded_policy_does_not_enter_the_content_digest(tmp_path, monkeypatch, checkout):
+def test_distinct_policy_evidence_is_kept_per_attempt_for_one_scientific_result(
+    tmp_path, monkeypatch, checkout
+):
     from protrelay.pipeline import ResultStore
 
     store = ResultStore(tmp_path / "returns.sqlite")
-    rows = []
+    result_ids = []
     for index, hidden in enumerate((False, True)):
         if hidden:
             git(checkout, "update-index", "--assume-unchanged", "tracked.py")
             (checkout / "tracked.py").write_text("x = 2\n")
-        row, shard = worker_row(
+        _, shard = worker_row(
             tmp_path / str(index),
             monkeypatch,
             checkout,
             capabilities={"clean": "tracked"},
         )
-        rows.append(row["metadata"]["execution"]["policy"]["clean"])
         result = read_result(tmp_path / str(index))
-        # One attempt id with changed content is a conflict; changed policy is not.
-        store.ingest(result, protocol=shard["protocol"], attempt_id="same")
-    assert rows == ["verified", "unverifiable"]
+        if hidden:
+            with pytest.raises(
+                ValueError, match="Conflicting evidence for a recorded member attempt"
+            ):
+                store.ingest(result, protocol=shard["protocol"], attempt_id="attempt-0")
+        result_ids.append(
+            store.ingest(result, protocol=shard["protocol"], attempt_id=f"attempt-{index}")
+        )
+    assert result_ids[0] == result_ids[1]
+    attempts = store.manifest(result_ids[0])["attempts"]
+    assert [(a["attempt_id"], a["metadata"]["execution"]["policy"]["clean"]) for a in attempts] == [
+        ("attempt-0", "verified"),
+        ("attempt-1", "unverifiable"),
+    ]
 
 
 def test_read_time_views_show_the_recorded_policy(tmp_path, monkeypatch, checkout):
