@@ -1,4 +1,4 @@
-"""A validated worker records the source policy it verified; a legacy worker records nothing.
+"""The worker records the source policy it verified.
 
 Fixture evidence: git runs on repositories created by the test, the native process is a
 stand-in, and no vendor installation is involved.
@@ -39,7 +39,7 @@ def checkout(tmp_path):
     return root
 
 
-def worker_row(tmp_path, monkeypatch, checkout, *, validated, capabilities=None):
+def worker_row(tmp_path, monkeypatch, checkout, *, capabilities=None):
     """Run one colabfold member through the worker with a stand-in native process."""
     module = SimpleNamespace(
         prepare=tools.adapter("colabfold").prepare,
@@ -53,11 +53,12 @@ def worker_row(tmp_path, monkeypatch, checkout, *, validated, capabilities=None)
     if capabilities is not None:
         source["capabilities"] = capabilities
     shard = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": "msa",
         "attempt": "a",
         "tool": "colabfold",
-        "protocol": {"dtype": "cpu"},
+        "protocol": {"mode": "query-only"},
         "binding": {"kind": "executable", "entrypoint": sys.executable, "source": source},
         "members": [
             {
@@ -69,8 +70,6 @@ def worker_row(tmp_path, monkeypatch, checkout, *, validated, capabilities=None)
         "output_dir": str(tmp_path / "out"),
         "timeout": 20,
     }
-    if validated:
-        shard["execution_mode"] = "validated"
     manifest = tmp_path / "shard.json"
     write_json(manifest, shard)
     (row,) = run_worker(manifest)["results"]
@@ -85,9 +84,7 @@ def read_result(tmp_path):
 
 
 def test_a_clean_checkout_records_clean_verified(tmp_path, monkeypatch, checkout):
-    row, _ = worker_row(
-        tmp_path, monkeypatch, checkout, validated=True, capabilities={"clean": "all"}
-    )
+    row, _ = worker_row(tmp_path, monkeypatch, checkout, capabilities={"clean": "all"})
     assert row["state"] == "complete"
     assert row["metadata"]["execution"]["policy"]["clean"] == "verified"
 
@@ -95,22 +92,12 @@ def test_a_clean_checkout_records_clean_verified(tmp_path, monkeypatch, checkout
 def test_a_hidden_modified_file_records_clean_unverifiable(tmp_path, monkeypatch, checkout):
     git(checkout, "update-index", "--assume-unchanged", "tracked.py")
     (checkout / "tracked.py").write_text("x = 2\n")
-    row, _ = worker_row(
-        tmp_path, monkeypatch, checkout, validated=True, capabilities={"clean": "tracked"}
-    )
+    row, _ = worker_row(tmp_path, monkeypatch, checkout, capabilities={"clean": "tracked"})
     assert row["state"] == "complete"
     policy = row["metadata"]["execution"]["policy"]
     assert policy["clean"] == "unverifiable"
     assert policy["imports"] == "not declared"
     json.dumps(row)
-
-
-def test_legacy_mode_records_no_policy(tmp_path, monkeypatch, checkout):
-    row, _ = worker_row(
-        tmp_path, monkeypatch, checkout, validated=False, capabilities={"clean": "all"}
-    )
-    assert row["state"] == "complete"
-    assert "policy" not in row["metadata"]["execution"]
 
 
 def test_the_recorded_policy_does_not_enter_the_content_digest(tmp_path, monkeypatch, checkout):
@@ -126,7 +113,6 @@ def test_the_recorded_policy_does_not_enter_the_content_digest(tmp_path, monkeyp
             tmp_path / str(index),
             monkeypatch,
             checkout,
-            validated=True,
             capabilities={"clean": "tracked"},
         )
         rows.append(row["metadata"]["execution"]["policy"]["clean"])
@@ -139,9 +125,7 @@ def test_the_recorded_policy_does_not_enter_the_content_digest(tmp_path, monkeyp
 def test_read_time_views_show_the_recorded_policy(tmp_path, monkeypatch, checkout):
     git(checkout, "update-index", "--assume-unchanged", "tracked.py")
     (checkout / "tracked.py").write_text("x = 2\n")
-    _, shard = worker_row(
-        tmp_path, monkeypatch, checkout, validated=True, capabilities={"clean": "tracked"}
-    )
+    _, shard = worker_row(tmp_path, monkeypatch, checkout, capabilities={"clean": "tracked"})
     result = read_result(tmp_path)
     report = settings_report("colabfold", shard["protocol"], result=result)
     assert report["policy"] == {
@@ -156,10 +140,8 @@ def test_read_time_views_show_the_recorded_policy(tmp_path, monkeypatch, checkou
 
 
 def test_read_time_views_say_when_no_policy_was_recorded(tmp_path, monkeypatch, checkout):
-    _, shard = worker_row(
-        tmp_path, monkeypatch, checkout, validated=False, capabilities={"clean": "all"}
-    )
-    result = read_result(tmp_path)
+    _, shard = worker_row(tmp_path, monkeypatch, checkout, capabilities={"clean": "all"})
+    result = ToolResult("m", "colabfold", "failed", metadata={"error": "prepare failed"})
     expected = {"state": "unavailable", "reason": "not_recorded"}
     assert settings_report("colabfold", shard["protocol"], result=result)["policy"] == expected
     assert input_evidence(shard, result)["policy"] == expected

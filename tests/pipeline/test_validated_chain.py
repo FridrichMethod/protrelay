@@ -1,4 +1,4 @@
-"""The complete CPU tool chain under `execution_mode` `validated`.
+"""CPU fixture chain across adapter, shard worker and checkpoint entry points.
 
 RFD4 designs a binder against an annotated target, LigandMPNN designs its sequence, one of four
 fold backends predicts the designed complex and both absolute-stability variants score the
@@ -27,7 +27,7 @@ import pytest
 from protrelay.analysis.measurement import confidence_measurements, measurement_document
 from protrelay.contracts.roles import role_matches
 from protrelay.execution import preflight, run_worker, task_identity
-from protrelay.execution.protocol import NO_EVIDENCE, VERIFIED
+from protrelay.execution.protocol import VERIFIED
 from protrelay.execution.worker import write_json
 from protrelay.pipeline import ResultStore, prediction_id, select_artifact
 from protrelay.pipeline.handoff import backbone_input, structure_lineage
@@ -58,22 +58,6 @@ DTYPE = {
     "saprotdg": ("unsupported", "unavailable", UNSUPPORTED),
 }
 GUARDED = {"opendde"}
-
-# The task identities of the legacy (unmarked) shards of the chain. They do not depend on where
-# the files live. Distributions that predate execution modes compute the same digests for these
-# shard documents, so the numbers are frozen here and must never change.
-LEGACY_IDS = {
-    "design": "267878865e55e1c660405eb9d7bea947109e585ce022cec77270efb756df83bc",
-    "sequence": "be65a5b62322c5cb46dd0d76fcabd8bdd50fe0b349d18ba64c73028cf1136a76",
-    "esm3dg": "251ccd5cd2581f998090242d45805d20de3b2ed2cd81a0efe364ad6754dd9d0f",
-    "saprotdg": "2e796db69b863ee310f5c8971507e67f19fd57ff986aa7fb103605b147390e21",
-}
-LEGACY_FOLD_IDS = {
-    "boltz": "c804485de433490ad21ba6ae204222d71ca658d4040b0c5e538b1657e37cd8ec",
-    "opendde": "ee332b974ef832c617ca4b93f7f58d745784068482b16dd8ce57d2199be2db7f",
-    "protenix": "8612f191ecaefc26af4f9ddbcef164d820e28ea673ff84a5279e3b43c743b68f",
-    "esmfold2-full": "469602ee0b1e763e3b6985dd1bdfe59d7b9e3ea730ff56b2d2d31fba31cf2604",
-}
 
 
 @pytest.fixture(scope="module")
@@ -207,24 +191,19 @@ def stage_trace(stage):
 
 
 @pytest.fixture(scope="module", params=FOLDS)
-def runs(request, vc, support, tmp_path_factory):
-    """The validated chain in each mode and the legacy chain, for one fold backend."""
+def runs(request, vc, support, tmp_path_factory, opendde_binding):
+    """The current chain in each execution path, for one fold backend."""
     fold = request.param
     base = tmp_path_factory.mktemp(fold.replace("-", "_"))
     checkout = vc.make_checkout(base / "vendor")
     chains, traces = {}, {}
     for mode in MODES:
-        chains[mode] = chain = vc.Chain(base / mode, support, checkout, mode=mode)
+        chains[mode] = chain = vc.Chain(
+            base / mode, support, checkout, mode=mode, opendde_binding=opendde_binding
+        )
         target = vc.write_target(chain.root / "inputs" / "target.cif")
         traces[mode] = run_chain(chain, vc, support, fold, target)
-    legacy = vc.Chain(base / "legacy", support, checkout, mode="worker", validated=False)
-    target = vc.write_target(legacy.root / "inputs" / "target.cif")
-    return SimpleNamespace(
-        fold=fold,
-        chains=chains,
-        traces=traces,
-        legacy=run_chain(legacy, vc, support, fold, target),
-    )
+    return SimpleNamespace(fold=fold, chains=chains, traces=traces)
 
 
 def test_the_chain_agrees_in_direct_worker_and_checkpoint_modes(runs):
@@ -241,7 +220,7 @@ def bound(stage, field, role):
     """The one evidence row the stage must report for a bound structure slot."""
     digest = next(i["sha256"] for i in stage.shard["inputs"] if i["role"] == role)
     return {
-        "scope": "members[0]",
+        "scope": "members[0].spec",
         "field": field,
         "kind": "structure",
         "state": "bound",
@@ -274,7 +253,6 @@ def policy_of(tool):
 def test_every_validated_stage_states_its_bound_slots_policy_and_settings(runs, mode):
     for label, stage in runs.traces[mode]["stage_objects"].items():
         evidence = stage.evidence()
-        assert evidence["mode"] == "validated"
         assert evidence["content_verification"] == VERIFIED
         expected = SLOTS[label]
         rows = [] if expected is None else [bound(stage, *expected)]
@@ -304,9 +282,7 @@ def test_the_coordinator_froze_the_identity_that_each_worker_stage_ran_under(run
         chain = runs.chains[mode]
         for label, stage in runs.traces[mode]["stage_objects"].items():
             assert chain.registered(label) == stage.task_id == stage.envelope["task_id"]
-            assert stage.shard["execution_mode"] == "validated"
-            # The identity names tool, protocol, specification, input digests and the mode:
-            # it is the one `task_identity` computes for the shard document alone.
+            assert stage.shard["kind"] == "shard" and stage.shard["schema_version"] == 2
             assert task_identity(stage.shard) == stage.task_id
 
 
@@ -393,27 +369,31 @@ def test_a_mis_bound_file_is_refused_at_preflight_with_its_location(tmp_path, vc
     cases = {
         "undeclared path": (
             lambda s: s.__setitem__("backbone", str(stray)),
-            ["members[0] backbone", "not a declared input locator", str(stray)],
+            ["members[0].spec backbone", "$artifact"],
         ),
         "bare name": (
             lambda s: s.__setitem__("backbone", "design.cif"),
-            ["members[0] backbone", "'design.cif'", "not a declared input locator"],
+            ["members[0].spec backbone", "$artifact"],
         ),
         "one file under two roles": (
             lambda s: s.__setitem__("backbone", shared),
-            ["members[0] backbone", "ambiguous across roles", "'backbone', 'design'"],
+            ["members[0].spec backbone", "$artifact"],
         ),
         "undeclared role": (
             lambda s: s.__setitem__("backbone", {"$artifact": "no_such_role"}),
-            ["members[0] backbone", "Undeclared artifact role 'no_such_role'", "declared roles: ["],
+            [
+                "members[0].spec backbone",
+                "Undeclared artifact role 'no_such_role'",
+                "declared roles: [",
+            ],
         ),
         "absent slot": (
             lambda s: s.pop("backbone"),
-            ["Missing declared file input backbone of members[0]"],
+            ["Missing declared file input backbone of members[0].spec"],
         ),
         "inline document": (
             lambda s: s.__setitem__("backbone", {"role": "backbone", "path": shared}),
-            ["members[0] backbone", "must be an $artifact reference"],
+            ["members[0].spec backbone", "$artifact"],
         ),
     }
     for name, (change, fragments) in cases.items():
@@ -439,68 +419,16 @@ def test_a_mis_bound_file_is_refused_at_preflight_with_its_location(tmp_path, vc
     assert chain.registered("sequence") == sequence.task_id
 
 
-def test_legacy_shards_of_the_chain_keep_the_frozen_task_ids_and_carry_no_evidence(runs):
-    legacy = runs.legacy
-    assert legacy["task_ids"] == {**LEGACY_IDS, "fold": LEGACY_FOLD_IDS[runs.fold]}
-    for label, stage in legacy["stage_objects"].items():
-        evidence = stage.evidence()
-        assert "execution_mode" not in stage.shard
-        assert evidence["mode"] == "legacy"
-        assert evidence["content_verification"] == NO_EVIDENCE
-        # The worker records no source policy for a legacy shard.
-        assert evidence["policy"] == {"state": "unavailable", "reason": "not_recorded"}
-        assert "policy" not in stage.result.metadata.get("execution", {})
-        # A validated registration of the same stage never takes the legacy identity.
-        assert runs.traces["worker"]["task_ids"][label] != legacy["task_ids"][label]
-
-
-def test_a_legacy_run_and_a_validated_run_reach_the_same_science(runs):
-    legacy, validated = runs.legacy, runs.traces["worker"]
-    for key in (
-        "design",
-        "pdb",
-        "sequences",
-        "designed",
-        "molecule",
-        "structure",
-        "prediction_id",
-        "measurements",
-    ):
-        assert legacy[key] == validated[key], key
-    # The result identity does not name the task: the two modes store one result per stage,
-    # and the validated worker adds the policy report under metadata["execution"], which no
-    # content digest covers.
-    assert legacy["result_ids"] == validated["result_ids"]
-    for label, stage in validated["stage_objects"].items():
-        old = legacy["stage_objects"][label]
-        assert [(a.role, a.sha256) for a in old.result.artifacts] == [
-            (a.role, a.sha256) for a in stage.result.artifacts
-        ]
-
-
-def test_legacy_and_validated_results_ingest_into_one_store(runs):
-    """The second ingest of a stage finds the first result: same identity, same content."""
-    stored = runs.traces["worker"]["result_ids"]
-    store = ResultStore(runs.chains["worker"].results)
-    for label, stage in runs.legacy["stage_objects"].items():
-        again = store.ingest(
-            stage.result,
-            protocol=stage.shard["protocol"],
-            parent_ids=[],
-            attempt_id="legacy-" + label,
-            **({"prediction_id": runs.legacy["prediction_id"]} if label == "fold" else {}),
-        )
-        assert again == stored[label]
-
-
 @pytest.mark.parametrize("fold", FOLDS)
 @pytest.mark.parametrize("mode", MODES)
 def test_a_producer_that_reports_another_dtype_fails_the_validated_fold(
-    tmp_path, vc, support, fold, mode
+    tmp_path, vc, support, fold, mode, opendde_binding
 ):
     """Where the producer reports its dtype, a value that contradicts the protocol is refused."""
     checkout = vc.make_checkout(tmp_path / "vendor")
-    chain = vc.Chain(tmp_path / "chain", support, checkout, mode=mode)
+    chain = vc.Chain(
+        tmp_path / "chain", support, checkout, mode=mode, opendde_binding=opendde_binding
+    )
     chain.reported = "bf16"
     molecule = support.binder_target()
     if DTYPE[fold][1] != "consistent":

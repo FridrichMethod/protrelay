@@ -19,12 +19,12 @@ FAST, FULL = "biohub/ESMFold2-Fast", "biohub/ESMFold2"
 
 def shard(tool, spec, protocol):
     return {
-        "schema_version": 1,
-        "execution_mode": "validated",
+        "schema_version": 2,
+        "kind": "shard",
         "tool": tool,
         "shard_id": "alias",
         "members": [{"member_id": "m", "spec": spec}],
-        "protocol": protocol,
+        "protocol": protocol | ({"model_assets": "a" * 64} if tool == "opendde" else {}),
         "timeout": 1,
         "requirements": {"size": 1, "stageable_sites": ["local"]},
         "output_dir": "/scratch/out",
@@ -139,7 +139,7 @@ def test_a_protocol_model_that_is_no_name_is_a_located_diagnostic_not_a_crash(
     assert named in refused.message and "protocol model" in refused.message
     # Preflight reports it for the member and the worker's alignment raises on it.
     found = errors(preflight(shard("esmfold2-fast", spec, protocol)))
-    assert [d.subject for d in found if d.code == "protocol_model"] == ["members[0] model"]
+    assert [d.subject for d in found if d.code == "protocol_model"] == ["members[0].spec model"]
     with pytest.raises(ValueError, match="model"):
         _prepare(
             tools.adapter("esmfold2-fast"),
@@ -150,7 +150,7 @@ def test_a_protocol_model_that_is_no_name_is_a_located_diagnostic_not_a_crash(
             protocol,
             validated_tool="esmfold2-fast",
         )
-    # The settings report and the legacy checks read the same protocol without crashing.
+    # The report omits the invalid model.
     assert "model" not in settings_report("esmfold2-fast", protocol)
 
 

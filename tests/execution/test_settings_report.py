@@ -169,13 +169,13 @@ def test_the_report_is_plain_data_and_never_enters_a_terminal_result(tmp_path, m
         runtime, "run_resident", lambda b, invs, **kw: [resident("fp32") for _ in invs]
     )
     shard = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "kind": "shard",
         "shard_id": "r",
         "attempt": "a",
         "tool": "protenix",
         "protocol": {"dtype": "fp32"},
         "binding": {},
-        "execution_mode": "validated",
         "members": [
             {"member_id": "m", "spec": {"molecule": MOLECULE, "settings": {"dtype": "fp32"}}}
         ],

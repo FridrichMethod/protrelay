@@ -20,6 +20,7 @@ import pytest
 from protrelay import runtime, tools
 from protrelay.contracts import Component, Molecule
 from protrelay.execution import run_worker
+from protrelay.execution.protocol import model_asset_fingerprint
 from protrelay.execution.worker import write_json
 from protrelay.pipeline import (
     declared_roles,
@@ -90,8 +91,9 @@ class Direct:
 class Worker:
     """Run each stage as a shard of `execution.worker` with a CPU stand-in native launch."""
 
-    def __init__(self, root, support, monkeypatch):
+    def __init__(self, root, support, monkeypatch, opendde_binding):
         self.root, self.support = root, support
+        self.opendde_binding = opendde_binding
         self.binding = {
             "native": {
                 "source_dir": str(root / "src"),
@@ -110,13 +112,18 @@ class Worker:
         monkeypatch.setattr(runtime, "run_resident", launch)
 
     def shard(self, name, tool, spec, inputs=(), roles=None):
+        binding = self.opendde_binding if tool == "opendde" else self.binding
+        protocol = {"dtype": "fp32"}
+        if tool == "opendde":
+            protocol["model_assets"] = model_asset_fingerprint(binding)
         shard = {
-            "schema_version": 1,
+            "kind": "shard",
+            "schema_version": 2,
             "shard_id": name,
             "attempt": name,
             "tool": tool,
-            "protocol": {"dtype": "fp32"},
-            "binding": self.binding,
+            "protocol": protocol,
+            "binding": binding,
             "members": [{"member_id": "m", "spec": spec}],
             "inputs": [asdict(a) for a in inputs],
             "requirements": {"size": 1, "stageable_sites": ["local"]},
@@ -241,13 +248,13 @@ def run_chain(stage, design, support, fold):
 
 @pytest.mark.parametrize("fold", ["boltz", "opendde", "protenix", "esmfold2-full"])
 def test_the_chain_agrees_in_direct_worker_and_checkpoint_modes(
-    tmp_path, producers, support, fold, monkeypatch
+    tmp_path, producers, support, fold, monkeypatch, opendde_binding
 ):
     design = producers.rfd4()
     stages = {
         "direct": Direct(tmp_path / "direct", support),
-        "worker": Worker(tmp_path / "worker", support, monkeypatch),
-        "checkpoint": Checkpointed(tmp_path / "checkpoint", support, monkeypatch),
+        "worker": Worker(tmp_path / "worker", support, monkeypatch, opendde_binding),
+        "checkpoint": Checkpointed(tmp_path / "checkpoint", support, monkeypatch, opendde_binding),
     }
     traces = {}
     for name, stage in stages.items():
@@ -255,7 +262,7 @@ def test_the_chain_agrees_in_direct_worker_and_checkpoint_modes(
         traces[name] = run_chain(stage, design, support, fold)
     assert traces["worker"] == traces["direct"]
     assert traces["checkpoint"] == traces["direct"]
-    # The legacy suffixless objects of the moved checkpoint hold the same sequences.
+    # The suffixless objects of the moved checkpoint hold the same sequences.
     stored = stages["checkpoint"].suffixless["sequence"]
     assert all(Path(a.path).suffix == "" for a in stored.artifacts)
     assert sequence_view(stored) == traces["direct"]["view"]
