@@ -283,6 +283,130 @@ def test_direct_preparation_forwards_the_scaffold_as_written(bindcraft):
     assert bindcraft2.prepare is adapter("bindcraft2").prepare
 
 
+# -- A {role, path, sha256} mapping that names a declared input states that input's digest -----
+
+
+# Only BindCraft2 ``targets[].target_path`` and the RFD4 inputs go through ``Artifact.verify`` when
+# the adapter prepares a member. The other read fields (the scaffolds, BoltzGen ``file.path``,
+# PXDesign ``structure_file``) are handed to the vendor as written, so inspection is the only place
+# where a stated digest can be compared with the declared one.
+def mapping(role, path, digest):
+    return {"role": role, "path": str(path), "sha256": digest}
+
+
+STALE = "0" * 64
+
+
+def mapped_documents(tmp_path, bindcraft, boltzgen):
+    """``{label: (build(value) -> shard, role, file, field)}`` of each field that a mapping fits."""
+    _, target, scaffold, native, shard = bindcraft
+    _, structure, _, b_native, b_shard = boltzgen
+    px = tmp_path / "px.json"
+
+    def pxdesign(value):
+        px.write_text(json.dumps([{"name": "t", "condition": {"structure_file": value}}]))
+        spec = {"native": {"$artifact": "doc"}, "seed": 1, "member_id": "m", "binder_length": 5}
+        return shard_of("pxdesign", spec, [declared("doc", px), declared("t", target)])
+
+    return {
+        "target_path": (
+            lambda value: shard(native({"targets": [{"target_path": value}]}), "target"),
+            "target",
+            target,
+            "native.targets[0].target_path",
+        ),
+        "binder_scaffold": (
+            lambda value: shard(native({"binder_scaffold": value}), "target", "scaffold"),
+            "scaffold",
+            scaffold,
+            "native.binder_scaffold",
+        ),
+        "filter_scaffold": (
+            lambda value: shard(
+                native(SCAFFOLD_FIELDS["filter_scaffold"][1](value)), "target", "scaffold"
+            ),
+            "scaffold",
+            scaffold,
+            "native.filters.Scaffold_Framework_RMSD.params.scaffold",
+        ),
+        "boltzgen_file_path": (
+            lambda value: b_shard(b_native(value), "a"),
+            "a",
+            structure,
+            "native.entities[1].file.path",
+        ),
+        "pxdesign_structure_file": (
+            pxdesign,
+            "t",
+            target,
+            "native[0].condition.structure_file",
+        ),
+    }
+
+
+MAPPED = ["target_path", "binder_scaffold", "filter_scaffold", "boltzgen_file_path"]
+MAPPED += ["pxdesign_structure_file"]
+
+
+@pytest.mark.parametrize("label", MAPPED)
+def test_a_mapping_that_names_a_declared_input_must_state_its_digest(
+    tmp_path, bindcraft, boltzgen, label
+):
+    build, role, path, field = mapped_documents(tmp_path, bindcraft, boltzgen)[label]
+    good = build(mapping(role, path, file_digest(path)))
+    agree(outcomes(good, tmp_path), accepted=True)
+    rows = [r for r in input_evidence(good)["slots"] if r.get("document") in {"native", "doc"}]
+    assert [(r["state"], r["role"]) for r in rows if r["field"] == field] == [("bound", role)]
+    stale = build(mapping(role, path, STALE))
+    found = outcomes(stale, tmp_path)
+    agree(found, accepted=False)
+    for text in found.values():
+        assert field in text and STALE in text and file_digest(path) in text, text
+        assert "declared input" in text, text
+
+
+@pytest.mark.parametrize("label", MAPPED)
+def test_a_mapping_that_names_no_declared_input_is_verified_by_the_document_only(
+    tmp_path, bindcraft, boltzgen, label
+):
+    build, role, path, field = mapped_documents(tmp_path, bindcraft, boltzgen)[label]
+    elsewhere = tmp_path / "elsewhere" / path.name
+    document = build(mapping(role, elsewhere, STALE))
+    agree(outcomes(document, tmp_path), accepted=True)
+    rows = [r for r in input_evidence(document)["slots"] if r["state"] == "verified_by_document"]
+    assert [(r["field"], r["sha256"]) for r in rows] == [(field, STALE)]
+
+
+def test_the_adapter_verifies_a_mapping_only_at_the_fields_it_reads_as_a_path(bindcraft):
+    """BindCraft2 verifies ``target_path`` and forwards the scaffold mapping as written."""
+    root, target, scaffold, native, _ = bindcraft
+    stale = mapping("scaffold", scaffold, STALE)
+
+    def prepared(extra, name):
+        document = native(extra, f"{name}.json")
+        spec = {"native": str(document), "member_id": "m", "seed": 1, "runtime": RUNTIME}
+        invocation = adapter("bindcraft2").prepare(spec, root / f"{name}-work")
+        return json.loads(
+            Path(invocation.argv[invocation.argv.index("--settings") + 1]).read_text()
+        )
+
+    assert prepared({"binder_scaffold": stale}, "scaffold")["binder_scaffold"] == stale
+    with pytest.raises(ValueError, match="Content changed for target"):
+        prepared({"targets": [{"target_path": mapping("target", target, STALE)}]}, "target")
+
+
+def test_an_inline_document_takes_no_mapping_at_a_read_field(bindcraft):
+    """An inline document names a file by an $artifact reference or not at all."""
+    root, target, _, _, _ = bindcraft
+    for path in ({"$artifact": "target"}, str(target)):
+        document = inline_native(
+            target, targets=[{"target_path": mapping("target", path, file_digest(target))}]
+        )
+        found = outcomes(document, root)
+        agree(found, accepted=False)
+        assert all("target_path" in text for text in found.values()), found
+
+
 # -- BindCraft2: a preset or checkpoint is named, never pathed ---------------------------------
 
 # read_preset (settings.py) builds ``presets / tier / f"{name}.json"`` for each name of ``core``,

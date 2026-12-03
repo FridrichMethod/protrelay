@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from protrelay import revisions
-from protrelay.contracts import identity
+from protrelay.contracts import file_digest, identity
 
 
 def _declares(roles, role):
@@ -354,12 +354,25 @@ class _Declared:
             return self.text[value]
         return self.real.get(_real(value), []) if value.startswith("/") else []
 
+    def digest(self, role):
+        """The sha256 of the declared input ``role``: its declared digest, else the file's own.
+
+        The worker holds the staged files and no declared digests (it has verified every input
+        before it checks a specification); None when the file cannot be read.
+        """
+        if role not in self.digests:
+            try:
+                self.digests[role] = file_digest(Path(self.files[role]))
+            except OSError:
+                return None
+        return self.digests[role]
+
 
 class _Named(NamedTuple):
     """One file a settings document names through a read field.
 
     ``role`` is the declared input that carries it, or None for an ``{role, path, sha256}``
-    mapping whose path no input declares (the adapter verifies it against ``digest``). ``via``
+    mapping whose path no input declares (``digest`` is the one the document states). ``via``
     is the role of the included specification that names the file, ``inspection`` the
     ``(reason, unread)`` of reading a file that is itself an included specification.
     """
@@ -432,9 +445,9 @@ def _named_files(
 
     Returns ``(named, unread)``. ``named`` lists a ``_Named`` for every value that the
     adapter's nested file slots select: a path string must equal a declared input
-    (``digest`` is None), an ``{role, path, sha256}`` mapping is verified by the adapter against
-    its own digest, which is ``digest``, and names ``role`` when its path is a declared input
-    (else ``role`` is None), and any other value is refused. A file of a slot that includes a
+    (``digest`` is None), an ``{role, path, sha256}`` mapping states the digest of its file, which
+    is ``digest``, and names ``role`` when its path is a declared input (else ``role`` is None; a
+    stated digest that differs from the declared one is refused), and any other value is refused. A file of a slot that includes a
     specification (``FileSlot.include``) is read when ``follow`` and the file it names comes
     next in ``named``. ``unread``
     lists ``(path, text)`` for every other string that has the form of a file path or equals a
@@ -486,9 +499,15 @@ def _named_files(
                         element=slot.is_element(path),
                     )
             elif _is_artifact(value):
-                # The adapter verifies the file against the digest this document states.
                 absolute(path, value["path"])
                 named = owner(path, value["path"]) if declared.owners(value["path"]) else None
+                if named is not None and declared.digest(named) not in (None, value["sha256"]):
+                    raise ValueError(
+                        f"{show(path)} states sha256 {value['sha256']} for {value['path']!r} "
+                        f"inside the document file {document!r}, but the declared input "
+                        f"{named!r} that the path names has sha256 {declared.digest(named)}: "
+                        "state the digest of the declared file"
+                    )
                 found[path] = (slot.kind, named, value["sha256"])
             else:
                 raise ValueError(

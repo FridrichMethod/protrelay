@@ -116,12 +116,18 @@ authoritative set of files is what the adapter reads: the nested slots of its de
 filter (`native.filters.*.params.scaffold`) of BindCraft2, `native.entities[].file.path` of BoltzGen (a
 file or a list of files), `native[].condition.structure_file` of PXDesign and
 `source_spec.*.input` of RFD4. Each value there must equal the `path` of exactly one declared
-input, or be a `{role, path, sha256}` mapping that the adapter verifies against the digest the
-document states (it names a declared input when its `path` equals one, and otherwise the
-document's own bytes carry the digest). Inspection does not compare that stated digest with
-the content of the file: a mapping with a wrong `sha256` is accepted and reported as bound to
-its input, or as `verified_by_document` with the stated digest, and the adapter's own
-verification (`Artifact.verify`) refuses it when the worker prepares the member. A value that
+input, or be a `{role, path, sha256}` mapping. A mapping whose `path` equals a declared input
+must state that input's digest: inspection compares the two in every entry and refuses a
+difference with the field, both digests and the document, and the row is `bound` to the input.
+A mapping whose `path` no input declares carries only the digest the document states: its row
+is `verified_by_document`, and no host compares that digest with a file at inspection. The
+adapter verifies a stated digest (`Artifact.verify`, when the worker prepares the member) only
+where it reads the value as a path: `native.targets[].target_path` of BindCraft2 and the paths
+of RFD4. It forwards the value of every other field unchanged, namely the scaffold fields of
+BindCraft2, `native.entities[].file.path` of BoltzGen and `native[].condition.structure_file`
+of PXDesign, and the vendor reads a path string there (it raises a `TypeError` or an
+`AttributeError` on a mapping), so a mapping at one of those fields is accepted by inspection
+and fails when the vendor reads it; give a path that equals a declared input there. A value that
 is none of these, a named file that no
 input declares, an ambiguous locator and an `$artifact` reference at such a field are
 refused with the field path and the document, because the adapter reads the file as it is.
@@ -191,7 +197,8 @@ inspect for any reason.
 shard with their state (`bound`, `inline` or `unbound`), role and digest. The files a
 bound document names appear as rows of their own with the document's role under
 `document`; a file that an `{role, path, sha256}` mapping names without a declared input is
-a row in the state `verified_by_document` with the digest the document states. A validated shard reports `declared file slots bound to input digests`. A
+a row in the state `verified_by_document` with the digest the document states (a digest that
+nothing at inspection verifies). A validated shard reports `declared file slots bound to input digests`. A
 legacy shard always reports `no content-verification evidence`, because its identity does
 not require its slots to be bound. The report lists a document slot bound to a file whose
 named paths the host did not inspect under `paths_named_inside_bound_documents_not_covered`,
