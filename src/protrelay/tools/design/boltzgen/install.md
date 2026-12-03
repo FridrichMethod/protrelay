@@ -4,4 +4,4 @@ Install the locked source into its own Python environment. Bind checkpoint to th
 
 Check out the upstream source at the source.sha of the registered lock.json revision you intend to run (protrelay install TOOL lists them) and follow the instructions bundled with that revision. Select a host executable, venv or Conda prefix providing that interpreter, or an Apptainer image containing it. Pass host installation paths through the runtime binding. The CPU distribution contains neither model weights nor the upstream program.
 
-[Upstream installation and license](https://github.com/HannesStark/boltzgen/tree/bbf7e8ff0011620d8d3529f3b931af2d7d7fc8ce)
+[Upstream installation and license](https://github.com/HannesStark/boltzgen/tree/6472b44e8072187e6eaa51271ae6838245206013)

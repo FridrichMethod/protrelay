@@ -9,13 +9,13 @@
   "entrypoint": "python",
   "revisions": [
     {
-      "id": "v3.4.2",
+      "id": "v3.5.0",
       "adapter_api": 1,
       "source": {
         "url": "https://github.com/Biohub/esm.git",
         "branch": "main",
-        "sha": "8f0834cbc350aeaf507f755475873f7c61fa44a1",
-        "provenance_url": "https://github.com/Biohub/esm/commit/8f0834cbc350aeaf507f755475873f7c61fa44a1"
+        "sha": "42fc6babbfe499aeb42beaba232376d4e811bd71",
+        "provenance_url": "https://github.com/Biohub/esm/commit/42fc6babbfe499aeb42beaba232376d4e811bd71"
       },
       "code_license": "MIT",
       "python": "3.12",

@@ -2,13 +2,13 @@
   "schema_version": 2,
   "revisions": [
     {
-      "id": "gc55db53",
+      "id": "gace72f0",
       "adapter_api": 1,
       "source": {
         "url": "https://github.com/yehlincho/absolute-stability-predictor.git",
         "branch": "main",
-        "sha": "c55db530f67dcaefb083954750af66212e4da76b",
-        "provenance_url": "https://github.com/yehlincho/absolute-stability-predictor/commit/c55db530f67dcaefb083954750af66212e4da76b"
+        "sha": "ace72f01697bb0cb841326f040e804a2811fd747",
+        "provenance_url": "https://github.com/yehlincho/absolute-stability-predictor/commit/ace72f01697bb0cb841326f040e804a2811fd747"
       },
       "code_license": "MIT",
       "python": "3.12",

@@ -13,7 +13,7 @@ from protrelay.execution.protocol import check_source_revision
 from protrelay.execution.worker import write_json
 
 REGISTERED = revisions.lock("opendde").sole()
-SERVED = frozenset({1})
+SERVED = frozenset({2})
 
 
 def binding(revision=REGISTERED.sha, *, checkout="/vendor/opendde", **native):
@@ -25,8 +25,8 @@ def binding(revision=REGISTERED.sha, *, checkout="/vendor/opendde", **native):
 
 def test_a_registered_checkout_revision_is_returned():
     assert check_source_revision("opendde", binding(), SERVED).sha == REGISTERED.sha
-    declared = binding(source_sha=REGISTERED.sha, model_name="opendde_v1")
-    declared["source"]["model_name"] = "opendde_v1"
+    declared = binding(source_sha=REGISTERED.sha, model_name="opendde_v2")
+    declared["source"]["model_name"] = "opendde_v2"
     assert check_source_revision("opendde", declared, SERVED).id == REGISTERED.id
 
 
@@ -37,16 +37,16 @@ def test_an_unregistered_checkout_revision_is_refused(revision):
 
 
 def test_a_revision_the_adapter_does_not_serve_is_refused():
-    with pytest.raises(ValueError, match=r"needs adapter_api 1; this adapter serves \[2\]"):
-        check_source_revision("opendde", binding(), frozenset({2}))
+    with pytest.raises(ValueError, match=r"needs adapter_api 2; this adapter serves \[1\]"):
+        check_source_revision("opendde", binding(), frozenset({1}))
 
 
 def test_native_and_source_declarations_must_agree():
     with pytest.raises(ValueError, match="native.source_sha .* differs from source.revision"):
         check_source_revision("opendde", binding(source_sha="0" * 40), SERVED)
-    named = binding(model_name="opendde_v1")
-    named["source"]["model_name"] = "opendde_v2"
-    with pytest.raises(ValueError, match="native.model_name 'opendde_v1' differs"):
+    named = binding(model_name="opendde_v2")
+    named["source"]["model_name"] = "opendde_v1"
+    with pytest.raises(ValueError, match="native.model_name 'opendde_v2' differs"):
         check_source_revision("opendde", named, SERVED)
 
 

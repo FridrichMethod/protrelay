@@ -360,6 +360,6 @@
   ],
   "resolver_version": "uv 0.13.6 (Homebrew 2026-10-26 x86_64-unknown-linux-gnu)",
   "schema_version": 1,
-  "source_sha": "834392d06fd78883edb2b4ef358abdbbc39f3dd6",
-  "source_tree": "7087c985a89ee724f442643a49aa44c697e8568c"
+  "source_sha": "db115afc6ebd9e00157e22151dda3dea94b8f183",
+  "source_tree": "1d1d70246bde89c394d453c2f2ceaf13dd9cfc60"
 }

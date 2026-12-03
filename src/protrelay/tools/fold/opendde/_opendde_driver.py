@@ -14,7 +14,7 @@ import re
 import subprocess
 from pathlib import Path
 
-ADAPTER_API = frozenset({1})
+ADAPTER_API = frozenset({2})
 CHECKPOINT_ARTIFACT = "opendde.pt"
 ASSET_ROLES = frozenset({"checkpoint", "ccd_components_file", "ccd_components_rdkit_mol_file"})
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -119,13 +119,36 @@ def checkpoint_sha256(entry):
     raise ValueError(f"OpenDDE revision {entry['id']} registers no {CHECKPOINT_ARTIFACT} digest")
 
 
-def default_model(entry):
-    """Return the revision's model id when it registers exactly one, else require a declaration."""
-    models = [model["id"] for model in entry.get("models", [])]
-    if len(models) != 1:
+def checkpoint_digests(entry, model_name):
+    """Return {artifact id: sha256} of the checkpoints a revision registers for the model.
+
+    An artifact names the model it serves with a ``model`` key. An artifact without one counts
+    only when it is ``opendde.pt``, the layout of a revision with one weight set, and then serves
+    every model the revision registers.
+    """
+    found, wanted = {}, []
+    for artifact in entry.get("artifacts", []):
+        serves = artifact.get("model")
+        if serves not in (None, model_name) or (
+            serves is None and artifact["id"] != CHECKPOINT_ARTIFACT
+        ):
+            continue
+        wanted.append(artifact["id"])
+        if isinstance(artifact.get("sha256"), str):
+            found[artifact["id"]] = artifact["sha256"]
+    if not found:
         raise ValueError(
-            f"OpenDDE revision {entry['id']} registers models {models}; declare model_name"
+            f"OpenDDE revision {entry['id']} registers no "
+            f"{', '.join(wanted) or CHECKPOINT_ARTIFACT} digest"
         )
+    return found
+
+
+def default_model(entry):
+    """Return the model a request without model_name runs: the first one the revision registers."""
+    models = [model["id"] for model in entry.get("models", [])]
+    if not models:
+        raise ValueError(f"OpenDDE revision {entry['id']} registers no model")
     return models[0]
 
 
@@ -179,11 +202,12 @@ def verify_binding(binding, *, model_name=None, lock_path=None):
         raise ValueError(
             f"OpenDDE binds asset roles {sorted(assets)}; expected {sorted(ASSET_ROLES)}"
         )
-    expected = checkpoint_sha256(entry)
-    if assets["checkpoint"]["sha256"] != expected:
+    expected = checkpoint_digests(entry, model_name)
+    if assets["checkpoint"]["sha256"] not in expected.values():
+        listing = ", ".join(f"{name} {digest}" for name, digest in expected.items())
         raise ValueError(
             f"OpenDDE checkpoint sha256 {assets['checkpoint']['sha256']} differs from "
-            f"{CHECKPOINT_ARTIFACT} {expected} of revision {entry['id']}"
+            f"{listing} of revision {entry['id']}"
         )
     for role, item in assets.items():
         with Path(item["path"]).open("rb") as handle:
@@ -209,7 +233,11 @@ def native_arguments(
     kernel="torch",
     settings=None,
 ):
-    """Pass the declared samples per seed to native diffusion with ranking disabled."""
+    """Pass the declared samples per seed to native diffusion with ranking disabled.
+
+    Guidance options other than ``guidance.enable`` keep the native defaults of the selected
+    revision, including ``sample_diffusion.guidance.rigid.contact`` (auto).
+    """
     if type(samples) is not int or samples < 1:
         raise ValueError("Unsupported OpenDDE samples per seed")
     if type(guided) is not bool:

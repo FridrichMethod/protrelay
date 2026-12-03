@@ -102,20 +102,20 @@ def test_collect_checks_exact_model_variant(tmp_path):
 
 
 # sha256 of every packaged resolution.json, by (tool, source sha, profile). installation.json
-# markers of built prefixes store these digests, so the bytes must never change. The table is
-# complete: each environment a newly registered revision declares appends one row.
+# markers of built prefixes store these digests, so the bytes of a registered revision must never
+# change. The table is complete: upgrading a revision replaces its rows.
 FROZEN_RESOLUTION_SHA256 = {
-    ("rfd4", "834392d06fd78883edb2b4ef358abdbbc39f3dd6", "local-blackwell"): (
-        "2e7a691372e5a952342476fe5ad73a2e2204f20d36b23b58bc6bb8effed2aba9"
+    ("rfd4", "db115afc6ebd9e00157e22151dda3dea94b8f183", "local-blackwell"): (
+        "cba525267aec5c8a7c38d903eaad83a37908ecdf7ce964b7ddafdcc4cf3b7ccc"
     ),
-    ("rfd4", "834392d06fd78883edb2b4ef358abdbbc39f3dd6", "sherlock-h100"): (
-        "dc1aab8d7c5b50cf8ceadee809572efff90bee99e5bba123ecdfa2f4fbeddabe"
+    ("rfd4", "db115afc6ebd9e00157e22151dda3dea94b8f183", "sherlock-h100"): (
+        "b8e37350f68d39b62c1779b85349ad7f761e3923a7e9fa2656bc725f1877b2e1"
     ),
-    ("bindcraft2", "8c1a858fdc1bfc94c60846ff11a0d01c9aa44136", "local-blackwell"): (
-        "5cb51f1d213459bba4deec07807a90110d669dd919f5a595c77cf0d01a5566dd"
+    ("bindcraft2", "b972681f4910fd4e343f06b70d6b86cde0b22896", "local-blackwell"): (
+        "a0e41a33fd17db12aec6ae3de046699ee173141c4dd4406d51324ae92033c129"
     ),
-    ("bindcraft2", "8c1a858fdc1bfc94c60846ff11a0d01c9aa44136", "sherlock-h100"): (
-        "107305b6bb120fbe2d041f05db23a45bb25f14672f25c0d35ab8994a2eaaece0"
+    ("bindcraft2", "b972681f4910fd4e343f06b70d6b86cde0b22896", "sherlock-h100"): (
+        "785e072b20d7fde840534523cb171f80fea9f9dbb0ee87874a41ed95e5da5a4b"
     ),
 }
 LOCKED_ENVIRONMENTS = sorted(FROZEN_RESOLUTION_SHA256)

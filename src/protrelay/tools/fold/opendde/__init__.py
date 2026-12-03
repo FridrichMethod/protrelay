@@ -8,11 +8,36 @@ from ._opendde_driver import ADAPTER_API
 from .confidence import read_opendde_native_confidence
 
 
-def _model_name(spec):
-    """Name a model of the selected revision: the runtime's declaration, else its only model."""
+def _revision(spec):
+    """Return the registered revision the request's runtime selects, if this adapter serves it."""
     runtime = spec.get("runtime") or {}
     revision = revisions.lock("opendde").resolve(runtime.get("source_sha"))
     revision.require_api(ADAPTER_API)
+    return revision
+
+
+def _reject_masked_positions(job):
+    """Refuse X in a protein sequence, which OpenDDE reads as a masked design position."""
+    for entity in job["sequences"]:
+        if "X" in str(entity.get("proteinChain", {}).get("sequence", "")).upper():
+            raise ValueError(
+                "OpenDDE reads X in a protein sequence as a masked backbone "
+                "design position; supply defined residues"
+            )
+
+
+def _reject_reserved_name(name):
+    """Refuse the job name OpenDDE reserves for its error directory (ERR, any case)."""
+    if name.casefold() == "err":
+        raise ValueError(
+            "OpenDDE reserves the job name ERR for error reports; rename the request"
+        )
+
+
+def _model_name(spec):
+    """Name a model of the selected revision: the runtime's declaration, else its first model."""
+    revision = _revision(spec)
+    runtime = spec.get("runtime") or {}
     models = list(revision.model_ids)
     if (name := runtime.get("model_name")) is not None:
         if not isinstance(name, str) or name not in models:
@@ -21,11 +46,8 @@ def _model_name(spec):
                 f"({revision.sha}); registered models: {models}"
             )
         return name
-    if len(models) != 1:
-        raise ValueError(
-            f"opendde revision {revision.id} registers models {models}; "
-            "declare runtime.model_name"
-        )
+    if not models:
+        raise ValueError(f"opendde revision {revision.id} registers no model")
     return models[0]
 
 
@@ -47,6 +69,8 @@ def prepare(spec, workdir):
     if spec.get("templates"):
         raise ValueError("This OpenDDE adapter accepts native constraints for guidance")
     native = native_job(spec, settings, workdir)
+    _reject_reserved_name(name)
+    _reject_masked_positions(native[0])
     if bool(native[0].get("constraint")) != settings["guided"]:
         raise ValueError("OpenDDE guidance setting differs from supplied constraints")
     paths = _request.prediction_paths(name, seed, settings["samples_per_seed"], workdir)

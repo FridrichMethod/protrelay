@@ -15,7 +15,7 @@ from protrelay.revisions import UnregisteredRevision
 from protrelay.tools.design import boltzgen
 from protrelay.tools.design.boltzgen import controls as boltzgen_controls
 
-REGISTERED_SHA = "bbf7e8ff0011620d8d3529f3b931af2d7d7fc8ce"
+REGISTERED_SHA = "6472b44e8072187e6eaa51271ae6838245206013"
 OTHER_SHA = "c" * 40
 GUARD_ROOT = "src/boltzgen"
 
@@ -24,7 +24,7 @@ GUARD_ROOT = "src/boltzgen"
 FROZEN_VENDOR_HASHES = {
     "model/modules/utils.py": "4e495117a75f93a2d79b43e53a0192ae5d85946341201bd02fd2216e5d326bfc",
     "model/models/boltz.py": "349dd853fcf06d5816a44ec1b9f86c8f96f471d33a050d4ece1908dd7e2c0109",
-    "data/parse/schema.py": "5cc43df8eed3f6717f79581305d3c6f2c01cc63aededd346c351e808df2c0e0e",
+    "data/parse/schema.py": "d5ed97ccdbe0bf4125ec1c778e934be0882dbec22f0cf9f6ff5afde8ab5a75fb",
     "data/tokenize/tokenizer.py": "1de1517cb927e7f4b10c4199dd25f90b948d0a136db0c16b01f9b000d16fa9b6",
     "model/modules/masker.py": "d5d151cc49ec99820a170860825fb3a86fa22062f1120aa575e43a12fad0fb58",
     "model/modules/trunk.py": "873f8e7515041f31c1700dcee67e19255908706ddb465f7abf54a7dedb0f0257",

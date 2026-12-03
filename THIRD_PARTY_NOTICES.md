@@ -7,16 +7,16 @@ installation guide. Use `protrelay install TOOL` to read these from the wheel.
 
 | Source checkout | Repository at the pinned revision | Code license |
 |---|---|---|
-| `vendor/boltzgen` | [HannesStark/boltzgen, bbf7e8ff0011](https://github.com/HannesStark/boltzgen/tree/bbf7e8ff0011620d8d3529f3b931af2d7d7fc8ce) | MIT |
+| `vendor/boltzgen` | [HannesStark/boltzgen, 6472b44e8072](https://github.com/HannesStark/boltzgen/tree/6472b44e8072187e6eaa51271ae6838245206013) | MIT |
 | `vendor/pxdesign` | [bytedance/PXDesign, f788441313c8](https://github.com/bytedance/PXDesign/tree/f788441313c84c3074fe9596ac2433f96b15c763) | Apache-2.0 |
 | `vendor/ligandmpnn` | [dauparas/LigandMPNN, 26ec57ac976a](https://github.com/dauparas/LigandMPNN/tree/26ec57ac976ade5379920dbd43c7f97a91cf82de) | MIT |
 | `vendor/boltz` | [jwohlwend/boltz, b1ebfc46ecf5](https://github.com/jwohlwend/boltz/tree/b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc) | MIT |
 | `vendor/protenix` | [bytedance/Protenix, 85767b811c40](https://github.com/bytedance/Protenix/tree/85767b811c40ed46e73a9b39519cf6bfca8701ba) | Apache-2.0 |
-| `vendor/esmfold2` | [Biohub/esm, 8f0834cbc350](https://github.com/Biohub/esm/tree/8f0834cbc350aeaf507f755475873f7c61fa44a1) | MIT |
-| `vendor/absolute-stability-predictor` | [yehlincho/absolute-stability-predictor, c55db530f67d](https://github.com/yehlincho/absolute-stability-predictor/tree/c55db530f67dcaefb083954750af66212e4da76b) | MIT |
-| `vendor/rfd4-proteina` | [RosettaCommons/RFD4-Proteina, 834392d06fd7](https://github.com/RosettaCommons/RFD4-Proteina/tree/834392d06fd78883edb2b4ef358abdbbc39f3dd6) | BSD-3-Clause |
-| `vendor/bindcraft2` | [PacesaLab/BindCraft2, 8c1a858fdc1b](https://github.com/PacesaLab/BindCraft2/tree/8c1a858fdc1bfc94c60846ff11a0d01c9aa44136) | BindCraft2 Source-Available License (Hosting-Restricted) |
-| `vendor/opendde` | [aurekaresearch/OpenDDE, 9d0d9c975178](https://github.com/aurekaresearch/OpenDDE/tree/9d0d9c975178074c1ce722d2d6eefac8b7057062) | Apache-2.0 |
+| `vendor/esmfold2` | [Biohub/esm, 42fc6babbfe4](https://github.com/Biohub/esm/tree/42fc6babbfe499aeb42beaba232376d4e811bd71) | MIT |
+| `vendor/absolute-stability-predictor` | [yehlincho/absolute-stability-predictor, ace72f01697b](https://github.com/yehlincho/absolute-stability-predictor/tree/ace72f01697bb0cb841326f040e804a2811fd747) | MIT |
+| `vendor/rfd4-proteina` | [RosettaCommons/RFD4-Proteina, db115afc6ebd](https://github.com/RosettaCommons/RFD4-Proteina/tree/db115afc6ebd9e00157e22151dda3dea94b8f183) | BSD-3-Clause |
+| `vendor/bindcraft2` | [PacesaLab/BindCraft2, b972681f4910](https://github.com/PacesaLab/BindCraft2/tree/b972681f4910fd4e343f06b70d6b86cde0b22896) | BindCraft2 Source-Available License (Hosting-Restricted) |
+| `vendor/opendde` | [aurekaresearch/OpenDDE, c6e3cdb41795](https://github.com/aurekaresearch/OpenDDE/tree/c6e3cdb41795fed8948e68999991c8779a642131) | Apache-2.0 |
 | `vendor/bioemu2` | [microsoft/bioemu2, 8d4a2b723871](https://github.com/microsoft/bioemu2/tree/8d4a2b7238716a94543ceaf411dfe32f99c1ae7c) | MIT |
 
 Boltz, standalone Protenix and ESMFold2 use their official repositories.
@@ -37,6 +37,15 @@ under BSD-3-Clause. Existing historical model/source receipts retain their terms
 
 - Historical Foundry: RFD3 `rfd3_foundry_2025_12_01_remapped.ckpt`, stored under the local
   `rfd3_latest.ckpt` alias. Other Foundry models are not implied by this selection.
+
+- OpenDDE: `opendde_v1` (`opendde.pt`) is Apache-2.0. `opendde_v2` (`opendde_v2.pt` and
+  `opendde_v2_co.pt`) is under the OpenDDE-v2 Community License, `LICENSE-OpenDDE-v2.md` of the
+  pinned source revision. It permits research and internal use without charge, including drug
+  discovery. A service run for parties outside the organization, or commissioned research,
+  needs a written agreement with Aureka or a notice under the license's interim authorization.
+  Published discovery methods for a drug candidate that the model materially contributed to
+  need an acknowledgment. The weights revision pinned in the lock does not carry the license
+  file; read the license of the source revision before use.
 
 - BoltzGen: distinct `boltzgen1_diverse` and `boltzgen1_adherence` checkpoints, plus
   the separately pinned inference molecule dataset.

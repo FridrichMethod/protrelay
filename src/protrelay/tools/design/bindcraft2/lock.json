@@ -9,14 +9,14 @@
   ],
   "revisions": [
     {
-      "id": "v1.0.4-4-g8c1a858",
+      "id": "v1.0.4-5-gb972681",
       "adapter_api": 1,
       "source": {
         "path": "vendor/bindcraft2",
         "url": "https://github.com/PacesaLab/BindCraft2.git",
         "ref": "audited-main",
-        "sha": "8c1a858fdc1bfc94c60846ff11a0d01c9aa44136",
-        "provenance_url": "https://github.com/PacesaLab/BindCraft2/commit/8c1a858fdc1bfc94c60846ff11a0d01c9aa44136",
+        "sha": "b972681f4910fd4e343f06b70d6b86cde0b22896",
+        "provenance_url": "https://github.com/PacesaLab/BindCraft2/commit/b972681f4910fd4e343f06b70d6b86cde0b22896",
         "branch": "main"
       },
       "code_license": "BindCraft2 Source-Available License (Hosting-Restricted)",
@@ -106,8 +106,8 @@
         "bundled_mpnn_path": "bindcraft/weights/proteinmpnn/weights_negative/v_48_020.npz"
       },
       "environments": {
-        "local-blackwell": "locks/local-blackwell",
-        "sherlock-h100": "locks/sherlock-h100"
+        "local-blackwell": "locks/v1.0.4-5-gb972681/local-blackwell",
+        "sherlock-h100": "locks/v1.0.4-5-gb972681/sherlock-h100"
       }
     }
   ]
