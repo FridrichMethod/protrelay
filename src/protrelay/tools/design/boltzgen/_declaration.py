@@ -5,6 +5,7 @@ from protrelay.contracts.roles import (
     Capability,
     Declaration,
     FileSlot,
+    Include,
     ModelField,
     OutputRole,
     RoleAlias,
@@ -29,7 +30,8 @@ DECLARATION = Declaration(
     "boltzgen",
     # The design specification names its structures at entities[].file.path, one file or a
     # list of files, resolved against the staged copy of the document. A named file may itself
-    # be a specification; the files that one names are not read.
+    # be a specification: parse_file (schema.py) reads it with yaml.safe_load and takes its
+    # ``path`` as the structure, once and no further, so that file is a read slot too.
     inputs=(
         FileSlot("native", "document", (".yaml", ".yml", ".json"), inline=True, parse="yaml"),
         FileSlot(
@@ -39,6 +41,7 @@ DECLARATION = Declaration(
             "many",
             optional=True,
             lists=True,
+            include=Include((".yaml", ".yml"), "path"),
         ),
     ),
     model=(

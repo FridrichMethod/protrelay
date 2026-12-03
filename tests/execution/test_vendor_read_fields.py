@@ -9,9 +9,11 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 
 from protrelay.contracts import file_digest
 from protrelay.execution import Coordinator, preflight, task_identity
+from protrelay.execution import protocol as protocol_module
 from protrelay.execution.protocol import check_bound_spec, input_evidence
 from protrelay.tools import adapter
 from protrelay.tools.design import bindcraft2
@@ -201,3 +203,182 @@ def test_direct_preparation_forwards_the_scaffold_as_written(bindcraft):
     )
     assert settings["binder_scaffold"] == str(scaffold)
     assert bindcraft2.prepare is adapter("bindcraft2").prepare
+
+
+# -- BoltzGen: a named specification is itself read, once --------------------------------------
+
+# parse_file (boltzgen/data/parse/schema.py) opens the file at ``entities[].file.path`` as YAML
+# when its suffix is .yaml or .yml, and takes the ``path`` of that document as the structure.
+# That structure is a read file of the shard, bound by role and digest like any other.
+
+
+@pytest.fixture
+def boltzgen(tmp_path):
+    structure = tmp_path / "a.cif"
+    structure.write_text("data_a\n#\n")
+    nested = tmp_path / "nested.yaml"
+
+    def write_nested(path, extra=None):
+        nested.write_text(yaml.safe_dump({"path": path, "include": [], **(extra or {})}))
+        return nested
+
+    def native(file_path, name="design.yaml"):
+        document = tmp_path / name
+        document.write_text(
+            yaml.safe_dump(
+                {
+                    "entities": [
+                        {"protein": {"id": "A", "sequence": "AGT"}},
+                        {"file": {"path": file_path}},
+                    ]
+                }
+            )
+        )
+        return document
+
+    def shard(document, *roles, inline=None):
+        files = {"spec": nested, "a": structure}
+        spec = {
+            "native": inline or {"$artifact": "doc"},
+            "runtime": {},
+            "seed": 1,
+            "member_id": "m",
+        }
+        inputs = [declared("doc", document)] if inline is None else []
+        inputs += [declared(r, files[r]) for r in roles]
+        return shard_of("boltzgen", spec, inputs)
+
+    return tmp_path, structure, write_nested, native, shard
+
+
+def test_a_file_a_named_specification_names_is_refused_unless_declared(boltzgen):
+    root, structure, write_nested, native, shard = boltzgen
+    document = native(str(write_nested(str(structure))))
+    found = outcomes(shard(document, "spec"), root)
+    agree(found, accepted=False)
+    assert all(
+        "Unbound scientific file input" in text
+        and "native.entities[1].file.path>path" in text
+        and str(structure) in text
+        for text in found.values()
+    ), found
+    declared_too = shard(document, "spec", "a")
+    agree(outcomes(declared_too, root), accepted=True)
+    rows = [r for r in input_evidence(declared_too)["slots"] if r.get("document") == "spec"]
+    assert [(r["field"], r["state"], r["role"], r["kind"]) for r in rows] == [
+        ("native.entities[1].file.path>path", "bound", "a", "structure")
+    ]
+    top = [r for r in input_evidence(declared_too)["slots"] if r.get("document") == "doc"]
+    assert [(r["field"], r["role"], r["inspection"]) for r in top] == [
+        ("native.entities[1].file.path", "spec", "inspected")
+    ]
+    assert listed(declared_too) == []
+
+
+def test_the_content_of_the_included_structure_decides_the_identity(boltzgen):
+    _, structure, write_nested, native, shard = boltzgen
+    document = native(str(write_nested(str(structure))))
+    before = task_identity(shard(document, "spec", "a"))
+    structure.write_text("data_a\n# changed\n")
+    assert task_identity(shard(document, "spec", "a")) != before
+
+
+def test_an_inline_document_follows_a_specification_it_references(boltzgen):
+    root, structure, write_nested, _, shard = boltzgen
+
+    def inline():
+        entity = {"file": {"path": {"$artifact": "spec"}}}
+        return {"entities": [entity]}
+
+    write_nested(str(structure))
+    found = outcomes(shard(None, "spec", inline=inline()), root)
+    agree(found, accepted=False)
+    assert all("entities[0].file.path>path" in text for text in found.values()), found
+    both = shard(None, "spec", "a", inline=inline())
+    agree(outcomes(both, root), accepted=True)
+    rows = [r for r in input_evidence(both)["slots"] if r.get("document") == "spec"]
+    assert [(r["field"], r["role"]) for r in rows] == [("native.entities[0].file.path>path", "a")]
+
+
+def test_every_element_of_a_list_is_followed_by_its_own_suffix(boltzgen):
+    root, structure, write_nested, native, shard = boltzgen
+    document = native([str(write_nested(str(structure))), str(structure)])
+    agree(outcomes(shard(document, "spec", "a"), root), accepted=True)
+    rows = [r for r in input_evidence(shard(document, "spec", "a"))["slots"]]
+    assert [(r["field"], r["role"]) for r in rows if r.get("document") == "spec"] == [
+        ("native.entities[1].file.path[0]>path", "a")
+    ]
+    assert [r["field"] for r in rows if r.get("document") == "doc"] == [
+        "native.entities[1].file.path[0]",
+        "native.entities[1].file.path[1]",
+    ]
+    undeclared = shard(document, "spec")
+    found = outcomes(undeclared, root)
+    agree(found, accepted=False)
+
+
+def test_the_files_a_specification_names_are_followed_once(boltzgen):
+    """The vendor reads the ``path`` of the specification as a structure and no further."""
+    root, _, write_nested, native, shard = boltzgen
+    nested = write_nested("/unused")
+    nested.write_text(yaml.safe_dump({"path": str(nested)}))
+    document = native(str(nested))
+    both = shard(document, "spec")
+    agree(outcomes(both, root), accepted=True)
+    rows = [r for r in input_evidence(both)["slots"] if r.get("document") == "spec"]
+    assert [(r["field"], r["role"]) for r in rows] == [
+        ("native.entities[1].file.path>path", "spec")
+    ]
+    assert not any("inspection" in r for r in rows)
+
+
+def test_a_relative_path_inside_a_specification_is_refused_by_its_location(boltzgen):
+    root, _, write_nested, native, shard = boltzgen
+    document = native(str(write_nested("a.cif")))
+    found = outcomes(shard(document, "spec"), root)
+    agree(found, accepted=False)
+    assert all(
+        "native.entities[1].file.path>path" in text and "absolute path" in text
+        for text in found.values()
+    ), found
+
+
+def test_a_string_no_field_of_a_specification_reads_is_listed(boltzgen):
+    root, structure, write_nested, native, shard = boltzgen
+    document = native(str(write_nested(str(structure), {"note": "see paper.txt"})))
+    both = shard(document, "spec", "a")
+    agree(outcomes(both, root), accepted=True)
+    assert [r["field"] for r in listed(both)] == ["native.entities[1].file.path>note"]
+
+
+def test_an_unparseable_or_oversized_specification_is_refused_by_every_entry(boltzgen, monkeypatch):
+    root, structure, write_nested, native, shard = boltzgen
+    nested = write_nested(str(structure))
+    document = native(str(nested))
+    nested.write_text("path: [unclosed\n")
+    found = outcomes(shard(document, "spec", "a"), root)
+    agree(found, accepted=False)
+    assert all("unparseable" in text and "entities[1].file.path" in text for text in found.values())
+    write_nested(str(structure), {"note": "x" * 5000})
+    monkeypatch.setattr(protocol_module, "MAX_DOCUMENT_BYTES", 2000)
+    assert document.stat().st_size < 2000 < nested.stat().st_size
+    found = outcomes(shard(document, "spec", "a"), root)
+    agree(found, accepted=False)
+    assert all("too_large" in text and "entities[1].file.path" in text for text in found.values())
+
+
+def test_a_specification_this_host_does_not_hold_is_declared_only(boltzgen):
+    root, structure, write_nested, native, shard = boltzgen
+    write_nested(str(structure))
+    missing = root / "elsewhere" / "nested.yaml"
+    elsewhere = shard(native(str(missing)), "spec", "a")
+    elsewhere["inputs"][1]["path"] = str(missing)
+    found = outcomes(elsewhere, root)
+    assert found["identity"] is None and found["register"] is None and found["preflight"] is None
+    assert "absent" in found["worker"]
+    assert [
+        (r["field"], r.get("reason"))
+        for r in input_evidence(elsewhere)["paths_named_inside_bound_documents_not_covered"]
+    ] == [("native.entities[1].file.path", "absent")]
+    notes = [d for d in preflight(elsewhere) if d.code == "document_not_inspected"]
+    assert len(notes) == 1 and "entities[1].file.path" in notes[0].subject

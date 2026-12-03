@@ -175,6 +175,38 @@ def test_only_a_document_slot_is_parsed():
         FileSlot("a", "document", parse="toml")
 
 
+# Declared inclusions: the slot whose files may themselves be specifications naming one more file.
+INCLUDES = {"boltzgen": {"native.entities[].file.path": ((".yaml", ".yml"), "path")}}
+
+
+@pytest.mark.parametrize("package", packages())
+def test_each_declaration_states_which_slots_include_a_specification(package):
+    (label,) = [k for k, v in tools.TOOLS.items() if v.endswith("." + package)][:1]
+    observed = {
+        s.field.removeprefix("members[]."): (s.include.suffixes, s.include.field)
+        for s in tools.declaration(label).inputs
+        if s.include is not None
+    }
+    assert observed == INCLUDES.get(package, {})
+
+
+def test_an_included_specification_is_a_slot_of_its_own_root():
+    from protrelay.contracts.roles import FileSlot, Include
+
+    slot = FileSlot("doc.files[].path", "structure", (".cif",), "many", include=Include())
+    assert slot.included() == FileSlot("path", "structure", (".cif",), optional=True)
+    assert slot.included().include is None
+    assert slot.within("doc").include == slot.include
+    with pytest.raises(ValueError, match="document slot"):
+        FileSlot("a", "document", include=Include())
+    with pytest.raises(ValueError, match="suffixes"):
+        Include((".YAML",))
+    with pytest.raises(ValueError, match="one field"):
+        Include(field="a[].path")
+    with pytest.raises(ValueError, match="includes no"):
+        FileSlot("a", "structure").included()
+
+
 def test_expected_table_covers_every_adapter_package():
     assert set(EXPECTED) == set(packages())
 

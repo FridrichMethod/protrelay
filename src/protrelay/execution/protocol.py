@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 from protrelay import revisions
 from protrelay.contracts import identity
@@ -69,10 +70,24 @@ def execution_mode(shard):
     return mode
 
 
+class _Included:
+    """The step from an included specification file to the file that its root names."""
+
+
+# A path part: ``native.entities[0].file.path`` ``INCLUDED`` ``path`` renders as
+# ``native.entities[0].file.path>path``.
+INCLUDED = _Included()
+
+
 def _render(path):
     text = ""
     for part in path:
-        text += f"[{part}]" if isinstance(part, int) else (f".{part}" if text else part)
+        if part is INCLUDED:
+            text += ">"
+        elif isinstance(part, int):
+            text += f"[{part}]"
+        else:
+            text += part if not text or text.endswith(">") else f".{part}"
     return text
 
 
@@ -170,7 +185,8 @@ class _Declared:
     directory of the process that asks, and the answer must not depend on it.
     """
 
-    def __init__(self, files):
+    def __init__(self, files, digests=None):
+        self.files, self.digests = dict(files), dict(digests or {})
         self.text, self.real = {}, {}
         for role, path in files.items():
             self.text.setdefault(path, []).append(role)
@@ -183,18 +199,75 @@ class _Declared:
         return self.real.get(_real(value), []) if value.startswith("/") else []
 
 
-def _named_files(content, declared, nested, show, document):
+class _Named(NamedTuple):
+    """One file a settings document names through a read field.
+
+    ``role`` is the declared input that carries it, or None for an ``{role, path, sha256}``
+    mapping whose path no input declares (the adapter verifies it against ``digest``). ``via``
+    is the role of the included specification that names the file, ``inspection`` the
+    ``(reason, unread)`` of reading a file that is itself an included specification.
+    """
+
+    path: tuple
+    kind: str
+    role: str | None
+    digest: str | None
+    via: str | None = None
+    inspection: tuple | None = None
+
+
+def _followed(slot, path):
+    """Whether the file ``path`` bound at ``slot`` is a specification that the tool reads again."""
+    return slot.include is not None and Path(path).suffix.lower() in slot.include.suffixes
+
+
+def _inspect_included(slot, role, declared, show, *, strict):
+    """Read the included specification ``role`` of ``slot`` and list the file its root names.
+
+    Returns ``((reason, unread), rows)``: ``reason`` is empty when the file was read (else see
+    ``_read_document``), ``unread`` the strings of its content that nothing reads, and ``rows``
+    the ``_Named`` file it names. All paths are relative to the specification file, behind
+    ``INCLUDED``; ``show`` renders a path relative to the file's slot value in a message.
+    The tool follows an inclusion once, so the file it names is not read again.
+    """
+    file = declared.files[role]
+    content, reason, detail = _read_document(file, declared.digests.get(role), "yaml")
+    if reason and (strict or reason in REFUSED_REASONS):
+        raise ValueError(
+            f"Document {role!r} at {show(())} cannot be inspected: {reason}"
+            + (f" ({detail})" if detail else "")
+        )
+    if reason:
+        return (reason, []), []
+    named, unread = _named_files(
+        content,
+        declared,
+        [slot.included()],
+        lambda sub: show((INCLUDED, *sub)),
+        str(file),
+        strict=strict,
+        follow=False,
+    )
+    return (
+        ("", [((INCLUDED, *sub), text) for sub, text in unread]),
+        [row._replace(path=(INCLUDED, *row.path), via=role) for row in named],
+    )
+
+
+def _named_files(content, declared, nested, show, document, *, strict=False, follow=True):
     """The files a settings document reads, and the strings it names that nothing reads.
 
-    Returns ``(named, unread)``. ``named`` lists ``(path, kind, role, digest)`` for every value
-    that the adapter's nested file slots select: a path string must equal a declared input
+    Returns ``(named, unread)``. ``named`` lists a ``_Named`` for every value that the
+    adapter's nested file slots select: a path string must equal a declared input
     (``digest`` is None), an ``{role, path, sha256}`` mapping is verified by the adapter against
     its own digest, which is ``digest``, and names ``role`` when its path is a declared input
-    (else ``role`` is None), and any other value is refused. ``unread``
+    (else ``role`` is None), and any other value is refused. A file of a slot that includes a
+    specification (``FileSlot.include``) is read when ``follow`` and the file it names comes
+    next in ``named``. ``unread``
     lists ``(path, text)`` for every other string that has the form of a file path or equals a
     declared input. The adapter does not read those fields, so they are evidence of what the
     document says, never a refusal. ``show`` renders a path inside the document for an error
-    message.
+    message; ``strict`` refuses an included specification that this host cannot read.
     """
     found = {}
 
@@ -223,10 +296,20 @@ def _named_files(content, declared, nested, show, document):
             )
         return owners[0]
 
+    inspected = {}
     for slot in nested:
         for path, value in slot.locate(content):
             if isinstance(value, str):
-                found[path] = (slot.kind, owner(path, value), None)
+                role = owner(path, value)
+                found[path] = (slot.kind, role, None)
+                if follow and _followed(slot, declared.files[role]):
+                    inspected[path] = _inspect_included(
+                        slot,
+                        role,
+                        declared,
+                        lambda sub, path=path: show((*path, *sub)),
+                        strict=strict,
+                    )
             elif _is_artifact(value):
                 # The adapter verifies the file against the digest this document states.
                 absolute(path, value["path"])
@@ -256,7 +339,15 @@ def _named_files(content, declared, nested, show, document):
             unread.append((path, value))
 
     sweep(content, ())
-    return [(path, *rest) for path, rest in found.items()], unread
+    named = []
+    for path, (kind, role, stated) in found.items():
+        if path not in inspected:
+            named.append(_Named(path, kind, role, stated))
+            continue
+        inspection, inner = inspected[path]
+        named.append(_Named(path, kind, role, stated, None, inspection))
+        named.extend(row._replace(path=(*path, *row.path)) for row in inner)
+    return named, unread
 
 
 def _clip(text, limit=200):
@@ -305,7 +396,10 @@ def _read_document(path, digest=None, parse=None):
 def _document_files(tool, slot, base, scope, role, path, digest, declared, *, strict=False):
     """The files the settings document ``path`` (slot value at ``base`` of ``scope``) names.
 
-    Returns ``(rows, unread, reason)``: the ``(path, kind, role)`` triples and the strings that
+    A file of a slot that includes a specification (``FileSlot.include``) is read the same way,
+    and the one file it names is listed behind ``INCLUDED``.
+
+    Returns ``(rows, unread, reason)``: the ``_Named`` files and the strings that
     no field reads (see ``_named_files``), or nothing and the reason
     this host did not read the document (see ``_read_document``). A strict call raises
     ``ValueError`` for any such reason. A call that is not strict leaves a document that this
@@ -314,6 +408,15 @@ def _document_files(tool, slot, base, scope, role, path, digest, declared, *, st
     A file named there that no declared input carries raises ``ValueError`` in either mode.
     """
     where = f"{scope} {_render(base)}"
+    if slot.kind != "document":
+        (reason, unread), rows = _inspect_included(
+            slot,
+            role,
+            declared,
+            lambda sub: f"{scope} {_render((*base, *sub))}",
+            strict=strict,
+        )
+        return rows, unread, reason
     content, reason, detail = _read_document(path, digest, slot.parse)
     if reason and (strict or reason in REFUSED_REASONS):
         raise ValueError(
@@ -324,9 +427,41 @@ def _document_files(tool, slot, base, scope, role, path, digest, declared, *, st
         return [], [], reason
     nested = [s for found in _slots(tool) if (s := found.within(slot.field)) is not None]
     named, unread = _named_files(
-        content, declared, nested, lambda sub: f"{scope} {_render((*base, *sub))}", str(path)
+        content,
+        declared,
+        nested,
+        lambda sub: f"{scope} {_render((*base, *sub))}",
+        str(path),
+        strict=strict,
     )
     return named, unread, ""
+
+
+def _unread_fields(base, unread):
+    return [{"field": _render((*base, *sub)), "named": _clip(text)} for sub, text in unread]
+
+
+def _named_row(scope, base, document, roles, item):
+    """The evidence row of a file that the document ``document`` at ``base`` names."""
+    row = {
+        "scope": scope,
+        "field": _render((*base, *item.path)),
+        "kind": item.kind,
+        **(
+            {"state": "bound", "role": item.role, "sha256": roles[item.role]}
+            if item.role
+            else {"state": "verified_by_document", "sha256": item.digest}
+        ),
+        "document": item.via or document,
+    }
+    if item.inspection is not None:
+        reason, unread = item.inspection
+        row["inspection"] = "declared_only" if reason else "inspected"
+        if reason:
+            row["reason"] = reason
+        if unread:
+            row["named_not_read"] = _unread_fields((*base, *item.path), unread)
+    return row
 
 
 def _bind_spec(tool, spec, table, scope, evidence, files=None):
@@ -375,7 +510,9 @@ def _bind_spec(tool, spec, table, scope, evidence, files=None):
                 "sha256": roles[role],
             }
             evidence.append(row)
-            if slot.kind == "document" and files is not None:
+            if files is not None and (
+                slot.kind == "document" or _followed(slot, files[role]["path"])
+            ):
                 named, unread, reason = _document_files(
                     tool,
                     slot,
@@ -384,30 +521,14 @@ def _bind_spec(tool, spec, table, scope, evidence, files=None):
                     role,
                     files[role]["path"],
                     roles[role],
-                    _Declared({r: str(f["path"]) for r, f in files.items()}),
+                    _Declared({r: str(f["path"]) for r, f in files.items()}, roles),
                 )
                 row["inspection"] = "declared_only" if reason else "inspected"
                 if reason:
                     row["reason"] = reason
-                for sub, kind, owner, stated in named:
-                    evidence.append(
-                        {
-                            "scope": scope,
-                            "field": _render((*path, *sub)),
-                            "kind": kind,
-                            **(
-                                {"state": "bound", "role": owner, "sha256": roles[owner]}
-                                if owner
-                                else {"state": "verified_by_document", "sha256": stated}
-                            ),
-                            "document": role,
-                        }
-                    )
+                evidence.extend(_named_row(scope, path, role, roles, item) for item in named)
                 if unread:
-                    row["named_not_read"] = [
-                        {"field": _render((*path, *sub)), "named": _clip(text)}
-                        for sub, text in unread
-                    ]
+                    row["named_not_read"] = _unread_fields(path, unread)
             return {"$artifact": role}
 
         spec = slot.rewrite(spec, bind)
@@ -491,7 +612,7 @@ def check_bound_spec(tool, spec, roles):
                 role = value["$artifact"]
                 if role not in roles:
                     raise _undeclared_role(role, f"specification {_render(path)}", roles)
-                if slot.kind == "document":
+                if slot.kind == "document" or _followed(slot, roles[role]):
                     declared = declared or _Declared({r: str(p) for r, p in roles.items()})
                     _document_files(
                         tool,
@@ -574,7 +695,7 @@ def input_evidence(shard, result=None):
     # is listed with the reason ``named_not_read``.
     uncovered = []
     for row in evidence:
-        if row["kind"] != "document" or row["state"] != "bound":
+        if row["state"] != "bound" or (row["kind"] != "document" and "inspection" not in row):
             continue
         if row.get("inspection") != "inspected":
             uncovered.append(

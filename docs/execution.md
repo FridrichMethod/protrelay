@@ -108,8 +108,14 @@ document with the form of a file path, or equal to a declared input, is somethin
 the adapter reads: it is never refused, appears in `paths_named_inside_bound_documents_not_covered`
 with the reason `named_not_read`, and preflight reports one `path_named_not_read` info
 diagnostic per document (a contract that carries the path of its source at another site, a
-`project_folder` the adapter overwrites, a note such as `see paper.txt`). A file that a named
-file itself names is not read: a BoltzGen `file.path` may be a specification of its own.
+`project_folder` the adapter overwrites, a note such as `see paper.txt`). A BoltzGen `file.path`
+that ends in `.yaml` or `.yml` is a specification of its own, which the vendor parses once and
+whose `path` it takes as the structure. That file is read under the same rules (YAML, the size
+bound, the outcomes for a file the host does not hold) and the one file it names is a row
+of its own, in the field `native.entities[1].file.path>path`, bound by role and digest like the
+others and not followed again; its other path-like strings are listed with `named_not_read`
+under fields such as `native.entities[1].file.path>note`, and a specification that this host
+did not inspect is listed with its reason like any document.
 The names are part of the document's bytes, so relocating a named
 file changes the document and with it the task ID; supply the document inline, with each file
 as an `$artifact` reference, for an identity that does not depend on where the files live.

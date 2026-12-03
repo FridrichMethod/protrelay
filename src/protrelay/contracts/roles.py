@@ -99,6 +99,25 @@ def _walk(
 
 
 @dataclass(frozen=True)
+class Include:
+    """A file of a slot that is itself a specification naming one more file.
+
+    A file of the slot whose suffix is in ``suffixes`` is a YAML document (``yaml.safe_load``)
+    that the tool reads again: ``field`` of its root is a file of the slot's kind. That file is
+    read as a structure and not followed again, so the inclusion is one level deep.
+    """
+
+    suffixes: tuple[str, ...] = (".yaml", ".yml")
+    field: str = "path"
+
+    def __post_init__(self):
+        if not self.suffixes or any(not re.fullmatch(r"\.[a-z0-9]+", f) for f in self.suffixes):
+            raise ValueError("Include suffixes are lower-case suffixes such as '.yaml'")
+        if _is_wildcard(self.field):
+            raise ValueError(f"An included file is named at one field: {self.field!r}")
+
+
+@dataclass(frozen=True)
 class FileSlot:
     """One scientific file input an adapter reads from its specification.
 
@@ -110,6 +129,8 @@ class FileSlot:
     suffix: ``"json"`` (``json.load``) or ``"yaml"`` (``yaml.safe_load``); ``None`` leaves the
     reader to the suffix (``.json`` is JSON, anything else YAML). ``lists`` marks a field at
     which the adapter accepts one file or a list of files: each element is then a located file.
+    ``include`` marks a file kind that may itself be a specification naming one more file (see
+    ``Include``).
     """
 
     field: str
@@ -120,6 +141,7 @@ class FileSlot:
     inline: bool = False
     parse: Literal["json", "yaml"] | None = None
     lists: bool = False
+    include: Include | None = None
 
     def __post_init__(self):
         wildcard = _is_wildcard(self.field)
@@ -133,6 +155,8 @@ class FileSlot:
             raise ValueError("Formats are lower-case suffixes such as '.pdb'")
         if self.parse not in (None, "json", "yaml") or (self.parse and self.kind != "document"):
             raise ValueError(f"Only a document slot is parsed, as json or yaml: {self.field!r}")
+        if self.include is not None and self.kind == "document":
+            raise ValueError(f"A document slot is parsed, not included: {self.field!r}")
 
     @property
     def root(self) -> str:
@@ -189,7 +213,14 @@ class FileSlot:
             self.inline,
             self.parse,
             self.lists,
+            self.include,
         )
+
+    def included(self) -> FileSlot:
+        """The file an included specification names, as a slot of that specification's root."""
+        if self.include is None:
+            raise ValueError(f"{self.field!r} includes no specification")
+        return FileSlot(self.include.field, self.kind, self.formats, optional=True)
 
 
 @dataclass(frozen=True)

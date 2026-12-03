@@ -61,7 +61,7 @@ to a declared contract are not read.
 | --- | --- |
 | RFD4 | `annotated_cif`, `source_spec`, `contract`, `source_spec.*.input`, each also under `members[]` |
 | BindCraft2 | `native`, `native.targets[].target_path`, `native.binder_scaffold`, `native.filters.*.params.scaffold` |
-| BoltzGen | `native`, `native.entities[].file.path` |
+| BoltzGen | `native`, `native.entities[].file.path`, and the `path` of a `.yaml` or `.yml` file named there |
 | PXDesign | `native`, `native[].condition.structure_file` |
 | LigandMPNN | `backbone` (`.pdb`, `.cif` or `.mmcif`) |
 | ColabFold | `chains[].a3m` |
