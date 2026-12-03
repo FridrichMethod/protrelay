@@ -126,7 +126,8 @@ def write_conformers(path, residues):
                 field = f" {atom:<3s}"
                 lines.append(
                     f"ATOM  {serial:5d} {field}{altloc}{name:>3s} {chain}{number:4d}    "
-                    f"{x:8.3f}{y + dy:8.3f}{0.0:8.3f}{occupancy:6.2f} 20.00          {atom[0]:>2s}  "
+                    f"{x:8.3f}{y + dy:8.3f}{0.0:8.3f}{occupancy:6.2f} 20.00"
+                    f"          {atom[0]:>2s}  "
                 )
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.suffix == ".cif":
