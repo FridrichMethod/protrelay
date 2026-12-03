@@ -1,7 +1,7 @@
 """Every file a vendor reads through a bound settings document is a read slot of its adapter.
 
 Fixture evidence only: nothing here starts a native process. The cases enter through the
-public identity, registration, preflight and worker-check entries of a validated shard, and the
+public identity, registration, preflight and worker-check entries of a shard, and the
 four entries must agree on whether a shard that names a vendor-read file is accepted.
 """
 
@@ -12,10 +12,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from protrelay.contracts import file_digest
+from protrelay.contracts import file_digest, wire
 from protrelay.execution import Coordinator, preflight, task_identity
 from protrelay.execution import protocol as protocol_module
-from protrelay.execution.protocol import check_bound_spec, input_evidence
+from protrelay.execution.protocol import bind_shard, input_evidence
 from protrelay.tools import adapter
 from protrelay.tools.design import bindcraft2
 
@@ -36,8 +36,8 @@ def declared(role, path):
 
 def shard_of(tool, spec, inputs):
     return {
-        "schema_version": 1,
-        "execution_mode": "validated",
+        "kind": "shard",
+        "schema_version": 2,
         "tool": tool,
         "shard_id": "vendor-read",
         "members": [{"member_id": "m", "spec": spec}],
@@ -69,9 +69,12 @@ def outcomes(shard, tmp_path):
     )
     refused = [d.message for d in preflight(shard) if d.severity == "error"]
     result["preflight"] = refused[0] if refused else None
-    staged = {i["role"]: i["path"] for i in shard["inputs"]}
-    spec = shard["members"][0]["spec"]
-    attempt("worker", lambda: check_bound_spec(shard["tool"], spec, staged))
+
+    def worker():
+        wire.check(shard, "shard")
+        bind_shard(shard, strict=True)
+
+    attempt("worker", worker)
     return result
 
 
@@ -81,10 +84,6 @@ def agree(found, accepted):
         assert not refusals, refusals
     else:
         assert set(refusals) == set(found), found
-
-
-def listed(document):
-    return input_evidence(document)["paths_named_inside_bound_documents_not_covered"]
 
 
 # -- BindCraft2: the settings document names the binder scaffold ------------------------------
@@ -152,7 +151,6 @@ def test_a_declared_scaffold_is_bound_by_role_and_its_content_decides_the_identi
     assert [(r["field"], r["state"], r["role"]) for r in rows if r["field"] == field] == [
         (field, "bound", "scaffold")
     ]
-    assert listed(document) == []
     before = task_identity(document)
     scaffold.write_text(SCAFFOLD.format("ALA"))
     after = task_identity(shard(native(build(str(scaffold))), "target", "scaffold"))
@@ -165,7 +163,6 @@ def test_the_scaffold_is_the_only_new_input_a_document_without_one_is_unchanged(
     agree(outcomes(document, root), accepted=True)
     rows = [r for r in input_evidence(document)["slots"] if r.get("document") == "native"]
     assert [(r["field"], r["role"]) for r in rows] == [("native.targets[0].target_path", "target")]
-    assert listed(document) == []
 
 
 # The vendor reads a falsy ``binder_scaffold`` (its own core preset spells it null) and an empty
@@ -185,18 +182,6 @@ def test_a_null_or_empty_scaffold_is_no_scaffold_in_every_entry(bindcraft, name,
         assert [(r["field"], r["role"]) for r in rows] == [
             ("native.targets[0].target_path", "target")
         ], rows
-        assert listed(document) == []
-
-
-@pytest.mark.parametrize("value", [None, ""], ids=["null", "empty"])
-def test_a_legacy_shard_does_not_call_a_null_scaffold_unbound(bindcraft, value):
-    _, target, _, _, _ = bindcraft
-    legacy = inline_native(target, binder_scaffold=value) | {"execution_mode": "legacy"}
-    slots = input_evidence(legacy)["slots"]
-    assert [r["field"] for r in slots if r["kind"] != "document"] == [
-        "native.targets[0].target_path"
-    ]
-    assert not [d for d in preflight(legacy) if d.code == "file_slot"]
 
 
 @pytest.mark.parametrize("name", sorted(SCAFFOLD_FIELDS))
@@ -291,27 +276,14 @@ def test_filters_that_are_no_mapping_are_not_read_as_entries(bindcraft, value):
         agree(outcomes(document, root), accepted=True)
 
 
-def test_legacy_and_direct_preparation_keep_forwarding_a_non_mapping_entry(bindcraft):
-    root, _, _, native, shard = bindcraft
-    path = native({"filters": {"Scaffold_Framework_RMSD": None}})
-    legacy = shard(path, "target") | {"execution_mode": "legacy"}
-    assert task_identity(legacy)
-    invocation = adapter("bindcraft2").prepare(
-        {"native": str(path), "member_id": "m", "seed": 1, "runtime": RUNTIME}, root / "direct"
-    )
-    settings = json.loads(
-        Path(invocation.argv[invocation.argv.index("--settings") + 1]).read_text()
-    )
-    assert settings["filters"] == {"Scaffold_Framework_RMSD": None}
-
-
-def test_a_scaffold_that_a_filter_does_not_read_is_still_only_listed(bindcraft):
-    """Only the scaffold filters read a ``scaffold`` parameter; a loss parameter is no file."""
-    root, _, scaffold, native, shard = bindcraft
-    path = native({"losses": {"plddt_loss": {"params": {"note": str(scaffold)}}}})
-    document = shard(path, "target")
-    agree(outcomes(document, root), accepted=True)
-    assert [r["field"] for r in listed(document)] == ["native.losses.plddt_loss.params.note"]
+def test_direct_prepare_refuses_malformed_native_filter_entries(bindcraft):
+    root, _, _, native, _ = bindcraft
+    source = native({"filters": {"Scaffold_Framework_RMSD": None}})
+    with pytest.raises(ValueError, match=r"native.filters.Scaffold_Framework_RMSD.*mapping"):
+        bindcraft2.prepare(
+            {"native": str(source), "member_id": "m", "seed": 1, "runtime": RUNTIME},
+            root / "direct",
+        )
 
 
 def test_an_inline_document_binds_a_scaffold_by_reference_and_refuses_an_undeclared_path(
@@ -344,14 +316,14 @@ def test_an_inline_document_binds_a_scaffold_by_reference_and_refuses_an_undecla
     for bare in (str(undeclared), "other/scaffold.cif"):
         found = outcomes(inline(bare), root)
         agree(found, accepted=False)
-        assert all("native.binder_scaffold" in text and bare in text for text in found.values())
+        assert all("native.binder_scaffold" in text and "$artifact" in text for text in found.values())
     # Another declared structure under the same role name is another task.
     scaffold.write_text(SCAFFOLD.format("ALA"))
     assert task_identity(inline({"$artifact": "s"})) != task_identity(reference)
 
 
 def test_direct_preparation_forwards_the_scaffold_as_written(bindcraft):
-    """Direct ``prepare`` is not a validated entry: it never learns about declared slots."""
+    """An absolute scaffold path reaches the native settings file."""
     root, _, scaffold, native, _ = bindcraft
     path = native({"binder_scaffold": str(scaffold)})
     invocation = adapter("bindcraft2").prepare(
@@ -430,36 +402,28 @@ MAPPED += ["pxdesign_structure_file"]
 
 
 @pytest.mark.parametrize("label", MAPPED)
-def test_a_mapping_that_names_a_declared_input_must_state_its_digest(
-    tmp_path, bindcraft, boltzgen, label
-):
+def test_native_fields_decide_which_can_take_an_artifact_mapping(tmp_path, bindcraft, boltzgen, label):
     build, role, path, field = mapped_documents(tmp_path, bindcraft, boltzgen)[label]
     good = build(mapping(role, path, file_digest(path)))
-    agree(outcomes(good, tmp_path), accepted=True)
-    rows = [r for r in input_evidence(good)["slots"] if r.get("document") in {"native", "doc"}]
-    assert [(r["state"], r["role"]) for r in rows if r["field"] == field] == [("bound", role)]
+    # Only target_path of these native fields calls the artifact reader in prepare.
+    agree(outcomes(good, tmp_path), accepted=(label == "target_path"))
     stale = build(mapping(role, path, STALE))
     found = outcomes(stale, tmp_path)
     agree(found, accepted=False)
-    for text in found.values():
-        assert field in text and STALE in text and file_digest(path) in text, text
-        assert "declared input" in text, text
+    assert all(field in text for text in found.values())
 
 
 @pytest.mark.parametrize("label", MAPPED)
-def test_a_mapping_that_names_no_declared_input_is_verified_by_the_document_only(
-    tmp_path, bindcraft, boltzgen, label
-):
+def test_a_native_artifact_mapping_needs_a_declared_file(tmp_path, bindcraft, boltzgen, label):
     build, role, path, field = mapped_documents(tmp_path, bindcraft, boltzgen)[label]
-    elsewhere = tmp_path / "elsewhere" / path.name
-    document = build(mapping(role, elsewhere, STALE))
-    agree(outcomes(document, tmp_path), accepted=True)
-    rows = [r for r in input_evidence(document)["slots"] if r["state"] == "verified_by_document"]
-    assert [(r["field"], r["sha256"]) for r in rows] == [(field, STALE)]
+    document = build(mapping(role, tmp_path / "elsewhere" / path.name, STALE))
+    found = outcomes(document, tmp_path)
+    agree(found, accepted=False)
+    assert all(field in text for text in found.values())
 
 
 def test_the_adapter_verifies_a_mapping_only_at_the_fields_it_reads_as_a_path(bindcraft):
-    """BindCraft2 verifies ``target_path`` and forwards the scaffold mapping as written."""
+    """BindCraft2 takes an artifact mapping only at the target_path field."""
     root, target, scaffold, native, _ = bindcraft
     stale = mapping("scaffold", scaffold, STALE)
 
@@ -471,7 +435,8 @@ def test_the_adapter_verifies_a_mapping_only_at_the_fields_it_reads_as_a_path(bi
             Path(invocation.argv[invocation.argv.index("--settings") + 1]).read_text()
         )
 
-    assert prepared({"binder_scaffold": stale}, "scaffold")["binder_scaffold"] == stale
+    with pytest.raises(ValueError, match="scaffold file"):
+        prepared({"binder_scaffold": stale}, "scaffold")
     with pytest.raises(ValueError, match="Content changed for target"):
         prepared({"targets": [{"target_path": mapping("target", target, STALE)}]}, "target")
 
@@ -566,32 +531,24 @@ def test_a_bare_name_is_accepted_and_adds_no_input_or_evidence_row(bindcraft, fi
         agree(outcomes(document, root), accepted=True)
         rows = [r for r in input_evidence(document)["slots"] if r.get("document") == "native"]
         assert [r["field"] for r in rows] == ["native.targets[0].target_path"]
-        assert listed(document) == []
         inline = inline_native(target, **{field: value})
         agree(outcomes(inline, root), accepted=True)
 
 
-def test_a_bare_name_with_a_file_suffix_is_a_name_and_is_not_listed_as_unread(bindcraft):
-    """The vendor finds no ``default.json.json`` and refuses it; no path is read."""
+def test_a_bare_name_with_a_file_suffix_is_a_name(bindcraft):
+    """A suffix is part of a preset name. A separator would introduce another path."""
     root, _, _, native, shard = bindcraft
     document = shard(native({"core": "default.json"}), "target")
     agree(outcomes(document, root), accepted=True)
-    assert listed(document) == []
 
 
-def test_legacy_and_direct_preparation_keep_forwarding_a_path_name(bindcraft):
-    """Only the validated entries judge a name: legacy shards and direct ``prepare`` are unchanged."""
-    root, _, _, native, shard = bindcraft
-    path = native({"core": "/elsewhere/layer"})
-    legacy = shard(path, "target") | {"execution_mode": "legacy"}
-    assert task_identity(legacy)
-    invocation = adapter("bindcraft2").prepare(
-        {"native": str(path), "member_id": "m", "seed": 1, "runtime": RUNTIME}, root / "direct"
-    )
-    settings = json.loads(
-        Path(invocation.argv[invocation.argv.index("--settings") + 1]).read_text()
-    )
-    assert settings["core"] == "/elsewhere/layer"
+def test_direct_prepare_refuses_paths_in_native_preset_names(bindcraft):
+    root, _, _, native, _ = bindcraft
+    with pytest.raises(ValueError, match=r"native.core.*bare name"):
+        bindcraft2.prepare(
+            {"native": str(native({"core": "/other/preset"})), "member_id": "m",
+             "seed": 1, "runtime": RUNTIME}, root / "direct"
+        )
 
 
 # -- BoltzGen: a named specification is itself read, once --------------------------------------
@@ -661,7 +618,6 @@ def test_a_file_a_named_specification_names_is_refused_unless_declared(boltzgen)
     assert [(r["field"], r["role"], r["inspection"]) for r in top] == [
         ("native.entities[1].file.path", "spec", "inspected")
     ]
-    assert listed(declared_too) == []
 
 
 def test_the_included_structure_is_refused_undeclared_and_bound_by_its_digest(boltzgen):
@@ -729,7 +685,6 @@ def test_every_element_of_a_list_is_a_specification_whatever_its_suffix(boltzgen
         assert [r["field"] for r in rows if r["document"] == "txt"] == [
             f"native.entities[1].file.path[{len(elements) - 1}]>path"
         ]
-        assert listed(both) == []
 
 
 def test_a_list_of_plain_structures_is_refused_as_the_vendor_fails_on_it(boltzgen):
@@ -779,23 +734,16 @@ def test_the_files_a_specification_names_are_followed_once(boltzgen):
     assert not any("inspection" in r for r in rows)
 
 
-def test_a_relative_path_inside_a_specification_is_refused_by_its_location(boltzgen):
+def test_relative_path_in_scaffold_resolves_against_that_scaffold(boltzgen):
     root, _, write_nested, native, shard = boltzgen
     document = native(str(write_nested("a.cif")))
     found = outcomes(shard(document, "spec"), root)
     agree(found, accepted=False)
     assert all(
-        "native.entities[1].file.path>path" in text and "absolute path" in text
+        "native.entities[1].file.path>path" in text and "Unbound" in text
         for text in found.values()
     ), found
-
-
-def test_a_string_no_field_of_a_specification_reads_is_listed(boltzgen):
-    root, structure, write_nested, native, shard = boltzgen
-    document = native(str(write_nested(str(structure), {"note": "see paper.txt"})))
-    both = shard(document, "spec", "a")
-    agree(outcomes(both, root), accepted=True)
-    assert [r["field"] for r in listed(both)] == ["native.entities[1].file.path>note"]
+    agree(outcomes(shard(document, "spec", "a"), root), accepted=True)
 
 
 def test_an_unparseable_or_oversized_specification_is_refused_by_every_entry(boltzgen, monkeypatch):
@@ -925,36 +873,34 @@ def test_a_path_in_a_list_of_ccd_codes_is_located_at_its_element(rfd4, inline, m
 
 
 # Three-letter codes are the common case; a lone ``.`` and a dotted code name a file inside the
-# mirror (or none), so they are names and are not listed as unread paths.
+# mirror (or none), so they are names.
 CCD_NAMES = ["ATP", "ZN", "HEM", "GNP", "MG", ".", "...", "..x", "x.."]
 
 
 @pytest.mark.parametrize("inline, many", CCD_FORMS, ids=CCD_FORM_IDS)
 @pytest.mark.parametrize("code", CCD_NAMES)
-def test_a_bare_ccd_code_is_accepted_and_is_not_listed_as_unread(rfd4, code, inline, many):
+def test_a_bare_ccd_code_is_accepted(rfd4, code, inline, many):
     root, contract, shard = rfd4
     body = contract(required=["ATP", code], residues=["ALA", code])
     document = shard(body, inline=inline, many=many)
     agree(outcomes(document, root), accepted=True)
-    assert listed(document) == []
 
 
-def test_a_ccd_code_with_a_file_suffix_is_a_name_and_is_not_listed_as_unread(rfd4):
-    """A document file may spell it; an inline document refuses any suffix that is no locator."""
+def test_a_ccd_code_with_a_file_suffix_is_a_name(rfd4):
+    """The suffix is part of the component code."""
     root, contract, shard = rfd4
     document = shard(contract(required=["ATP.cif"], residues=["ATP.cif"]), inline=False, many=False)
     agree(outcomes(document, root), accepted=True)
-    assert listed(document) == []
 
 
 def test_an_empty_ccd_code_is_no_escape_and_is_left_to_the_tool(rfd4):
-    """The driver fails on ``code[0]`` of an empty code; nothing outside the mirror is read."""
+    """An empty code cannot name a file outside the mirror."""
     root, contract, shard = rfd4
     document = shard(contract(required=[""], residues=[""]), inline=False, many=False)
     agree(outcomes(document, root), accepted=True)
 
 
-def test_a_path_in_another_field_of_the_contract_is_still_only_listed(rfd4):
+def test_a_path_outside_the_declared_code_fields_is_not_an_input(rfd4):
     """Only the two code fields are joined into the mirror; any other string is no name."""
     root, contract, shard = rfd4
     body = contract()
@@ -962,15 +908,12 @@ def test_a_path_in_another_field_of_the_contract_is_still_only_listed(rfd4):
     body["source_inventory"]["atoms"][0]["atom_name"] = "/elsewhere/atom.cif"
     document = shard(body, inline=False, many=False)
     agree(outcomes(document, root), accepted=True)
-    assert {r["named"] for r in listed(document)} >= {"/elsewhere/policy.json"}
+    assert "contract.raw_unknown_charge_policy" not in {r["field"] for r in input_evidence(document)["slots"]}
 
 
-def test_legacy_and_direct_preparation_keep_forwarding_a_path_code(rfd4):
-    """Only the validated entries judge a code: legacy shards and direct ``prepare`` are unchanged."""
+def test_direct_preparation_refuses_a_path_code(rfd4):
     root, contract, shard = rfd4
     body = contract(required=["/elsewhere/ccd"], residues=[".."])
-    legacy = shard(body, inline=False, many=False) | {"execution_mode": "legacy"}
-    assert task_identity(legacy)
     source = root / "source.cif"
     native = root / "native-spec.json"
     native.write_text(
@@ -985,15 +928,38 @@ def test_legacy_and_direct_preparation_keep_forwarding_a_path_code(rfd4):
             }
         )
     )
-    invocation = adapter("rfd4").prepare(
-        {
-            "source_spec": str(native),
-            "contract": body,
-            "member_id": "m",
-            "seed": 1,
-            "model_snapshot": str(root),
-        },
-        root / "direct",
-    )
-    staged = json.loads((Path(invocation.cwd) / "member00000000" / "contract.json").read_text())
-    assert staged["params"]["required_ccds"] == ["/elsewhere/ccd"]
+    with pytest.raises(ValueError, match=r"contract.params.required_ccds"):
+        adapter("rfd4").prepare(
+            {
+                "source_spec": str(native),
+                "contract": body,
+                "member_id": "m",
+                "seed": 1,
+                "model_snapshot": str(root),
+            },
+            root / "direct",
+        )
+
+
+@pytest.mark.parametrize("file", ["root", "include"])
+def test_boltzgen_duplicate_keys_fail_at_each_shard_boundary(boltzgen, file):
+    root, structure, write_nested, native, shard = boltzgen
+    nested = write_nested(str(structure))
+    document = native(str(nested))
+    if file == "include":
+        nested.write_text(f"path: {structure}\npath: discarded.cif\n")
+        key = "path"
+    else:
+        document.write_text("entities: [{protein: {id: A, id: R, sequence: GG}}]\n")
+        key = "id"
+    found = outcomes(shard(document, "spec", "a"), root)
+    agree(found, accepted=False)
+    assert all(f"duplicate key {key!r}" in message for message in found.values())
+
+
+def test_a_note_in_an_unused_filter_cannot_create_a_file_dependency(bindcraft):
+    root, _, _, native, shard = bindcraft
+    document = native({"filters": {"unused": {"params": {"scaffold": "/unused/scaffold.pdb"}}}})
+    request = shard(document, "target")
+    agree(outcomes(request, root), accepted=True)
+    assert [r["role"] for r in input_evidence(request)["slots"]] == ["native", "target"]

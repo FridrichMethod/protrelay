@@ -1,7 +1,7 @@
 """A bound settings document is parsed and bounded the way the adapter reads it, in every entry.
 
 Fixture evidence only: nothing here starts a native process. Every case enters through the
-public registration, identity, preflight or worker-check entries of a validated shard, and the
+public registration, identity, preflight or worker-check entries of a shard, and the
 four entries must agree on whether the shard is accepted.
 """
 
@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from protrelay.contracts import file_digest
+from protrelay.contracts import file_digest, wire
 from protrelay.execution import Coordinator, preflight, task_identity
 from protrelay.execution import protocol as protocol_module
-from protrelay.execution.protocol import check_bound_spec, input_evidence
+from protrelay.execution.protocol import bind_shard, check_bound_spec, input_evidence
 
 ATOM = "ATOM      1  CA  GLY A   1       1.000   2.000   3.000  1.00 10.00           C\nEND\n"
 
@@ -25,8 +25,8 @@ def declared(role, path):
 
 def shard_of(tool, spec, inputs):
     return {
-        "schema_version": 1,
-        "execution_mode": "validated",
+        "kind": "shard",
+        "schema_version": 2,
         "tool": tool,
         "shard_id": "inspect",
         "members": [{"member_id": "m", "spec": spec}],
@@ -58,9 +58,12 @@ def outcomes(shard, tmp_path):
     )
     refused = [d.message for d in preflight(shard) if d.severity == "error"]
     result["preflight"] = refused[0] if refused else None
-    staged = {i["role"]: i["path"] for i in shard["inputs"]}
-    spec = shard["members"][0]["spec"]
-    attempt("worker", lambda: check_bound_spec(shard["tool"], spec, staged))
+
+    def worker():
+        wire.check(shard, "shard")
+        bind_shard(shard, strict=True)
+
+    attempt("worker", worker)
     return result
 
 
@@ -114,15 +117,6 @@ def test_a_large_document_is_accepted_or_refused_alike_by_every_entry(bindcraft,
     found = outcomes(document, root)
     agree(found, accepted=False)
     assert all("too_large" in text for text in found.values()), found
-
-
-def bomb(path, levels):
-    """A YAML alias bomb: every level lists the one before it nine times, in 100 bytes."""
-    lines = ["entities:", "  - protein: {id: B, sequence: AGT}", "x-bomb:", "  - &a0 [x, x, x, x]"]
-    for level in range(1, levels):
-        lines.append(f"  - &a{level} [" + ", ".join([f"*a{level - 1}"] * 9) + "]")
-    path.write_text("\n".join(lines) + "\n")
-    return path
 
 
 def shared_design(tmp_path, count):
@@ -189,53 +183,6 @@ def test_the_work_on_a_shared_document_grows_with_its_nodes_not_its_places(
     assert totals[200] <= 5 * totals[50], totals
 
 
-def test_an_alias_bomb_is_inspected_with_work_in_its_nodes_not_its_places(tmp_path, monkeypatch):
-    """Count the strings judged: 4 x 9**(levels - 1) places hold one of the bomb's four strings."""
-    judged = []
-    owners, looks = protocol_module._Declared.owners, protocol_module._looks_like_path
-
-    def counted_owners(self, value):
-        judged.append(value)
-        return owners(self, value)
-
-    def counted_looks(text):
-        judged.append(text)
-        return looks(text)
-
-    monkeypatch.setattr(protocol_module._Declared, "owners", counted_owners)
-    monkeypatch.setattr(protocol_module, "_looks_like_path", counted_looks)
-    totals = {}
-    for levels in (3, 5, 7):
-        document = bomb(tmp_path / f"bomb{levels}.yaml", levels)
-        assert document.stat().st_size < 500
-        spec = {"native": {"$artifact": "design"}, "member_id": "m", "seed": 1}
-        shard = shard_of("boltzgen", spec, [declared("design", document)])
-        judged.clear()
-        agree(outcomes(shard, tmp_path), accepted=True)
-        assert listed(shard) == []
-        totals[levels] = len(judged)
-    # Every entry judges the strings of the one shared list once, whatever depth the aliases nest.
-    assert totals[7] == totals[3] == totals[5], totals
-    assert totals[7] < 200, totals
-
-
-def test_a_string_reached_through_an_alias_is_listed_once_at_its_first_location(tmp_path):
-    document = tmp_path / "shared.yaml"
-    document.write_text(
-        "entities:\n  - protein: {id: B, sequence: AGT}\n"
-        "first: &shared [see paper.txt, {deeper: notes/other.txt}]\n"
-        "second: *shared\n"
-        "third: [*shared, *shared]\n"
-    )
-    spec = {"native": {"$artifact": "design"}, "member_id": "m", "seed": 1}
-    shard = shard_of("boltzgen", spec, [declared("design", document)])
-    agree(outcomes(shard, tmp_path), accepted=True)
-    assert [(r["field"], r["named"]) for r in listed(shard)] == [
-        ("native.first[0]", "see paper.txt"),
-        ("native.first[1].deeper", "notes/other.txt"),
-    ]
-
-
 def test_the_bound_covers_a_real_rfd4_contract():
     assert protocol_module.MAX_DOCUMENT_BYTES >= 16 << 20
 
@@ -257,25 +204,8 @@ def test_a_reference_to_a_role_that_is_no_name_is_an_undeclared_role_in_every_en
     ), found
     with pytest.raises(ValueError, match="Undeclared artifact role"):
         input_evidence(document)
-    assert f"Undeclared artifact role {role!r} at members[0]" in found["identity"]
+    assert f"Undeclared artifact role {role!r} at members[0].spec" in found["identity"]
     assert "declared roles: ['native']" in found["worker"]
-
-
-@pytest.mark.parametrize("role", [["native"], {"a": 1}])
-def test_a_legacy_shard_with_such_a_reference_is_refused_where_it_is_hashed(bindcraft, role):
-    root, _, native, _, _ = bindcraft
-    spec = {"native": {"$artifact": role}, "member_id": "m", "seed": 1}
-    document = shard_of("bindcraft2", spec, [declared("native", native)])
-    del document["execution_mode"]
-    for entry in (
-        task_identity,
-        lambda s: Coordinator(root / "legacy.sqlite").register(s),
-    ):
-        with pytest.raises(ValueError, match="Undeclared artifact role"):
-            entry(document)
-    # Evidence and preflight do not fail on the role: the slot is not bound to an input.
-    assert [r["state"] for r in input_evidence(document)["slots"]] == ["inline"]
-    assert [d.severity for d in preflight(document) if d.severity == "error"] == []
 
 
 # -- Parsing ------------------------------------------------------------------------------------
@@ -345,7 +275,7 @@ def test_a_document_the_host_cannot_read_is_still_declared_only(bindcraft):
 
 
 # What each adapter reads a document with: text mode, so a byte-order mark or another encoding
-# is no document; json.load for BindCraft2, PXDesign, RFD4 and BioEmu2, yaml.safe_load for
+# is no document; json.load for BindCraft2, PXDesign, RFD4 and BioEmu2, strict safe YAML for
 # BoltzGen. BindCraft2, PXDesign and RFD4 write the document out again with allow_nan=False.
 REFUSED_JSON = {
     "bom": b'\xef\xbb\xbf{"max_trajectories": 1}',
@@ -558,7 +488,7 @@ def test_a_repeated_key_is_judged_by_the_value_the_adapter_keeps(bindcraft):
 def test_a_non_finite_number_in_an_inline_document_stays_refused(bindcraft):
     root, target, _, _, _ = bindcraft
     for key in ("campaign_seed", "project_folder"):
-        native = {"max_trajectories": 1, "targets": [{"target_path": str(target)}]}
+        native = {"max_trajectories": 1, "targets": [{"target_path": {"$artifact": "target"}}]}
         native[key] = float("nan")
         spec = {"native": native, "member_id": "m", "seed": 1}
         document = shard_of("bindcraft2", spec, [declared("target", target)])
@@ -621,7 +551,7 @@ def test_a_boltzgen_document_is_read_as_yaml_text(tmp_path):
         return shard_of("boltzgen", spec, [declared("design", path)])
 
     entities = b"entities:\n  - protein: {id: A, sequence: AGT}\n"
-    # yaml.safe_load of the text skips a leading byte-order mark, and .nan is a float there.
+    # The BoltzGen YAML parser skips a leading byte-order mark, and .nan is a float there.
     agree(outcomes(shard(b"\xef\xbb\xbf" + entities), tmp_path), accepted=True)
     agree(outcomes(shard(entities + b"x: .nan\n"), tmp_path), accepted=True)
     for data in (b"1", b"", b"- a\n- b\n", entities.decode().encode("utf-16"), b"a: [unclosed"):
@@ -633,57 +563,20 @@ def test_a_boltzgen_document_is_read_as_yaml_text(tmp_path):
 # -- What a document names but no adapter field reads ------------------------------------------
 
 
-def listed(document):
-    return input_evidence(document)["paths_named_inside_bound_documents_not_covered"]
-
-
-def test_a_string_no_field_reads_is_listed_not_refused(bindcraft):
+def test_only_the_declared_native_read_fields_report_dependencies(bindcraft):
     root, target, _, write, shard = bindcraft
-    path = write(
-        {
-            "max_trajectories": 1,
-            "project_folder": "/scratch/bc2/out",
-            "note": "see paper.txt",
-            "targets": [{"target_path": str(target)}],
-        },
-        "info.json",
-    )
-    document = shard(path)
+    doc = write({"project_folder": "/scratch/bc2/out", "note": "paper.txt",
+                 "targets": [{"target_path": str(target)}]})
+    document = shard(doc)
     agree(outcomes(document, root), accepted=True)
-    assert listed(document) == [
-        {
-            "scope": "members[0]",
-            "field": "native.project_folder",
-            "reason": "named_not_read",
-            "named": "/scratch/bc2/out",
-        },
-        {
-            "scope": "members[0]",
-            "field": "native.note",
-            "reason": "named_not_read",
-            "named": "see paper.txt",
-        },
-    ]
-    (note,) = [d for d in preflight(document) if d.code == "path_named_not_read"]
-    assert (note.severity, note.subject) == ("info", "members[0] native")
-    assert "native.project_folder" in note.message and "'native'" in note.message
-    # The file the adapter does read is bound, and its content still decides the identity.
+    fields = [row["field"] for row in input_evidence(document)["slots"]]
+    assert fields == ["native", "native.targets[0].target_path"]
     before = task_identity(document)
     target.write_text(ATOM.replace("GLY", "ALA"))
-    assert task_identity(shard(path)) != before
+    assert task_identity(shard(doc)) != before
 
 
-def test_a_declared_file_named_where_nothing_reads_it_is_listed(bindcraft):
-    root, target, _, write, shard = bindcraft
-    path = write(
-        {"targets": [{"target_path": str(target)}], "reference": str(target)}, "twice.json"
-    )
-    document = shard(path)
-    agree(outcomes(document, root), accepted=True)
-    assert [row["field"] for row in listed(document)] == ["native.reference"]
-
-
-def test_an_artifact_mapping_at_a_read_field_is_bound_or_verified_by_the_document(bindcraft):
+def test_a_native_target_mapping_requires_a_declared_file(bindcraft):
     root, target, _, write, shard = bindcraft
     entry = {"role": "t", "path": str(target), "sha256": file_digest(target)}
     path = write({"targets": [{"target_path": entry}]}, "artifact.json")
@@ -693,13 +586,9 @@ def test_an_artifact_mapping_at_a_read_field_is_bound_or_verified_by_the_documen
     assert [(r["field"], r["state"], r["role"]) for r in rows] == [
         ("native.targets[0].target_path", "bound", "target")
     ]
-    # Undeclared, the adapter still verifies the file against the digest in the document, so
-    # the bytes the document states are the bytes that run; the evidence says so.
-    undeclared = shard(path, bound=False)
-    agree(outcomes(undeclared, root), accepted=True)
-    (row,) = [r for r in input_evidence(undeclared)["slots"] if r.get("document") == "native"]
-    assert (row["state"], row["sha256"]) == ("verified_by_document", entry["sha256"])
-    assert "role" not in row
+    # An embedded digest cannot register an input under an undeclared role.
+    agree(outcomes(shard(path, bound=False), root), accepted=False)
+
     # A mapping that is no Artifact is refused where it is written.
     bad = write({"targets": [{"target_path": {"path": str(target)}}]}, "bad.json")
     found = outcomes(shard(bad), root)
@@ -757,7 +646,7 @@ def test_boltzgen_reads_a_file_or_a_list_of_files_from_each_entity(tmp_path):
     one = shard(document("one.yaml", str(first)), [declared("a", first)])
     agree(outcomes(one, tmp_path), accepted=True)
     # The vendor opens every element of a list as a YAML specification (parse_file takes
-    # random.choice(path) through yaml.safe_load whatever its suffix), so a list names specifications
+    # random.choice(path) through the strict YAML reader whatever its suffix), so a list names specifications
     # and each one names its structure; a plain structure file in a list fails in the vendor.
     spec_a, spec_b = tmp_path / "spec_a.yaml", tmp_path / "spec_b.txt"
     for spec, target in ((spec_a, first), (spec_b, second)):
@@ -787,7 +676,6 @@ def test_boltzgen_reads_a_file_or_a_list_of_files_from_each_entity(tmp_path):
     found = outcomes(partial, tmp_path)
     agree(found, accepted=False)
     assert all("entities[1].file.path[1]>path" in t for t in found.values()), found
-    assert [r["field"] for r in listed(both)] == ["native.note"]
 
 
 def test_pxdesign_reads_the_structure_file_of_each_task(tmp_path):
@@ -844,14 +732,9 @@ def test_an_rfd4_contract_may_name_the_source_at_another_site(tmp_path):
         [declared("spec", spec_file), declared("contract", contract), declared("source", source)],
     )
     agree(outcomes(document, tmp_path), accepted=True)
-    assert listed(document) == [
-        {
-            "scope": "members[0]",
-            "field": "contract.source_inventory.source.path",
-            "reason": "named_not_read",
-            "named": "/siteA/original/source.cif",
-        }
-    ]
+    assert "contract.source_inventory.source.path" not in {
+        row["field"] for row in input_evidence(document)["slots"]
+    }
 
 
 # -- Relative paths ------------------------------------------------------------------------------
@@ -969,14 +852,3 @@ def test_rfd4_collects_evidence_from_its_own_staging_not_from_beside_the_contrac
     # The staged directory holds no evidence until the native run writes it.
     assert not (staged.parent / "chemistry.json").exists()
     assert not (staged.parent / "materialization.json").exists()
-
-
-def test_a_document_row_lists_unread_names_only_when_there_are_some(bindcraft):
-    _, target, native, write, shard = bindcraft
-    clean = input_evidence(shard(native))["slots"]
-    (row,) = [r for r in clean if r["field"] == "native" and r["state"] == "bound"]
-    assert row["inspection"] == "inspected" and "named_not_read" not in row
-    path = write({"targets": [{"target_path": str(target)}], "out": "/scratch/out"}, "named.json")
-    noted = input_evidence(shard(path))["slots"]
-    (row,) = [r for r in noted if r["field"] == "native" and r["state"] == "bound"]
-    assert row["named_not_read"] == [{"field": "native.out", "named": "/scratch/out"}]

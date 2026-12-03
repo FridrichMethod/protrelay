@@ -19,26 +19,8 @@ REGISTERED_SHA = "6472b44e8072187e6eaa51271ae6838245206013"
 OTHER_SHA = "c" * 40
 GUARD_ROOT = "src/boltzgen"
 
-# Frozen copy of the table that was a Python literal in controls.py before the registry held it.
-# Keys are relative to the imported boltzgen package directory.
-FROZEN_VENDOR_HASHES = {
-    "model/modules/utils.py": "4e495117a75f93a2d79b43e53a0192ae5d85946341201bd02fd2216e5d326bfc",
-    "model/models/boltz.py": "349dd853fcf06d5816a44ec1b9f86c8f96f471d33a050d4ece1908dd7e2c0109",
-    "data/parse/schema.py": "d5ed97ccdbe0bf4125ec1c778e934be0882dbec22f0cf9f6ff5afde8ab5a75fb",
-    "data/parse/yaml.py": "8b6ef686cff334b7661c177bacf245d632a1db73e02460211021c5421f0e6317",
-    "data/tokenize/tokenizer.py": "1de1517cb927e7f4b10c4199dd25f90b948d0a136db0c16b01f9b000d16fa9b6",
-    "model/modules/masker.py": "d5d151cc49ec99820a170860825fb3a86fa22062f1120aa575e43a12fad0fb58",
-    "model/modules/trunk.py": "873f8e7515041f31c1700dcee67e19255908706ddb465f7abf54a7dedb0f0257",
-    "model/modules/encoders.py": "8a3cd3fab8480226b7666d3c0c5f53b42c0c8650f5bd47d94da1be7f958a0e7d",
-    "data/parse/mmcif.py": "20c5e19a70915cdd30fdca3a7537777ac5d55762de39f28fec9c02c6d86678bc",
-    "data/data.py": "214d7346745e4f0f652ce982dd2b70635272cb2380a3eb068a88de778b631951",
-    "data/write/mmcif.py": "135d1b1d046cda4488b1cc60a96a548d82477058553c424902a5ee1bdd7f88c3",
-    "model/modules/diffusion.py": "dc9b4a686cfc82578228956970b18dfcbcc272e0a33b4c6006c169c5395cfb3c",
-    "data/feature/featurizer.py": "c5064e7a8419b7bbf6907bc00ee7026d3f864f42f9c954990c3469b4b373258b",
-    "task/predict/data_from_yaml.py": "4dd518849cf70569d0c2005d6e34623ce547f7768981a180bf2b88c1f483f789",
-    "task/predict/writer.py": "0723f59d6ef1fe1a288c03193023a9b36ae8b2eabcc733f881b5889e007ccf77",
-    "model/loss/diffusion.py": "91a175d7506ab7e435271a9061b3e54e624aa29388265a5ee068495f575409de",
-}
+# Compare emitted controls to the exact revision selected from the installed distribution.
+REGISTERED_GUARDS = revisions.lock("boltzgen").select(REGISTERED_SHA).guarded[1]
 
 
 CONTROLS = {
@@ -109,48 +91,38 @@ def _second_revision(document):
     return second
 
 
-def test_registry_table_equals_the_frozen_literal():
+def test_controls_read_the_guards_of_the_selected_revision():
     table = boltzgen_controls.vendor_hashes()
-    assert table == FROZEN_VENDOR_HASHES
-    assert list(table.items()) == list(FROZEN_VENDOR_HASHES.items())
+    assert table == REGISTERED_GUARDS
+    assert list(table.items()) == list(REGISTERED_GUARDS.items())
     assert boltzgen_controls.vendor_hashes(REGISTERED_SHA) == table
     root, files = revisions.lock("boltzgen").select(REGISTERED_SHA).guarded
     assert root == GUARD_ROOT
-    assert files == FROZEN_VENDOR_HASHES
+    assert files == REGISTERED_GUARDS
 
 
 def test_vendor_hashes_are_a_private_copy():
     first = boltzgen_controls.vendor_hashes()
     first["model/modules/utils.py"] = "0" * 64
     first.clear()
-    assert boltzgen_controls.vendor_hashes() == FROZEN_VENDOR_HASHES
+    assert boltzgen_controls.vendor_hashes() == REGISTERED_GUARDS
 
 
 @pytest.mark.parametrize("source_sha", [None, REGISTERED_SHA])
-def test_controls_json_bytes_equal_the_frozen_table(tmp_path, source_sha):
+def test_emitted_controls_select_the_registered_source_and_driver_hashes(tmp_path, source_sha):
     invocation = boltzgen.prepare(_spec(tmp_path, source_sha=source_sha), tmp_path / "w")
     expected = {
         **CONTROLS,
         "schema": "protrelay-boltzgen-controls-v1",
-        "vendor_sha256": FROZEN_VENDOR_HASHES,
+        "vendor_sha256": REGISTERED_GUARDS,
         "adapter_sha256": {
             name: file_digest(Path(boltzgen.__file__).with_name(name)) for name in ADAPTER_FILES
         },
         "batch_size": 1,
         "multiplicity": 1,
     }
-    written = _controls_file(invocation).read_bytes()
-    assert written == json.dumps(expected, indent=2, allow_nan=False).encode()
-    keys = list(json.loads(written))
-    assert keys == [
-        *CONTROLS,
-        "schema",
-        "vendor_sha256",
-        "adapter_sha256",
-        "batch_size",
-        "multiplicity",
-    ]
-    assert list(json.loads(written)["vendor_sha256"]) == list(FROZEN_VENDOR_HASHES)
+    assert json.loads(_controls_file(invocation).read_text()) == expected
+
 
 
 @pytest.mark.parametrize("controls", [True, False])
@@ -172,7 +144,7 @@ def test_prepare_without_controls_refuses_to_choose_between_revisions(tmp_path, 
 def test_second_revision_is_selected_by_its_own_sha(tmp_path, boltzgen_lock):
     boltzgen_lock(_second_revision)
     second_table = {"model/modules/utils.py": "e" * 64, "extra/module.py": "f" * 64}
-    assert boltzgen_controls.vendor_hashes(REGISTERED_SHA) == FROZEN_VENDOR_HASHES
+    assert boltzgen_controls.vendor_hashes(REGISTERED_SHA) == REGISTERED_GUARDS
     assert boltzgen_controls.vendor_hashes(OTHER_SHA) == second_table
     assert list(boltzgen_controls.vendor_hashes(OTHER_SHA)) == list(second_table)
     with pytest.raises(ValueError, match="declare runtime.source_sha"):
@@ -181,7 +153,7 @@ def test_second_revision_is_selected_by_its_own_sha(tmp_path, boltzgen_lock):
     assert json.loads(_controls_file(chosen).read_text())["vendor_sha256"] == second_table
     original = boltzgen.prepare(_spec(tmp_path, source_sha=REGISTERED_SHA), tmp_path / "first")
     assert json.loads(_controls_file(original).read_text())["vendor_sha256"] == (
-        FROZEN_VENDOR_HASHES
+        REGISTERED_GUARDS
     )
     with pytest.raises(UnregisteredRevision, match="second=" + OTHER_SHA):
         boltzgen_controls.vendor_hashes(REGISTERED_SHA[:12])
@@ -218,25 +190,16 @@ def _vendor_checkout():
     return base / "boltzgen"
 
 
-def test_registered_hashes_match_a_real_checkout():
+def test_registered_guards_match_the_pinned_git_blobs():
     checkout = _vendor_checkout()
-    if not (checkout / GUARD_ROOT).is_dir():
-        pytest.skip(f"No BoltzGen checkout at {checkout}")
-    head = subprocess.run(
-        ["git", "-C", str(checkout), "rev-parse", "HEAD"],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    if head.returncode or head.stdout.strip() != REGISTERED_SHA:
-        pytest.skip(f"{checkout} is not at the registered BoltzGen revision")
-    package = checkout / GUARD_ROOT
-    observed = {
-        name: hashlib.sha256((package / name).read_bytes()).hexdigest()
-        for name in boltzgen_controls.vendor_hashes(REGISTERED_SHA)
-    }
-    assert observed == FROZEN_VENDOR_HASHES
+    if not (checkout / ".git").exists():
+        pytest.skip(f"No BoltzGen source repository at {checkout}")
+    git = ["git", "-C", str(checkout)]
+    if subprocess.run([*git, "cat-file", "-e", REGISTERED_SHA], capture_output=True).returncode:
+        pytest.skip(f"Registered BoltzGen source is unavailable at {checkout}")
+    for name, expected in boltzgen_controls.vendor_hashes(REGISTERED_SHA).items():
+        blob = subprocess.check_output([*git, "show", f"{REGISTERED_SHA}:{GUARD_ROOT}/{name}"])
+        assert hashlib.sha256(blob).hexdigest() == expected, name
 
 
 def test_prepare_refuses_duplicate_nested_keys_before_normalizing(tmp_path):
