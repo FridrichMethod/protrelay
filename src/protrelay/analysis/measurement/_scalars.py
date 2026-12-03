@@ -134,13 +134,13 @@ def project_outcome(outcome, *, units: Mapping[str, str] | None = None) -> tuple
     blank = sorted(name for name, unit in units.items() if not isinstance(unit, str) or not unit)
     if unknown or blank:
         raise ValueError(f"Bad units: unknown names {unknown}, empty units {blank}")
-    identities = input_identities(
-        {
-            "parent_id": outcome.parent_id,
-            "prediction_id": outcome.prediction_id,
-            **dict(outcome.inputs),
-        }
-    )
+    provenance = dict(outcome.inputs)
+    for key in ("parent_id", "prediction_id"):
+        value = getattr(outcome, key)
+        if key in provenance and provenance[key] != value:
+            raise ValueError(f"Score input {key} contradicts the outcome identity")
+        provenance[key] = value
+    identities = input_identities(provenance)
     return tuple(
         make(
             name,

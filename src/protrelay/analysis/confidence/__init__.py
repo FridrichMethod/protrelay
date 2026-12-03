@@ -121,9 +121,6 @@ def confidence_metrics(
     _selection(pae_cutoff, comparison, frame_policy)
     if plddt_scale not in PLDDT_SCALES or not 0 <= low_confidence_threshold <= 100:
         raise ValueError("Invalid confidence scale or low-confidence threshold")
-    # The arguments are checked first, as in the published entry, so a call that is invalid in
-    # two ways raises the same exception class. A token stream is then read once here, and a
-    # residue selection once where it is first used; every later use sees the same values.
     tokens = list(tokens)
     proteins = np.asarray([t.get("polymer") == "protein" for t in tokens], dtype=bool)
     identities = [
@@ -291,7 +288,7 @@ def _reading_labels(tokens, instances, addressing):
         label = instances.get(instance) if by_role else instance
         if instance not in instances or token.get("role") != label:
             raise ValueError(f"Token on chain {instance!r} is not mapped to its instance")
-    return set(instances.values()) if by_role else set(instances)
+    return {role if by_role else instance: instance for instance, role in instances.items()}
 
 
 def _reading_arrays(reading):
@@ -388,6 +385,9 @@ def confidence_metrics_from_reading(
                 **{name: getattr(reading, name) for name in _SOURCE_FIELDS},
                 "model_basis": getattr(reading, "model_basis", "unknown"),
                 "revision_basis": getattr(reading, "revision_basis", "unknown"),
+                "checkpoint_sha256": getattr(reading, "checkpoint_sha256", None),
+                "checkpoint_basis": getattr(reading, "checkpoint_basis", "unknown"),
+                "selected_instances": {"binder": labels[binder_role], "target": labels[target_role]},
                 "addressing": addressing,
                 "instances": declared,
                 "content_verification": VERIFIED

@@ -191,6 +191,13 @@ def test_a_result_whose_scale_disagrees_with_its_reading_is_refused():
         project_confidence(result)
 
 
+def test_a_report_without_the_reading_scale_cannot_be_projected():
+    result = measure()
+    del result["confidence_source"]["plddt_scale"]
+    with pytest.raises(ValueError, match="pLDDT scale"):
+        project_confidence(result)
+
+
 def test_a_pLDDT_unit_other_than_0_100_is_refused_whatever_the_scale():
     # 0.9 for 90 must not pass even when the scale and the raw unit agree with the reading.
     declared = measure(reading_of(plddt=[0.9] * 8, scale="0-1"))

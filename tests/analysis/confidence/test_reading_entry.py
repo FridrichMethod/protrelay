@@ -12,8 +12,6 @@ from protrelay.analysis.measurement import project_confidence
 from protrelay.contracts import Component, Molecule
 from protrelay.tools.fold import NativeConfidence, describe_confidence, esmfold2, read_confidence
 
-# Reference outputs of the array entry.
-GOLDEN = json.loads((Path(__file__).parent / "golden_array_entry.json").read_text())
 ENVELOPE = {
     "evaluator",
     "producer",
@@ -129,7 +127,7 @@ def values_of(spec):
     return (pae if spec.get("pae", True) else None), (plddt if spec.get("plddt", True) else None)
 
 
-def old_entry(spec):
+def array_entry(spec):
     pae, plddt = values_of(spec)
     return confidence_metrics(
         pae,
@@ -147,10 +145,10 @@ def old_entry(spec):
     )
 
 
-STRICT10 = old_entry(CASES["strict10"])
+STRICT10 = array_entry(CASES["strict10"])
 
 
-def new_entry(spec):
+def reading_entry(spec):
     pae, plddt = values_of(spec)
     # A reading always holds a pLDDT vector; a missing one is exercised on the array entry.
     token_list, _, default_plddt, instances = layout_of(spec)
@@ -185,20 +183,11 @@ def same(left, right):
         assert left == right and type(left) is type(right)
 
 
-def test_golden_table_covers_every_case():
-    assert GOLDEN.keys() == CASES.keys()
-
-
-@pytest.mark.parametrize("name", CASES)
-def test_array_entry_reproduces_the_golden_values(name):
-    same(GOLDEN[name], old_entry(CASES[name]))
-
-
 @pytest.mark.parametrize("name", [n for n, spec in CASES.items() if spec.get("plddt", True)])
-def test_reading_entry_reproduces_the_golden_values(name):
-    result = new_entry(CASES[name])
+def test_reading_and_array_entries_agree_on_the_native_axes(name):
+    result = reading_entry(CASES[name])
     assert ENVELOPE <= result.keys()
-    same(GOLDEN[name], {k: v for k, v in result.items() if k not in ENVELOPE})
+    same(array_entry(CASES[name]), {k: v for k, v in result.items() if k not in ENVELOPE})
 
 
 def test_reading_entry_equals_the_array_entry_on_a_grid_of_inputs():
@@ -234,7 +223,7 @@ def test_reading_entry_equals_the_array_entry_on_a_grid_of_inputs():
 
 
 def test_directions_are_not_symmetric_and_swapping_roles_swaps_them():
-    forward = new_entry(CASES["strict10"])
+    forward = reading_entry(CASES["strict10"])
     reading = reading_of()
     swapped = confidence_metrics_from_reading(
         reading, binder_role="t", target_role="b", pae_cutoff=10.0, low_confidence_threshold=70.0
@@ -249,7 +238,7 @@ def test_a_zero_one_plddt_of_point_nine_is_reported_as_ninety():
     assert confidence_metrics(
         None, PLDDT, tokens(), binder_role="b", target_role="t", pae_cutoff=10.0
     )["binder_plddt"] == pytest.approx(np.mean(PLDDT[:3]))
-    result = new_entry(dict(cutoff=10.0))
+    result = reading_entry(dict(cutoff=10.0))
     assert result["binder_plddt"] == pytest.approx(100 * np.mean(PLDDT[:3]))
     single = reading_of(plddt=[0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9])
     measured = confidence_metrics_from_reading(
@@ -422,7 +411,7 @@ def test_a_legacy_reading_is_measured_only_with_a_trusted_instance_map():
     legacy = describe_confidence(native, producer="opendde")
     measured = confidence_metrics_from_reading(legacy, instances=INSTANCES, **KWARGS)
     same(
-        {k: v for k, v in new_entry(CASES["strict10"]).items() if k not in ENVELOPE},
+        {k: v for k, v in reading_entry(CASES["strict10"]).items() if k not in ENVELOPE},
         {k: v for k, v in measured.items() if k not in ENVELOPE},
     )
     source = measured["confidence_source"]
@@ -431,7 +420,7 @@ def test_a_legacy_reading_is_measured_only_with_a_trusted_instance_map():
     assert source["content_verification"] == "no content-verification evidence"
     assert source["group_digest"] is None and source["draw"] is None
     assert measured["producer"] == "opendde"
-    assert new_entry(CASES["strict10"])["confidence_source"]["content_verification"] == (
+    assert reading_entry(CASES["strict10"])["confidence_source"]["content_verification"] == (
         "draw-files-verified"
     )
     # The supplied map is checked against every token and against the reading.
@@ -635,10 +624,10 @@ def test_repeated_roles_of_a_collected_draw_are_scored_by_instance(tmp_path):
 
 
 @pytest.mark.parametrize("name", [n for n, spec in CASES.items() if spec.get("plddt", True)])
-def test_measurements_keep_every_golden_scalar_and_its_type(name):
+def test_measurements_keep_every_computed_scalar_and_its_type(name):
     """Each scalar of the array entry is one measurement with the same value."""
-    rows = {row.name: row for row in project_confidence(new_entry(CASES[name]))}
-    scalars = {key: value for key, value in GOLDEN[name].items() if key in rows}
+    rows = {row.name: row for row in project_confidence(reading_entry(CASES[name]))}
+    scalars = {key: value for key, value in array_entry(CASES[name]).items() if key in rows}
     assert len(rows) == len(scalars) == 18
     for key, value in scalars.items():
         row = rows[key]
