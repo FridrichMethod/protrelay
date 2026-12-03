@@ -177,10 +177,15 @@ bound, the outcomes for a file the host does not hold) and the one file it names
 of its own, in the field `native.entities[1].file.path>path`, bound by role and digest like the
 others and not followed again; its other path-like strings are listed with `named_not_read`
 under fields such as `native.entities[1].file.path>note`, and a specification that this host
-did not inspect is listed with its reason like any document. The listing visits each list
-and mapping of a document once, so the time it takes is linear in the document however deeply
-YAML aliases share nodes, and a string inside a node that several aliases share is listed once,
-at the first place in document order that reaches it.
+did not inspect is listed with its reason like any document. The inspection visits each list
+and mapping of the parsed document once, so the work is linear in the number of distinct nodes
+(a YAML alias shares an object and adds none) however deeply aliases nest, and a node that
+several places share is inspected at the first place in document order that reaches it: a
+string inside it is listed once, and a file that a slot reads there is one row, not one row per
+place that aliases the node (a design whose 2000 entities are one node, each naming a list of
+2000 files, has 2000 rows and not 4 million). A document without aliases has a row for every
+place, as before. The walk passes by a list or mapping that holds only numbers, booleans and
+nulls without building a path for it.
 The names are part of the document's bytes, so relocating a named
 file changes the document and with it the task ID; supply the document inline, with each file
 as an `$artifact` reference, for an identity that does not depend on where the files live.

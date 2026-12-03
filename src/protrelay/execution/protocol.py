@@ -135,6 +135,8 @@ def _looks_like_path(text):
     """Decide by form: a path prefix, or a file suffix with an optional compression suffix."""
     if text.startswith(("/", "./", "../", "~")):
         return True
+    if "." not in text:
+        return False
     path = Path(text)
     if path.suffix.lower() in COMPRESSION_SUFFIXES:
         path = path.with_suffix("")
@@ -438,6 +440,91 @@ def _inspect_included(slot, role, declared, show, *, strict, element=False):
     )
 
 
+# The types of a parsed document that hold no string and no list or mapping.
+_NAMELESS = frozenset((int, float, bool, type(None)))
+
+
+_NESTED = frozenset((list, dict))
+
+
+def _holds_no_string(node, kind, levels=2):
+    """Whether the list or mapping ``node`` holds no string and no reference, ``levels`` deep.
+
+    Numbers, booleans and nulls hold none. A list or mapping inside ``node`` is looked into while
+    ``levels`` allow it, and counts as holding one when it is not looked into.
+    """
+    if kind is dict and len(node) == 1 and "$artifact" in node:
+        return False
+    items = node if kind is list else node.values()
+    types = set(map(type, items))
+    if types <= _NAMELESS:
+        return True
+    if levels < 2 or not types <= _NAMELESS | _NESTED:
+        return False
+    return all(
+        _holds_no_string(item, type(item), levels - 1) for item in items if type(item) in _NESTED
+    )
+
+
+def _unread_strings(content, declared, skip):
+    """``(path, text)`` for each string of ``content`` that names a file or a declared input.
+
+    ``skip`` holds the paths that a slot reads: neither they nor what lies below them is
+    listed. The walk is iterative, so the depth of a document is no limit, and visits each list
+    and mapping once: YAML aliases share one object among many places, and a walk of every place
+    takes time exponential in the depth of the aliases. A string in a shared node is listed at
+    the first place that reaches it, in document order. A value that holds no string, such as a
+    list of numbers, is passed by without a path being built for it.
+    """
+    leading = {path[:i] for path in skip for i in range(len(path))}
+    owners = declared.owners
+    unread, seen, pending = [], set(), []
+
+    def expand(value, path):
+        guarded = path in leading
+        if type(value) is list:
+            items = enumerate(value)
+        elif len(value) == 1 and "$artifact" in value:
+            unread.append((path, f"$artifact reference {value['$artifact']!r}"))
+            return
+        else:
+            items = value.items()
+        children, siblings = [], set()
+        for key, item in items:
+            kind = type(item)
+            if guarded and (*path, key) in skip:
+                continue
+            if kind is str:
+                if not (owners(item) or _looks_like_path(item)):
+                    continue
+            elif kind is list or kind is dict:
+                # A node that was walked, or that an earlier sibling holds, comes first there.
+                ident = id(item)
+                if ident in seen or ident in siblings:
+                    continue
+                if _holds_no_string(item, kind):
+                    seen.add(ident)
+                    continue
+                siblings.add(ident)
+            else:
+                continue
+            children.append((item, (*path, key)))
+        children.reverse()
+        pending.extend(children)
+
+    if type(content) in (list, dict):
+        seen.add(id(content))
+        expand(content, ())
+    while pending:
+        value, path = pending.pop()
+        if type(value) is str:
+            unread.append((path, value))
+        elif id(value) not in seen:
+            seen.add(id(value))
+            expand(value, path)
+    return unread
+
+
 def _named_files(
     content, declared, nested, show, document, *, strict=False, follow=True, names=frozenset()
 ):
@@ -485,7 +572,7 @@ def _named_files(
 
     inspected = {}
     for slot in nested:
-        for path, value in slot.locate(content):
+        for path, value in slot.locate(content, once=True):
             if isinstance(value, str):
                 role = owner(path, value)
                 found[path] = (slot.kind, role, None)
@@ -515,30 +602,7 @@ def _named_files(
                     f"mapping inside the document file {document!r}, not {value!r}"
                 )
 
-    # Each list and mapping is visited once: YAML aliases share one object among many places,
-    # and a walk of every place takes time exponential in the depth of the aliases. A string in
-    # a shared node is listed at the first place that reaches it, in document order.
-    unread, seen = [], set()
-    pending = [(content, ())]
-    while pending:
-        value, path = pending.pop()
-        if path in found or path in names:
-            continue
-        if isinstance(value, (list, dict)):
-            if id(value) in seen:
-                continue
-            seen.add(id(value))
-        if isinstance(value, list):
-            pending.extend(
-                (item, (*path, index)) for index, item in reversed(list(enumerate(value)))
-            )
-        elif isinstance(value, dict):
-            if _is_reference(value):
-                unread.append((path, f"$artifact reference {value['$artifact']!r}"))
-            else:
-                pending.extend((item, (*path, key)) for key, item in reversed(list(value.items())))
-        elif isinstance(value, str) and (declared.owners(value) or _looks_like_path(value)):
-            unread.append((path, value))
+    unread = _unread_strings(content, declared, found.keys() | names)
     named = []
     for path, (kind, role, stated) in found.items():
         if path not in inspected:

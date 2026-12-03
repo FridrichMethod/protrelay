@@ -5,6 +5,7 @@ public registration, identity, preflight or worker-check entries of a validated 
 four entries must agree on whether the shard is accepted.
 """
 
+import itertools
 import json
 from pathlib import Path
 
@@ -37,6 +38,9 @@ def shard_of(tool, spec, inputs):
     }
 
 
+_registrations = itertools.count()
+
+
 def outcomes(shard, tmp_path):
     """``{entry: None | refusal text}`` for the identity, registration, preflight and worker."""
     result = {}
@@ -49,7 +53,9 @@ def outcomes(shard, tmp_path):
             result[name] = str(error)
 
     attempt("identity", lambda: task_identity(shard))
-    attempt("register", lambda: Coordinator(tmp_path / f"{id(shard)}.sqlite").register(shard))
+    attempt(
+        "register", lambda: Coordinator(tmp_path / f"{next(_registrations)}.sqlite").register(shard)
+    )
     refused = [d.message for d in preflight(shard) if d.severity == "error"]
     result["preflight"] = refused[0] if refused else None
     staged = {i["role"]: i["path"] for i in shard["inputs"]}
@@ -117,6 +123,70 @@ def bomb(path, levels):
         lines.append(f"  - &a{level} [" + ", ".join([f"*a{level - 1}"] * 9) + "]")
     path.write_text("\n".join(lines) + "\n")
     return path
+
+
+def shared_design(tmp_path, count):
+    """A BoltzGen design whose ``count`` entities are one node: each lists ``count`` specifications.
+
+    The 24 KB text of 2000 aliases makes 2000 x 2000 places that name a file.
+    """
+    target = tmp_path / "t.cif"
+    target.write_text("data_t\n#\n")
+    spec = tmp_path / "spec.yaml"
+    spec.write_text(f"path: {target}\ninclude: all\n")
+    listing = ", ".join([f"&p '{spec}'"] + ["*p"] * (count - 1))
+    entities = f"  - &e {{file: {{path: [{listing}], include: all}}}}\n" + "  - *e\n" * (count - 1)
+    document = tmp_path / "design.yaml"
+    document.write_text("entities:\n" + entities)
+    return shard_of(
+        "boltzgen",
+        {"native": {"$artifact": "design"}, "member_id": "m", "seed": 1},
+        [declared("design", document), declared("spec", spec), declared("target", target)],
+    )
+
+
+def test_a_node_that_aliases_share_is_reported_once_at_the_first_place(tmp_path):
+    document = shared_design(tmp_path, 40)
+    agree(outcomes(document, tmp_path), accepted=True)
+    rows = [r for r in input_evidence(document)["slots"] if r.get("document") == "design"]
+    assert [r["field"] for r in rows] == [f"native.entities[0].file.path[{i}]" for i in range(40)]
+    assert {r["role"] for r in rows} == {"spec"}
+    included = [r for r in input_evidence(document)["slots"] if r.get("document") == "spec"]
+    assert len(included) == 40
+    assert {r["role"] for r in included} == {"target"}
+
+
+@pytest.mark.parametrize("entry", ["identity", "preflight", "evidence", "worker"])
+def test_the_work_on_a_shared_document_grows_with_its_nodes_not_its_places(
+    tmp_path, monkeypatch, entry
+):
+    """Count the locator lookups: N aliased entities x N names would be N squared of them."""
+    lookups = []
+    real = protocol_module._Declared.owners
+
+    def counted(self, value):
+        lookups.append(value)
+        return real(self, value)
+
+    monkeypatch.setattr(protocol_module._Declared, "owners", counted)
+    totals = {}
+    for count in (50, 100, 200):
+        directory = tmp_path / f"n{count}"
+        directory.mkdir()
+        document = shared_design(directory, count)
+        lookups.clear()
+        if entry == "identity":
+            task_identity(document)
+        elif entry == "preflight":
+            preflight(document)
+        elif entry == "evidence":
+            input_evidence(document)
+        else:
+            staged = {i["role"]: i["path"] for i in document["inputs"]}
+            check_bound_spec("boltzgen", document["members"][0]["spec"], staged)
+        totals[count] = len(lookups)
+    assert all(total <= 8 * count for count, total in totals.items()), totals
+    assert totals[200] <= 5 * totals[50], totals
 
 
 def test_an_alias_bomb_is_inspected_in_time_linear_in_the_document(tmp_path):

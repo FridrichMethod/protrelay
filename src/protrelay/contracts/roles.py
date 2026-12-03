@@ -98,6 +98,60 @@ def _walk(
     return {**value, key: child}
 
 
+def _find(
+    value: Any,
+    parts: list[str],
+    path: tuple,
+    found: list,
+    seen: set | None = None,
+) -> None:
+    """Append ``(path, leaf)`` for every leaf the path ``parts`` selects, in document order.
+
+    This is the selection of ``_walk`` without rebuilding the document. With ``seen`` a list or
+    mapping that several places share (YAML aliases) is walked at the first place that reaches
+    it: it is marked by its identity and by the steps of the path that remain for it.
+    """
+    if not parts:
+        found.append((path, value))
+        return
+    head, rest = parts[0], parts[1:]
+    if head == "[]":
+        if not isinstance(value, list) or _seen(seen, value, len(parts)):
+            return
+        for i, item in enumerate(value):
+            _find(item, rest, (*path, i), found, seen)
+        return
+    if head == "*":
+        if not isinstance(value, dict) or _seen(seen, value, len(parts)):
+            return
+        for k, v in value.items():
+            _find(v, rest, (*path, k), found, seen)
+        return
+    if not isinstance(value, dict) or _seen(seen, value, len(parts)):
+        return
+    key = head.removesuffix("[]")
+    if key not in value:
+        return
+    child = value[key]
+    if head.endswith("[]"):
+        if isinstance(child, list) and not _seen(seen, child, len(rest) + 1):
+            for i, item in enumerate(child):
+                _find(item, rest, (*path, key, i), found, seen)
+    else:
+        _find(child, rest, (*path, key), found, seen)
+
+
+def _seen(seen: set | None, value: Any, steps: int) -> bool:
+    """Whether ``value`` was walked with ``steps`` steps left; marks it when it was not."""
+    if seen is None:
+        return False
+    mark = (id(value), steps)
+    if mark in seen:
+        return True
+    seen.add(mark)
+    return False
+
+
 @dataclass(frozen=True)
 class Include:
     """A file of a slot that is itself a specification naming one more file.
@@ -222,19 +276,27 @@ class FileSlot:
             return _walk(spec, _segments(self.field), (), visit_each)
         return _walk(spec, _segments(self.field), (), visit)
 
-    def locate(self, spec: Any) -> list[tuple[tuple, Any]]:
+    def locate(self, spec: Any, *, once: bool = False) -> list[tuple[tuple, Any]]:
         """Return ``(path, value)`` for every value of ``spec`` the slot selects.
 
-        A ``nullable`` slot selects no null and no empty string.
+        A ``nullable`` slot selects no null and no empty string. With ``once`` a list or mapping
+        that several places of a parsed document share (YAML aliases) is walked, and its files
+        reported, at the first place that reaches it, so the work is linear in the document.
         """
         found: list[tuple[tuple, Any]] = []
-
-        def collect(path, value):
-            found.append((path, value))
-            return value
-
-        self.rewrite(spec, collect)
-        return found
+        seen: set | None = set() if once else None
+        _find(spec, _segments(self.field), (), found, seen)
+        selected = []
+        for path, value in found:
+            if self.lists and isinstance(value, list):
+                if _seen(seen, value, 0):
+                    continue
+                selected.extend(((*path, i), item) for i, item in enumerate(value))
+            else:
+                selected.append((path, value))
+        if self.nullable:
+            selected = [(p, v) for p, v in selected if v is not None and v != ""]
+        return selected
 
     def is_element(self, path: tuple) -> bool:
         """Whether the located ``path`` is an element of a list of files (a ``lists`` slot)."""
