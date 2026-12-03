@@ -146,6 +146,26 @@ class FileSlot:
         self.rewrite(spec, collect)
         return found
 
+    def within(self, field: str) -> FileSlot | None:
+        """The slot as seen from the value at ``field``, or None when it is not inside it.
+
+        A document slot at ``field`` holds a settings document, and a slot whose path continues
+        ``field`` names a file inside that document. The result addresses the same file from
+        the document's root.
+        """
+        prefix = field + "."
+        if not self.field.startswith(prefix):
+            return None
+        rest = self.field[len(prefix) :]
+        return FileSlot(
+            rest,
+            self.kind,
+            self.formats,
+            "many" if _is_wildcard(rest) else "one",
+            self.optional,
+            self.inline,
+        )
+
 
 @dataclass(frozen=True)
 class RoleAlias:

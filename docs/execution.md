@@ -80,14 +80,31 @@ different digests are rejected.
 step each enforce the binding, and the worker prepares the canonical specification.
 Direct calls to an adapter's `prepare` accept local filesystem paths.
 
+A settings document bound to a file names its files by its own bytes. A host that holds
+the file with its declared `sha256` reads it (JSON or YAML, at most 1 MiB), and every file
+it names must equal the `path` of exactly one declared input: the files that the adapter's
+nested slots select (`native.targets[].target_path` of BindCraft2, for example) and every
+other string with the form of a path. A named file that no input declares, an ambiguous
+locator and an `$artifact` reference inside the file are refused with the field path and the
+document, because the adapter reads the file as it is. The task ID covers each named file
+through its declared input. The names are part of the document's bytes, so relocating a named
+file changes the document and with it the task ID; supply the document inline, with each file
+as an `$artifact` reference, for an identity that does not depend on where the files live.
+Registration, `task_identity`, preflight, the worker and the worker's preparation step read the
+document when their host holds it. A host that does not hold the file (`absent`), holds other
+bytes (`digest_differs`), a file above the size limit (`too_large`) or bytes that are no
+document (`unparseable`) does not inspect it and proceeds on the declaration; the worker's
+preparation step refuses a document it cannot inspect.
+
 `protrelay.execution.protocol.input_evidence(shard, result=None)` reports the declared slots of a
-shard with their state (`bound`, `inline` or `unbound`), role and digest. A validated
-shard reports `declared file slots bound to input digests`. A legacy shard always
-reports `no content-verification evidence`, because its identity does not require its
-slots to be bound. When a document slot is bound to a file, its digest covers the document
-bytes but not the files they name; the report lists those slots under
-`paths_named_inside_bound_documents_not_covered`. Supply such a document inline, with each
-file as an `$artifact` reference, to bind the files it names.
+shard with their state (`bound`, `inline` or `unbound`), role and digest. The files a
+bound document names appear as rows of their own with the document's role under
+`document`. A validated shard reports `declared file slots bound to input digests`. A
+legacy shard always reports `no content-verification evidence`, because its identity does
+not require its slots to be bound. The report lists a document slot bound to a file whose
+named paths the host did not inspect under `paths_named_inside_bound_documents_not_covered`,
+with the `reason` for a validated shard; a legacy shard never inspects, so it lists every
+such slot.
 
 The `policy` entry shows the source policy a validated worker recorded
 ([below](#source-policy-record)).
@@ -159,8 +176,10 @@ report).
 `protrelay.execution.preflight(shard, binding=None)` returns the diagnostics a shard shows
 before submission, and `protrelay preflight SHARD [--binding FILE]` prints them as JSON and
 exits with status 1 when one is an error. It reads the shard, the adapter declarations, the
-packaged revision registry and the optional binding document. It opens no input file or
-asset, so no server-side file is needed. It checks:
+packaged revision registry and the optional binding document. It opens no asset and no input
+file other than a settings document that the checking host holds with its declared digest
+(see [validated execution mode](#validated-execution-mode)), so no server-side file is
+needed. It checks:
 
 - the shard schema, the execution mode, the worker fields and the registration requirements;
 - the declared file slots, roles and digests (validated mode), or the unbound slots that

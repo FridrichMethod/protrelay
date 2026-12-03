@@ -108,11 +108,20 @@ def _inputs(shard, add):
         return entries
     try:
         _input_table(shard)
-        members, unit, _ = bind_shard(shard)
+        members, unit, evidence = bind_shard(shard)
     except ValueError as error:
         add("file_slot", ERROR, "inputs", str(error))
         return entries
     add("evidence", INFO, "inputs", input_evidence(shard)["content_verification"])
+    for row in evidence:
+        if row.get("inspection") == "declared_only":
+            add(
+                "document_not_inspected",
+                INFO,
+                f"{row['scope']} {row['field']}",
+                f"The files named inside document {row['role']!r} are declared only: this host "
+                f"did not inspect it ({row['reason']}); the host that runs the job reads it",
+            )
     paths = {item["role"]: str(item["path"]) for item in shard.get("inputs", [])}
     bound = (
         [("unit_spec", unit)]

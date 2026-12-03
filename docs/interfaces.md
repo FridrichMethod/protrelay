@@ -42,11 +42,12 @@ the selected `(path, value)` pairs and `FileSlot.rewrite(spec, visit)` returns a
 each selected value replaced.
 
 Slots cover files the adapter reads from the specification. Site assets (checkpoints,
-weights, vendor sources, caches) belong to the binding and are not slots. Paths written
-inside the bytes of a bound document file, such as the target path in a native design file,
-are not slots: the document's digest does not cover the file it names. Paths inside an
-inline document are checked in validated mode and must be `$artifact` references or
-declared input locators (see [execution](execution.md#validated-execution-mode)).
+weights, vendor sources, caches) belong to the binding and are not slots. A slot whose path
+continues a document slot, such as `native.targets[].target_path` under `native`, names a
+file inside that document: `FileSlot.within(field)` returns it as seen from the document's
+root. The files named inside an inline document, and inside a document file the host holds
+with its declared digest, must be `$artifact` references or declared input locators in
+validated mode (see [execution](execution.md#validated-execution-mode)).
 
 | Package | Declared slots |
 | --- | --- |

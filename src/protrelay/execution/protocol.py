@@ -1,5 +1,6 @@
 """Bind scientific inputs and compare a frozen protocol with native settings."""
 
+import functools
 import hashlib
 import json
 import re
@@ -38,6 +39,8 @@ FILE_SUFFIXES = frozenset(
 )
 # A compression suffix after one of FILE_SUFFIXES marks the same file (``model.a3m.gz``).
 COMPRESSION_SUFFIXES = frozenset((".gz", ".bz2", ".xz", ".zst"))
+# A settings document larger than this is not read to list the files it names.
+MAX_DOCUMENT_BYTES = 1 << 20
 
 
 def execution_mode(shard):
@@ -119,7 +122,147 @@ def _check_inline_paths(value, by_path, where):
         )
 
 
-def _bind_spec(tool, spec, table, scope, evidence):
+@functools.lru_cache(maxsize=64)
+def _load_document(path, size, mtime_ns):
+    """``(sha256, content, error)`` of one settings document file; ``error`` is text or ""."""
+    import yaml
+
+    data = Path(path).read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    try:
+        if Path(path).suffix.lower() == ".json":
+            return digest, json.loads(data), ""
+        return digest, yaml.safe_load(data), ""
+    except (ValueError, yaml.YAMLError) as error:
+        return digest, None, (str(error).splitlines() or [type(error).__name__])[0]
+
+
+def _real(text):
+    try:
+        return str(Path(text).expanduser().resolve())
+    except (OSError, RuntimeError):
+        return text
+
+
+class _Declared:
+    """The declared input files of a shard, found by the text of a locator or by real path."""
+
+    def __init__(self, files):
+        self.text, self.real = {}, {}
+        for role, path in files.items():
+            self.text.setdefault(path, []).append(role)
+            self.real.setdefault(_real(path), []).append(role)
+
+    def owners(self, value):
+        return self.text.get(value) or self.real.get(_real(value), [])
+
+
+def _named_files(content, declared, nested, show, document):
+    """The ``(path, kind, role)`` of every declared file a settings document names.
+
+    The files are the values the adapter's nested file slots select and every other string of
+    the document that equals a declared input or has the form of a file path. The adapter reads
+    the document as it is, so an ``$artifact`` reference is no binding there, and a path that no
+    declared input carries leaves its content outside the task identity. ``show`` renders a
+    path inside the document for an error message.
+    """
+    found = {}
+
+    def owner(path, value):
+        owners = declared.owners(value) if isinstance(value, str) else []
+        if len(owners) > 1:
+            raise ValueError(
+                f"Locator {value!r} named at {show(path)} is ambiguous across roles "
+                f"{sorted(owners)}"
+            )
+        if not owners:
+            raise ValueError(
+                f"Unbound scientific file input {show(path)}: {value!r} is named inside the "
+                f"document file {document!r} but is not a declared input locator; declare "
+                "it as an input"
+            )
+        return owners[0]
+
+    for slot in nested:
+        for path, value in slot.locate(content):
+            found[path] = (slot.kind, owner(path, value))
+
+    def sweep(value, path):
+        if isinstance(value, list):
+            for index, item in enumerate(value):
+                sweep(item, (*path, index))
+        elif isinstance(value, dict):
+            if _is_reference(value):
+                raise ValueError(
+                    f"{show(path)} is an $artifact reference inside the document file "
+                    f"{document!r}, which the adapter reads as it is; name the declared input "
+                    "by its locator"
+                )
+            for key, item in value.items():
+                sweep(item, (*path, key))
+        elif (
+            isinstance(value, str)
+            and path not in found
+            and (declared.owners(value) or _looks_like_path(value))
+        ):
+            found[path] = ("file", owner(path, value))
+
+    sweep(content, ())
+    return [(path, kind, role) for path, (kind, role) in found.items()]
+
+
+def _read_document(path, digest=None):
+    """``(content, reason, detail)`` of a settings document file.
+
+    The reason is set when the document is not read: the host does not hold the file
+    (``absent``), holds it with other bytes than the declared digest (``digest_differs``), the
+    file exceeds ``MAX_DOCUMENT_BYTES`` (``too_large``) or its bytes are no JSON or YAML
+    document (``unparseable``, with the parser's ``detail``).
+    """
+    path = Path(path)
+    try:
+        stat = path.stat()
+        if not path.is_file():
+            return None, "absent", ""
+        if stat.st_size > MAX_DOCUMENT_BYTES:
+            return None, "too_large", ""
+        found, content, error = _load_document(str(path.resolve()), stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        return None, "absent", ""
+    if digest is not None and found != digest:
+        return None, "digest_differs", ""
+    if error:
+        return None, "unparseable", error
+    return content, "", ""
+
+
+def _document_files(tool, slot, base, scope, role, path, digest, declared, *, strict=False):
+    """The files the settings document ``path`` (slot value at ``base`` of ``scope``) names.
+
+    Returns ``(rows, reason)``: the ``(path, kind, role)`` triples, or no rows and the reason
+    this host did not read the document (see ``_read_document``). A strict call raises
+    ``ValueError`` for such a reason. A file named there that no declared input carries raises
+    ``ValueError`` in either mode.
+    """
+    where = f"{scope} {_render(base)}"
+    content, reason, detail = _read_document(path, digest)
+    if reason and strict:
+        raise ValueError(
+            f"Document {role!r} at {where} cannot be inspected: {reason}"
+            + (f" ({detail})" if detail else "")
+        )
+    if reason:
+        return [], reason
+    nested = [s for found in _slots(tool) if (s := found.within(slot.field)) is not None]
+    return (
+        _named_files(
+            content, declared, nested, lambda sub: f"{scope} {_render((*base, *sub))}", str(path)
+        ),
+        "",
+    )
+
+
+def _bind_spec(tool, spec, table, scope, evidence, files=None):
     """Replace every declared file locator of ``spec`` with an ``$artifact`` reference."""
     roles, by_path = table
     for slot in _slots(tool):
@@ -156,16 +299,41 @@ def _bind_spec(tool, spec, table, scope, evidence):
                     f"Scientific file input {where} must be an $artifact reference or a "
                     "declared input locator"
                 )
-            evidence.append(
-                {
-                    "scope": scope,
-                    "field": _render(path),
-                    "kind": slot.kind,
-                    "state": "bound",
-                    "role": role,
-                    "sha256": roles[role],
-                }
-            )
+            row = {
+                "scope": scope,
+                "field": _render(path),
+                "kind": slot.kind,
+                "state": "bound",
+                "role": role,
+                "sha256": roles[role],
+            }
+            evidence.append(row)
+            if slot.kind == "document" and files is not None:
+                named, reason = _document_files(
+                    tool,
+                    slot,
+                    path,
+                    scope,
+                    role,
+                    files[role]["path"],
+                    roles[role],
+                    _Declared({r: str(f["path"]) for r, f in files.items()}),
+                )
+                row["inspection"] = "declared_only" if reason else "inspected"
+                if reason:
+                    row["reason"] = reason
+                for sub, kind, owner in named:
+                    evidence.append(
+                        {
+                            "scope": scope,
+                            "field": _render((*path, *sub)),
+                            "kind": kind,
+                            "state": "bound",
+                            "role": owner,
+                            "sha256": roles[owner],
+                            "document": role,
+                        }
+                    )
             return {"$artifact": role}
 
         spec = slot.rewrite(spec, bind)
@@ -194,12 +362,13 @@ def bind_shard(shard):
     """
     table = _input_table(shard)
     roles, by_path = table
+    files = {item["role"]: item for item in shard.get("inputs", [])}
     ambiguous = {p for p, owners in by_path.items() if len(owners) > 1}
     locators = {p: owners[0] for p, owners in by_path.items() if p not in ambiguous}
     evidence = []
 
     def canonical(spec, scope):
-        bound = _bind_spec(shard["tool"], spec, table, scope, evidence)
+        bound = _bind_spec(shard["tool"], spec, table, scope, evidence, files)
         _reject_ambiguous(bound, ambiguous)
         return portable(bound, locators, list(roles))
 
@@ -232,15 +401,34 @@ def validated_identity(shard):
 
 
 def check_bound_spec(tool, spec, roles):
-    """Require every declared file slot of a validated specification to be bound."""
+    """Require every declared file slot of a validated specification to be bound.
+
+    ``roles`` maps each staged input role to its file. A settings document bound to a file
+    is read, and every file it names must be one of those inputs.
+    """
+    declared = None
     for slot in _slots(tool):
         found = slot.locate(spec)
         if not slot.optional and not found:
             raise ValueError(f"Missing declared file input {slot.field}")
         for path, value in found:
             if _is_reference(value):
-                if value["$artifact"] not in roles:
+                role = value["$artifact"]
+                if role not in roles:
                     raise ValueError("Undeclared artifact role")
+                if slot.kind == "document":
+                    declared = declared or _Declared({r: str(p) for r, p in roles.items()})
+                    _document_files(
+                        tool,
+                        slot,
+                        path,
+                        "specification",
+                        role,
+                        roles[role],
+                        None,
+                        declared,
+                        strict=True,
+                    )
             elif slot.inline and isinstance(value, (dict, list)):
                 _check_inline_paths(value, {}, _render(path))
             else:
@@ -308,9 +496,15 @@ def input_evidence(shard, result=None):
         label = NO_EVIDENCE
     # The digest of a bound document covers its bytes, not the files those bytes name.
     uncovered = [
-        {"scope": row["scope"], "field": row["field"]}
+        {
+            "scope": row["scope"],
+            "field": row["field"],
+            **({"reason": row["reason"]} if "reason" in row else {}),
+        }
         for row in evidence
-        if row["kind"] == "document" and row["state"] == "bound"
+        if row["kind"] == "document"
+        and row["state"] == "bound"
+        and row.get("inspection") != "inspected"
     ]
     return {
         "mode": mode,

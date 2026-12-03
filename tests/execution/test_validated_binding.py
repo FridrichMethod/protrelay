@@ -366,7 +366,7 @@ def test_report_lists_bound_documents_whose_named_paths_are_not_covered():
     report = input_evidence(design("boltzgen", {"native": "/staged/design.yaml"}, declared))
     assert report["content_verification"] == "declared file slots bound to input digests"
     assert report["paths_named_inside_bound_documents_not_covered"] == [
-        {"scope": "members[0]", "field": "native"}
+        {"scope": "members[0]", "field": "native", "reason": "absent"}
     ]
     document = design("boltzgen", NESTED["boltzgen"]({"$artifact": "t"}), [item("t", "/t.cif")])
     inline = input_evidence(document)
