@@ -282,3 +282,34 @@ def test_cli_prepare_uses_the_same_boltz_fields(tmp_path, capsys):
     request = invocation["settings"]["resident"]["request"]
     assert request["settings"]["dtype"] == "fp32"
     assert json.loads(Path(request["input"]).read_text())["templates"] == template
+
+def test_esmfold2_fast_msa_refused_and_full_stages_a3m(tmp_path):
+    path = tmp_path / "monomer.a3m"
+    path.write_text(">query\nAGT\n")
+    record = {"role": "alignment", "path": str(path), "sha256": file_digest(path)}
+    spec = {"molecule": MOLECULE, "msa": {"A": {"unpaired": {"$artifact": "alignment"}}},
+            "msa_policy": {"max_depth": 2}}
+    direct = {**spec, "msa": {"A": {"unpaired": str(path)}}}
+    for tool in ("esmfold2-fast", "esmfold2-full"):
+        adapter = tools.adapter(tool)
+        assert adapter.DECLARATION is tools.declaration(tool)
+        request = shard(tool, spec, {"dtype": "bf16"}, [record])
+        errors = [d for d in preflight(request) if d.severity == "error"]
+        if tool == "esmfold2-fast":
+            assert errors
+            with pytest.raises(ValueError, match="MSAs require ESMFold2 Full"):
+                adapter.prepare(direct, tmp_path / "fast-direct")
+            with pytest.raises(ValueError):
+                prepare(request, tmp_path / "fast-worker")
+        else:
+            assert not errors
+            for invocation in (adapter.prepare(direct, tmp_path / "full-direct"),
+                               prepare(request, tmp_path / "full-worker")):
+                document = json.loads(Path(invocation.settings["resident"]["request"]["input"]).read_text())
+                assert Path(document["chains"][0]["msa"]).read_text() == ">A_0 key=-1\nAGT\n"
+                assert document["msa"]["policy"]["max_depth"] == 2
+    spec = {"molecule": MOLECULE, "msa_policy": {"max_depth": 2}}
+    request = shard("esmfold2-full", spec, {"dtype": "bf16"})
+    assert any("nonempty 'msa'" in d.message for d in preflight(request) if d.severity == "error")
+    with pytest.raises(ValueError, match="nonempty 'msa'"):
+        tools.adapter("esmfold2-full").prepare(spec, tmp_path / "no-msa")

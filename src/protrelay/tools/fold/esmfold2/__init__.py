@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from .. import _request
-from ._declaration import DECLARATION
+from ._declaration import BY_LABEL, DECLARATION
 from . import _esmfold2_msa as msa_codec
 
 # adapter_api levels of the lock.json revisions that this adapter serves.
@@ -26,15 +26,13 @@ def prepare(spec, workdir):
         raise ValueError(
             "Released ESMFold2 checkpoints do not support structural templates"
         )
-    settings = _request.options(spec, DECLARATION)
+    settings = _request.options(spec, BY_LABEL.get("esmfold2-" + variant, DECLARATION))
     runtime = spec.get("runtime", {})
     if runtime.get("assets"):
         from ._esmfold2_driver import snapshot_config
 
         snapshot_config(runtime, variant)
     msa = _request.features(spec, mol, "msa")
-    if msa and variant != "full":
-        raise ValueError("MSAs require ESMFold2 Full")
     paired = {k: Path(v["paired"]) for k, v in msa.items() if "paired" in v}
     if paired:
         msa_codec.validate_paired_alignments(

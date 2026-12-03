@@ -1,5 +1,7 @@
 """Declared inputs, model, settings, observations and emitted roles of the ESMFold2 adapter."""
 
+from dataclasses import replace
+
 from protrelay.contracts.roles import Declaration, FileSlot, Misplaced, ModelField, ObservedField, OutputRole, per_draw
 
 from .. import _declared as common
@@ -44,6 +46,18 @@ DECLARATION = Declaration(
         common.seed(),
     ),
     observed=(ObservedField("seed", "resident", "seed"),),
-    misplaced=(Misplaced("model", "variant"),),
+    misplaced=(Misplaced("model", "variant"), Misplaced("msa_policy", requires_input="msa")),
     outputs=OUTPUTS,
 )
+
+# Fast runs the sequence-only checkpoint. The Full variant owns the A3M file slots.
+BY_LABEL = {
+    "esmfold2-fast": replace(
+        DECLARATION,
+        inputs=(),
+        misplaced=(
+            *DECLARATION.misplaced,
+            Misplaced("msa", reason="MSAs require ESMFold2 Full"),
+        ),
+    ),
+}
