@@ -54,9 +54,11 @@ prediction to each parent's own design geometry.
 A `Molecule` retains an ordered set of distinct instance IDs. Copies of an
 identical protein or ligand keep separate IDs and can share a logical role.
 `observation_summary(molecule, observations)` carries the map and each declared
-observation through JSON. Represent a missing observation with `value=None`.
-The returned object counts the entire registered population and reports its
-observed count separately.
+observation through JSON. Represent a missing observation with `value=None`. A value is a
+finite number or `None`: the writer refuses a boolean, a string, a non-finite number or any other
+value that `read_observation_summary` refuses, in the untagged and the explicit form alike, so
+what it returns always reads back. The returned object counts the entire registered population
+and reports its observed count separately.
 
 ## Handoff conversion libraries
 

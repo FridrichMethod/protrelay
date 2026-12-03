@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from math import isfinite
 from pathlib import Path
 
 from protrelay.contracts import Artifact, Molecule, identity, wire
@@ -58,7 +57,9 @@ def observation_summary(
 ) -> dict:
     """Keep each registered observation in the denominator through JSON readback.
 
-    The summary is untagged version 1 unless ``tagged`` adds the explicit ``kind``.
+    The summary is untagged version 1 unless ``tagged`` adds the explicit ``kind``. A value is
+    a finite number or ``None``: the writer refuses anything ``read_observation_summary`` would
+    refuse, a boolean included, so what it returns always reads back.
     """
     instances = {component.instance_id for component in molecule.components}
     rows = []
@@ -69,8 +70,12 @@ def observation_summary(
         key = (entry.role, tuple(entry.instances))
         if key in keys:
             raise ValueError(f"Duplicate observation {key}")
-        if entry.value is not None and not isfinite(entry.value):
-            raise ValueError("Use None for missing observations")
+        if entry.value is not None and not wire.is_number(entry.value):
+            if isinstance(entry.value, (int, float)) and not isinstance(entry.value, bool):
+                raise ValueError("Use None for missing observations")
+            raise ValueError(
+                f"An observation value is a finite number or None, not {entry.value!r}"
+            )
         keys.add(key)
         rows.append({"role": entry.role, "instances": list(entry.instances), "value": entry.value})
     summary = {

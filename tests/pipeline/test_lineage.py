@@ -3,8 +3,14 @@ from dataclasses import asdict
 
 import pytest
 
-from protrelay.contracts import Artifact, Component, Molecule
-from protrelay.pipeline import Observation, observation_summary, prediction_id, stage_inputs
+from protrelay.contracts import Artifact, Component, Molecule, WireError
+from protrelay.pipeline import (
+    Observation,
+    observation_summary,
+    prediction_id,
+    read_observation_summary,
+    stage_inputs,
+)
 
 
 def test_identical_instances_and_missing_observation_survive_json_readback():
@@ -73,3 +79,41 @@ def test_an_observation_summary_refuses_a_non_finite_value_on_write(value):
         observation_summary(system, [Observation("site", ("A",), value)])
     summary = observation_summary(system, [Observation("site", ("A",), 0.0)])
     assert json.dumps(summary, allow_nan=False)
+
+
+def _system():
+    return Molecule((Component("A", "protein", "ACD", "enzyme"),))
+
+
+@pytest.mark.parametrize("tagged", [False, True], ids=["untagged", "tagged"])
+@pytest.mark.parametrize("value", [True, False, "0.5", [1.0], {"v": 1}])
+def test_an_observation_summary_refuses_a_value_the_reader_would_refuse(value, tagged):
+    with pytest.raises(ValueError, match="finite number or None"):
+        observation_summary(_system(), [Observation("site", ("A",), value)], tagged=tagged)
+
+
+@pytest.mark.parametrize("tagged", [False, True], ids=["untagged", "tagged"])
+def test_what_the_summary_writer_returns_the_reader_reads(tmp_path, tagged):
+    values = [None, 0, 3, -1.5, 0.0, 1e308, 10**300, float("nan"), float("inf"), True, "x", [1]]
+    written = 0
+    for value in values:
+        try:
+            summary = observation_summary(
+                _system(), [Observation("site", ("A",), value)], tagged=tagged
+            )
+        except ValueError:
+            continue
+        written += 1
+        # In memory and through a file the reader takes exactly what the writer produced.
+        assert read_observation_summary(summary) == summary
+        path = tmp_path / f"summary-{written}.json"
+        path.write_text(json.dumps(summary, allow_nan=False))
+        assert read_observation_summary(path)["observed"] == (0 if value is None else 1)
+    assert written == 7  # None, 0, 3, -1.5, 0.0, 1e308 and 10**300; the rest is refused
+
+
+def test_the_reader_still_refuses_a_boolean_value_in_a_document_it_did_not_write(tmp_path):
+    summary = observation_summary(_system(), [Observation("site", ("A",), 1.0)], tagged=True)
+    summary["observations"][0]["value"] = True
+    with pytest.raises(WireError, match=r"observations\[0\]\.value: expected number, found bool"):
+        read_observation_summary(summary)
