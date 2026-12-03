@@ -13,12 +13,24 @@ from protrelay.contracts.roles import (
 # its fields as structure files: each target (settings.py read_settings and
 # resolve_prepared_states), the binder scaffold (BinderSettings, resolved against the settings
 # file) and the ``scaffold`` parameter of the two scaffold filters (filters.py
-# scaffold_framework_correspondence). Every other field is a number, a name, a chain or residue
-# selection, an output location the adapter overrides, or the name of a preset the vendor ships.
+# scaffold_framework_correspondence). The vendor builds the path of a file of its own
+# installation from four more fields, which are names and never paths: ``core``, ``target`` and
+# ``modality`` name presets (settings.py read_preset reads ``<tier>/<name>.json``, so an absolute
+# or nested name would read another file as a full settings layer) and ``mpnn_model`` names a
+# checkpoint (proteinmpnn.py joins ``<name>.npz``). Every other field is a number, a name, a chain
+# or residue selection, or an output location the adapter overrides.
 DECLARATION = Declaration(
     "bindcraft2",
     inputs=(
-        FileSlot("native", "document", (".json",), inline=True, parse="json", finite=True),
+        FileSlot(
+            "native",
+            "document",
+            (".json",),
+            inline=True,
+            parse="json",
+            finite=True,
+            names=("core", "target", "modality", "mpnn_model"),
+        ),
         FileSlot(
             "native.targets[].target_path",
             "structure",

@@ -204,6 +204,46 @@ def test_only_a_document_slot_is_parsed():
         FileSlot("a", "document", parse="toml")
 
 
+# The document fields whose value the tool joins into a path of its own installation: a name, never
+# a path (``FileSlot.names``).
+NAMES = {"bindcraft2": {"native": ("core", "target", "modality", "mpnn_model")}}
+
+
+@pytest.mark.parametrize("package", packages())
+def test_each_declaration_states_which_document_fields_are_names(package):
+    (label,) = [k for k, v in tools.TOOLS.items() if v.endswith("." + package)][:1]
+    observed = {
+        s.field.removeprefix("members[]."): s.names
+        for s in tools.declaration(label).inputs
+        if s.names
+    }
+    assert observed == NAMES.get(package, {})
+
+
+def test_a_document_slot_states_names_by_field_path():
+    from protrelay.contracts.roles import FileSlot
+
+    slot = FileSlot("doc", "document", names=("core", "a.b", "group[].tier"))
+    content = {
+        "core": "x",
+        "a": {"b": ["p", 3, "q"]},
+        "group": [{"tier": {"k": 1}}, {"tier": "z"}],
+    }
+    assert slot.named(content) == [
+        (("core",), "x"),
+        (("a", "b", 0), "p"),
+        (("a", "b", 2), "q"),
+        (("group", 0, "tier", "k"), "k"),
+        (("group", 1, "tier"), "z"),
+    ]
+    assert slot.named({"core": 5, "a": None}) == []
+    assert slot.named(["not", "a", "mapping"]) == []
+    with pytest.raises(ValueError, match="names fields"):
+        FileSlot("a", "structure", names=("core",))
+    with pytest.raises(ValueError, match="Invalid specification field"):
+        FileSlot("a", "document", names=("a..b",))
+
+
 # Declared inclusions: the slot whose files may themselves be specifications naming one more file.
 INCLUDES = {"boltzgen": {"native.entities[].file.path": ((".yaml", ".yml"), "path")}}
 

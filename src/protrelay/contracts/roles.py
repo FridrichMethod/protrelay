@@ -135,6 +135,10 @@ class FileSlot:
     adapter takes only an object, ``"container"`` when it takes an object or an array, and
     ``finite`` marks a JSON document that the adapter writes out again with ``allow_nan=False``,
     so that a non-finite number (``NaN``, ``Infinity``, ``1e999``) is refused when it reads.
+    ``names`` lists the fields of a document (paths from its root, with the wildcards of a field
+    path) whose value the tool joins into a path of its own installation, such as a preset or a
+    checkpoint: the value is a name, a list of names or a mapping whose keys are names, and a name
+    that holds a path separator would make the tool read the file it spells, which no input binds.
     """
 
     field: str
@@ -148,6 +152,7 @@ class FileSlot:
     include: Include | None = None
     finite: bool = False
     shape: Literal["mapping", "container"] = "mapping"
+    names: tuple[str, ...] = ()
 
     def __post_init__(self):
         wildcard = _is_wildcard(self.field)
@@ -167,6 +172,10 @@ class FileSlot:
             raise ValueError(f"Unknown document shape {self.shape!r}")
         if self.finite and self.parse != "json":
             raise ValueError(f"Only a json document has a finite-number rule: {self.field!r}")
+        if self.names and self.kind != "document":
+            raise ValueError(f"Only a document names fields of its own: {self.field!r}")
+        for name in self.names:
+            _segments(name)
 
     @property
     def root(self) -> str:
@@ -198,6 +207,29 @@ class FileSlot:
             return value
 
         self.rewrite(spec, collect)
+        return found
+
+    def named(self, content: Any) -> list[tuple[tuple, str]]:
+        """Return ``(path, name)`` for every name that the document ``content`` states.
+
+        A field of ``names`` holds a string (one name), a list (each string element is a name) or
+        a mapping (each key is a name, as the tool iterates it). Any other value names nothing.
+        """
+        found: list[tuple[tuple, str]] = []
+
+        def collect(path, value):
+            if isinstance(value, str):
+                found.append((path, value))
+            elif isinstance(value, list):
+                found.extend(
+                    ((*path, i), item) for i, item in enumerate(value) if isinstance(item, str)
+                )
+            elif isinstance(value, dict):
+                found.extend(((*path, key), key) for key in value)
+            return value
+
+        for field in self.names:
+            _walk(content, _segments(field), (), collect)
         return found
 
     def within(self, field: str) -> FileSlot | None:

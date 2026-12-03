@@ -161,6 +161,28 @@ def _check_inline_paths(value, by_path, where):
         )
 
 
+def _check_names(slot, content, base, scope=""):
+    """Refuse a name of a document field that the tool joins into a path when it is a path.
+
+    ``slot.names`` are the fields whose value the tool turns into the path of a file of its own
+    installation (a preset as ``<tier>/<name>.json``, a checkpoint as ``<name>.npz``). A name with
+    a path separator makes the tool read the file it spells, which no declared input binds, so
+    only a bare name is a name. ``base`` is the place of the document in ``scope``, for the
+    message. Returns the paths of the names, which the document reads.
+    """
+    named = slot.named(content)
+    for path, name in named:
+        if "/" in name or "\\" in name:
+            where = _render((*base, *path))
+            raise ValueError(
+                f"{scope + ' ' if scope else ''}{where} names {name!r}, a path: the tool builds the path of a file of its "
+                "own installation from this field, so a path would make it read the file it "
+                "spells, which no declared input binds; give the bare name of a file the tool "
+                "ships (no '/' or '\\')"
+            )
+    return frozenset(path for path, _ in named)
+
+
 def _constant(name):
     raise ValueError(f"the number {name} is not a finite JSON number")
 
@@ -293,7 +315,9 @@ def _inspect_included(slot, role, declared, show, *, strict):
     )
 
 
-def _named_files(content, declared, nested, show, document, *, strict=False, follow=True):
+def _named_files(
+    content, declared, nested, show, document, *, strict=False, follow=True, names=frozenset()
+):
     """The files a settings document reads, and the strings it names that nothing reads.
 
     Returns ``(named, unread)``. ``named`` lists a ``_Named`` for every value that the
@@ -306,7 +330,8 @@ def _named_files(content, declared, nested, show, document, *, strict=False, fol
     lists ``(path, text)`` for every other string that has the form of a file path or equals a
     declared input. The adapter does not read those fields, so they are evidence of what the
     document says, never a refusal. ``show`` renders a path inside the document for an error
-    message; ``strict`` refuses an included specification that this host cannot read.
+    message; ``strict`` refuses an included specification that this host cannot read. A path in
+    ``names`` is a field the tool reads as a name (``FileSlot.names``), so it is not listed.
     """
     found = {}
 
@@ -367,7 +392,7 @@ def _named_files(content, declared, nested, show, document, *, strict=False, fol
     pending = [(content, ())]
     while pending:
         value, path = pending.pop()
-        if path in found:
+        if path in found or path in names:
             continue
         if isinstance(value, (list, dict)):
             if id(value) in seen:
@@ -481,6 +506,7 @@ def _document_files(tool, slot, base, scope, role, path, digest, declared, *, st
         lambda sub: f"{scope} {_render((*base, *sub))}",
         str(path),
         strict=strict,
+        names=_check_names(slot, content, base, scope),
     )
     return named, unread, ""
 
@@ -539,6 +565,7 @@ def _bind_spec(tool, spec, table, scope, evidence, files=None):
                     )
                 role = owners[0]
             elif slot.inline and isinstance(value, (dict, list)):
+                _check_names(slot, value, path, scope)
                 _check_inline_paths(value, by_path, f"{scope} {_render(path)}")
                 evidence.append(
                     {"scope": scope, "field": _render(path), "kind": slot.kind, "state": "inline"}
@@ -674,6 +701,7 @@ def check_bound_spec(tool, spec, roles):
                         strict=True,
                     )
             elif slot.inline and isinstance(value, (dict, list)):
+                _check_names(slot, value, path)
                 _check_inline_paths(value, {}, _render(path))
             else:
                 raise ValueError(f"Unbound scientific file input {_render(path)}")

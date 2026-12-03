@@ -31,7 +31,7 @@ what `collect` emits.
 
 | Descriptor | Meaning |
 | --- | --- |
-| `FileSlot(field, kind, formats, cardinality, optional, inline, parse, lists)` | One scientific file read from the specification. `kind` is `structure`, `alignment`, `template` or `document`. `formats` lists accepted suffixes (empty when the adapter does not constrain them). `cardinality` is `many` exactly when `field` has a wildcard. `inline` marks documents that the adapter also accepts as a mapping in place of a file. `parse` is `json` or `yaml` for a document file that the adapter reads with that parser whatever its suffix (`None` leaves the choice to the suffix). `lists` marks a field at which the adapter takes one file or a list of files. |
+| `FileSlot(field, kind, formats, cardinality, optional, inline, parse, lists, include, finite, shape, names)` | One scientific file read from the specification. `kind` is `structure`, `alignment`, `template` or `document`. `formats` lists accepted suffixes (empty when the adapter does not constrain them). `cardinality` is `many` exactly when `field` has a wildcard. `inline` marks documents that the adapter also accepts as a mapping in place of a file. `parse` is `json` or `yaml` for a document file that the adapter reads with that parser whatever its suffix (`None` leaves the choice to the suffix). `lists` marks a field at which the adapter takes one file or a list of files. `names` lists the fields of a document whose value the tool joins into a path of its own installation (BindCraft2 `core`, `target`, `modality` and `mpnn_model`): the value is a name, a list of names or a mapping of names, and `FileSlot.named(content)` returns each. |
 | `Declaration(adapter, inputs, model, settings, observed, outputs, capabilities, misplaced)` | The slots, the model and settings descriptors below, observed fields, capability rules, the `OutputRole` entries of the emitted artifact roles and the `Misplaced(field, expected, reason)` entries for fields that sibling adapters read and this one ignores (Boltz `templates` and `constraint`, Protenix `boltz_templates` and `constraints`, OpenDDE `constraints`). The containers may be empty. `output(name)` returns the declared output that emits a role name with its dimension values; `select(kind, mode)` filters the outputs; `resolve_alias(name, format, direction)` resolves a historical name. |
 
 `field` is a path into a member specification or `unit_spec`. Segments are joined by `.`;
@@ -41,6 +41,9 @@ the first segment of a path seen from a document whose root is a list). For exam
 `chains[].a3m` is the alignment of each ColabFold chain. `FileSlot.locate(spec)` returns
 the selected `(path, value)` pairs and `FileSlot.rewrite(spec, visit)` returns a copy with
 each selected value replaced.
+
+A name field is not a slot: the file it selects belongs to the pinned tool source, so only the
+form of the name is judged, as described in [execution](execution.md#validated-execution-mode).
 
 Slots cover files the adapter reads from the specification. Site assets (checkpoints,
 weights, vendor sources, caches) belong to the binding and are not slots. A slot whose path

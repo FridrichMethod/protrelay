@@ -5,6 +5,7 @@ public identity, registration, preflight and worker-check entries of a validated
 four entries must agree on whether a shard that names a vendor-read file is accepted.
 """
 
+import itertools
 import json
 from pathlib import Path
 
@@ -48,6 +49,9 @@ def shard_of(tool, spec, inputs):
     }
 
 
+_registrations = itertools.count()
+
+
 def outcomes(shard, tmp_path):
     """``{entry: None | refusal text}`` for the identity, registration, preflight and worker."""
     result = {}
@@ -60,7 +64,9 @@ def outcomes(shard, tmp_path):
             result[name] = str(error)
 
     attempt("identity", lambda: task_identity(shard))
-    attempt("register", lambda: Coordinator(tmp_path / f"{id(shard)}.sqlite").register(shard))
+    attempt(
+        "register", lambda: Coordinator(tmp_path / f"{next(_registrations)}.sqlite").register(shard)
+    )
     refused = [d.message for d in preflight(shard) if d.severity == "error"]
     result["preflight"] = refused[0] if refused else None
     staged = {i["role"]: i["path"] for i in shard["inputs"]}
@@ -203,6 +209,112 @@ def test_direct_preparation_forwards_the_scaffold_as_written(bindcraft):
     )
     assert settings["binder_scaffold"] == str(scaffold)
     assert bindcraft2.prepare is adapter("bindcraft2").prepare
+
+
+# -- BindCraft2: a preset or checkpoint is named, never pathed ---------------------------------
+
+# read_preset (settings.py) builds ``presets / tier / f"{name}.json"`` for each name of ``core``,
+# ``target`` and ``modality``, and the model loader builds ``f"{model_name}.npz"`` under its
+# weights directory for ``mpnn_model``. A name that holds a path separator spells another file,
+# which is read as a settings layer (or a checkpoint) outside every input of the shard.
+NAME_FIELDS = ("core", "target", "modality", "mpnn_model")
+PATH_NAMES = {
+    "absolute": "/elsewhere/layer",
+    "parent": "../layer",
+    "nested": "tier/layer",
+    "backslash": "tier\\layer",
+}
+
+
+def inline_native(structure, /, **extra):
+    native = {"max_trajectories": 1, "targets": [{"target_path": {"$artifact": "target"}}]}
+    spec = {"native": native | extra, "member_id": "m", "seed": 1}
+    return shard_of("bindcraft2", spec, [declared("target", structure)])
+
+
+@pytest.mark.parametrize("how", sorted(PATH_NAMES))
+@pytest.mark.parametrize("field", NAME_FIELDS)
+def test_a_path_where_a_preset_name_belongs_is_refused_by_every_entry(bindcraft, field, how):
+    root, target, _, native, shard = bindcraft
+    name = PATH_NAMES[how]
+    for form, document in (
+        ("file", shard(native({field: name}), "target")),
+        ("inline", inline_native(target, **{field: name})),
+    ):
+        found = outcomes(document, root)
+        agree(found, accepted=False)
+        assert all(
+            f"native.{field}" in text and repr(name) in text and "bare name" in text
+            for text in found.values()
+        ), (form, found)
+
+
+@pytest.mark.parametrize("field", ["core", "target", "modality"])
+def test_a_path_in_a_list_of_preset_names_is_located_at_its_element(bindcraft, field):
+    root, target, _, native, shard = bindcraft
+    for document in (
+        shard(native({field: ["shipped", "/elsewhere/layer"]}), "target"),
+        inline_native(target, **{field: ["shipped", "/elsewhere/layer"]}),
+    ):
+        found = outcomes(document, root)
+        agree(found, accepted=False)
+        assert all(f"native.{field}[1]" in text for text in found.values()), found
+
+
+def test_a_path_among_the_keys_of_a_mapping_of_names_is_refused(bindcraft):
+    """The vendor iterates a mapping, so its keys are the names it reads."""
+    root, target, _, native, shard = bindcraft
+    for document in (
+        shard(native({"core": {"/elsewhere/layer": True}}), "target"),
+        inline_native(target, core={"/elsewhere/layer": True}),
+    ):
+        found = outcomes(document, root)
+        agree(found, accepted=False)
+        assert all("native.core" in text and "/elsewhere/layer" in text for text in found.values())
+
+
+NAMES = {
+    "core": ["benchmark", ["reference", "benchmark"]],
+    "target": ["hPD1", ["hPD1", "hIL2R"]],
+    "modality": ["VHH", ["binder", "peptide"]],
+    "mpnn_model": ["v_48_020", "v_48_002"],
+}
+
+
+@pytest.mark.parametrize("field", NAME_FIELDS)
+def test_a_bare_name_is_accepted_and_adds_no_input_or_evidence_row(bindcraft, field):
+    root, target, _, native, shard = bindcraft
+    for value in NAMES[field]:
+        document = shard(native({field: value}), "target")
+        agree(outcomes(document, root), accepted=True)
+        rows = [r for r in input_evidence(document)["slots"] if r.get("document") == "native"]
+        assert [r["field"] for r in rows] == ["native.targets[0].target_path"]
+        assert listed(document) == []
+        inline = inline_native(target, **{field: value})
+        agree(outcomes(inline, root), accepted=True)
+
+
+def test_a_bare_name_with_a_file_suffix_is_a_name_and_is_not_listed_as_unread(bindcraft):
+    """The vendor finds no ``default.json.json`` and refuses it; no path is read."""
+    root, _, _, native, shard = bindcraft
+    document = shard(native({"core": "default.json"}), "target")
+    agree(outcomes(document, root), accepted=True)
+    assert listed(document) == []
+
+
+def test_legacy_and_direct_preparation_keep_forwarding_a_path_name(bindcraft):
+    """Only the validated entries judge a name: legacy shards and direct ``prepare`` are unchanged."""
+    root, _, _, native, shard = bindcraft
+    path = native({"core": "/elsewhere/layer"})
+    legacy = shard(path, "target") | {"execution_mode": "legacy"}
+    assert task_identity(legacy)
+    invocation = adapter("bindcraft2").prepare(
+        {"native": str(path), "member_id": "m", "seed": 1, "runtime": RUNTIME}, root / "direct"
+    )
+    settings = json.loads(
+        Path(invocation.argv[invocation.argv.index("--settings") + 1]).read_text()
+    )
+    assert settings["core"] == "/elsewhere/layer"
 
 
 # -- BoltzGen: a named specification is itself read, once --------------------------------------

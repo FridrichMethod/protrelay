@@ -130,6 +130,18 @@ directory of the process that checks the shard: a host that does not find it the
 `absent` and leaves its files declared only, while a process started where it is inspects it
 and refuses a named file that no input declares by its absolute path. Declare each input by an
 absolute path for one outcome from every directory.
+A few fields of a document are names that the tool turns into the path of a file of its own
+installation (`FileSlot.names`): BindCraft2 builds `<tier>/<name>.json` from each name of `core`,
+`target` and `modality` and reads it as a full settings layer, which can override any setting
+including the targets and the binder scaffold, and builds `<name>.npz` from `mpnn_model`. Each of
+them takes a bare name, a list of bare names or a mapping whose keys are bare names. A name that
+holds a `/` or a `\`, such as `/scratch/layer` or `../layer`, would make the tool read the file it
+spells, which no declared input binds, so a validated shard that states it, in a document file the
+host holds or in an inline document, is refused with the field, the name and the reason by every
+entry that binds a shard. A bare name is not compared with the presets that the pinned source
+ships, which the checking host does not hold; the tool refuses an unknown name when it runs. A
+name field is not listed under `named_not_read`. A legacy shard and a direct call to `prepare` are
+not judged and forward the value as written.
 The task ID covers each named file through its declared input. Every other string of the
 document with the form of a file path, or equal to a declared input, is something no field of
 the adapter reads: it is never refused, appears in `paths_named_inside_bound_documents_not_covered`
