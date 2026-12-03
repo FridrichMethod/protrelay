@@ -47,6 +47,13 @@ def _text(value) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _declaration(kind: str, value) -> str | None:
+    """A model or revision that the caller declares: a nonempty string, or nothing."""
+    if value is not None and _text(value) is None:
+        raise ValueError(f"The declared {kind} must be a nonempty string, not {value!r}")
+    return value
+
+
 def _recorded(result: ToolResult) -> tuple[str | None, str | None]:
     """The model name and the checkout revision that the worker recorded for the run."""
     execution = result.metadata.get("execution")
@@ -139,9 +146,10 @@ def read_confidence(
     "binding"; `execution.source_revision` is the checkout HEAD that the worker observed, so
     its basis is "observed". A recorded model name that the adapter of `result.tool` fixes
     to another model is an error. A `model` or `revision` the caller supplies is
-    "declared"; it is used when the result carries no record, and a value that contradicts
-    the record is an error (an adapter label and its registry name are one model, an
-    abbreviated revision is the same revision).
+    "declared" and must be a nonempty string; it is used when the result carries no record,
+    and a value that contradicts the record is an error (an adapter label and its registry
+    name are one model, an abbreviated revision is the same revision). A branch or a tag
+    cannot be compared with a recorded hash, so it is refused while a record exists.
 
     Validation order: result and draw state, SHA-256 of every file of the draw, then
     the native decoder with its token, chain and axis maps, then role labels against
@@ -158,6 +166,7 @@ def read_confidence(
         )
     if not hasattr(adapter_module, "read_draw"):
         raise ValueError(f"{result.tool} does not produce draw confidence")
+    model, revision = _declaration("model", model), _declaration("revision", revision)
     declared = _declared_instances(instances)
     molecule = Molecule.from_dict(result.metadata.get("molecule") or {"components": []})
     if declared != {c.instance_id: c.role for c in molecule.components}:

@@ -280,3 +280,39 @@ def test_a_record_without_a_model_is_not_refused_by_the_tool_declaration(tmp_pat
     reading = read_confidence(result, 0, instances=MOLECULE)
     assert (reading.model, reading.model_basis) == (None, "unknown")
     assert (reading.revision, reading.revision_basis) == (SHA, "observed")
+
+
+BAD_DECLARATIONS = [123, 1.5, True, b"aaaaaaa", ["a"], ("a",), {"a": 1}, "", object()]
+
+
+@pytest.mark.parametrize("kind", ["model", "revision"])
+@pytest.mark.parametrize("with_record", [True, False], ids=["record", "no record"])
+def test_a_declaration_that_is_not_a_nonempty_string_is_a_value_error(
+    tmp_path, monkeypatch, kind, with_record
+):
+    result = worker_result(tmp_path, monkeypatch, recorded() if with_record else {})
+    for bad in BAD_DECLARATIONS:
+        with pytest.raises(ValueError, match=rf"declared {kind} must be a nonempty string"):
+            read_confidence(result, 0, instances=MOLECULE, **{kind: bad})
+    # Nothing declared is not a declaration, and the record or the absence reads as before.
+    reading = read_confidence(result, 0, instances=MOLECULE, **{kind: None})
+    recorded_basis = {"model": "binding", "revision": "observed"}[kind]
+    assert getattr(reading, f"{kind}_basis") == (recorded_basis if with_record else "unknown")
+
+
+def test_a_revision_name_that_cannot_be_compared_with_the_recorded_hash_is_refused(
+    tmp_path, monkeypatch
+):
+    # A tag or a branch may resolve to the recorded hash, but the reading cannot show it. It is
+    # refused while a record exists; without a record it is a declaration like any other.
+    result = worker_result(tmp_path, monkeypatch, recorded())
+    for name in ("main", "v1.0", "HEAD", SHA[:6], "g" * 40):
+        with pytest.raises(ValueError, match=f"revision {name!r} contradicts"):
+            read_confidence(result, 0, instances=MOLECULE, revision=name)
+    for same in (SHA, SHA.upper(), SHA[:7], SHA[:12]):
+        reading = read_confidence(result, 0, instances=MOLECULE, revision=same)
+        assert (reading.revision, reading.revision_basis) == (SHA, "observed")
+    bare = worker_result(tmp_path / "bare", monkeypatch, {})
+    for name in ("main", "v1.0"):
+        reading = read_confidence(bare, 0, instances=MOLECULE, revision=name)
+        assert (reading.revision, reading.revision_basis) == (name, "declared")
