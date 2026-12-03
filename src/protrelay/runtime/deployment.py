@@ -29,7 +29,7 @@ _PASS_ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\*?")
 _RESERVED_ENV = ("PROTRELAY_CONTAINER_", "APPTAINER", "SINGULARITY")
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _CAPABILITY = re.compile(r"[0-9]+\.[0-9]+")
-_RESERVED_GUESTS = (PurePosixPath("/ctl"), PurePosixPath("/cache"))
+_RESERVED_GUESTS = (PurePosixPath("/ctl"), PurePosixPath("/cache"), PurePosixPath("/tmp"))
 _OBJECT_KEYS = frozenset({"path", "sha256", "size"})
 
 
@@ -162,7 +162,7 @@ def _guest(value: Any, where: str) -> PurePosixPath:
         or any(path.is_relative_to(reserved) for reserved in _RESERVED_GUESTS)
     ):
         raise ValueError(
-            f"{where} must be an absolute normalized path outside /, /ctl and /cache: {guest!r}"
+            f"{where} must be an absolute normalized path outside /, /ctl, /cache and /tmp: {guest!r}"
         )
     return path
 

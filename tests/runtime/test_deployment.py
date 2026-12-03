@@ -129,7 +129,19 @@ def test_site_runtime_paths_and_sources():
 
 
 @pytest.mark.parametrize(
-    "guest", ["/", "/ctl", "/ctl/x", "/cache", "/cache/x", "assets", "/a/../b", "/assets/fold/"]
+    "guest",
+    [
+        "/",
+        "/ctl",
+        "/ctl/x",
+        "/cache",
+        "/cache/x",
+        "/tmp",
+        "/tmp/x",
+        "assets",
+        "/a/../b",
+        "/assets/fold/",
+    ],
 )
 def test_bundle_guests_are_confined(guest):
     payload = profile()
