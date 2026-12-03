@@ -249,24 +249,40 @@ def test_a_scaffold_that_a_filter_does_not_read_is_still_only_listed(bindcraft):
     assert [r["field"] for r in listed(document)] == ["native.losses.plddt_loss.params.note"]
 
 
-def test_an_inline_document_binds_a_scaffold_by_reference_and_refuses_a_bare_one(bindcraft):
+def test_an_inline_document_binds_a_scaffold_by_reference_and_refuses_an_undeclared_path(
+    bindcraft,
+):
     root, target, scaffold, _, _ = bindcraft
+    undeclared = root / "other.cif"
+    undeclared.write_text(SCAFFOLD.format("SER"))
 
-    def inline(value):
+    def inline(value, digest=None):
         native = {
             "max_trajectories": 1,
             "targets": [{"target_path": {"$artifact": "target"}}],
             "binder_scaffold": value,
         }
         spec = {"native": native, "member_id": "m", "seed": 1}
-        return shard_of("bindcraft2", spec, [declared("target", target), declared("s", scaffold)])
+        scaffold_input = declared("s", scaffold) | ({"sha256": digest} if digest else {})
+        return shard_of("bindcraft2", spec, [declared("target", target), scaffold_input])
 
-    agree(outcomes(inline({"$artifact": "s"}), root), accepted=True)
-    found = outcomes(inline("other/scaffold.cif"), root)
-    agree(found, accepted=False)
-    first = task_identity(inline({"$artifact": "s"}))
+    reference = inline({"$artifact": "s"})
+    agree(outcomes(reference, root), accepted=True)
+    (row,) = [
+        r for r in input_evidence(reference)["slots"] if r["field"] == "native.binder_scaffold"
+    ]
+    assert (row["state"], row["role"], row["sha256"]) == ("bound", "s", file_digest(scaffold))
+    # The declared digest is what the identity covers: the same reference with another digest.
+    assert task_identity(inline({"$artifact": "s"}, "0" * 64)) != task_identity(reference)
+    # A path no input declares is refused by every entry whatever the file holds, whether it is
+    # absolute, relative or an existing structure; the refusal names the field and the path.
+    for bare in (str(undeclared), "other/scaffold.cif"):
+        found = outcomes(inline(bare), root)
+        agree(found, accepted=False)
+        assert all("native.binder_scaffold" in text and bare in text for text in found.values())
+    # Another declared structure under the same role name is another task.
     scaffold.write_text(SCAFFOLD.format("ALA"))
-    assert task_identity(inline({"$artifact": "s"})) != first
+    assert task_identity(inline({"$artifact": "s"})) != task_identity(reference)
 
 
 def test_direct_preparation_forwards_the_scaffold_as_written(bindcraft):
@@ -583,10 +599,26 @@ def test_a_file_a_named_specification_names_is_refused_unless_declared(boltzgen)
     assert listed(declared_too) == []
 
 
-def test_the_content_of_the_included_structure_decides_the_identity(boltzgen):
-    _, structure, write_nested, native, shard = boltzgen
+def test_the_included_structure_is_refused_undeclared_and_bound_by_its_digest(boltzgen):
+    root, structure, write_nested, native, shard = boltzgen
     document = native(str(write_nested(str(structure))))
-    before = task_identity(shard(document, "spec", "a"))
+    # Declaring the specification does not cover the structure it names: its bytes would be
+    # outside the identity, so every entry refuses it, and the text names the located path.
+    found = outcomes(shard(document, "spec"), root)
+    agree(found, accepted=False)
+    assert all(
+        "Unbound scientific file input" in text
+        and "native.entities[1].file.path>path" in text
+        and str(structure) in text
+        for text in found.values()
+    ), found
+    both = shard(document, "spec", "a")
+    agree(outcomes(both, root), accepted=True)
+    rows = [r for r in input_evidence(both)["slots"] if r.get("document") == "spec"]
+    assert [(r["field"], r["state"], r["role"], r["sha256"]) for r in rows] == [
+        ("native.entities[1].file.path>path", "bound", "a", file_digest(structure))
+    ]
+    before = task_identity(both)
     structure.write_text("data_a\n# changed\n")
     assert task_identity(shard(document, "spec", "a")) != before
 

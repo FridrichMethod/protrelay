@@ -189,18 +189,34 @@ def test_the_work_on_a_shared_document_grows_with_its_nodes_not_its_places(
     assert totals[200] <= 5 * totals[50], totals
 
 
-def test_an_alias_bomb_is_inspected_in_time_linear_in_the_document(tmp_path):
-    import time
+def test_an_alias_bomb_is_inspected_with_work_in_its_nodes_not_its_places(tmp_path, monkeypatch):
+    """Count the strings judged: 4 x 9**(levels - 1) places hold one of the bomb's four strings."""
+    judged = []
+    owners, looks = protocol_module._Declared.owners, protocol_module._looks_like_path
 
-    document = bomb(tmp_path / "bomb.yaml", 7)
-    assert document.stat().st_size < 500
-    spec = {"native": {"$artifact": "design"}, "member_id": "m", "seed": 1}
-    shard = shard_of("boltzgen", spec, [declared("design", document)])
-    started = time.monotonic()
-    agree(outcomes(shard, tmp_path), accepted=True)
-    assert listed(shard) == []
-    # Nine to the sixth visits of one shared list took seconds in every entry.
-    assert time.monotonic() - started < 2.0
+    def counted_owners(self, value):
+        judged.append(value)
+        return owners(self, value)
+
+    def counted_looks(text):
+        judged.append(text)
+        return looks(text)
+
+    monkeypatch.setattr(protocol_module._Declared, "owners", counted_owners)
+    monkeypatch.setattr(protocol_module, "_looks_like_path", counted_looks)
+    totals = {}
+    for levels in (3, 5, 7):
+        document = bomb(tmp_path / f"bomb{levels}.yaml", levels)
+        assert document.stat().st_size < 500
+        spec = {"native": {"$artifact": "design"}, "member_id": "m", "seed": 1}
+        shard = shard_of("boltzgen", spec, [declared("design", document)])
+        judged.clear()
+        agree(outcomes(shard, tmp_path), accepted=True)
+        assert listed(shard) == []
+        totals[levels] = len(judged)
+    # Every entry judges the strings of the one shared list once, whatever depth the aliases nest.
+    assert totals[7] == totals[3] == totals[5], totals
+    assert totals[7] < 200, totals
 
 
 def test_a_string_reached_through_an_alias_is_listed_once_at_its_first_location(tmp_path):

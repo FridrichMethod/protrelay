@@ -50,10 +50,9 @@ declares, unless the document also holds every member of that other kind: only t
 mixed document, refused with a `WireError`. A `kind` member that is not a string is such an
 extension as well. A `kind` string must name a document kind and the kind of the reader: a
 string that names no kind (`"sweep"`, `""`) or another kind is refused with a `WireError` at
-the member `kind`, although the readers of earlier installs ignored a `kind` string they did
-not use; the refusal is the rejection of an explicit unknown tag
-([compatibility](compatibility.md)). A stored view of a shard carries its own tag, which
-replaces a `kind` extension.
+the member `kind`: an explicit unknown tag is rejected, and only a `kind` that is not a string
+is an extension ([compatibility](compatibility.md) lists the accepted and refused forms). A
+stored view of a shard carries its own tag, which replaces a `kind` extension.
 
 ## Validated execution mode
 
