@@ -308,9 +308,12 @@ def _describe(content):
     return "a list" if isinstance(content, list) else "a scalar or null"
 
 
-@functools.lru_cache(maxsize=64)
-def _load_document(path, size, mtime_ns, parse, finite, shape, replaced=()):
+def _load_document(path, parse, finite, shape, replaced=()):
     """``(sha256, content, error)`` of one settings document file; ``error`` is text or "".
+
+    The file is read every time it is asked for, because only its bytes say what it holds: a
+    path can carry documents of one size and modification time in turn within a process, as
+    staging a file of a release archive preserves the one time the archive gives its files.
 
     The text is decoded as UTF-8 and parsed as the adapter does (``json.load`` or
     ``yaml.safe_load`` of the text, so a byte-order mark or UTF-16 is no document of the JSON
@@ -658,9 +661,7 @@ def _read_document(path, digest=None, parse=None, *, finite=False, shape="mappin
             return None, "absent", ""
         if stat.st_size > MAX_DOCUMENT_BYTES:
             return None, "too_large", ""
-        found, content, error = _load_document(
-            str(path.resolve()), stat.st_size, stat.st_mtime_ns, parse, finite, shape, replaced
-        )
+        found, content, error = _load_document(str(path.resolve()), parse, finite, shape, replaced)
     except (OSError, ValueError):
         return None, "absent", ""
     if digest is not None and found != digest:

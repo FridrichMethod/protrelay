@@ -5,6 +5,7 @@ public registration, identity, preflight or preparation entries of a validated s
 """
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -141,6 +142,38 @@ def test_declaring_the_named_file_binds_its_content_to_the_task_identity(bindcra
     assert json.loads(Path(inv.argv[inv.argv.index("--settings") + 1]).read_text())["targets"] == [
         {"target_path": str(target.resolve())}
     ]
+
+
+def test_restaging_a_document_of_one_size_and_time_reads_the_bytes_that_are_there(bindcraft):
+    """Each staged document is read as written, whatever another one at its path held before.
+
+    Staging copies a file with its modification time, and the files of one release archive
+    carry one time, so a path can hold documents of one size and time in turn within a process.
+    """
+    root, native, _ = bindcraft
+    keys = {}
+    for batch, residue in (("A", "GLY"), ("B", "ALA")):
+        target = root / f"target{batch}.pdb"
+        target.write_text(ATOM.format(residue))
+        native.write_text(
+            json.dumps({"max_trajectories": 1, "targets": [{"target_path": str(target)}]})
+        )
+        os.utime(native, (1700000000, 1700000000))
+        shard = bindcraft_shard(native, [declared("target", target)])
+        assert errors(preflight(shard)) == []
+        slots = input_evidence(shard)["slots"]
+        document = next(r for r in slots if r["field"] == "native")
+        assert (document["sha256"], document["inspection"]) == (file_digest(native), "inspected")
+        named = next(r for r in slots if r.get("document") == "native")
+        assert (named["role"], named["sha256"]) == ("target", file_digest(target))
+        inv = prepare(shard, root / f"work{batch}", BINDING)
+        settings = Path(inv.argv[inv.argv.index("--settings") + 1])
+        assert json.loads(settings.read_text())["targets"] == [
+            {"target_path": str(target.resolve())}
+        ]
+        keys[batch] = task_identity(shard)
+    assert native.stat().st_mtime_ns == 1700000000 * 10**9
+    assert keys["A"] != keys["B"]
 
 
 def test_a_document_that_the_host_cannot_inspect_is_reported_as_declared_only(bindcraft):
