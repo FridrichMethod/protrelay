@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "bindings": {
+    "opendde": {
+      "kind": "conda",
+      "prefix": "/opt/protrelay/opendde/env/prefix",
+      "entrypoint": "python"
+    }
+  },
+  "site_runtime": {
+    "apptainer": "/usr/bin/apptainer",
+    "sources": ["/path/to/protrelay-runtime"],
+    "node_cache": "$TMPDIR/protrelay-objects",
+    "job_dir": "$TMPDIR/protrelay-job",
+    "binds": [],
+    "pass_env": []
+  },
+  "controller": {
+    "path": "controller/protrelay-controller",
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "size": 1
+  },
+  "containers": {
+    "opendde": {
+      "image": {
+        "path": "images/opendde",
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "size": 1
+      },
+      "bundles": [
+        {
+          "path": "bundles/opendde-weights",
+          "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+          "size": 1,
+          "guest": "/assets/opendde"
+        }
+      ],
+      "kernels": {},
+      "gpu": true,
+      "compute_capabilities": ["8.0", "9.0"]
+    }
+  }
+}
