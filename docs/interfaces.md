@@ -52,6 +52,11 @@ locators in validated mode. Any other string with the form of a path is refused 
 document and only listed for a document file, which the adapter reads as it is (see
 [execution](execution.md#validated-execution-mode)).
 
+RFD4 `collect` reads `chemistry.json` and `materialization.json` from the staging directory of the
+member in the working directory, next to the copy of the contract that `prepare` writes there;
+the native run writes both, so they are run outputs, never inputs, and files of those names next
+to a declared contract are not read.
+
 | Package | Declared slots |
 | --- | --- |
 | RFD4 | `annotated_cif`, `source_spec`, `contract`, `source_spec.*.input`, each also under `members[]` |

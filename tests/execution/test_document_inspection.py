@@ -454,3 +454,58 @@ def test_an_absolute_path_that_reaches_a_declared_input_through_a_link_is_accept
     link.symlink_to(target)
     path = write({"targets": [{"target_path": str(link)}]}, "linked.json")
     agree(outcomes(shard(path), root), accepted=True)
+
+
+# -- The evidence RFD4 reads when it collects ----------------------------------------------------
+
+
+def test_rfd4_collects_evidence_from_its_own_staging_not_from_beside_the_contract(tmp_path):
+    """``chemistry.json`` and ``materialization.json`` are run outputs of the staged member.
+
+    ``collect`` reads them next to the contract that ``prepare`` copies into the workdir, so a
+    file with that name beside the declared contract is never read and cannot matter.
+    """
+    from protrelay.tools.design import rfd4
+
+    declared_dir = tmp_path / "declared"
+    declared_dir.mkdir()
+    source = declared_dir / "source.cif"
+    source.write_text("data_s\n#\n")
+    contract = declared_dir / "contract.json"
+    contract.write_text(
+        json.dumps(
+            {
+                "source_inventory": {"source": {"sha256": file_digest(source)}},
+                "params": {"required_ccds": []},
+            }
+        )
+    )
+
+    def spec():
+        example = {
+            "input_as_annotated_cif": True,
+            "input": str(source),
+            "conditions": {"C_SEQ": []},
+            "contig": "BINDER:1-1",
+        }
+        return {
+            "member_id": "m",
+            "source_spec": {"ex": example},
+            "contract": str(contract),
+            "seed": 3,
+            "model_snapshot": str(tmp_path),
+        }
+
+    first = rfd4.prepare(spec(), tmp_path / "a")
+    for name in ("chemistry.json", "materialization.json"):
+        (declared_dir / name).write_text('{"changed": true}')
+    second = rfd4.prepare(spec(), tmp_path / "b")
+    # Siblings of the declared contract change nothing the adapter prepares.
+    assert first.settings["replay_id"] == second.settings["replay_id"]
+    (row,) = second.settings["members"]
+    staged = Path(row["contract"])
+    assert staged.parent != declared_dir and tmp_path / "b" in staged.parents
+    assert json.loads(staged.read_text()) == json.loads(contract.read_text())
+    # The staged directory holds no evidence until the native run writes it.
+    assert not (staged.parent / "chemistry.json").exists()
+    assert not (staged.parent / "materialization.json").exists()
