@@ -1,13 +1,11 @@
 """One structure reaches three consumers by three paths with one digest.
 
 The paths are the direct call, a local return checkpoint and a Kit return pulled to another
-filesystem. Fixture evidence only: the fold files are the CPU fixtures of the compat suite and
+filesystem. Fixture evidence only: the fold files are synthesized on CPU and
 no native tool ran.
 """
 
-import importlib.util
 import shutil
-import sys
 from dataclasses import asdict
 from hashlib import sha256
 from pathlib import Path
@@ -29,22 +27,11 @@ TESTS = Path(__file__).resolve().parents[2]
 PDB = TESTS / "fixtures" / "handoff" / "design_clean.pdb"
 
 
-def _probes():
-    name = "protrelay_compat_probes"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, TESTS / "compat" / "probes.py")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
-
-
-def results(tmp_path):
+def results(tmp_path, adapter_scenarios):
     """A collected Protenix draw and a design result that carries one PDB structure."""
-    probes = _probes()
     module = adapter("protenix")
-    inv = module.prepare({"molecule": probes.molecule(), "seed": 23}, tmp_path / "fold")
-    probes.fold_sidecars(inv.expected)
+    inv = module.prepare({"molecule": adapter_scenarios.molecule(), "seed": 23}, tmp_path / "fold")
+    adapter_scenarios.fold_sidecars(inv.expected)
     fold = module.collect(inv, "fold-member")
     assert fold.state == "complete"
     design = tmp_path / "design" / "backbone.pdb"
@@ -61,7 +48,8 @@ def head(token, tool, member):
     return Assignment(
         token, "local", "s-" + tool, "task-" + tool, {"tool": tool, "protocol": protocol}, (member,)
     ), {
-        "schema_version": 1,
+        "kind": "worker_result",
+        "schema_version": 2,
         "shard_id": "s-" + tool,
         "task_id": "task-" + tool,
         "attempt": token,
@@ -86,7 +74,8 @@ def pull(address, destination):
 def through_checkpoint(result, tmp_path, name):
     destination = tmp_path / "checkpoints" / name
     envelope = {
-        "schema_version": 1,
+        "kind": "worker_result",
+        "schema_version": 2,
         "shard_id": "s",
         "attempt": "a",
         "task_id": "t",
@@ -159,8 +148,8 @@ def fingerprint(result):
     return [(a.role, a.sha256) for a in result.artifacts]
 
 
-def test_the_stored_objects_cannot_be_consumed_without_a_view(tmp_path):
-    fold, design = results(tmp_path)
+def test_the_stored_objects_cannot_be_consumed_without_a_view(tmp_path, adapter_scenarios):
+    fold, design = results(tmp_path, adapter_scenarios)
     molecule = Molecule.from_dict(fold.metadata["molecule"])
     _, stored_design = read_checkpoint(through_checkpoint(design, tmp_path, "design"))
     _, stored_fold = read_checkpoint(through_checkpoint(fold, tmp_path, "fold"))
@@ -192,8 +181,8 @@ def test_the_stored_objects_cannot_be_consumed_without_a_view(tmp_path):
         read_confidence(stored_fold, 0, instances=molecule)
 
 
-def test_the_same_structure_has_one_digest_on_the_direct_checkpoint_and_kit_paths(tmp_path):
-    fold, design = results(tmp_path)
+def test_the_same_structure_has_one_digest_on_the_direct_checkpoint_and_kit_paths(tmp_path, adapter_scenarios):
+    fold, design = results(tmp_path, adapter_scenarios)
     molecule = Molecule.from_dict(fold.metadata["molecule"])
     direct = consume(fold, design, tmp_path / "direct", molecule)
     assert direct["mpnn_path_suffix"] == ".pdb"

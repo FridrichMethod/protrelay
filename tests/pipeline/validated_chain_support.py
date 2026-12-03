@@ -25,11 +25,10 @@ from protrelay import runtime, tools
 from protrelay.contracts import Artifact, NativeInvocation
 from protrelay.execution import Coordinator, preflight, run_worker, settings_report, task_identity
 from protrelay.execution.alignment import ERROR, align, check_observation
-from protrelay.execution.protocol import bind_shard, check_bound_spec, input_evidence
+from protrelay.execution.protocol import bind_shard, input_evidence, model_asset_fingerprint
 from protrelay.execution.worker import write_json
 from protrelay.pipeline import declared_roles, read_checkpoint, read_worker_results
 from protrelay.runtime import Run
-from protrelay.runtime.policy import VALIDATED as POLICY_PROFILE
 from protrelay.runtime.policy import check_policy
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "handoff"
@@ -198,7 +197,7 @@ class Stage:
     def policy(self):
         """The source policy of the run: recorded by a worker, checked directly otherwise."""
         if self.run is not None:
-            return check_policy(self.tool, self.shard["binding"], POLICY_PROFILE)
+            return check_policy(self.tool, self.shard["binding"])
         return self.result.metadata["execution"]["policy"]
 
     def report(self):
@@ -214,15 +213,16 @@ class Stage:
 class Chain:
     """Run the stages of the chain in one way: `direct`, `worker` or `checkpoint`.
 
-    `validated` selects the execution mode of every shard. `direct` binds the inputs of the
+    `direct` binds the inputs of the
     shard document and calls the adapters in this process; `worker` registers the shard,
     preflights it and runs it with `run_worker`; `checkpoint` also publishes a return
     checkpoint, moves it and reads the result back through the verified views.
     """
 
-    def __init__(self, root, support, checkout, *, mode, validated=True, prefix=""):
+    def __init__(self, root, support, checkout, *, mode, opendde_binding=None, prefix=""):
         self.root, self.support = Path(root), support
-        self.mode, self.validated, self.checkout, self.prefix = mode, validated, checkout, prefix
+        self.mode, self.checkout, self.prefix = mode, checkout, prefix
+        self.opendde_binding = opendde_binding
         self.root.mkdir(parents=True, exist_ok=True)
         self.campaign = Coordinator(self.root / f"{prefix}campaign.sqlite")
         self.results = self.root / f"{prefix}results.sqlite"
@@ -251,11 +251,19 @@ class Chain:
             }
         )
         source = {"checkout": str(self.checkout), "capabilities": dict(CAPABILITIES)}
+        if tool == "opendde":
+            site = self.opendde_binding
+            return {
+                "source": source | site["source"],
+                "native": site["native"],
+                "assets": site["assets"],
+            }
         return {"native": native, "source": source}
 
     def document(self, name, tool, spec, inputs, roles, member=None):
         shard = {
-            "schema_version": 1,
+            "kind": "shard",
+            "schema_version": 2,
             "shard_id": name,
             "attempt": name,
             "tool": tool,
@@ -267,8 +275,8 @@ class Chain:
             "output_dir": str(self.root / "out"),
             "timeout": 20,
         }
-        if self.validated:
-            shard["execution_mode"] = "validated"
+        if tool == "opendde":
+            shard["protocol"]["model_assets"] = model_asset_fingerprint(shard["binding"])
         if self.mode == "checkpoint":
             shard["return_checkpoint"] = {
                 "directory": str(self.root / "ck" / name),
@@ -294,25 +302,19 @@ class Chain:
     def direct(self, name, label, tool, shard):
         task_id = task_identity(shard)
         paths = {i["role"]: str(Artifact(**i).verify().resolve()) for i in shard["inputs"]}
-        if self.validated:
-            specs, _, _ = bind_shard(shard)
-            check_bound_spec(tool, specs[0], paths)
-            spec = specs[0]
-        else:
-            spec = shard["members"][0]["spec"]
+        entries, _ = bind_shard(shard, strict=True)
+        ((_, spec),) = entries
         prepared = resolve(spec, paths)
         prepared = prepared | {"runtime": shard["binding"]["native"] | prepared.get("runtime", {})}
         module = tools.adapter(tool)
         invocation = module.prepare(prepared, self.root / name / "member")
-        if self.validated:
-            diagnostics = align(tool, prepared, shard["protocol"], shard["binding"], invocation)
-            assert [d for d in diagnostics if d.severity == ERROR] == []
+        diagnostics = align(tool, prepared, shard["protocol"], shard["binding"], invocation)
+        assert [d for d in diagnostics if d.severity == ERROR] == []
         native_stub(self.support, invocation)
         run = native_run(invocation, self.reported)
         result = module.collect(invocation, label)
         assert result.state == "complete", result.metadata
-        if self.validated:
-            check_observation(tool, result, run, shard["protocol"])
+        check_observation(tool, result, run, shard["protocol"])
         envelope = {"task_id": task_id}
         return Stage(name, "", tool, shard, [], task_id, result, invocation, run, envelope)
 

@@ -14,9 +14,8 @@ from pathlib import Path
 import pytest
 
 from protrelay import revisions, tools
-from protrelay.runtime.native import contract
 
-PACKAGES = sorted(contract.PACKAGES)
+PACKAGES = sorted(set(tools.TOOLS.values()))
 LABELS = sorted(tools.TOOLS)
 RUNTIME_FILES = (
     "resident.py",
@@ -26,7 +25,6 @@ RUNTIME_FILES = (
     "_portable_fold_entry.py",
     "_native_compute.py",
     "_resident_diagnostics.py",
-    "contract.py",
     "capability.py",
 )
 SOURCE = Path(__file__).resolve().parents[2] / "src" / "protrelay"
@@ -42,7 +40,7 @@ def adapter_resource(label, *parts):
 
 
 def first_label(package):
-    return next(label for label in LABELS if contract.package_of(label) == package)
+    return next(label for label in LABELS if tools.TOOLS[label] == package)
 
 
 def test_resources_come_from_the_installed_distribution():
@@ -64,13 +62,6 @@ def test_adapter_resources_are_readable(package):
         assert adapter_resource(label, name).read_text(encoding="utf-8"), name
     guide = [n for n in ("install.md", "INSTALL.md") if adapter_resource(label, n).is_file()]
     assert guide, f"{package} ships no installation guide"
-    cold, resident = contract.COLD[package], contract.RESIDENT[package]
-    if cold.entry == "packaged":
-        assert adapter_resource(label, cold.script).read_text(encoding="utf-8")
-    if resident:
-        assert adapter_resource(label, resident.module).read_text(encoding="utf-8")
-    if contract.LOAD[package].native_lock:
-        assert adapter_resource(label, contract.LOAD[package].native_lock).is_file()
 
 
 @pytest.mark.parametrize("label", LABELS)
@@ -199,24 +190,8 @@ def test_kernel_policy_cli_validates_before_it_needs_a_device():
     assert stray.returncode == 2 and "requires the PXDesign probe" in stray.stderr
 
 
-@pytest.mark.parametrize(
-    "module",
-    [
-        "protrelay.execution.slurm",
-        "protrelay.integrations.sherlock_kit",
-        "protrelay.runtime.native.contract",
-    ],
-)
-def test_old_and_new_import_paths_import(module):
-    done = run("-c", f"import {module}")
-    assert done.returncode == 0, done.stderr
-
-
-@pytest.mark.parametrize(
-    "module", ["protrelay.execution.slurm", "protrelay.integrations.sherlock_kit"]
-)
-def test_kit_module_entry_points_run(module):
-    done = run("-m", module, "--help")
+def test_kit_module_entry_point_runs():
+    done = run("-m", "protrelay.integrations.sherlock_kit", "--help")
     assert done.returncode == 0, done.stderr
     assert "dry-run" in done.stdout
 

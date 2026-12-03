@@ -136,3 +136,9 @@ def support():
 def selection():
     """LigandMPNN calls and stand-in native FASTA files for the selection tests."""
     return _load("selection_support")
+
+
+@pytest.fixture(scope="module")
+def opendde_binding(opendde_fixture_bindings):
+    with opendde_fixture_bindings() as sites:
+        yield sites["opendde_v2.pt"]

@@ -7,12 +7,10 @@ case enters through the public precision answer, ``align``, ``preflight``, ``set
 the adapter's own preparation or the worker's preparation step.
 """
 
-from pathlib import Path
-
 import pytest
 
 from protrelay import tools
-from protrelay.contracts import file_digest
+from protrelay.contracts.settings import accepted, normalize_dtype, same_value
 from protrelay.execution import alignment, preflight, settings_report
 from protrelay.execution.worker import _prepare
 from protrelay.runtime import policy
@@ -37,7 +35,7 @@ SPELLINGS = (
 # value otherwise (BioEmu2 trainer precision) is matched through the normalizer.
 PROTOCOL_VOCABULARY = ("bf16", "fp32")
 TOOLS_WITH_DTYPE = sorted(label for label in tools.TOOLS if policy.precision_facts(label).declared)
-# Adapters whose preparation validates the dtype themselves; the others leave it to the driver.
+# Fold backends accept the same minimal molecule specification.
 VALIDATING = ["boltz", "esmfold2-fast", "esmfold2-full", "protenix", "opendde"]
 
 
@@ -56,20 +54,6 @@ def spec_with(label, dtype):
     return spec
 
 
-def shard(label, spec, protocol):
-    return {
-        "schema_version": 1,
-        "execution_mode": "validated",
-        "tool": label,
-        "shard_id": "spelling",
-        "members": [{"member_id": "m", "spec": spec}],
-        "protocol": protocol,
-        "timeout": 1,
-        "requirements": {"size": 1, "stageable_sites": ["local"]},
-        "output_dir": "/scratch/out",
-    }
-
-
 def codes(found, severity="error"):
     return {d.code for d in found if d.severity == severity}
 
@@ -77,24 +61,24 @@ def codes(found, severity="error"):
 def protocol_equivalent(label, spelling):
     """The protocol vocabulary spelling of a declared value, or None."""
     if spelling in PROTOCOL_VOCABULARY:
-        return any(alignment._same(spelling, v, "dtype") for v in declared_values(label))
+        return any(same_value(spelling, v, "dtype") for v in declared_values(label))
     return False
 
 
 # -- A specification value ----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("label", TOOLS_WITH_DTYPE)
-@pytest.mark.parametrize("spelling", SPELLINGS)
 def protocol_for(spelling):
     """The protocol states the canonical spelling of the precision the specification names."""
-    canonical = alignment._dtype(spelling)
+    canonical = normalize_dtype(spelling)
     return {"dtype": canonical if canonical in PROTOCOL_VOCABULARY else "bf16"}
 
 
 @pytest.mark.parametrize("label", TOOLS_WITH_DTYPE)
 @pytest.mark.parametrize("spelling", SPELLINGS)
-def test_align_and_preflight_judge_a_specification_dtype_by_literal_membership(label, spelling):
+def test_align_and_preflight_judge_a_specification_dtype_by_literal_membership(
+    label, spelling, precision_shard
+):
     literal = spelling in declared_values(label)
     spec = spec_with(label, spelling)
     protocol = protocol_for(spelling)
@@ -103,7 +87,7 @@ def test_align_and_preflight_judge_a_specification_dtype_by_literal_membership(l
     if refused:
         assert refused[0].subject == "dtype" and repr(spelling) in refused[0].message
         assert spec_path(label) in refused[0].message
-    found = preflight(shard(label, spec, protocol))
+    found = preflight(precision_shard(label, spec, protocol))
     assert ("value_unsupported" in codes(found)) == (not literal), (label, spelling)
 
 
@@ -142,7 +126,7 @@ def test_the_adapters_prepare_accepts_exactly_what_align_accepts(label, spelling
 
 
 @pytest.mark.parametrize("spelling", SPELLINGS)
-def test_the_pxdesign_and_bioemu2_validators_accept_exactly_what_align_accepts(spelling):
+def test_the_pxdesign_and_bioemu2_validators_accept_exactly_what_align_accepts(spelling, tmp_path):
     from protrelay.tools.ensemble.bioemu2 import validate_profile
 
     profile = {
@@ -162,23 +146,26 @@ def test_the_pxdesign_and_bioemu2_validators_accept_exactly_what_align_accepts(s
     except ValueError:
         validated = False
     assert aligned == validated, spelling
-    px = {"native": [{"name": "t"}], "member_id": "m", "seed": 1, "dtype": spelling}
+    px = {
+        "native": [{"name": "t"}],
+        "binder_length": 1,
+        "member_id": "m",
+        "seed": 1,
+        "dtype": spelling,
+        "runtime": {"data_dir": str(tmp_path), "checkpoints": str(tmp_path)},
+    }
     aligned = not [d for d in alignment.align("pxdesign", px, {}) if d.code == "value_unsupported"]
     try:
-        tools.adapter("pxdesign").prepare(px, Path("/nonexistent"))
+        tools.adapter("pxdesign").prepare(px, tmp_path / "work")
         validated = True
-    except ValueError:
+    except ValueError as error:
+        assert "dtype" in str(error)
         validated = False
-    except KeyError:
-        validated = True  # past the dtype check: the specification has no bound runtime
     assert aligned == validated, spelling
 
 
 @pytest.mark.parametrize("spelling", SPELLINGS)
-def test_the_worker_refuses_a_specification_spelling_that_rfd4_does_not_validate(
-    spelling, tmp_path
-):
-    """RFD4 forwards the spelling to its driver, which compares it with the literal ``fp32``."""
+def test_rfd4_worker_accepts_declared_dtype_spellings(spelling, tmp_path):
     cif = tmp_path / "in.cif"
     cif.write_text("data_x\n#\n")
     spec = {"annotated_cif": {"$artifact": "cif"}, "member_id": "m", "seed": 1, "dtype": spelling}
@@ -201,14 +188,12 @@ def test_the_worker_refuses_a_specification_spelling_that_rfd4_does_not_validate
     assert accepted == literal, spelling
 
 
-def test_a_direct_rfd4_preparation_still_forwards_any_spelling(tmp_path):
-    """The adapter's published preparation does not validate the dtype; only validated mode does."""
+def test_direct_rfd4_prepare_refuses_a_noncanonical_dtype(tmp_path):
     cif = tmp_path / "in.cif"
     cif.write_text("data_x\n#\n")
     spec = {"annotated_cif": str(cif), "member_id": "m", "seed": 1, "dtype": "float32"}
-    inv = tools.adapter("rfd4").prepare(spec | {"runtime": {"bundle_dir": "/b"}}, tmp_path / "w")
-    assert inv.settings["replay"]["requested_dtype"] == "float32"
-    assert file_digest(cif)
+    with pytest.raises(ValueError, match="dtype.*float32"):
+        tools.adapter("rfd4").prepare(spec | {"runtime": {"bundle_dir": "/b"}}, tmp_path / "w")
 
 
 # -- A requested value ----------------------------------------------------------------------
@@ -238,11 +223,6 @@ def test_a_protocol_spelling_the_adapter_does_not_take_is_an_error_in_a_validate
     (refused,) = [d for d in found if d.code == "protocol_spelling"]
     assert refused.severity == "error" and refused.subject == "dtype"
     assert "'bf16-mixed'" in refused.message and "'bf16'" in refused.message
-    # A legacy shard is only warned: its worker compares the spellings through the normalizer.
-    legacy = {**shard(label, spec, {"dtype": "bf16-mixed"}), "execution_mode": "legacy"}
-    mapped = [d for d in preflight(legacy) if d.code == "protocol_spelling"]
-    assert [d.severity for d in mapped] == ["warning"]
-    assert "protocol_spelling" in codes(preflight(shard(label, spec, {"dtype": "bf16-mixed"})))
 
 
 def test_bioemu2_matches_the_protocol_vocabulary_to_its_trainer_precision():
@@ -260,7 +240,7 @@ def test_bioemu2_matches_the_protocol_vocabulary_to_its_trainer_precision():
 
 def test_the_normalizer_still_compares_an_observed_value_with_the_protocol():
     boltz = tools.declaration("boltz").setting("dtype")
-    assert alignment._same("torch.bfloat16", "bf16", boltz.normalize)
-    assert alignment._same("bf16-mixed", "bf16", boltz.normalize)
-    assert not alignment.accepted(boltz, "bf16-mixed")
-    assert alignment.accepted(boltz, "bf16")
+    assert same_value("torch.bfloat16", "bf16", boltz.normalize)
+    assert same_value("bf16-mixed", "bf16", boltz.normalize)
+    assert not accepted(boltz, "bf16-mixed")
+    assert accepted(boltz, "bf16")

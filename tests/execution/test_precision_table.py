@@ -20,20 +20,6 @@ MOLECULE = {
 BAD_DTYPES = ("fp16", "float64", "int8", "tf32")
 
 
-def shard(tool, spec, protocol):
-    return {
-        "schema_version": 1,
-        "execution_mode": "validated",
-        "tool": tool,
-        "shard_id": "alias",
-        "members": [{"member_id": "m", "spec": spec}],
-        "protocol": protocol,
-        "timeout": 1,
-        "requirements": {"size": 1, "stageable_sites": ["local"]},
-        "output_dir": "/scratch/out",
-    }
-
-
 def errors(found):
     return [d for d in found if d.severity == "error"]
 
@@ -70,14 +56,14 @@ def test_precision_facts_accept_every_declared_value_and_only_those_spellings(la
             assert facts.result(spelling)[0] == "unsupported"
 
 
-def test_boltz_precision_answers_match_what_prepare_and_preflight_do():
+def test_boltz_precision_answers_match_what_prepare_and_preflight_do(precision_shard):
     facts = policy.precision_facts("boltz")
     assert facts.result("bf16")[0] == "supported" and facts.result("fp32")[0] == "supported"
     assert facts.result("fp16")[0] == "unsupported"
     assert facts.result("float64")[0] == "unsupported"
     # The same value is an error in preflight and in the worker's preparation.
     spec = {"molecule": MOLECULE, "seed": 1}
-    refused = preflight(shard("boltz", spec, {"dtype": "fp16"}))
+    refused = preflight(precision_shard("boltz", spec, {"dtype": "fp16"}))
     assert "value_unsupported" in codes(refused)
     with pytest.raises(ValueError, match="dtype"):
         _prepare(
@@ -126,13 +112,15 @@ def spec_with(label, dtype):
     "label",
     ["boltz", "esmfold2-fast", "protenix", "opendde", "rfd4", "boltzgen", "pxdesign", "bioemu2"],
 )
-def test_a_specification_dtype_outside_the_table_is_refused_before_launch(label):
+def test_a_specification_dtype_outside_the_table_is_refused_before_launch(label, precision_shard):
     spec = spec_with(label, "fp16")
     protocol = {"dtype": "bf16"}
     refused = [
-        d for d in errors(preflight(shard(label, spec, protocol))) if d.code == "value_unsupported"
+        d
+        for d in errors(preflight(precision_shard(label, spec, protocol)))
+        if d.code == "value_unsupported"
     ]
-    assert [d.subject for d in refused] == ["members[0] dtype"]
+    assert [d.subject for d in refused] == ["members[0].spec dtype"]
     assert "'fp16'" in refused[0].message and "specification" in refused[0].message
     # The worker's alignment step raises on the same diagnostic.
     assert "value_unsupported" in codes(alignment.align(label, spec, protocol))
@@ -206,17 +194,22 @@ def test_every_declaration_lists_the_one_precision_table():
     assert tools.declaration("bioemu2").setting("dtype").values == _precision.TRAINER_PRECISIONS
 
 
-def test_the_pxdesign_validator_accepts_exactly_the_declared_values():
-    spec = {"native": [{"name": "t"}], "member_id": "m", "seed": 1}
+def test_the_pxdesign_validator_accepts_exactly_the_declared_values(tmp_path):
+    spec = {
+        "native": [{"name": "t"}],
+        "binder_length": 1,
+        "member_id": "m",
+        "seed": 1,
+        "runtime": {"data_dir": str(tmp_path), "checkpoints": str(tmp_path)},
+    }
     declared = set(tools.declaration("pxdesign").setting("dtype").values)
     accepted = set()
     for dtype in PROBES:
         try:
-            tools.adapter("pxdesign").prepare(spec | {"dtype": dtype}, Path("/nonexistent"))
+            tools.adapter("pxdesign").prepare(spec | {"dtype": dtype}, tmp_path / dtype)
         except ValueError as error:
-            assert "sampling settings" in str(error)
-        except KeyError:
-            # Past the dtype check: the specification has no bound runtime.
+            assert "dtype" in str(error)
+        else:
             accepted.add(dtype)
     assert accepted == declared & set(PROBES)
 

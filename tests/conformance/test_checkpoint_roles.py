@@ -1,8 +1,4 @@
-"""An exact legacy role string selects only that role in ``checkpoint_return``.
-
-Role lists of existing exports name roles verbatim. Template entries such as
-``draw_{draw}_structure`` are additive: a brace-free string selects only the role it spells.
-"""
+"""Checkpoint selection by exact role and indexed role template."""
 
 import json
 from dataclasses import asdict
@@ -31,7 +27,8 @@ def made(tmp_path):
         files.append(asdict(Artifact.from_path(role, path)))
     row = {"member_id": "m", "tool": "boltz", "state": "complete", "metadata": {}}
     return {
-        "schema_version": 1,
+        "kind": "worker_result",
+        "schema_version": 2,
         "shard_id": "s",
         "attempt": "a",
         "task_id": "t",
