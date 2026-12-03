@@ -243,3 +243,22 @@ def test_a_misplaced_entry_names_two_different_dotted_paths():
     with pytest.raises(ValueError, match="Duplicate misplaced field"):
         Declaration("x", misplaced=(Misplaced("a", "b"), Misplaced("a", "c")))
     assert Misplaced("settings.dtype").expected == ""
+
+
+# -- A contradiction between two declarations ------------------------------------------------
+
+
+def test_a_protocol_that_contradicts_the_specification_names_the_field_it_contradicts():
+    spec = boltz_spec(settings={"dtype": "fp32"})
+    request = shard("boltz", spec, {"dtype": "bf16"})
+    (conflict,) = [d for d in preflight(request) if d.code == "setting_conflict"]
+    assert (conflict.severity, conflict.subject) == ("error", "members[0] dtype")
+    assert "'bf16'" in conflict.message and "'fp32'" in conflict.message
+    assert "'settings.dtype'" in conflict.message
+    # The default, which no field states, is named as a default.
+    (default,) = [
+        d
+        for d in preflight(shard("boltz", boltz_spec(), {"dtype": "fp32"}))
+        if d.code == "setting_conflict"
+    ]
+    assert "defaults to 'bf16'" in default.message

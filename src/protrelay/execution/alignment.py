@@ -457,14 +457,15 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
                 )
             )
         elif not _same(value, predicted, setting.normalize):
-            how = "selects" if _spec_value(spec, setting.spec) is not _MISSING else "defaults to"
+            stated = _spec_value(spec, setting.spec) is not _MISSING
+            how = f"selects {predicted!r} at {setting.spec[0]!r}" if stated else "defaults to"
             out.append(
                 Diagnostic(
                     "setting_conflict",
                     ERROR,
                     name,
-                    f"The protocol states {name}={value!r} but the specification {how} "
-                    f"{predicted!r}",
+                    f"The protocol states {name}={value!r} but the specification {how}"
+                    + ("" if stated else f" {predicted!r}"),
                 )
             )
     return out
