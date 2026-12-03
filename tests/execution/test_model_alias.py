@@ -112,3 +112,54 @@ def test_the_settings_report_states_the_model_through_the_same_canonicalizer(tmp
     other = settings_report("esmfold2-fast", {"dtype": "bf16", "model": FULL}, inv)["model"]
     assert other["applied"]["state"] == "conflict"
     assert "model" not in settings_report("esmfold2-fast", {"dtype": "bf16"}, inv)
+
+
+# -- A protocol model that is no name -----------------------------------------------------------
+
+BAD_MODELS = (
+    (["esmfold2-fast"], "list ['esmfold2-fast']"),
+    (5, "int 5"),
+    ({"name": ["esmfold2-fast"]}, "model.name is list ['esmfold2-fast']"),
+    ({"name": 5}, "model.name is int 5"),
+    ({"source_sha": 7}, "model.source_sha is int 7"),
+)
+
+
+@pytest.mark.parametrize(("model", "named"), BAD_MODELS, ids=[repr(m) for m, _ in BAD_MODELS])
+def test_a_protocol_model_that_is_no_name_is_a_located_diagnostic_not_a_crash(
+    model, named, tmp_path
+):
+    from protrelay.execution import alignment
+
+    spec = {"molecule": MOLECULE, "seed": 1}
+    protocol = {"dtype": "bf16", "model": model}
+    found = alignment.align("esmfold2-fast", spec, protocol)
+    (refused,) = [d for d in found if d.code == "protocol_model"]
+    assert (refused.severity, refused.subject) == ("error", "model")
+    assert named in refused.message and "protocol model" in refused.message
+    # Preflight reports it for the member and the worker's alignment raises on it.
+    found = errors(preflight(shard("esmfold2-fast", spec, protocol)))
+    assert [d.subject for d in found if d.code == "protocol_model"] == ["members[0] model"]
+    with pytest.raises(ValueError, match="model"):
+        _prepare(
+            tools.adapter("esmfold2-fast"),
+            spec,
+            {},
+            {},
+            tmp_path / "work",
+            protocol,
+            validated_tool="esmfold2-fast",
+        )
+    # The settings report and the legacy checks read the same protocol without crashing.
+    assert "model" not in settings_report("esmfold2-fast", protocol)
+
+
+@pytest.mark.parametrize(
+    "model", ["esmfold2-fast", FAST, {"name": FAST}, {"name": "esmfold2-fast"}]
+)
+def test_a_protocol_model_name_is_still_accepted(model):
+    from protrelay.execution import alignment
+
+    spec = {"molecule": MOLECULE, "seed": 1}
+    found = alignment.align("esmfold2-fast", spec, {"dtype": "bf16", "model": model})
+    assert [d.code for d in found if d.severity == "error"] == []

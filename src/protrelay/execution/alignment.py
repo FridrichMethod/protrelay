@@ -292,18 +292,46 @@ def _label_name(field: ModelField, label: str):
     return field.fixed.format(label=label) if field.fixed is not None else None
 
 
+def _check_protocol_model(protocol):
+    """One ``protocol_model`` error when the protocol's ``model`` is no name or revision."""
+    model = protocol.get("model")
+    problems = []
+    if model is not None and not isinstance(model, (str, dict)):
+        problems.append(f"it is {type(model).__name__} {model!r}")
+    elif isinstance(model, dict):
+        problems += [
+            f"model.{key} is {type(model[key]).__name__} {model[key]!r}"
+            for key in ("name", "source_sha")
+            if key in model and not isinstance(model[key], str)
+        ]
+    if not problems:
+        return []
+    return [
+        Diagnostic(
+            "protocol_model",
+            ERROR,
+            "model",
+            "The protocol model must be a model name or a mapping with a string name and "
+            f"source_sha: {'; '.join(problems)}",
+        )
+    ]
+
+
 def _model_candidates(field: ModelField, protocol, binding):
     source = binding.get("source", {}) if binding else {}
     native = binding.get("native", {}) if binding else {}
     model = protocol.get("model")
     if field.kind == "name":
-        stated = model if isinstance(model, str) else (model or {}).get("name")
+        stated = model if isinstance(model, str) else None
+        if isinstance(model, dict) and isinstance(model.get("name"), str):
+            stated = model["name"]
         return [
             ("protocol model", stated),
             ("binding source.model_name", source.get("model_name")),
             ("binding native.model_name", native.get("model_name")),
         ]
     stated = model.get("source_sha") if isinstance(model, dict) else None
+    stated = stated if isinstance(stated, str) else None
     return [
         ("protocol source_revision", protocol.get("source_revision")),
         ("protocol model.source_sha", stated),
@@ -537,6 +565,7 @@ def align(tool: str, spec: dict, protocol: dict, binding: dict | None = None, in
     requests, out = requested_settings(protocol, declaration)
     out = list(out)
     out += _check_placement(declaration, spec, requests)
+    out += _check_protocol_model(protocol)
     for field in declaration.model:
         out += _check_model(field, tool, spec, protocol, binding, inv)
     names = {s.name: s for s in declaration.settings}

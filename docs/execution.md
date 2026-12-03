@@ -186,6 +186,8 @@ launch:
   that a declaration groups as one model (`esmfold2-fast` and `biohub/ESMFold2-Fast`) maps to
   its first spelling, and preflight, the worker, `check_binding` and `settings_report` use
   that one function. Groups of different declarations never share a spelling.
+  A protocol `model` that is neither a name nor a mapping, or a `model.name` or
+  `model.source_sha` that is not a string, is a `protocol_model` error that quotes the value.
 - A setting stated under `settings`, or at the top level as `dtype`, `seed` or a declared
   setting name, must reach every prepared-request place the declaration lists with the same
   value. A missing place is a dropped setting, a different value a conflict, and two places
