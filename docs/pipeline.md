@@ -344,17 +344,20 @@ that share the handed file's digest, and the steps `derive_placeholder` and
 `convert_to_pdb` with their source and result digests. A structure whose mode is `folded` or
 `unknown` has no raw native digest.
 
-The lineage states what backs its digests. `evidence` is `current_file_verified` when every
-file of the result that the lineage names (the handed structure, and for a placeholder
-`native_structure` and the receipt) was hashed again and holds the digest the result states;
-a file that changed or is missing raises `ValueError`, as `Artifact.verify` does for the
-same file. `verified` lists those roles. `verify=False` reads the result and record as
-frozen statements for a receipt whose files are gone: no artifact is hashed, `evidence` is
-`frozen_receipt` and `verified` is empty, while the record is still compared with the
-result's recorded digests. The record does not locate the converted PDB; pass it as `pdb`
-(an `Artifact` or a path) to have its digest compared with the record's output digest, and
-it is then listed in `verified` as `converted_pdb`. `to_dict` carries both fields.
-`read_placeholder_receipt(..., verify=False)` is the same frozen read of a receipt.
+The lineage states what backs its digests. `verified` lists the files that were hashed
+again and hold the digest the result or record states, and `evidence` summarizes it:
+
+| `evidence` | When | `verified` |
+| --- | --- | --- |
+| `current_file_verified` | `verify` (the default) hashed every file of the result that the lineage names (the handed structure, and for a placeholder `native_structure` and the receipt) and the converted PDB was compared too (`pdb` was given) | the roles, and `converted_pdb` when `pdb` was given |
+| `partial_file_verified` | some file was hashed but not all: `verify` without `pdb` (the record does not locate the converted PDB, so its digest stays a statement), or `verify=False` with `pdb` | what was hashed |
+| `frozen_receipt` | `verify=False` without `pdb`: the result and record are read as frozen statements for a receipt whose files are gone, and no artifact is hashed; the record is still compared with the result's recorded digests | empty |
+
+A file that changed or is missing raises `ValueError`, as `Artifact.verify` does for the
+same file, and `pdb` (an `Artifact` or a path) that differs from the record's output digest
+raises in either mode. A consumer that requires `current_file_verified` passes `pdb`.
+`to_dict` carries both fields. `read_placeholder_receipt(..., verify=False)` is the same
+frozen read of a receipt.
 
 A step that needs native coordinates passes `modes=["raw_native"]`; a step that needs a
 sequence-ready placeholder passes `modes=["placeholder"]`. `export_backbones` takes native

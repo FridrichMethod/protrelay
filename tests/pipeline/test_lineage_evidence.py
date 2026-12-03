@@ -48,13 +48,16 @@ def test_an_unchanged_original_is_verified_and_the_lineage_says_so(tmp_path, pro
     result = producers.rfd4()
     record, pdb = handed(tmp_path, result)
     lineage = structure_lineage(result, record)
-    assert EVIDENCE == ("frozen_receipt", "current_file_verified")
-    assert (lineage.evidence, lineage.verified) == ("current_file_verified", ("backbone",))
-    assert lineage.to_dict()["evidence"] == "current_file_verified"
+    assert EVIDENCE == ("frozen_receipt", "current_file_verified", "partial_file_verified")
+    # the converted PDB is a recorded digest that the call did not hash: partial
+    assert (lineage.evidence, lineage.verified) == ("partial_file_verified", ("backbone",))
+    assert lineage.to_dict()["evidence"] == "partial_file_verified"
     assert lineage.to_dict()["verified"] == ["backbone"]
     assert lineage.pdb_sha256 == record.output["sha256"]
     with_pdb = structure_lineage(result, record, pdb=pdb)
     assert with_pdb.verified == ("backbone", "converted_pdb")
+    assert with_pdb.evidence == "current_file_verified"
+    assert with_pdb.to_dict()["evidence"] == "current_file_verified"
 
 
 def test_a_modified_original_is_refused_as_the_artifact_refuses_it(tmp_path, producers):
@@ -92,6 +95,33 @@ def test_a_frozen_receipt_still_reads_and_says_it_checked_no_file(tmp_path, prod
     assert structure_lineage(result, record, verify=False).evidence == "frozen_receipt"
 
 
+def test_the_evidence_follows_what_was_hashed_for_every_combination_of_verify_and_pdb(
+    tmp_path, producers
+):
+    result = producers.rfd4()
+    record, pdb = handed(tmp_path, result)
+    said = {
+        (verify, with_pdb): structure_lineage(
+            result, record, verify=verify, pdb=pdb if with_pdb else None
+        )
+        for verify in (True, False)
+        for with_pdb in (True, False)
+    }
+    assert {key: (v.evidence, v.verified) for key, v in said.items()} == {
+        (True, True): ("current_file_verified", ("backbone", "converted_pdb")),
+        (True, False): ("partial_file_verified", ("backbone",)),
+        (False, True): ("partial_file_verified", ("converted_pdb",)),
+        (False, False): ("frozen_receipt", ()),
+    }
+    assert all(v.evidence in EVIDENCE for v in said.values())
+    # a converted PDB that changed is refused, not reported as partly verified
+    edit(pdb)
+    assert structure_lineage(result, record).evidence == "partial_file_verified"
+    for verify in (True, False):
+        with pytest.raises(ValueError, match="converted PDB differs from the output digest"):
+            structure_lineage(result, record, verify=verify, pdb=pdb)
+
+
 def test_the_statements_of_a_frozen_receipt_are_still_compared_with_the_record(tmp_path, producers):
     result = producers.rfd4()
     record, _ = handed(tmp_path, result)
@@ -122,10 +152,13 @@ def test_every_file_of_a_placeholder_lineage_is_checked_against_its_bytes(
     tmp_path, producers, role
 ):
     result = producers.boltzgen(replaced=True)
-    record, _ = handed(tmp_path, result, structure={"chain_map": {"TT": "T"}})
+    record, pdb = handed(tmp_path, result, structure={"chain_map": {"TT": "T"}})
     lineage = structure_lineage(result, record)
-    assert lineage.mode == "placeholder" and lineage.evidence == "current_file_verified"
+    assert lineage.mode == "placeholder" and lineage.evidence == "partial_file_verified"
     assert lineage.verified == ("backbone", "native_structure", "placeholder")
+    full = structure_lineage(result, record, pdb=pdb)
+    assert full.evidence == "current_file_verified"
+    assert full.verified == ("backbone", "native_structure", "placeholder", "converted_pdb")
     edit(Path(select_artifact(result, role=role, verify=False).artifact.path))
     with pytest.raises(
         ValueError, match=f"Content changed for {role}|differs from the placeholder"
@@ -158,6 +191,7 @@ def test_a_pxdesign_and_a_bindcraft2_lineage_report_their_evidence_too(tmp_path,
         (producers.bindcraft2, "ranked_structure_1"),
     ):
         result = make()
-        record, _ = handed(tmp_path / result.tool, result, role=role, chains_to_design=["A"])
-        assert structure_lineage(result, record).evidence == "current_file_verified"
+        record, pdb = handed(tmp_path / result.tool, result, role=role, chains_to_design=["A"])
+        assert structure_lineage(result, record, pdb=pdb).evidence == "current_file_verified"
+        assert structure_lineage(result, record).evidence == "partial_file_verified"
         assert structure_lineage(result, record, verify=False).evidence == "frozen_receipt"

@@ -36,8 +36,10 @@ if TYPE_CHECKING:
 MODES = (*OUTPUT_MODES, "unknown")
 
 #: What backs the digests of a `StructureLineage`: the result and record as they were written
-#: (`frozen_receipt`), or those digests compared with the bytes of the files now.
-EVIDENCE = ("frozen_receipt", "current_file_verified")
+#: (`frozen_receipt`), every file the lineage names, the converted PDB included, compared with
+#: its digest now (`current_file_verified`), or only some of them (`partial_file_verified`, the
+#: files listed in `verified`).
+EVIDENCE = ("frozen_receipt", "current_file_verified", "partial_file_verified")
 
 #: Producers whose placeholder receipt (`placeholder.json`, schema version 1) a reader knows,
 #: keyed by the receipt's `native_format`.
@@ -241,10 +243,12 @@ class StructureLineage:
     structure that is not native (a folded structure). `placeholder_sha256` is set exactly
     when the handed file is a placeholder. `shared_roles` lists every role of the design result
     that holds the handed file's digest. `steps` run from the raw native file to the PDB.
-    `evidence` says what backs these digests: `current_file_verified` when the files named in
-    `verified` (artifact roles, and `converted_pdb`) were hashed again and hold the digests
-    the result and record state, `frozen_receipt` when only those statements were read. A
-    digest of a file that `verified` does not list is a statement, not a check.
+    `evidence` says what backs these digests, `verified` which files were hashed again
+    (artifact roles, and `converted_pdb`) and found to hold the digest the result and record
+    state: `current_file_verified` when every file the lineage names was, the converted PDB
+    included; `partial_file_verified` when some were (the converted PDB is hashed only when
+    `pdb` is given); `frozen_receipt` when only the statements were read. A digest of a file
+    that `verified` does not list is a statement, not a check.
     """
 
     tool: str
@@ -297,12 +301,14 @@ def structure_lineage(
 
     With `verify` (the default) every file of the result that the lineage names (the handed
     structure and, for a placeholder, `native_structure` and the receipt) is hashed again:
-    a file that changed or is missing raises `ValueError`, and the lineage reports
-    `evidence="current_file_verified"` with those roles in `verified`. With `verify=False`
-    the call reads the result and record as frozen statements, never hashes an artifact
-    and reports `evidence="frozen_receipt"`; use it for a receipt whose files are no longer
-    at hand. `pdb`, the converted PDB, is checked against the record's output digest and
-    listed as `converted_pdb` when given (the record does not locate the file).
+    a file that changed or is missing raises `ValueError` and those roles are listed in
+    `verified`. With `verify=False` the call reads the result and record as frozen
+    statements and never hashes an artifact; use it for a receipt whose files are no longer
+    at hand. `pdb`, the converted PDB, is checked against the record's output digest in
+    either mode and listed as `converted_pdb` when given (the record does not locate the
+    file). `evidence` is `current_file_verified` only when every digest of the lineage was
+    checked, so with `verify` and `pdb`; `partial_file_verified` when some file was hashed
+    but not all, and `frozen_receipt` when none was.
     """
     if not hasattr(record, "source") or not hasattr(record, "conversion"):
         raise ValueError("structure_lineage needs a conversion record from read_conversion")
@@ -384,6 +390,12 @@ def _lineage(
         if _file(pdb, verify=True)[1] != record.output["sha256"]:
             raise ValueError("The converted PDB differs from the output digest of the record")
         verified.append("converted_pdb")
+    if not verified:
+        evidence = "frozen_receipt"
+    elif verify and pdb is not None:
+        evidence = "current_file_verified"
+    else:
+        evidence = "partial_file_verified"
     return StructureLineage(
         result.tool,
         source["role"],
@@ -396,6 +408,6 @@ def _lineage(
         shared,
         tuple(steps),
         tuple(record.flags),
-        "current_file_verified" if verify else "frozen_receipt",
+        evidence,
         tuple(verified),
     )
