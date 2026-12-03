@@ -28,10 +28,10 @@ def prepare(spec, workdir):
         )
     settings = _request.options(spec, BY_LABEL.get("esmfold2-" + variant, DECLARATION))
     runtime = spec.get("runtime", {})
-    if runtime.get("assets"):
+    if runtime:
         from ._esmfold2_driver import snapshot_config
 
-        snapshot_config(runtime, variant)
+        snapshot_config(runtime, variant, required=False)
     msa = _request.features(spec, mol, "msa")
     paired = {k: Path(v["paired"]) for k, v in msa.items() if "paired" in v}
     if paired:

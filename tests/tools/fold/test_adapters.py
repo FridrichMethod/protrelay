@@ -353,3 +353,40 @@ def test_esmfold2_combined_checkpoint_uses_only_its_embedded_esmc(tmp_path):
     runtime["assets"] = {"esmc/config.json": str(tmp_path / "config.json")}
     with pytest.raises(ValueError, match="Bundled ESMC"):
         snapshot_config(runtime, "full")
+
+
+def test_esmfold2_portable_prepare_ignores_other_tools_assets_but_load_requires_a_snapshot(tmp_path):
+    from protrelay.runtime.native._loader import load
+
+    spec = {"molecule": molecule(), "runtime": {"assets": {"checkpoint": "other.tool"}}}
+    invocation = esmfold2.prepare(spec, tmp_path / "prepare")
+    resident = invocation.settings["resident"]
+    native = load(resident["module"], name="_protrelay_esmfold2_test")
+    assert Path(resident["request"]["input"]).is_file()
+    with pytest.raises(ValueError, match=r"runtime\.model_snapshot"):
+        native._input(resident["request"])
+
+
+@pytest.mark.parametrize("role", ["fast/model.safetensors", "full/config.json", "esmc/shard.bin"])
+def test_claimed_esmfold2_snapshot_requires_an_explicit_valid_directory(tmp_path, role):
+    for value in ({}, {"model_snapshot": None}, {"model_snapshot": 17}, {"model_snapshot": ""}):
+        runtime = {"assets": {role: "registered"}, **value}
+        with pytest.raises(ValueError, match=r"runtime\.model_snapshot"):
+            esmfold2.prepare({"molecule": molecule(), "runtime": runtime}, tmp_path / "prepare")
+
+
+def test_esmfold2_checks_explicit_snapshot_paths_even_without_registered_roles(tmp_path):
+    from protrelay.tools.fold.esmfold2._esmfold2_driver import snapshot_config
+
+    model = tmp_path / "fold"
+    model.mkdir()
+    (model / "config.json").write_text(json.dumps({"msa_encoder": {"enabled": True}}))
+    for value in ({}, {"esmc_snapshot": 17}, {"esmc_snapshot": ""}):
+        runtime = {"model_snapshot": str(model), **value}
+        with pytest.raises(ValueError, match=r"runtime\.esmc_snapshot"):
+            esmfold2.prepare({"molecule": molecule(), "runtime": runtime}, tmp_path / "prepare")
+        with pytest.raises(ValueError, match=r"runtime\.esmc_snapshot"):
+            snapshot_config(runtime, "full")
+    with pytest.raises(FileNotFoundError, match=r"runtime\.model_snapshot"):
+        esmfold2.prepare({"molecule": molecule(), "runtime": {"model_snapshot": "/missing/model"}},
+                         tmp_path / "prepare")
