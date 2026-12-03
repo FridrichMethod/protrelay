@@ -764,3 +764,171 @@ def test_a_specification_this_host_does_not_hold_is_declared_only(boltzgen):
     ] == [("native.entities[1].file.path", "absent")]
     notes = [d for d in preflight(elsewhere) if d.code == "document_not_inspected"]
     assert len(notes) == 1 and "entities[1].file.path" in notes[0].subject
+
+
+# -- RFD4: a contract names components of the locked CCD mirror ---------------------------------
+
+# The driver joins ``mirror / code[0] / code / (code + ".cif")`` for each code of
+# ``params.required_ccds`` and for each ``source_inventory.atoms[].residue_name`` whose formal
+# charge is null, and atomworks joins ``os.path.join(mirror, code[0], code, code + ".cif")`` for a
+# required code. A code with a separator replaces or nests that path, and the bare code ``..`` is
+# the parent of the mirror (``mirror/./../...cif``), so each reads a file outside the mirror that no
+# declared input binds. A lone ``.`` stays inside (``mirror/..cif``) and is no escape.
+CCD_FIELDS = {
+    "required_ccds": ("params.required_ccds", lambda code: {"required": [code]}),
+    "residue_name": ("source_inventory.atoms[0].residue_name", lambda code: {"residues": [code]}),
+}
+CCD_PATHS = {
+    "absolute": "/elsewhere/ccd",
+    "nested": "ATP/../../x",
+    "backslash": "A\\B",
+    "parent": "..",
+}
+CCD_FORMS = [(inline, many) for inline in (False, True) for many in (False, True)]
+CCD_FORM_IDS = [
+    f"{'inline' if inline else 'file'}-{'members' if many else 'one'}" for inline, many in CCD_FORMS
+]
+
+
+@pytest.fixture
+def rfd4(tmp_path):
+    source = tmp_path / "source.cif"
+    source.write_text("data_source\n#\n")
+    condition = tmp_path / "spec.json"
+    condition.write_text(
+        json.dumps(
+            {
+                "ex": {
+                    "input": str(source),
+                    "contig": "A1-2",
+                    "input_as_annotated_cif": True,
+                    "conditions": {},
+                }
+            }
+        )
+    )
+
+    def contract(required=("ATP",), residues=("ALA",)):
+        return {
+            "source_inventory": {
+                "source": {"sha256": file_digest(source)},
+                "atoms": [{"residue_name": r, "formal_charge": None} for r in residues],
+            },
+            "params": {"required_ccds": list(required)},
+            "raw_unknown_charge_policy": "x",
+        }
+
+    def shard(body, *, inline, many):
+        inputs = [declared("spec", condition), declared("src", source)]
+        if inline:
+            reference = body
+        else:
+            path = tmp_path / f"contract{next(_registrations)}.json"
+            path.write_text(json.dumps(body))
+            inputs.append(declared("contract", path))
+            reference = {"$artifact": "contract"}
+        row = {"source_spec": {"$artifact": "spec"}, "contract": reference, "member_id": "m"}
+        spec = {"members": [row], "seed": 1} if many else {**row, "seed": 1}
+        return shard_of("rfd4", spec, inputs)
+
+    return tmp_path, contract, shard
+
+
+@pytest.mark.parametrize("inline, many", CCD_FORMS, ids=CCD_FORM_IDS)
+@pytest.mark.parametrize("how", sorted(CCD_PATHS))
+@pytest.mark.parametrize("field", sorted(CCD_FIELDS))
+def test_a_path_where_a_ccd_code_belongs_is_refused_by_every_entry(rfd4, field, how, inline, many):
+    root, contract, shard = rfd4
+    located, build = CCD_FIELDS[field]
+    code = CCD_PATHS[how]
+    found = outcomes(shard(contract(**build(code)), inline=inline, many=many), root)
+    agree(found, accepted=False)
+    assert all(located in text and repr(code) in text for text in found.values()), found
+    assert all(("parent directory" in t) == (how == "parent") for t in found.values()), found
+
+
+@pytest.mark.parametrize("inline, many", CCD_FORMS, ids=CCD_FORM_IDS)
+def test_a_path_in_a_list_of_ccd_codes_is_located_at_its_element(rfd4, inline, many):
+    root, contract, shard = rfd4
+    for body, located in (
+        (contract(required=["ATP", "/elsewhere/ccd"]), "params.required_ccds[1]"),
+        (contract(residues=["ALA", "A/B"]), "atoms[1].residue_name"),
+    ):
+        found = outcomes(shard(body, inline=inline, many=many), root)
+        agree(found, accepted=False)
+        assert all(located in text for text in found.values()), found
+
+
+# Three-letter codes are the common case; a lone ``.`` and a dotted code name a file inside the
+# mirror (or none), so they are names and are not listed as unread paths.
+CCD_NAMES = ["ATP", "ZN", "HEM", "GNP", "MG", ".", "...", "..x", "x.."]
+
+
+@pytest.mark.parametrize("inline, many", CCD_FORMS, ids=CCD_FORM_IDS)
+@pytest.mark.parametrize("code", CCD_NAMES)
+def test_a_bare_ccd_code_is_accepted_and_is_not_listed_as_unread(rfd4, code, inline, many):
+    root, contract, shard = rfd4
+    body = contract(required=["ATP", code], residues=["ALA", code])
+    document = shard(body, inline=inline, many=many)
+    agree(outcomes(document, root), accepted=True)
+    assert listed(document) == []
+
+
+def test_a_ccd_code_with_a_file_suffix_is_a_name_and_is_not_listed_as_unread(rfd4):
+    """A document file may spell it; an inline document refuses any suffix that is no locator."""
+    root, contract, shard = rfd4
+    document = shard(contract(required=["ATP.cif"], residues=["ATP.cif"]), inline=False, many=False)
+    agree(outcomes(document, root), accepted=True)
+    assert listed(document) == []
+
+
+def test_an_empty_ccd_code_is_no_escape_and_is_left_to_the_tool(rfd4):
+    """The driver fails on ``code[0]`` of an empty code; nothing outside the mirror is read."""
+    root, contract, shard = rfd4
+    document = shard(contract(required=[""], residues=[""]), inline=False, many=False)
+    agree(outcomes(document, root), accepted=True)
+
+
+def test_a_path_in_another_field_of_the_contract_is_still_only_listed(rfd4):
+    """Only the two code fields are joined into the mirror; any other string is no name."""
+    root, contract, shard = rfd4
+    body = contract()
+    body["raw_unknown_charge_policy"] = "/elsewhere/policy.json"
+    body["source_inventory"]["atoms"][0]["atom_name"] = "/elsewhere/atom.cif"
+    document = shard(body, inline=False, many=False)
+    agree(outcomes(document, root), accepted=True)
+    assert {r["named"] for r in listed(document)} >= {"/elsewhere/policy.json"}
+
+
+def test_legacy_and_direct_preparation_keep_forwarding_a_path_code(rfd4):
+    """Only the validated entries judge a code: legacy shards and direct ``prepare`` are unchanged."""
+    root, contract, shard = rfd4
+    body = contract(required=["/elsewhere/ccd"], residues=[".."])
+    legacy = shard(body, inline=False, many=False) | {"execution_mode": "legacy"}
+    assert task_identity(legacy)
+    source = root / "source.cif"
+    native = root / "native-spec.json"
+    native.write_text(
+        json.dumps(
+            {
+                "ex": {
+                    "input": str(source),
+                    "contig": "A1-2",
+                    "input_as_annotated_cif": True,
+                    "conditions": {"A1": "x"},
+                }
+            }
+        )
+    )
+    invocation = adapter("rfd4").prepare(
+        {
+            "source_spec": str(native),
+            "contract": body,
+            "member_id": "m",
+            "seed": 1,
+            "model_snapshot": str(root),
+        },
+        root / "direct",
+    )
+    staged = json.loads((Path(invocation.cwd) / "member00000000" / "contract.json").read_text())
+    assert staged["params"]["required_ccds"] == ["/elsewhere/ccd"]

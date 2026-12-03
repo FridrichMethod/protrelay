@@ -10,6 +10,12 @@ from protrelay.contracts.roles import (
 )
 from protrelay.tools._precision import DTYPES
 
+# The driver joins each of these codes into ``mirror / code[0] / code / (code + ".cif")`` of the
+# locked CCD mirror (``_resolve_unknown_charges`` and ``_ccd_evidence`` of ``_rfd4_driver.py``, and
+# atomworks ``atom_array_from_ccd_code`` for a required code). A code is a name, and as a directory
+# of that path the bare ``..`` is the parent of the mirror.
+CCD_CODES = ("params.required_ccds", "source_inventory.atoms[].residue_name")
+
 
 def _row(prefix, cardinality):
     return (
@@ -33,6 +39,8 @@ def _row(prefix, cardinality):
             inline=True,
             parse="json",
             finite=True,
+            names=CCD_CODES,
+            directories=CCD_CODES,
         ),
         FileSlot(
             prefix + "source_spec.*.input",

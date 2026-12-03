@@ -170,8 +170,10 @@ def _check_document(slot, content, base, scope=""):
     ``slot.names`` are the fields whose value the tool turns into the path of a file of its own
     installation (a preset as ``<tier>/<name>.json``, a checkpoint as ``<name>.npz``). A name with
     a path separator makes the tool read the file it spells, which no declared input binds, so
-    only a bare name is a name. ``slot.mappings`` are the fields that the tool takes as a mapping
-    whenever they are present. ``base`` is the place of the document in ``scope``, for the message.
+    only a bare name is a name; a ``slot.directories`` field is also joined as a directory, where
+    the bare ``..`` is the parent of that directory and is refused too (a lone ``.`` stays inside
+    it). ``slot.mappings`` are the fields that the tool takes as a mapping whenever they are
+    present. ``base`` is the place of the document in ``scope``, for the message.
     """
     lead = f"{scope} " if scope else ""
     for path, value in slot.unmapped(content):
@@ -182,6 +184,7 @@ def _check_document(slot, content, base, scope=""):
             "key or give a mapping"
         )
     named = slot.named(content)
+    parents = frozenset(slot.parents(content)) if any(n == ".." for _, n in named) else ()
     for path, name in named:
         if "/" in name or "\\" in name:
             where = _render((*base, *path))
@@ -190,6 +193,14 @@ def _check_document(slot, content, base, scope=""):
                 "its own installation from this field, so a path would make it read the file it "
                 "spells, which no declared input binds; give the bare name of a file the tool "
                 "ships (no '/' or '\\')"
+            )
+        if path in parents:
+            where = _render((*base, *path))
+            raise ValueError(
+                f"{lead}{where} names '..', the parent directory: the tool joins this field as a "
+                "directory of a path of its own installation, so '..' would make it read a file "
+                "outside that directory, which no declared input binds; give the bare name of a "
+                "file the tool ships"
             )
     return frozenset(path for path, _ in named)
 

@@ -145,15 +145,21 @@ absolute path for one outcome from every directory.
 A few fields of a document are names that the tool turns into the path of a file of its own
 installation (`FileSlot.names`): BindCraft2 builds `<tier>/<name>.json` from each name of `core`,
 `target` and `modality` and reads it as a full settings layer, which can override any setting
-including the targets and the binder scaffold, and builds `<name>.npz` from `mpnn_model`. Each of
-them takes a bare name, a list of bare names or a mapping whose keys are bare names. A name that
-holds a `/` or a `\`, such as `/scratch/layer` or `../layer`, would make the tool read the file it
-spells, which no declared input binds, so a validated shard that states it, in a document file the
-host holds or in an inline document, is refused with the field, the name and the reason by every
-entry that binds a shard. A bare name is not compared with the presets that the pinned source
-ships, which the checking host does not hold; the tool refuses an unknown name when it runs. A
-name field is not listed under `named_not_read`. A legacy shard and a direct call to `prepare` are
-not judged and forward the value as written.
+including the targets and the binder scaffold, and builds `<name>.npz` from `mpnn_model`. The RFD4
+driver joins each code of the contract at `params.required_ccds` and each `residue_name` of
+`source_inventory.atoms[]` into `<mirror>/<code[0]>/<code>/<code>.cif` of the locked CCD mirror and
+reads the file for the reference chemistry. Each of them takes a bare name, a list of bare names
+or a mapping whose keys are bare names. A name that holds a `/` or a `\`, such as `/scratch/layer`
+or `../layer`, would make the tool read the file it spells, which no declared input binds, so a
+validated shard that states it, in a document file the host holds or in an inline document, is
+refused with the field, the name and the reason by every entry that binds a shard. A CCD code is
+also a directory of its path (`FileSlot.directories`), so the bare `..` is the parent of the
+mirror and is refused as well; a lone `.`, a code with dots such as `..x` and an empty code stay
+inside the mirror or read nothing, and are names. A bare name is not compared with the presets
+that the pinned source ships, nor a CCD code with the mirror, which the checking host does not
+hold; the tool refuses an unknown name when it runs. A name field is not listed under
+`named_not_read`. A legacy shard and a direct call to `prepare` are not judged and forward the
+value as written.
 A null or an empty string at `native.binder_scaffold` or at the `scaffold` parameter of a filter
 is no scaffold, as the vendor reads it (its shipped core preset spells `binder_scaffold` null): it
 is no file, no input and no evidence row, in a document file and in an inline document, and a

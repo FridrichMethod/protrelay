@@ -201,7 +201,10 @@ class FileSlot:
     the tool takes as a mapping whenever they are present (a null is no mapping): a value of
     another type makes the tool fail when it builds its settings. ``replaced`` lists the top-level
     keys of a ``finite`` document that the tool sets itself before it writes the document out, so
-    that the finite-number rule does not apply to what the document holds there.
+    that the finite-number rule does not apply to what the document holds there. ``directories``
+    lists the fields of ``names`` that the tool also joins as a directory of the path, so that the
+    bare name ``..`` is the parent of that directory and reads outside it (a code that the tool
+    joins as ``mirror/<code>/<code>.cif`` is one; a stem such as ``<name>.json`` is not).
     """
 
     field: str
@@ -219,6 +222,7 @@ class FileSlot:
     nullable: bool = False
     mappings: tuple[str, ...] = ()
     replaced: tuple[str, ...] = ()
+    directories: tuple[str, ...] = ()
 
     def __post_init__(self):
         wildcard = _is_wildcard(self.field)
@@ -242,6 +246,8 @@ class FileSlot:
             raise ValueError(f"Only a document states fields of its own: {self.field!r}")
         for name in (*self.names, *self.mappings):
             _segments(name)
+        if any(name not in self.names for name in self.directories):
+            raise ValueError(f"A directory field is one of the names of {self.field!r}")
         if self.replaced and not self.finite:
             raise ValueError(f"Only a finite document replaces fields of its own: {self.field!r}")
         for name in self.replaced:
@@ -312,34 +318,36 @@ class FileSlot:
         A field of ``names`` holds a string (one name), a list (each string element is a name) or
         a mapping (each key is a name, as the tool iterates it). Any other value names nothing.
         """
+        return self._named_at(content, self.names)
+
+    def parents(self, content: Any) -> list[tuple]:
+        """Return the path of each name of a ``directories`` field that is the bare ``..``."""
+        return [path for path, name in self._named_at(content, self.directories) if name == ".."]
+
+    @staticmethod
+    def _named_at(content: Any, fields: tuple[str, ...]) -> list[tuple[tuple, str]]:
         found: list[tuple[tuple, str]] = []
-
-        def collect(path, value):
-            if isinstance(value, str):
-                found.append((path, value))
-            elif isinstance(value, list):
-                found.extend(
-                    ((*path, i), item) for i, item in enumerate(value) if isinstance(item, str)
-                )
-            elif isinstance(value, dict):
-                found.extend(((*path, key), key) for key in value)
-            return value
-
-        for field in self.names:
-            _walk(content, _segments(field), (), collect)
+        for field in fields:
+            leaves: list[tuple[tuple, Any]] = []
+            _find(content, _segments(field), (), leaves)
+            for path, value in leaves:
+                if isinstance(value, str):
+                    found.append((path, value))
+                elif isinstance(value, list):
+                    found.extend(
+                        ((*path, i), item) for i, item in enumerate(value) if isinstance(item, str)
+                    )
+                elif isinstance(value, dict):
+                    found.extend(((*path, key), key) for key in value)
         return found
 
     def unmapped(self, content: Any) -> list[tuple[tuple, Any]]:
         """Return ``(path, value)`` for each field of ``mappings`` present as a non-mapping."""
         found: list[tuple[tuple, Any]] = []
-
-        def collect(path, value):
-            if not isinstance(value, dict):
-                found.append((path, value))
-            return value
-
         for field in self.mappings:
-            _walk(content, _segments(field), (), collect)
+            leaves: list[tuple[tuple, Any]] = []
+            _find(content, _segments(field), (), leaves)
+            found.extend((path, value) for path, value in leaves if not isinstance(value, dict))
         return found
 
     def within(self, field: str) -> FileSlot | None:
