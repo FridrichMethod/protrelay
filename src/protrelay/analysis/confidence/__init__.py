@@ -118,14 +118,13 @@ def confidence_metrics(
     measurement. The scale is never inferred from the values: a caller that holds
     fractions must declare "0-1", and a vector outside the declared scale is refused.
     """
-    # A token stream and a residue selection are read once here; the computation and the
-    # selection recorded by the callers then see the same values.
-    tokens = list(tokens)
-    if interface_residues is not None:
-        interface_residues = tuple(interface_residues)
     _selection(pae_cutoff, comparison, frame_policy)
     if plddt_scale not in PLDDT_SCALES or not 0 <= low_confidence_threshold <= 100:
         raise ValueError("Invalid confidence scale or low-confidence threshold")
+    # The arguments are checked first, as in the published entry, so a call that is invalid in
+    # two ways raises the same exception class. A token stream is then read once here, and a
+    # residue selection once where it is first used; every later use sees the same values.
+    tokens = list(tokens)
     proteins = np.asarray([t.get("polymer") == "protein" for t in tokens], dtype=bool)
     identities = [
         (t.get("chain", t.get("role")), t.get("residue"))
@@ -143,6 +142,7 @@ def confidence_metrics(
     size = len(tokens)
     interface = np.zeros(size, dtype=bool)
     if interface_residues is not None:
+        interface_residues = tuple(interface_residues)
         selected = {str(r) for r in interface_residues}
         # A residue ID selection is always scoped to a single chain instance.
         chains = {
