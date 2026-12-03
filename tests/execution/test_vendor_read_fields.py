@@ -240,6 +240,71 @@ def test_filter_parameters_that_are_a_mapping_or_absent_are_accepted(bindcraft):
             agree(outcomes(document, root), accepted=True)
 
 
+# The vendor merges each entry of ``filters`` as ``{**base, **entry}`` (merge_setting_entry,
+# settings.py), so an entry that is null, a list, text, a number or a flag is a TypeError for every
+# registered filter and a ValueError for an unregistered name. ``filters`` itself of any type is
+# not read as a mapping there, and ``{}`` is an entry.
+@pytest.mark.parametrize(
+    "value",
+    [None, [], ["threshold"], "3.0", "", 5, 0, True, False],
+    ids=["null", "list", "list-of-text", "text", "empty-text", "int", "zero", "true", "false"],
+)
+def test_a_filter_entry_that_is_no_mapping_is_refused_by_every_entry(bindcraft, value):
+    root, target, _, native, shard = bindcraft
+    filters = {"filters": {"Scaffold_Framework_RMSD": value}}
+    for document in (shard(native(filters), "target"), inline_native(target, **filters)):
+        found = outcomes(document, root)
+        agree(found, accepted=False)
+        assert all(
+            "native.filters.Scaffold_Framework_RMSD is" in text and "mapping" in text
+            for text in found.values()
+        ), found
+
+
+def test_a_non_mapping_entry_is_located_at_its_own_filter(bindcraft):
+    root, target, _, native, shard = bindcraft
+    filters = {"filters": {"Scaffold_Framework_RMSD": {"threshold": 3.0}, "Other_Filter": None}}
+    for document in (shard(native(filters), "target"), inline_native(target, **filters)):
+        found = outcomes(document, root)
+        agree(found, accepted=False)
+        assert all("native.filters.Other_Filter is None" in text for text in found.values()), found
+
+
+@pytest.mark.parametrize(
+    "entry", [{}, {"threshold": 3.0}, {"params": {}}, {"threshold": 3.0, "params": {}}]
+)
+def test_a_filter_entry_that_is_a_mapping_is_accepted(bindcraft, entry):
+    root, target, _, native, shard = bindcraft
+    filters = {"filters": {"Scaffold_Framework_RMSD": entry, "Other_Filter": {}}}
+    for document in (shard(native(filters), "target"), inline_native(target, **filters)):
+        agree(outcomes(document, root), accepted=True)
+
+
+@pytest.mark.parametrize("value", [None, [], [1], "x", 5, True, {}], ids=str)
+def test_filters_that_are_no_mapping_are_not_read_as_entries(bindcraft, value):
+    """The vendor takes ``filters`` of any type as no registered entry: only an entry is judged."""
+    root, target, _, native, shard = bindcraft
+    for document in (
+        shard(native({"filters": value}), "target"),
+        inline_native(target, filters=value),
+    ):
+        agree(outcomes(document, root), accepted=True)
+
+
+def test_legacy_and_direct_preparation_keep_forwarding_a_non_mapping_entry(bindcraft):
+    root, _, _, native, shard = bindcraft
+    path = native({"filters": {"Scaffold_Framework_RMSD": None}})
+    legacy = shard(path, "target") | {"execution_mode": "legacy"}
+    assert task_identity(legacy)
+    invocation = adapter("bindcraft2").prepare(
+        {"native": str(path), "member_id": "m", "seed": 1, "runtime": RUNTIME}, root / "direct"
+    )
+    settings = json.loads(
+        Path(invocation.argv[invocation.argv.index("--settings") + 1]).read_text()
+    )
+    assert settings["filters"] == {"Scaffold_Framework_RMSD": None}
+
+
 def test_a_scaffold_that_a_filter_does_not_read_is_still_only_listed(bindcraft):
     """Only the scaffold filters read a ``scaffold`` parameter; a loss parameter is no file."""
     root, _, scaffold, native, shard = bindcraft

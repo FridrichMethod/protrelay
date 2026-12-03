@@ -285,7 +285,7 @@ def test_a_document_slot_states_names_by_field_path():
 # The optional slots at which a null or an empty string is no file, and the document fields the tool
 # takes as a mapping whenever they are present.
 NULLABLE = {"bindcraft2": ("native.binder_scaffold", "native.filters.*.params.scaffold")}
-MAPPINGS = {"bindcraft2": {"native": ("filters.*.params",)}}
+MAPPINGS = {"bindcraft2": {"native": ("filters.*", "filters.*.params")}}
 # The top-level keys of a finite document that the adapter sets itself before it writes it out.
 REPLACED = {"bindcraft2": {"native": ("campaign_seed", "project_folder")}}
 
@@ -339,6 +339,15 @@ def test_a_document_slot_states_the_fields_that_must_be_mappings():
     assert slot.unmapped(content) == [(("f", "a", "params"), None), (("f", "d", "params"), [1])]
     assert slot.unmapped({"f": [{"params": None}]}) == []
     assert slot.unmapped(None) == []
+    entries = FileSlot("doc", "document", mappings=("f.*", "f.*.params"))
+    content = {"f": {"a": None, "b": {"params": 3}, "c": [], "d": {}, "e": "x"}}
+    assert entries.unmapped(content) == [
+        (("f", "a"), None),
+        (("f", "c"), []),
+        (("f", "e"), "x"),
+        (("f", "b", "params"), 3),
+    ]
+    assert entries.unmapped({"f": None}) == entries.unmapped({"f": []}) == []
 
 
 # Declared inclusions: the slot whose files may themselves be specifications naming one more file.

@@ -30,8 +30,9 @@ REPLACED = tuple(overrides(None, None))
 # checkpoint (proteinmpnn.py joins ``<name>.npz``). Every other field is a number, a name, a chain
 # or residue selection, or an output location the adapter overrides. A null or an empty
 # ``binder_scaffold`` or filter ``scaffold`` is no scaffold (the shipped core preset spells it
-# null), and the vendor takes the ``params`` of a filter as a mapping (a null is a TypeError when
-# it builds the settings).
+# null), and the vendor takes each entry of ``filters`` and its ``params`` as a mapping
+# (merge_setting_entry builds ``{**base, **entry}``, so a null is a TypeError when it builds the
+# settings).
 DECLARATION = Declaration(
     "bindcraft2",
     inputs=(
@@ -43,7 +44,7 @@ DECLARATION = Declaration(
             parse="json",
             finite=True,
             names=("core", "target", "modality", "mpnn_model"),
-            mappings=("filters.*.params",),
+            mappings=("filters.*", "filters.*.params"),
             replaced=REPLACED,
         ),
         FileSlot(
