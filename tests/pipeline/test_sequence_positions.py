@@ -280,3 +280,66 @@ def test_a_protein_residue_without_ca_cannot_be_tracked_and_is_refused_at_prepar
     plain = selection.prepare(tmp_path / "b", str(path), plan=ONE)
     result = selection.collect(plain, "ASV", [["GSV"]], temperature=0.1)  # AGSV without the GLY CA
     assert result.state == "complete", result.metadata
+
+
+def dropped_residue(selection, tmp_path, kind, how):
+    """Chain A `ALA GLY SER VAL` and chain B `LEU GLY TRP`, B2 without a usable CA atom.
+
+    LigandMPNN reads no residue for a CA atom of occupancy 0 or no CA atom, so the vendor
+    writes `AGSV:LW`: the table of chain B holds one protein row more than its sequence.
+    """
+    rows = [("A", i, "", n) for i, n in enumerate(["ALA", "GLY", "SER", "VAL"], 1)]
+    rows += [("B", i, "", n) for i, n in enumerate(["LEU", "GLY", "TRP"], 1)]
+    write = selection.write_pdb if kind == "pdb" else selection.write_cif
+    path = write(tmp_path / f"dropped.{'pdb' if kind == 'pdb' else 'cif'}", rows)
+    return selection.edit_ca(path, "B", 2, 0.0 if how == "occupancy" else None)
+
+
+@pytest.mark.parametrize("how", ["occupancy", "no_ca"])
+@pytest.mark.parametrize(
+    "selectors", [{"fixed_residues": ["A4"]}, {"redesigned_residues": ["A1", "A2"]}]
+)
+def test_a_residue_the_vendor_drops_in_a_chain_that_is_not_designed_does_not_refuse_the_call(
+    tmp_path, selection, kind, how, selectors
+):
+    path = dropped_residue(selection, tmp_path, kind, how)
+    invocation = selection.prepare(tmp_path, str(path), chains=("A",), plan=ONE, **selectors)
+    native = "AGSV:LW"
+    ok = selection.collect(invocation, native, [["WGSV:LW"]], temperature=0.1)  # A1 is designed
+    assert ok.state == "complete", ok.metadata
+    view_kwargs = {"chain_order": ["A", "B"], "designed_chains": ["A"]} if kind == "pdb" else {}
+    (draw,) = sequence_view(ok, **view_kwargs).draws
+    assert draw.sequences == {"A": "WGSV", "B": "LW"}
+    molecule = Molecule(
+        (Component("A", "protein", "AGSV", "binder"), Component("B", "protein", "LW", "target"))
+    )
+    placed = apply_draw(molecule, draw, {"A": "A", "B": "B"})
+    assert [c.value for c in placed.components] == ["WGSV", "LW"]
+    # the designed chain is still held to its positions, the other chain to its native sequence
+    refused(
+        selection.collect(invocation, native, [["AGSW:LW"]], temperature=0.1),
+        "chain A position 4 (A4)",
+        "is not released for design",
+    )
+    refused(
+        selection.collect(invocation, native, [["WGSV:LA"]], temperature=0.1),
+        "fixed chain B differs from the native record",
+    )
+
+
+def test_a_residue_the_vendor_drops_in_a_designed_chain_still_cannot_be_placed(
+    tmp_path, selection, kind
+):
+    rows = [("A", i, "", n) for i, n in enumerate(["ALA", "GLY", "SER", "VAL"], 1)]
+    write = selection.write_pdb if kind == "pdb" else selection.write_cif
+    path = write(tmp_path / f"holey.{'pdb' if kind == 'pdb' else 'cif'}", rows)
+    selection.edit_ca(path, "A", 2, 0.0)
+    if kind == "cif":
+        with pytest.raises(ValueError, match="cannot be checked in the draws.*Chain A has 4"):
+            selection.prepare(tmp_path, str(path), plan=ONE, fixed_residues=["A4"])
+    else:
+        invocation = selection.prepare(tmp_path, str(path), plan=ONE, fixed_residues=["A4"])
+        refused(
+            selection.collect(invocation, "ASV", [["WSV"]], temperature=0.1),
+            "Chain A has 4 protein residues in the numbering table but 3 in the native sequence",
+        )

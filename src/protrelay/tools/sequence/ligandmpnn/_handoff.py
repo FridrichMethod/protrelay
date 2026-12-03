@@ -801,7 +801,7 @@ def _convert(
         )
         if fixed_pdb or designed_pdb or added_pdb:
             try:
-                place(conversion.numbering, conversion.chain_sequences)
+                place(conversion.numbering, conversion.chain_sequences, pdb_chains)
             except ValueError as error:
                 raise ValueError(
                     f"Residue selectors cannot be checked in the draws: {error}"

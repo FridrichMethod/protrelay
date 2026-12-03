@@ -58,18 +58,26 @@ def _source(row: ResidueRecord, name: str) -> str:
 
 
 def place(
-    numbering: Iterable[ResidueRecord], chain_sequences: Iterable[tuple[str, str]]
+    numbering: Iterable[ResidueRecord],
+    chain_sequences: Iterable[tuple[str, str]],
+    chains: Iterable[str] | None = None,
 ) -> dict[str, tuple[Site, ...]]:
-    """The residue of every position of every chain of `chain_sequences`.
+    """The residue of every position of the chains of `chain_sequences` that matter.
 
     The `k`-th protein row of a PDB chain in the numbering table must spell the `k`-th letter
     of the chain's sequence; a table that holds another number of protein residues (a residue
     without a CA atom is not in the sequence) or other letters cannot be placed and raises
-    `PositionError`: a position that cannot be named cannot be checked.
+    `PositionError`: a position that cannot be named cannot be checked. Only the PDB chains in
+    `chains` are placed (all of them when it is None): a call needs the positions of the chains
+    it designs, and a chain it does not design is compared whole against the native record, so
+    an unplaceable chain that is not designed does not matter.
     """
     rows = [row for row in numbering if row.kind == "protein"]
+    wanted = None if chains is None else set(chains)
     placed: dict[str, tuple[Site, ...]] = {}
     for chain, sequence in chain_sequences:
+        if wanted is not None and chain not in wanted:
+            continue
         held = [row for row in rows if row.pdb_chain == chain]
         if len(held) != len(sequence):
             raise PositionError(
@@ -240,7 +248,7 @@ def mask_from_record(record: Any) -> Mask:
     conversion = record.conversion
     held: FixedPositions = ()
     if fixed or redesigned:
-        placed = place(conversion.numbering, conversion.chain_sequences)
+        placed = place(conversion.numbering, conversion.chain_sequences, designed)
         held = fixed_positions(placed, designed, fixed, redesigned)
     return Mask(
         tuple(conversion.fasta_chain_order), tuple(conversion.chain_sequences), designed, held
@@ -265,8 +273,8 @@ def mask_from_request(settings: Mapping[str, Any]) -> Mask | None:
     if file_digest(path) != settings.get("backbone_sha256"):
         raise PositionError("The input structure changed after preparation")
     numbering, sequences = read_numbering(path)
-    placed = place(numbering, sequences)
     designed = tuple(str(request["chains_to_design"]).split(","))
+    placed = place(numbering, sequences, designed)
     return Mask(
         tuple(sorted(chain for chain, _ in sequences)),
         tuple(sorted(sequences)),

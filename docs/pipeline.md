@@ -434,9 +434,11 @@ ORN, DAL, and so on) is not a position on either route. A native record that doe
 the PDB (a foreign FASTA, or a ProDy newer than 2.4.1, which also selects `ARN ASH GLH HISD
 HISE HISP LYN TYM` and writes `X` for them) leaves a PDB call unplaced: `collect` completes
 without the check and the result carries no `fixed_positions`, while an mmCIF call, whose
-record is at hand, fails. A protein residue without a CA atom is not in a FASTA sequence, so
-a call that names residues in a structure that has one cannot be placed: an mmCIF call is
-refused by `prepare` and a PDB call by `collect`.
+record is at hand, fails. A protein residue without a CA atom, or with a CA atom of occupancy
+0, is not in a FASTA sequence, so a call that fixes or redesigns residues of a designed chain
+that has one cannot be placed: an mmCIF call is refused by `prepare` and a PDB call by
+`collect`. Only the designed chains are placed: a chain that is not designed is compared whole
+against the native record, so such a residue there does not affect the call.
 
 | Object | Content |
 | --- | --- |

@@ -61,6 +61,18 @@ def test_positions_that_cannot_be_placed_are_refused(tmp_path, sequence, message
         positions.place(numbering, [("A", sequence)])
 
 
+def test_only_the_named_chains_are_placed(tmp_path):
+    numbering, _ = table(tmp_path, "identical_chains.cif")
+    sequences = [("A", "AGS"), ("B", "AG")]  # chain B has a residue the vendor does not read
+    with pytest.raises(positions.PositionError, match="Chain B has 3 protein residues"):
+        positions.place(numbering, sequences)
+    placed = positions.place(numbering, sequences, chains=["A"])
+    assert list(placed) == ["A"] and [s.name for s in placed["A"]] == ["A1", "A2", "A3"]
+    with pytest.raises(positions.PositionError, match="Chain B has 3 protein residues"):
+        positions.place(numbering, sequences, chains=["A", "B"])
+    assert positions.place(numbering, sequences, chains=[]) == {}
+
+
 def test_a_ligand_does_not_shift_the_positions_of_a_chain(tmp_path):
     numbering, sequences = table(tmp_path, "ligand_mg.cif")
     placed = positions.place(numbering, sequences)

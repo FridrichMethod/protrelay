@@ -90,6 +90,35 @@ def write_cif(path, residues):
     return path
 
 
+def edit_ca(path, chain, number, occupancy=None):
+    """Give the CA atom of residue `number` of `chain` the `occupancy`, or drop it when None.
+
+    Works on a file of `write_pdb` or `write_cif`. LigandMPNN reads a residue without a CA atom
+    of positive occupancy as no residue at all: it is not in the FASTA sequence of its chain.
+    """
+    lines, edited = [], 0
+    for line in path.read_text().splitlines():
+        if line.startswith(("ATOM", "HETATM")):
+            fields = line.split()
+            if path.suffix == ".pdb":
+                hit = line[12:16] == " CA " and line[21] == chain and int(line[22:26]) == number
+            else:
+                hit = fields[3] == "CA" and fields[15:17] == [str(number), chain]
+            if hit:
+                edited += 1
+                if occupancy is None:
+                    continue
+                if path.suffix == ".pdb":
+                    line = line[:54] + f"{occupancy:6.2f}" + line[60:]
+                else:
+                    fields[13] = f"{occupancy:.2f}"
+                    line = " ".join(fields)
+        lines.append(line)
+    assert edited == 1, (chain, number, edited)
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
 def fasta_text(native, draws, *, temperature, seed, stem="design"):
     """One native FASTA file: the native record then `id=1..N`; `temperature` may be OMIT."""
     temp = [] if temperature is OMIT else [f"T={temperature}"]
