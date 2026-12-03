@@ -154,6 +154,44 @@ def test_the_bound_covers_a_real_rfd4_contract():
     assert protocol_module.MAX_DOCUMENT_BYTES >= 16 << 20
 
 
+# -- Artifact references --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("role", [["native"], {"a": 1}, [], {}, 1, None])
+def test_a_reference_to_a_role_that_is_no_name_is_an_undeclared_role_in_every_entry(
+    bindcraft, role
+):
+    root, _, native, _, _ = bindcraft
+    spec = {"native": {"$artifact": role}, "member_id": "m", "seed": 1}
+    document = shard_of("bindcraft2", spec, [declared("native", native)])
+    found = outcomes(document, root)
+    agree(found, accepted=False)
+    assert all(
+        text.startswith("Undeclared artifact role") and "native" in text for text in found.values()
+    ), found
+    with pytest.raises(ValueError, match="Undeclared artifact role"):
+        input_evidence(document)
+    assert f"Undeclared artifact role {role!r} at members[0]" in found["identity"]
+    assert "declared roles: ['native']" in found["worker"]
+
+
+@pytest.mark.parametrize("role", [["native"], {"a": 1}])
+def test_a_legacy_shard_with_such_a_reference_is_refused_where_it_is_hashed(bindcraft, role):
+    root, _, native, _, _ = bindcraft
+    spec = {"native": {"$artifact": role}, "member_id": "m", "seed": 1}
+    document = shard_of("bindcraft2", spec, [declared("native", native)])
+    del document["execution_mode"]
+    for entry in (
+        task_identity,
+        lambda s: Coordinator(root / "legacy.sqlite").register(s),
+    ):
+        with pytest.raises(ValueError, match="Undeclared artifact role"):
+            entry(document)
+    # Evidence and preflight do not fail on the role: the slot is not bound to an input.
+    assert [r["state"] for r in input_evidence(document)["slots"]] == ["inline"]
+    assert [d.severity for d in preflight(document) if d.severity == "error"] == []
+
+
 # -- Parsing ------------------------------------------------------------------------------------
 
 

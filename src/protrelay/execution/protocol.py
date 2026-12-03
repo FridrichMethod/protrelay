@@ -12,6 +12,11 @@ from protrelay import revisions
 from protrelay.contracts import identity
 
 
+def _declares(roles, role):
+    """Whether ``role`` names one of ``roles``; a list or mapping names none."""
+    return isinstance(role, str) and role in roles
+
+
 def _undeclared_role(role, where, roles):
     """The refusal of an ``$artifact`` reference to a role that no input declares."""
     return ValueError(
@@ -30,7 +35,7 @@ def portable(value, locators, roles, where=None):
         return [portable(v, locators, roles, f"{where}[{i}]") for i, v in enumerate(value)]
     if isinstance(value, dict):
         if value.keys() == {"$artifact"}:
-            if value["$artifact"] not in roles:
+            if not _declares(roles, value["$artifact"]):
                 raise _undeclared_role(value["$artifact"], where, roles)
             return value
         return {k: portable(v, locators, roles, f"{where}.{k}") for k, v in value.items()}
@@ -518,7 +523,7 @@ def _bind_spec(tool, spec, table, scope, evidence, files=None):
             where = f"{scope} {_render(path)}"
             if _is_reference(value):
                 role = value["$artifact"]
-                if role not in roles:
+                if not _declares(roles, role):
                     raise _undeclared_role(role, where, roles)
             elif isinstance(value, str):
                 owners = by_path.get(value, [])
@@ -653,7 +658,7 @@ def check_bound_spec(tool, spec, roles):
         for path, value in found:
             if _is_reference(value):
                 role = value["$artifact"]
-                if role not in roles:
+                if not _declares(roles, role):
                     raise _undeclared_role(role, f"specification {_render(path)}", roles)
                 if slot.kind == "document" or _followed(slot, roles[role]):
                     declared = declared or _Declared({r: str(p) for r, p in roles.items()})
@@ -719,7 +724,7 @@ def input_evidence(shard, result=None):
             for slot in _slots(shard["tool"]):
                 for path, value in slot.locate(spec):
                     role = None
-                    if _is_reference(value) and value["$artifact"] in roles:
+                    if _is_reference(value) and _declares(roles, value["$artifact"]):
                         role = value["$artifact"]
                     elif isinstance(value, str) and len(owners.get(value, [])) == 1:
                         role = owners[value][0]
