@@ -136,6 +136,10 @@ launch:
   carries, up to the spellings the declaration groups as equivalent. The same holds for the
   revision (`source_revision`, `model.source_sha`, `source.revision`, `native.source_sha`).
   A name that the prepared request does not carry is an error; a missing revision is a warning.
+  Names are compared through `protrelay.execution.protocol.canonical_model`: every spelling
+  that a declaration groups as one model (`esmfold2-fast` and `biohub/ESMFold2-Fast`) maps to
+  its first spelling, and preflight, the worker, `check_binding` and `settings_report` use
+  that one function. Groups of different declarations never share a spelling.
 - A setting stated under `settings`, or at the top level as `dtype`, `seed` or a declared
   setting name, must reach every prepared-request place the declaration lists with the same
   value. A missing place is a dropped setting, a different value a conflict, and two places
@@ -215,6 +219,10 @@ contains it. For each setting it gives `requested`, `capability`, `applied` and 
 | `applied.state` | `applied`, `conflict`, `dropped`, `unsupported`, `unavailable` (no prepared invocation) |
 | `observed.state` | `consistent`, `conflict`, `indeterminate` (a value such as `mixed`), `unavailable` |
 | `observed.reason` | `unsupported_setting`, `producer_cannot_observe`, `no_native_record` (a run without a native record), `recovered_after_interruption` (a partial return), `not_reported`, `not_run` (no run was given, for a resident-sourced or a metadata-sourced field alike) |
+
+When the protocol names a model, the report also carries `model`: the requested name, its
+`canonical` spelling and `applied.state` (`applied`, `conflict`, `dropped` or `unavailable`
+without a prepared invocation).
 
 An observed value that conflicts with the protocol is a different state from an
 unavailable observation and from a consistent one. A producer that returns nothing for a

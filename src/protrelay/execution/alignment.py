@@ -31,7 +31,7 @@ from protrelay.contracts.roles import (
     carrier_parts,
 )
 
-from .protocol import _dtype, recorded_policy
+from .protocol import _dtype, canonical_model, recorded_policy
 
 ERROR, WARNING, INFO = "error", "warning", "info"
 _MISSING = object()
@@ -134,7 +134,7 @@ def _predicted(setting: SettingField, spec) -> Any:
 
 
 def _equivalent(field: ModelField, left, right) -> bool:
-    return left == right or any(left in group and right in group for group in field.equivalents)
+    return canonical_model(left, field.equivalents) == canonical_model(right, field.equivalents)
 
 
 def requested_settings(protocol: dict, declaration: Declaration):
@@ -547,6 +547,29 @@ def check_observation(tool: str, result, run, protocol: dict) -> None:
             )
 
 
+def _model_row(declaration: Declaration, protocol: dict, inv):
+    """The ``model`` section of a settings report, or None when the protocol names no model."""
+    field = next((f for f in declaration.model if f.kind == "name"), None)
+    stated = protocol.get("model")
+    name = stated.get("name") if isinstance(stated, dict) else stated
+    if field is None or not isinstance(name, str):
+        return None
+    row = {"requested": name, "canonical": canonical_model(name, field.equivalents)}
+    present = _carried(inv, field.applied) if inv is not None else []
+    if inv is None:
+        row["applied"] = {"state": "unavailable"}
+    elif not present:
+        row["applied"] = {"state": "dropped"}
+    else:
+        locator, carried, _ = present[0]
+        row["applied"] = {
+            "state": "applied" if _equivalent(field, name, carried) else "conflict",
+            "value": carried,
+            "carrier": locator,
+        }
+    return row
+
+
 def settings_report(tool: str, protocol: dict, inv=None, result=None, run=None) -> dict:
     """Describe each protocol setting as requested, applied and observed.
 
@@ -562,6 +585,10 @@ def settings_report(tool: str, protocol: dict, inv=None, result=None, run=None) 
       ``not_reported`` or ``not_run``.
     * ``capability`` is the adapter's ``supported``, ``unsupported`` or ``unverifiable``
       result for the requested value.
+
+    When the protocol names a model, ``model`` gives the requested name, its ``canonical``
+    spelling and whether the prepared request carries that model (``applied``,
+    ``conflict``, ``dropped`` or ``unavailable``).
 
     ``policy`` is the source policy a validated worker recorded in the result's execution
     provenance (``recorded_policy``).
@@ -620,4 +647,8 @@ def settings_report(tool: str, protocol: dict, inv=None, result=None, run=None) 
                 first = first or {k: v for k, v in found.items() if v != ""}
             row["observed"] = first
         rows[name] = row
-    return {"tool": tool, "settings": rows, "policy": recorded_policy(result)}
+    report = {"tool": tool, "settings": rows, "policy": recorded_policy(result)}
+    model = _model_row(declaration, protocol, inv)
+    if model is not None:
+        report["model"] = model
+    return report

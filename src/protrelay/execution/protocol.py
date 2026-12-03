@@ -527,6 +527,39 @@ def _dtype(v):
     }.get(text, text)
 
 
+@functools.cache
+def _model_aliases():
+    """``{spelling: canonical}`` over every model name the adapter declarations group."""
+    from protrelay.tools import TOOLS, declaration
+
+    canonical = {}
+    for label in sorted(TOOLS):
+        for field in declaration(label).model:
+            if field.kind != "name":
+                continue
+            for group in field.equivalents:
+                for spelling in group:
+                    if canonical.setdefault(spelling, group[0]) != group[0]:
+                        raise ValueError(f"Model name {spelling!r} belongs to two alias groups")
+    return canonical
+
+
+def canonical_model(name, groups=()):
+    """The one spelling of a model name that every declared alias of it maps to.
+
+    ``groups`` are further alias groups, tried first; the first spelling of a group is its
+    canonical name. A name that no declaration groups, and anything that is not a string,
+    is returned as it is. Preflight, the worker's checks, ``check_binding`` and
+    ``settings_report`` all compare model names through this function.
+    """
+    if not isinstance(name, str):
+        return name
+    for group in groups:
+        if name in group:
+            return group[0]
+    return _model_aliases().get(name, name)
+
+
 def _model_inventory(binding, *, deployed=False):
     source = binding.get("source", {})
     paths = binding.get("assets", {})
@@ -599,6 +632,13 @@ def model_asset_fingerprint(binding: dict) -> str:
     return identity(_model_inventory(binding))
 
 
+def _same_model(key, left, right):
+    """Whether two stated model names (``key == "name"``) or revisions name one model."""
+    if key == "name":
+        return canonical_model(left) == canonical_model(right)
+    return left == right
+
+
 def check_binding(binding, protocol, *, deployed=False):
     if protocol.get("binding_state") == "unbound":
         raise ValueError("Cannot execute an unbound planning protocol")
@@ -606,9 +646,13 @@ def check_binding(binding, protocol, *, deployed=False):
     requested = protocol.get("model")
     if isinstance(requested, dict):
         for key, actual in (("name", "model_name"), ("source_sha", "revision")):
-            if key in requested and requested[key] != source.get(actual):
+            if key in requested and not _same_model(key, requested[key], source.get(actual)):
                 raise ValueError(f"Binding conflicts with protocol model {key}")
-    elif requested and source.get("model_name") and requested != source["model_name"]:
+    elif (
+        requested
+        and source.get("model_name")
+        and not _same_model("name", requested, source["model_name"])
+    ):
         raise ValueError("Binding conflicts with protocol model name")
     if {"model_assets", "asset_digests", "weight_sha256"} & protocol.keys():
         inventory = _model_inventory(binding, deployed=deployed)
@@ -650,7 +694,7 @@ def check_source_revision(tool, binding, served=None):
             f"{tool} binding native.source_sha {declared} differs from source.revision {bound}"
         )
     named, selected = source.get("model_name"), native.get("model_name")
-    if named is not None and selected is not None and named != selected:
+    if named is not None and selected is not None and not _same_model("name", named, selected):
         raise ValueError(
             f"{tool} binding native.model_name {selected!r} differs from source.model_name "
             f"{named!r}"
@@ -682,7 +726,7 @@ def check_invocation(inv, protocol, binding):
     model = protocol.get("model")
     if isinstance(model, str) and not binding.get("source", {}).get("model_name"):
         native = request.get("model", {})
-        if native.get("name") and model != native["name"]:
+        if native.get("name") and not _same_model("name", model, native["name"]):
             raise ValueError("Prepared native model differs from protocol")
 
 
