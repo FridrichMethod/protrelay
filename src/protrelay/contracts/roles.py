@@ -7,7 +7,8 @@ through ``protrelay.tools.declaration``. Declarations are data: they never chang
 
 Field paths address a member or unit specification. Segments are separated by ``.``.
 ``*`` selects every value of a mapping and ``name[]`` selects every element of the list
-under ``name``. A path without wildcards names exactly one value.
+under ``name``. A path without wildcards names exactly one value. Seen from a document
+whose root is a list, the first segment is a bare ``[]``.
 
 An ``OutputRole`` declares one emitted artifact role. Its ``role`` is the exact name or a
 template whose ``{draw}``, ``{group}``, ``{chain}``, ``{seed}`` and ``{index}`` fields stand
@@ -50,7 +51,7 @@ _DIMENSION_PATTERNS = {
 }
 _FIELD = re.compile(r"\{([a-z]+)\}")
 
-_SEGMENT = re.compile(r"(\*|[A-Za-z_][A-Za-z0-9_]*(\[\])?)")
+_SEGMENT = re.compile(r"(\*|\[\]|[A-Za-z_][A-Za-z0-9_]*(\[\])?)")
 
 
 def _segments(field: str) -> list[str]:
@@ -74,6 +75,10 @@ def _walk(
     if not parts:
         return visit(path, value)
     head, rest = parts[0], parts[1:]
+    if head == "[]":
+        if not isinstance(value, list):
+            return value
+        return [_walk(item, rest, (*path, i), visit) for i, item in enumerate(value)]
     if head == "*":
         if not isinstance(value, dict):
             return value
@@ -103,7 +108,8 @@ class FileSlot:
     absent, and ``inline`` whether the adapter also accepts the document itself in place
     of a file reference. ``parse`` names how the adapter reads a ``document`` file whatever its
     suffix: ``"json"`` (``json.load``) or ``"yaml"`` (``yaml.safe_load``); ``None`` leaves the
-    reader to the suffix (``.json`` is JSON, anything else YAML).
+    reader to the suffix (``.json`` is JSON, anything else YAML). ``lists`` marks a field at
+    which the adapter accepts one file or a list of files: each element is then a located file.
     """
 
     field: str
@@ -113,6 +119,7 @@ class FileSlot:
     optional: bool = False
     inline: bool = False
     parse: Literal["json", "yaml"] | None = None
+    lists: bool = False
 
     def __post_init__(self):
         wildcard = _is_wildcard(self.field)
@@ -138,6 +145,14 @@ class FileSlot:
         Absent keys and values of an unexpected container type are left untouched; the
         adapter reports those.
         """
+        if self.lists:
+
+            def visit_each(path, value, visit=visit):
+                if isinstance(value, list):
+                    return [visit((*path, i), item) for i, item in enumerate(value)]
+                return visit(path, value)
+
+            return _walk(spec, _segments(self.field), (), visit_each)
         return _walk(spec, _segments(self.field), (), visit)
 
     def locate(self, spec: Any) -> list[tuple[tuple, Any]]:
@@ -158,10 +173,13 @@ class FileSlot:
         ``field`` names a file inside that document. The result addresses the same file from
         the document's root.
         """
-        prefix = field + "."
-        if not self.field.startswith(prefix):
+        if self.field.startswith(field + "."):
+            rest = self.field[len(field) + 1 :]
+        elif self.field.startswith(field + "[]") and self.field[len(field) + 2 :][:1] in ("", "."):
+            # The document's root is a list: the slot continues the elements of ``field``.
+            rest = self.field[len(field) :]
+        else:
             return None
-        rest = self.field[len(prefix) :]
         return FileSlot(
             rest,
             self.kind,
@@ -170,6 +188,7 @@ class FileSlot:
             self.optional,
             self.inline,
             self.parse,
+            self.lists,
         )
 
 

@@ -291,7 +291,12 @@ DOCUMENTS = {
         yaml_text,
         lambda p: {"entities": [{"file": {"path": p, "include": []}}]},
     ),
-    "pxdesign": ("native", ".json", json.dumps, lambda p: [{"name": "t", "target": {"file": p}}]),
+    "pxdesign": (
+        "native",
+        ".json",
+        json.dumps,
+        lambda p: [{"name": "t", "condition": {"structure_file": p}}],
+    ),
     "rfd4": (
         "source_spec",
         ".json",

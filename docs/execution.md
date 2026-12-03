@@ -86,13 +86,24 @@ Direct calls to an adapter's `prepare` accept local filesystem paths.
 A settings document bound to a file names its files by its own bytes. A host that holds
 the file with its declared `sha256` reads it as the adapter does (`FileSlot.parse`: JSON for
 BindCraft2, PXDesign, RFD4 and BioEmu2, whatever the suffix, and YAML for BoltzGen), at most
-`protocol.MAX_DOCUMENT_BYTES` (32 MiB; an RFD4 contract takes about 2 KB per residue), and
-every file it names must equal the `path` of exactly one declared input: the files that the adapter's
-nested slots select (`native.targets[].target_path` of BindCraft2, for example) and every
-other string with the form of a path. A named file that no input declares, an ambiguous
-locator and an `$artifact` reference inside the file are refused with the field path and the
-document, because the adapter reads the file as it is. The task ID covers each named file
-through its declared input. The names are part of the document's bytes, so relocating a named
+`protocol.MAX_DOCUMENT_BYTES` (32 MiB; an RFD4 contract takes about 2 KB per residue). The
+authoritative set of files is what the adapter reads: the nested slots of its declaration,
+`native.targets[].target_path` of BindCraft2, `native.entities[].file.path` of BoltzGen (a
+file or a list of files), `native[].condition.structure_file` of PXDesign and
+`source_spec.*.input` of RFD4. Each value there must equal the `path` of exactly one declared
+input, or be a `{role, path, sha256}` mapping that the adapter verifies against the digest the
+document states (it names a declared input when its `path` equals one, and otherwise the
+document's own bytes carry the digest). A value that is none of these, a named file that no
+input declares, an ambiguous locator and an `$artifact` reference at such a field are
+refused with the field path and the document, because the adapter reads the file as it is.
+The task ID covers each named file through its declared input. Every other string of the
+document with the form of a file path, or equal to a declared input, is something no field of
+the adapter reads: it is never refused, appears in `paths_named_inside_bound_documents_not_covered`
+with the reason `named_not_read`, and preflight reports one `path_named_not_read` info
+diagnostic per document (a contract that carries the path of its source at another site, a
+`project_folder` the adapter overwrites, a note such as `see paper.txt`). A file that a named
+file itself names is not read: a BoltzGen `file.path` may be a specification of its own.
+The names are part of the document's bytes, so relocating a named
 file changes the document and with it the task ID; supply the document inline, with each file
 as an `$artifact` reference, for an identity that does not depend on where the files live.
 Registration, `task_identity`, preflight, the worker and the worker's preparation step read the
@@ -107,12 +118,14 @@ inspect for any reason.
 `protrelay.execution.protocol.input_evidence(shard, result=None)` reports the declared slots of a
 shard with their state (`bound`, `inline` or `unbound`), role and digest. The files a
 bound document names appear as rows of their own with the document's role under
-`document`. A validated shard reports `declared file slots bound to input digests`. A
+`document`; a file that an `{role, path, sha256}` mapping names without a declared input is
+a row in the state `verified_by_document` with the digest the document states. A validated shard reports `declared file slots bound to input digests`. A
 legacy shard always reports `no content-verification evidence`, because its identity does
 not require its slots to be bound. The report lists a document slot bound to a file whose
 named paths the host did not inspect under `paths_named_inside_bound_documents_not_covered`,
-with the `reason` for a validated shard; a legacy shard never inspects, so it lists every
-such slot.
+with the `reason` for a validated shard, and every string that no adapter field reads with the
+reason `named_not_read` and the text under `named`; a legacy shard never inspects, so it lists
+every such slot.
 
 The `policy` entry shows the source policy a validated worker recorded
 ([below](#source-policy-record)).

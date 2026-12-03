@@ -177,18 +177,22 @@ class _Declared:
 
 
 def _named_files(content, declared, nested, show, document):
-    """The ``(path, kind, role)`` of every declared file a settings document names.
+    """The files a settings document reads, and the strings it names that nothing reads.
 
-    The files are the values the adapter's nested file slots select and every other string of
-    the document that equals a declared input or has the form of a file path. The adapter reads
-    the document as it is, so an ``$artifact`` reference is no binding there, and a path that no
-    declared input carries leaves its content outside the task identity. ``show`` renders a
-    path inside the document for an error message.
+    Returns ``(named, unread)``. ``named`` lists ``(path, kind, role, digest)`` for every value
+    that the adapter's nested file slots select: a path string must equal a declared input
+    (``digest`` is None), an ``{role, path, sha256}`` mapping is verified by the adapter against
+    its own digest, which is ``digest``, and names ``role`` when its path is a declared input
+    (else ``role`` is None), and any other value is refused. ``unread``
+    lists ``(path, text)`` for every other string that has the form of a file path or equals a
+    declared input. The adapter does not read those fields, so they are evidence of what the
+    document says, never a refusal. ``show`` renders a path inside the document for an error
+    message.
     """
     found = {}
 
     def owner(path, value):
-        owners = declared.owners(value) if isinstance(value, str) else []
+        owners = declared.owners(value)
         if len(owners) > 1:
             raise ValueError(
                 f"Locator {value!r} named at {show(path)} is ambiguous across roles "
@@ -204,30 +208,52 @@ def _named_files(content, declared, nested, show, document):
 
     for slot in nested:
         for path, value in slot.locate(content):
-            found[path] = (slot.kind, owner(path, value))
+            if isinstance(value, str):
+                found[path] = (slot.kind, owner(path, value), None)
+            elif _is_artifact(value):
+                # The adapter verifies the file against the digest this document states.
+                named = owner(path, value["path"]) if declared.owners(value["path"]) else None
+                found[path] = (slot.kind, named, value["sha256"])
+            else:
+                raise ValueError(
+                    f"{show(path)} must be a file path string or a {{role, path, sha256}} "
+                    f"mapping inside the document file {document!r}, not {value!r}"
+                )
+
+    unread = []
 
     def sweep(value, path):
+        if path in found:
+            return
         if isinstance(value, list):
             for index, item in enumerate(value):
                 sweep(item, (*path, index))
         elif isinstance(value, dict):
             if _is_reference(value):
-                raise ValueError(
-                    f"{show(path)} is an $artifact reference inside the document file "
-                    f"{document!r}, which the adapter reads as it is; name the declared input "
-                    "by its locator"
-                )
+                unread.append((path, f"$artifact reference {value['$artifact']!r}"))
+                return
             for key, item in value.items():
                 sweep(item, (*path, key))
-        elif (
-            isinstance(value, str)
-            and path not in found
-            and (declared.owners(value) or _looks_like_path(value))
-        ):
-            found[path] = ("file", owner(path, value))
+        elif isinstance(value, str) and (declared.owners(value) or _looks_like_path(value)):
+            unread.append((path, value))
 
     sweep(content, ())
-    return [(path, kind, role) for path, (kind, role) in found.items()]
+    return [(path, *rest) for path, rest in found.items()], unread
+
+
+def _clip(text, limit=200):
+    """``text`` shortened for evidence."""
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def _is_artifact(value):
+    """Whether ``value`` is the ``{role, path, sha256}`` mapping that ``Artifact`` verifies."""
+    return (
+        isinstance(value, dict)
+        and value.keys() == {"role", "path", "sha256"}
+        and all(isinstance(v, str) for v in value.values())
+        and re.fullmatch("[a-f0-9]{64}", value["sha256"]) is not None
+    )
 
 
 def _read_document(path, digest=None, parse=None):
@@ -261,7 +287,8 @@ def _read_document(path, digest=None, parse=None):
 def _document_files(tool, slot, base, scope, role, path, digest, declared, *, strict=False):
     """The files the settings document ``path`` (slot value at ``base`` of ``scope``) names.
 
-    Returns ``(rows, reason)``: the ``(path, kind, role)`` triples, or no rows and the reason
+    Returns ``(rows, unread, reason)``: the ``(path, kind, role)`` triples and the strings that
+    no field reads (see ``_named_files``), or nothing and the reason
     this host did not read the document (see ``_read_document``). A strict call raises
     ``ValueError`` for any such reason. A call that is not strict leaves a document that this
     host cannot hold (``absent``, ``digest_differs``) to the host that runs the job, and
@@ -276,14 +303,12 @@ def _document_files(tool, slot, base, scope, role, path, digest, declared, *, st
             + (f" ({detail})" if detail else "")
         )
     if reason:
-        return [], reason
+        return [], [], reason
     nested = [s for found in _slots(tool) if (s := found.within(slot.field)) is not None]
-    return (
-        _named_files(
-            content, declared, nested, lambda sub: f"{scope} {_render((*base, *sub))}", str(path)
-        ),
-        "",
+    named, unread = _named_files(
+        content, declared, nested, lambda sub: f"{scope} {_render((*base, *sub))}", str(path)
     )
+    return named, unread, ""
 
 
 def _bind_spec(tool, spec, table, scope, evidence, files=None):
@@ -333,7 +358,7 @@ def _bind_spec(tool, spec, table, scope, evidence, files=None):
             }
             evidence.append(row)
             if slot.kind == "document" and files is not None:
-                named, reason = _document_files(
+                named, unread, reason = _document_files(
                     tool,
                     slot,
                     path,
@@ -346,18 +371,23 @@ def _bind_spec(tool, spec, table, scope, evidence, files=None):
                 row["inspection"] = "declared_only" if reason else "inspected"
                 if reason:
                     row["reason"] = reason
-                for sub, kind, owner in named:
+                for sub, kind, owner, stated in named:
                     evidence.append(
                         {
                             "scope": scope,
                             "field": _render((*path, *sub)),
                             "kind": kind,
-                            "state": "bound",
-                            "role": owner,
-                            "sha256": roles[owner],
+                            **(
+                                {"state": "bound", "role": owner, "sha256": roles[owner]}
+                                if owner
+                                else {"state": "verified_by_document", "sha256": stated}
+                            ),
                             "document": role,
                         }
                     )
+                row["named_not_read"] = [
+                    {"field": _render((*path, *sub)), "named": _clip(text)} for sub, text in unread
+                ]
             return {"$artifact": role}
 
         spec = slot.rewrite(spec, bind)
@@ -519,18 +549,30 @@ def input_evidence(shard, result=None):
                             {**row, "state": "bound", "role": role, "sha256": roles[role]}
                         )
         label = NO_EVIDENCE
-    # The digest of a bound document covers its bytes, not the files those bytes name.
-    uncovered = [
-        {
-            "scope": row["scope"],
-            "field": row["field"],
-            **({"reason": row["reason"]} if "reason" in row else {}),
-        }
-        for row in evidence
-        if row["kind"] == "document"
-        and row["state"] == "bound"
-        and row.get("inspection") != "inspected"
-    ]
+    # The digest of a bound document covers its bytes, not the files those bytes name: a host
+    # that did not inspect it lists it, and every path-like string that no adapter field reads
+    # is listed with the reason ``named_not_read``.
+    uncovered = []
+    for row in evidence:
+        if row["kind"] != "document" or row["state"] != "bound":
+            continue
+        if row.get("inspection") != "inspected":
+            uncovered.append(
+                {
+                    "scope": row["scope"],
+                    "field": row["field"],
+                    **({"reason": row["reason"]} if "reason" in row else {}),
+                }
+            )
+        uncovered += [
+            {
+                "scope": row["scope"],
+                "field": named["field"],
+                "reason": "named_not_read",
+                "named": named["named"],
+            }
+            for named in row.get("named_not_read", [])
+        ]
     return {
         "mode": mode,
         "content_verification": label,

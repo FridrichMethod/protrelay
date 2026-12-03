@@ -29,7 +29,7 @@ def shard_of(tool, spec, inputs):
         "tool": tool,
         "shard_id": "inspect",
         "members": [{"member_id": "m", "spec": spec}],
-        "protocol": {"dtype": "fp32"},
+        "protocol": {"dtype": "bf16"},
         "inputs": inputs,
         "timeout": 1,
         "requirements": {"size": 1, "stageable_sites": ["local"]},
@@ -178,3 +178,218 @@ def test_a_document_the_host_cannot_read_is_still_declared_only(bindcraft):
     found = outcomes(document, root)
     assert found["identity"] is None and found["register"] is None and found["preflight"] is None
     assert "absent" in found["worker"]
+
+
+# -- What a document names but no adapter field reads ------------------------------------------
+
+
+def listed(document):
+    return input_evidence(document)["paths_named_inside_bound_documents_not_covered"]
+
+
+def test_a_string_no_field_reads_is_listed_not_refused(bindcraft):
+    root, target, _, write, shard = bindcraft
+    path = write(
+        {
+            "max_trajectories": 1,
+            "project_folder": "/scratch/bc2/out",
+            "note": "see paper.txt",
+            "targets": [{"target_path": str(target)}],
+        },
+        "info.json",
+    )
+    document = shard(path)
+    agree(outcomes(document, root), accepted=True)
+    assert listed(document) == [
+        {
+            "scope": "members[0]",
+            "field": "native.project_folder",
+            "reason": "named_not_read",
+            "named": "/scratch/bc2/out",
+        },
+        {
+            "scope": "members[0]",
+            "field": "native.note",
+            "reason": "named_not_read",
+            "named": "see paper.txt",
+        },
+    ]
+    (note,) = [d for d in preflight(document) if d.code == "path_named_not_read"]
+    assert (note.severity, note.subject) == ("info", "members[0] native")
+    assert "native.project_folder" in note.message and "'native'" in note.message
+    # The file the adapter does read is bound, and its content still decides the identity.
+    before = task_identity(document)
+    target.write_text(ATOM.replace("GLY", "ALA"))
+    assert task_identity(shard(path)) != before
+
+
+def test_a_declared_file_named_where_nothing_reads_it_is_listed(bindcraft):
+    root, target, _, write, shard = bindcraft
+    path = write(
+        {"targets": [{"target_path": str(target)}], "reference": str(target)}, "twice.json"
+    )
+    document = shard(path)
+    agree(outcomes(document, root), accepted=True)
+    assert [row["field"] for row in listed(document)] == ["native.reference"]
+
+
+def test_an_artifact_mapping_at_a_read_field_is_bound_or_verified_by_the_document(bindcraft):
+    root, target, _, write, shard = bindcraft
+    entry = {"role": "t", "path": str(target), "sha256": file_digest(target)}
+    path = write({"targets": [{"target_path": entry}]}, "artifact.json")
+    declared_target = shard(path)
+    agree(outcomes(declared_target, root), accepted=True)
+    rows = [r for r in input_evidence(declared_target)["slots"] if r.get("document") == "native"]
+    assert [(r["field"], r["state"], r["role"]) for r in rows] == [
+        ("native.targets[0].target_path", "bound", "target")
+    ]
+    # Undeclared, the adapter still verifies the file against the digest in the document, so
+    # the bytes the document states are the bytes that run; the evidence says so.
+    undeclared = shard(path, bound=False)
+    agree(outcomes(undeclared, root), accepted=True)
+    (row,) = [r for r in input_evidence(undeclared)["slots"] if r.get("document") == "native"]
+    assert (row["state"], row["sha256"]) == ("verified_by_document", entry["sha256"])
+    assert "role" not in row
+    # A mapping that is no Artifact is refused where it is written.
+    bad = write({"targets": [{"target_path": {"path": str(target)}}]}, "bad.json")
+    found = outcomes(shard(bad), root)
+    agree(found, accepted=False)
+    assert all(
+        "must be a file path string or a {role, path, sha256} mapping" in t for t in found.values()
+    ), found
+
+
+@pytest.mark.parametrize("value", [None, 3, ["a.pdb", "b.pdb"], {"x": "a.pdb"}])
+def test_a_value_that_is_no_path_at_a_read_field_is_refused_where_it_is_written(bindcraft, value):
+    root, _, _, write, shard = bindcraft
+    path = write({"targets": [{"target_path": value}]}, "odd.json")
+    found = outcomes(shard(path, bound=False), root)
+    agree(found, accepted=False)
+    assert all(
+        "targets[0].target_path" in t and "must be a file path string" in t for t in found.values()
+    ), found
+
+
+def test_a_file_a_read_field_names_is_refused_whatever_its_suffix(bindcraft):
+    root, _, _, write, shard = bindcraft
+    path = write({"targets": [{"target_path": "/data/ref.gro"}]}, "gro.json")
+    found = outcomes(shard(path, bound=False), root)
+    agree(found, accepted=False)
+    assert all("/data/ref.gro" in t and "targets[0].target_path" in t for t in found.values())
+
+
+def test_boltzgen_reads_a_file_or_a_list_of_files_from_each_entity(tmp_path):
+    import yaml
+
+    first, second = tmp_path / "a.cif", tmp_path / "b.cif"
+    for path, text in ((first, "data_a\n#\n"), (second, "data_b\n#\n")):
+        path.write_text(text)
+
+    def shard(path, inputs):
+        spec = {"native": {"$artifact": "doc"}, "runtime": {}, "seed": 1, "member_id": "m"}
+        return shard_of("boltzgen", spec, [declared("doc", path), *inputs])
+
+    def document(name, file_path):
+        path = tmp_path / name
+        path.write_text(
+            yaml.safe_dump(
+                {
+                    "note": "see paper.txt",
+                    "entities": [
+                        {"protein": {"id": "A", "sequence": "AGT"}},
+                        {"file": {"path": file_path, "include": []}},
+                    ],
+                }
+            )
+        )
+        return path
+
+    one = shard(document("one.yaml", str(first)), [declared("a", first)])
+    agree(outcomes(one, tmp_path), accepted=True)
+    both = shard(
+        document("two.yaml", [str(first), str(second)]),
+        [declared("a", first), declared("b", second)],
+    )
+    agree(outcomes(both, tmp_path), accepted=True)
+    rows = [r for r in input_evidence(both)["slots"] if r.get("document") == "doc"]
+    assert [(r["field"], r["role"]) for r in rows] == [
+        ("native.entities[1].file.path[0]", "a"),
+        ("native.entities[1].file.path[1]", "b"),
+    ]
+    second.write_text("data_b\n# changed\n")
+    changed = shard(
+        document("two.yaml", [str(first), str(second)]),
+        [declared("a", first), declared("b", second)],
+    )
+    assert task_identity(changed) != task_identity(both)
+    # An element no input declares is refused at its own index.
+    partial = shard(document("two.yaml", [str(first), str(second)]), [declared("a", first)])
+    found = outcomes(partial, tmp_path)
+    agree(found, accepted=False)
+    assert all("entities[1].file.path[1]" in t for t in found.values()), found
+    assert [r["field"] for r in listed(both)] == ["native.note"]
+
+
+def test_pxdesign_reads_the_structure_file_of_each_task(tmp_path):
+    target = tmp_path / "t.cif"
+    target.write_text("data_t\n#\n")
+    native = tmp_path / "native"
+    native.write_text(
+        json.dumps(
+            [
+                {"name": "t", "condition": {"structure_file": str(target)}, "hotspot": "A1"},
+                {"name": "u", "condition": {"structure_file": str(target)}},
+            ]
+        )
+    )
+    spec = {"native": {"$artifact": "doc"}, "seed": 1, "member_id": "m", "binder_length": 5}
+    document = shard_of("pxdesign", spec, [declared("doc", native), declared("t", target)])
+    agree(outcomes(document, tmp_path), accepted=True)
+    rows = [r for r in input_evidence(document)["slots"] if r.get("document") == "doc"]
+    assert [r["field"] for r in rows] == [
+        "native[0].condition.structure_file",
+        "native[1].condition.structure_file",
+    ]
+    undeclared = shard_of("pxdesign", spec, [declared("doc", native)])
+    found = outcomes(undeclared, tmp_path)
+    agree(found, accepted=False)
+    assert all("native[0].condition.structure_file" in t for t in found.values()), found
+
+
+def test_an_rfd4_contract_may_name_the_source_at_another_site(tmp_path):
+    source = tmp_path / "source.cif"
+    source.write_text("data_s\n#\n")
+    spec_file = tmp_path / "spec.json"
+    spec_file.write_text(json.dumps({"ex": {"input": str(source), "contig": "A1-2"}}))
+    contract = tmp_path / "contract.json"
+    contract.write_text(
+        json.dumps(
+            {
+                "source_inventory": {
+                    "source": {"path": "/siteA/original/source.cif", "sha256": "0" * 64}
+                },
+                "params": {"required_ccds": []},
+            }
+        )
+    )
+    spec = {
+        "source_spec": {"$artifact": "spec"},
+        "contract": {"$artifact": "contract"},
+        "member_id": "m",
+        "seed": 1,
+    }
+    document = shard_of(
+        "rfd4",
+        spec,
+        [declared("spec", spec_file), declared("contract", contract), declared("source", source)],
+    )
+    agree(outcomes(document, tmp_path), accepted=True)
+    assert listed(document) == [
+        {
+            "scope": "members[0]",
+            "field": "contract.source_inventory.source.path",
+            "reason": "named_not_read",
+            "named": "/siteA/original/source.cif",
+        }
+    ]
+

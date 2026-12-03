@@ -128,6 +128,19 @@ def _inputs(shard, add):
                 f"The files named inside document {row['role']!r} are declared only: this host "
                 f"did not inspect it ({row['reason']}); the host that runs the job reads it",
             )
+    for row in evidence:
+        named = row.get("named_not_read")
+        if named:
+            fields = [n["field"] for n in named]
+            shown = ", ".join(fields[:5]) + (", ..." if len(fields) > 5 else "")
+            add(
+                "path_named_not_read",
+                INFO,
+                f"{row['scope']} {row['field']}",
+                f"Document {row['role']!r} names {len(fields)} path-like string(s) that no "
+                f"field of the adapter reads ({shown}); the files they name, if any, are "
+                "outside the task identity",
+            )
     paths = {item["role"]: str(item["path"]) for item in shard.get("inputs", [])}
     bound = (
         [("unit_spec", unit)]

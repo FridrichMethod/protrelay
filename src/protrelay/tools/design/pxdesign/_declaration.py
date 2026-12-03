@@ -12,7 +12,18 @@ from protrelay.tools._precision import DTYPES
 
 DECLARATION = Declaration(
     "pxdesign",
-    inputs=(FileSlot("native", "document", (".json",), inline=True, parse="json"),),
+    # The native specification is a list of tasks; a task names its target structure at
+    # condition.structure_file.
+    inputs=(
+        FileSlot("native", "document", (".json",), inline=True, parse="json"),
+        FileSlot(
+            "native[].condition.structure_file",
+            "structure",
+            (".cif", ".pdb", ".gz"),
+            "many",
+            optional=True,
+        ),
+    ),
     model=(ModelField(applied=("resident.request.model.name",), fixed="pxdesign_v0.1.0"),),
     settings=(
         SettingField(

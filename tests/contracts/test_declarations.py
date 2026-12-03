@@ -81,8 +81,28 @@ EXPECTED = {
         ("native", "document", (".json",), "one", False, True),
         ("native.targets[].target_path", "structure", (".pdb", ".cif"), "many", True, False),
     ),
-    "boltzgen": (("native", "document", (".yaml", ".yml", ".json"), "one", False, True),),
-    "pxdesign": (("native", "document", (".json",), "one", False, True),),
+    "boltzgen": (
+        ("native", "document", (".yaml", ".yml", ".json"), "one", False, True),
+        (
+            "native.entities[].file.path",
+            "structure",
+            (".cif", ".mmcif", ".pdb", ".yaml", ".yml"),
+            "many",
+            True,
+            False,
+        ),
+    ),
+    "pxdesign": (
+        ("native", "document", (".json",), "one", False, True),
+        (
+            "native[].condition.structure_file",
+            "structure",
+            (".cif", ".pdb", ".gz"),
+            "many",
+            True,
+            False,
+        ),
+    ),
     "ligandmpnn": (("backbone", "structure", (".pdb", ".cif", ".mmcif"), "one", False, False),),
     "colabfold": (("chains[].a3m", "alignment", (".a3m",), "many", True, False),),
     "esmfold2": (

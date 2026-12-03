@@ -31,11 +31,12 @@ what `collect` emits.
 
 | Descriptor | Meaning |
 | --- | --- |
-| `FileSlot(field, kind, formats, cardinality, optional, inline, parse)` | One scientific file read from the specification. `kind` is `structure`, `alignment`, `template` or `document`. `formats` lists accepted suffixes (empty when the adapter does not constrain them). `cardinality` is `many` exactly when `field` has a wildcard. `inline` marks documents that the adapter also accepts as a mapping in place of a file. `parse` is `json` or `yaml` for a document file that the adapter reads with that parser whatever its suffix (`None` leaves the choice to the suffix). |
+| `FileSlot(field, kind, formats, cardinality, optional, inline, parse, lists)` | One scientific file read from the specification. `kind` is `structure`, `alignment`, `template` or `document`. `formats` lists accepted suffixes (empty when the adapter does not constrain them). `cardinality` is `many` exactly when `field` has a wildcard. `inline` marks documents that the adapter also accepts as a mapping in place of a file. `parse` is `json` or `yaml` for a document file that the adapter reads with that parser whatever its suffix (`None` leaves the choice to the suffix). `lists` marks a field at which the adapter takes one file or a list of files. |
 | `Declaration(adapter, inputs, model, settings, observed, outputs, capabilities, misplaced)` | The slots, the model and settings descriptors below, observed fields, capability rules, the `OutputRole` entries of the emitted artifact roles and the `Misplaced(field, expected, reason)` entries for fields that sibling adapters read and this one ignores (Boltz `templates` and `constraint`, Protenix `boltz_templates` and `constraints`, OpenDDE `constraints`). The containers may be empty. `output(name)` returns the declared output that emits a role name with its dimension values; `select(kind, mode)` filters the outputs; `resolve_alias(name, format, direction)` resolves a historical name. |
 
 `field` is a path into a member specification or `unit_spec`. Segments are joined by `.`;
-`*` selects every value of a mapping and `name[]` every element of a list. For example
+`*` selects every value of a mapping and `name[]` every element of a list (a bare `[]` is
+the first segment of a path seen from a document whose root is a list). For example
 `msa.*.unpaired` is the unpaired alignment of each protein instance and
 `chains[].a3m` is the alignment of each ColabFold chain. `FileSlot.locate(spec)` returns
 the selected `(path, value)` pairs and `FileSlot.rewrite(spec, visit)` returns a copy with
@@ -45,15 +46,18 @@ Slots cover files the adapter reads from the specification. Site assets (checkpo
 weights, vendor sources, caches) belong to the binding and are not slots. A slot whose path
 continues a document slot, such as `native.targets[].target_path` under `native`, names a
 file inside that document: `FileSlot.within(field)` returns it as seen from the document's
-root. The files named inside an inline document, and inside a document file the host holds
-with its declared digest, must be `$artifact` references or declared input locators in
-validated mode (see [execution](execution.md#validated-execution-mode)).
+root. The files that those slots select inside an inline document, and inside a document
+file the host holds with its declared digest, must be `$artifact` references or declared input
+locators in validated mode. Any other string with the form of a path is refused in an inline
+document and only listed for a document file, which the adapter reads as it is (see
+[execution](execution.md#validated-execution-mode)).
 
 | Package | Declared slots |
 | --- | --- |
 | RFD4 | `annotated_cif`, `source_spec`, `contract`, `source_spec.*.input`, each also under `members[]` |
 | BindCraft2 | `native`, `native.targets[].target_path` |
-| BoltzGen, PXDesign | `native` |
+| BoltzGen | `native`, `native.entities[].file.path` |
+| PXDesign | `native`, `native[].condition.structure_file` |
 | LigandMPNN | `backbone` (`.pdb`, `.cif` or `.mmcif`) |
 | ColabFold | `chains[].a3m` |
 | BioEmu2 | `msa.*`, `chemistry_contract`, `reference_structure` |

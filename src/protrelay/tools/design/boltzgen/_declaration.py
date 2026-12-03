@@ -27,7 +27,20 @@ _RECEIPT = "placeholder.json/1"
 
 DECLARATION = Declaration(
     "boltzgen",
-    inputs=(FileSlot("native", "document", (".yaml", ".yml", ".json"), inline=True, parse="yaml"),),
+    # The design specification names its structures at entities[].file.path, one file or a
+    # list of files, resolved against the staged copy of the document. A named file may itself
+    # be a specification; the files that one names are not read.
+    inputs=(
+        FileSlot("native", "document", (".yaml", ".yml", ".json"), inline=True, parse="yaml"),
+        FileSlot(
+            "native.entities[].file.path",
+            "structure",
+            (".cif", ".mmcif", ".pdb", ".yaml", ".yml"),
+            "many",
+            optional=True,
+            lists=True,
+        ),
+    ),
     model=(
         ModelField(
             "revision",

@@ -339,7 +339,7 @@ def design(tool, spec, inputs=()):
 
 NESTED = {
     "boltzgen": lambda p: {"native": {"entities": [{"file": {"path": p, "include": []}}]}},
-    "pxdesign": lambda p: {"native": [{"name": "t", "target": {"file": p}}]},
+    "pxdesign": lambda p: {"native": [{"name": "t", "condition": {"structure_file": p}}]},
     "bindcraft2": lambda p: {"native": {"targets": [{"target_path": p}]}},
     "rfd4": lambda p: {"source_spec": {"x": {"input": p, "contig": "A1-2"}}},
 }
@@ -365,9 +365,27 @@ def test_a_home_relative_string_is_a_path_whatever_its_suffix(tool, locator):
         task_identity(design(tool, NESTED[tool](locator)))
 
 
+# A field that no adapter reads: there a string is a path only by its form.
+UNREAD = {
+    "boltzgen": lambda p: {"native": {"entities": [{"protein": {"id": "A"}}], "note": p}},
+    "pxdesign": lambda p: {"native": [{"name": p}]},
+}
+
+
 @pytest.mark.parametrize("tool", INLINE)
 def test_a_tilde_that_does_not_lead_is_not_a_path(tool):
-    assert task_identity(design(tool, NESTED[tool]("target~2")))
+    assert task_identity(design(tool, UNREAD[tool]("target~2")))
+
+
+@pytest.mark.parametrize("tool", INLINE)
+def test_a_bare_name_at_a_read_field_is_a_file_whatever_its_form(tool):
+    # The adapter opens the file the field names, so a name with no suffix is still a file.
+    read = {
+        "boltzgen": lambda p: {"native": {"entities": [{"file": {"path": p}}]}},
+        "pxdesign": lambda p: {"native": [{"condition": {"structure_file": p}}]},
+    }
+    with pytest.raises(ValueError, match="Unbound scientific file input"):
+        task_identity(design(tool, read[tool]("target~2")))
 
 
 UNDECLARED_NAMES = (
