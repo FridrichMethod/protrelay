@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "binding_entry": "python",
+  "entrypoint": "python",
   "binding_kinds": [
     "executable",
     "venv",

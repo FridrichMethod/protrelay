@@ -25,6 +25,7 @@ FROZEN_VENDOR_HASHES = {
     "model/modules/utils.py": "4e495117a75f93a2d79b43e53a0192ae5d85946341201bd02fd2216e5d326bfc",
     "model/models/boltz.py": "349dd853fcf06d5816a44ec1b9f86c8f96f471d33a050d4ece1908dd7e2c0109",
     "data/parse/schema.py": "d5ed97ccdbe0bf4125ec1c778e934be0882dbec22f0cf9f6ff5afde8ab5a75fb",
+    "data/parse/yaml.py": "8b6ef686cff334b7661c177bacf245d632a1db73e02460211021c5421f0e6317",
     "data/tokenize/tokenizer.py": "1de1517cb927e7f4b10c4199dd25f90b948d0a136db0c16b01f9b000d16fa9b6",
     "model/modules/masker.py": "d5d151cc49ec99820a170860825fb3a86fa22062f1120aa575e43a12fad0fb58",
     "model/modules/trunk.py": "873f8e7515041f31c1700dcee67e19255908706ddb465f7abf54a7dedb0f0257",
@@ -236,3 +237,74 @@ def test_registered_hashes_match_a_real_checkout():
         for name in boltzgen_controls.vendor_hashes(REGISTERED_SHA)
     }
     assert observed == FROZEN_VENDOR_HASHES
+
+
+def test_prepare_refuses_duplicate_nested_keys_before_normalizing(tmp_path):
+    path = tmp_path / "native.yml"
+    path.write_text("entities: [{protein: {id: A, id: B, sequence: GG}}]\n")
+    spec = {**_spec(tmp_path), "native": str(path)}
+    with pytest.raises(ValueError, match=r"duplicate key 'id'"):
+        boltzgen.prepare(spec, tmp_path / "w")
+    assert not (tmp_path / "w").exists()
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_prepare_checks_every_possible_include(tmp_path, listed):
+    import yaml
+
+    spec_dir = tmp_path / "specs"
+    spec_dir.mkdir()
+    good = spec_dir / "good.yaml"
+    good.write_text("path: a.cif\n")
+    bad = spec_dir / ("bad.txt" if listed else "bad.yaml")
+    bad.write_text("path: a.cif\ninclude: [{chain: {id: A, id: R}}]\n")
+    paths = [good.name, bad.name] if listed else bad.name
+    root = spec_dir / "root.yaml"
+    root.write_text(yaml.safe_dump({"entities": [{"file": {"path": paths}}]}))
+    spec = {**_spec(tmp_path), "native": str(root)}
+    with pytest.raises(ValueError, match="duplicate key 'id'") as error:
+        boltzgen.prepare(spec, tmp_path / "work")
+    assert bad.name in str(error.value)
+    assert not (tmp_path / "work").exists()
+
+
+def test_merge_overrides_file_locations_and_chain_references_reach_native_input(tmp_path):
+    import yaml
+
+    directory = tmp_path / "input"
+    directory.mkdir()
+    included = directory / "scaffold.yaml"
+    included.write_text(
+        "base: &base {id: R}\npath: model.cif\n"
+        "include: [{chain: {<<: *base, id: S}}]\n"
+    )
+    root = directory / "root.yaml"
+    root.write_text(
+        "entities:\n"
+        "  - protein: &chain {id: R, sequence: GG}\n"
+        "  - protein: {<<: *chain, id: S}\n"
+        "  - file: {path: scaffold.yaml}\n"
+        "constraints:\n"
+        "  - bond: {atom1: [R, 1, N], atom2: [S, 2, C]}\n"
+        "leaving_atoms: [{atom: [S, 2, O]}]\n"
+    )
+    spec = {**_spec(tmp_path), "native": str(root)}
+    invocation = boltzgen.prepare(spec, tmp_path / "work")
+    argv = invocation.argv
+    emitted = yaml.safe_load(Path(argv[argv.index("run") + 1]).read_text())
+    expected = yaml.safe_load(root.read_text())
+    expected["entities"][-1]["file"]["path"] = str(included)
+    assert emitted == expected
+
+
+def test_distinct_quoted_merge_key_and_yaml_merge_have_separate_meanings(tmp_path):
+    import yaml
+
+    path = tmp_path / "root.yaml"
+    document = (
+        "defaults: &defaults {id: Q, sequence: GG}\n"
+        "entities: [{protein: {<<: *defaults, '<<': literal, id: R}}]\n"
+    )
+    path.write_text(document)
+    invocation = boltzgen.prepare({**_spec(tmp_path), "native": path}, tmp_path / "work")
+    assert yaml.safe_load((Path(invocation.cwd) / "input.yaml").read_text()) == yaml.safe_load(document)
