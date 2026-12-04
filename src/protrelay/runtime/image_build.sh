@@ -118,7 +118,9 @@ if [[ -n $PR_RESOLUTION_DIR ]]; then
 else
     pr_resolution=$PR_RESOLUTION
 fi
-pr_build_exec uv venv /build/venv --python '>=3.11'
+# One Python minor version: given a range, uv takes the newest interpreter it can download,
+# which can be newer than the wheels of ProtRelay's dependencies.
+pr_build_exec uv venv /build/venv --python 3.12
 pr_build_exec uv pip install --python /build/venv/bin/python "/build/${PR_WHEEL##*/}"
 
 # 3. The tool's source at its registered revision.

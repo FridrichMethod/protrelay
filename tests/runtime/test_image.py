@@ -312,7 +312,9 @@ def _steps(build: Build) -> list[tuple[str, object]]:
 
     return [
         ("build", lambda c: c == ["apptainer", "build", "--sandbox", sandbox, str(build.base)]),
-        ("venv", in_sandbox(["uv", "venv", "/build/venv"])),
+        # One Python minor version: a range would take the newest interpreter uv offers.
+        ("venv", lambda c: (s := _exec(c)) is not None and s[1] == sandbox
+         and s[2] == ["uv", "venv", "/build/venv", "--python", "3.12"]),
         ("wheel", in_sandbox(["uv", "pip", "install", "--python", "/build/venv/bin/python",
                               f"/build/{WHEEL_NAME}"])),
         ("clone", in_sandbox(["git", "clone", "--", REVISION.source_url, f"{TOOL}/src"])),

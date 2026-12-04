@@ -190,7 +190,8 @@ delete. The script:
    `/tmp` of the sandbox;
 2. creates a build environment outside the image: `WORK/build` is bound at `/build`,
    receives copies of the wheel, a local resolution and the prebuild file, and holds
-   `/build/venv` with the wheel installed by `uv`;
+   `/build/venv`, a Python 3.12 environment that `uv` creates and installs the wheel
+   into (one minor version, so that the wheels of ProtRelay's dependencies exist for it);
 3. clones the revision's `source.url` into `/opt/protrelay/<dir>/src`, checks out its
    `source.sha` and adds the checkout to the system Git `safe.directory`;
 4. installs the tool with `/build/venv/bin/protrelay install LABEL ... --source
