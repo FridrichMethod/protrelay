@@ -306,8 +306,8 @@ def test_freeze_writes_a_resolution_that_validates(freeze, setup):
     assert len(setup.calls()) == len(cases)
 
     # A label must be a key of BACKENDS.
-    with pytest.raises(ValueError, match="'ligandmpnn' is not a key of provision.BACKENDS"):
-        freeze.main(["ligandmpnn", *setup.argv(setup.root / "cuda12")[1:]])
+    with pytest.raises(ValueError, match="'colabfold' is not a key of provision.BACKENDS"):
+        freeze.main(["colabfold", *setup.argv(setup.root / "cuda12")[1:]])
 
 
 @pytest.mark.parametrize(

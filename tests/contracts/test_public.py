@@ -1035,7 +1035,7 @@ URL = "https://example.invalid/r/resolution.json"
             for malformed in ("ABC", "A" * 64, "0" * 63)
         ),
         (
-            "boltzgen",
+            "colabfold",
             [
                 "--resolution",
                 "{resolution}",
@@ -1044,7 +1044,7 @@ URL = "https://example.invalid/r/resolution.json"
                 "--destination",
                 "{destination}",
             ],
-            "Use the upstream installation recipe for boltzgen",
+            "Use the upstream installation recipe for colabfold",
         ),
     ],
 )
