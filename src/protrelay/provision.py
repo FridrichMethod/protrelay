@@ -63,6 +63,7 @@ BACKENDS = {
     "esmfold2-full": Backend("esmfold2", "esm"),
     "boltz": Backend("boltz", "boltz"),
     "protenix": Backend("protenix", "protenix", "setup.py"),
+    "opendde": Backend("opendde", "opendde"),
     "bioemu2": Backend("bioemu2", "bioemu2"),
     "esm3dg": Backend("absolute-stability", "model_utils"),
     "saprotdg": Backend("absolute-stability", "model_utils"),

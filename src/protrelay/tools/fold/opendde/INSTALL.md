@@ -22,7 +22,11 @@ compiler and `ninja` in the environment. Provision those objects in the environm
 `TRITON_CACHE_DIR` and `LIFERNEL_TUNE_CACHE` on job-local or per-user storage. Other devices use
 cuEquivariance.
 
-The environment needs Python 3.12 to 3.14 and a host NVIDIA driver that supports CUDA 13. Declare
+The environment needs Python 3.12 to 3.14 and a host NVIDIA driver that supports CUDA 13. On a
+host whose driver supports CUDA 12 only, install the checkout without the `gpu` extra, with a
+CUDA 12 build of PyTorch and the `cu12` cuEquivariance packages, as the `cuda12` resolution in
+`examples/resolutions/opendde` does: `opendde-kernel` requires CUDA 13 packages, so OpenDDE-Kernel
+is absent there and cuEquivariance serves compute capability 8.0 and above. Declare
 `runtime.model_name` to choose the weights: `opendde_v2` (the default when the name is omitted)
 takes `opendde_v2.pt` (general purpose) or `opendde_v2_co.pt` (design optimized), and `opendde_v1`
 takes `opendde.pt` and runs the v1 weights under the v2 code. The `opendde_v2` weights are under
