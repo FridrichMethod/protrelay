@@ -58,6 +58,7 @@ BACKENDS = {
     "bindcraft2": Backend("bindcraft2", "bindcraft"),
     "boltzgen": Backend("boltzgen", "boltzgen"),
     "pxdesign": Backend("pxdesign", "pxdesign", "setup.py"),
+    "ligandmpnn": Backend("ligandmpnn", None, None),
     "esmfold2-fast": Backend("esmfold2", "esm"),
     "esmfold2-full": Backend("esmfold2", "esm"),
     "boltz": Backend("boltz", "boltz"),
