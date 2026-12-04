@@ -182,8 +182,8 @@ base image, wheel, store, work directory and prebuild file are paths on the host
 runs the script; the work directory must not contain `,` or `:`. Run the script inside
 one allocation that reaches the network. Every write goes under the work directory until
 the image and its receipt are copied into the store; the work directory must hold no
-`sandbox` or `build` from an earlier run, and the script leaves them for the operator to
-delete. The script:
+`sandbox`, `build` or `gate` from an earlier run, and the script leaves them for the
+operator to delete. The script:
 
 1. verifies the base image against its sha256 and expands it with `apptainer build
    --sandbox` into `WORK/sandbox`, then records the paths under `/root`, `/home` and
@@ -229,12 +229,19 @@ anything is packed:
 - after the install and the prebuild file, and again after the receipt, `/root`, `/home`
   and `/tmp` of the sandbox hold no path that was absent after step 1; the message names
   the paths;
-- the image environment (`apptainer exec --cleanenv`) sets no `PYTHONPATH`, `PYTHONHOME`
-  or `CONDA_*` and no `LD_LIBRARY_PATH` entry under `/opt/protrelay`;
+- the image environment sets no `PYTHONPATH`, `PYTHONHOME` or `CONDA_*` and no
+  `LD_LIBRARY_PATH` entry under `/opt/protrelay`;
 - `git status --porcelain --untracked-files=no` of the checkout is empty;
 - with the sandbox read-only, the prefix python imports the backend's module (skipped for
   a backend without one);
 - no file under `/opt/protrelay/<dir>` names the work directory.
+
+The gates that run a command in the sandbox (the environment, the checkout's status and the
+import) run it as the launcher runs a tool: `apptainer exec --containall --cleanenv --home
+WORK/gate/home:/cache/home --env XDG_CACHE_HOME=/cache/home/.cache`. No host directory is
+mounted, not even one that the site's Apptainer configuration binds into every container,
+and a tool that writes a cache under its home when it is imported writes it under
+`WORK/gate`.
 
 ### Receipt
 

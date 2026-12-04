@@ -9,6 +9,7 @@
 #   PR_WORK/sandbox         the writable sandbox expanded from the base image
 #   PR_WORK/build           bound at /build: the build environment, its home, caches and
 #                           temporary files, the resolution, the wheel and the prebuild file
+#   PR_WORK/gate/home       the home of the read-only gates, at /cache/home
 #   PR_WORK/<dir>.sif       the packed image
 #
 # Steps: 1 verify and expand the base image; 2 create the build environment in /build;
@@ -31,6 +32,7 @@ pr_digest() {
 
 pr_sandbox=$PR_WORK/sandbox
 pr_build=$PR_WORK/build
+pr_gate=$PR_WORK/gate
 pr_tool=/opt/protrelay/$PR_DIR
 pr_python=$pr_tool/env/prefix/bin/python
 
@@ -54,9 +56,13 @@ pr_image_exec() {
     "$PR_APPTAINER" exec --writable "${pr_isolated[@]}" "$pr_sandbox" "$@" >&2
 }
 
-# Run a command in the read-only sandbox with the image's own environment.
+# Run a command in the read-only sandbox with the image's own environment, contained as the
+# launcher runs a tool: no host directory is mounted, not even one a site binds into every
+# container, and HOME is a writable directory under PR_WORK. A tool that writes a cache under
+# its home when it is imported then neither fails nor writes outside PR_WORK.
 pr_read_exec() {
-    "$PR_APPTAINER" exec --cleanenv --no-home "$pr_sandbox" "$@"
+    "$PR_APPTAINER" exec --containall --cleanenv --home "$pr_gate/home:/cache/home" \
+        --env XDG_CACHE_HOME=/cache/home/.cache "$pr_sandbox" "$@"
 }
 
 # Print every path under /root, /home and /tmp of the sandbox, one per line, sorted.
@@ -98,7 +104,7 @@ pr_sum=$(pr_digest "$PR_BASE") || pr_fail "cannot read the base image $PR_BASE"
 if [[ $pr_sum != "$PR_BASE_SHA256" ]]; then
     pr_fail "the base image $PR_BASE has sha256 $pr_sum, expected $PR_BASE_SHA256"
 fi
-for pr_entry in "$pr_sandbox" "$pr_build"; do
+for pr_entry in "$pr_sandbox" "$pr_build" "$pr_gate"; do
     [[ ! -e $pr_entry ]] || pr_fail "$pr_entry exists; use a fresh work directory"
 done
 mkdir -p -- "$PR_WORK"
@@ -144,6 +150,7 @@ fi
 pr_check_homes "install"
 
 # 6. Gates.
+mkdir -p -- "$pr_gate/home"
 pr_environment=$(pr_read_exec env) || pr_fail "cannot read the image environment"
 while IFS= read -r pr_line; do
     pr_name=${pr_line%%=*}

@@ -57,7 +57,7 @@ elif args[:2] == ["sif", "add"]:
 elif args[0] == "exec":
     index = 1
     while args[index].startswith("--"):
-        index += 1 if args[index] in ("--writable", "--no-home", "--cleanenv") else 2
+        index += 1 if args[index] in ("--writable", "--no-home", "--cleanenv", "--containall") else 2
     image, command = Path(args[index]), args[index + 1:]
     if command == ["env"]:
         sys.stdout.write(os.environ["STUB_ENV"])
@@ -164,14 +164,14 @@ def _exec(call: list[str]) -> tuple[list[str], str, list[str]] | None:
         return None
     index = 2
     while call[index].startswith("--"):
-        index += 1 if call[index] in ("--writable", "--no-home", "--cleanenv") else 2
+        index += 1 if call[index] in ("--writable", "--no-home", "--cleanenv", "--containall") else 2
     return call[2:index], call[index], call[index + 1 :]
 
 
 def _pairs(options: list[str]) -> list[tuple[str, str]]:
     pairs, index = [], 0
     while index < len(options):
-        if options[index] in ("--writable", "--no-home", "--cleanenv"):
+        if options[index] in ("--writable", "--no-home", "--cleanenv", "--containall"):
             pairs.append((options[index], ""))
             index += 1
         else:
@@ -414,6 +414,40 @@ def test_build_steps_run_isolated_under_work(tmp_path):
             relative = directory.removeprefix("/build/")
             assert (build.work / "build" / relative).is_dir(), directory
     assert seen == isolated
+
+
+@pytest.mark.parametrize("leftover", ["sandbox", "build", "gate"])
+def test_build_script_refuses_a_work_directory_of_an_earlier_run(tmp_path, leftover):
+    build = Build(tmp_path)
+    (build.work / leftover).mkdir(parents=True)
+    done = build.run()
+    assert done.returncode == 1
+    assert f"{build.work}/{leftover} exists; use a fresh work directory" in done.stderr
+    assert build.calls() == []
+
+
+def test_read_only_gates_run_contained_with_a_home_under_work(tmp_path):
+    # As the launcher runs a tool: no host directory is mounted, and a tool that writes a
+    # cache under its home while it is imported writes it under WORK/gate.
+    build = Build(tmp_path)
+    done = build.run()
+    assert done.returncode == 0, done.stderr
+    gates = {"env", "status", "import"}
+    steps = _steps(build)
+    seen = set()
+    for call in build.calls():
+        name = next(name for name, match in steps if match(call))
+        if name not in gates:
+            continue
+        seen.add(name)
+        pairs = _pairs(_exec(call)[0])
+        assert ("--containall", "") in pairs and ("--cleanenv", "") in pairs, (name, pairs)
+        assert ("--home", f"{build.work}/gate/home:/cache/home") in pairs, (name, pairs)
+        assert ("--env", "XDG_CACHE_HOME=/cache/home/.cache") in pairs, (name, pairs)
+        assert ("--writable", "") not in pairs and ("--no-home", "") not in pairs, (name, pairs)
+        assert not any(option == "--bind" for option, _ in pairs), (name, pairs)
+    assert seen == gates
+    assert (build.work / "gate/home").is_dir()
 
 
 @pytest.mark.parametrize("stray", ["root/.cache/uv/stray.txt", "home/someone/.condarc", "tmp/x"])
