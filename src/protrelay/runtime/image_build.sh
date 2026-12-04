@@ -14,7 +14,9 @@
 # Steps: 1 verify and expand the base image; 2 create the build environment in /build;
 # 3 clone the tool's source; 4 install the tool; 5 run the prebuild file; 6 gates;
 # 7 write the receipt; 8 pack, read back and store. Every refusal prints a
-# `protrelay image build:` message and exits 1. stdout carries only the final JSON line.
+# `protrelay image build:` message and exits 1; a command of a step that fails without a
+# refusal ends the script with that command's own exit status. stdout carries only the
+# final JSON line.
 
 pr_fail() {
     printf 'protrelay image build: %s\n' "$1" >&2
@@ -182,10 +184,12 @@ pr_image_exec /build/venv/bin/protrelay container receipt "$PR_LABEL" --root "$p
 pr_check_homes "receipt"
 
 # 8. Pack the sandbox into a SIF without `apptainer build`, read it back and store it.
+# mksquashfs starts one thread per online processor of the node unless told otherwise;
+# nproc honors the affinity mask, so the pack uses only the processors of the allocation.
 pr_squashfs=$PR_WORK/$PR_DIR.squashfs
 pr_sif=$PR_WORK/$PR_DIR.sif
 rm -f -- "$pr_squashfs" "$pr_sif"
-"$PR_MKSQUASHFS" "$pr_sandbox" "$pr_squashfs" -noappend -all-root >&2
+"$PR_MKSQUASHFS" "$pr_sandbox" "$pr_squashfs" -noappend -all-root -processors "$(nproc)" >&2
 "$PR_APPTAINER" sif new "$pr_sif" >&2
 "$PR_APPTAINER" sif add --datatype 4 --partfs 1 --parttype 2 --partarch 2 --groupid 1 \
     "$pr_sif" "$pr_squashfs" >&2

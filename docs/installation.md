@@ -183,7 +183,8 @@ delete. The script:
 5. runs the prebuild file, when given, with bash and the prefix's `bin` first on `PATH`;
 6. runs the gates;
 7. writes the receipt with `protrelay container receipt`;
-8. packs the sandbox with `mksquashfs ... -noappend -all-root` and `apptainer sif new` and
+8. packs the sandbox with `mksquashfs ... -noappend -all-root -processors "$(nproc)"`
+   (the processors of the allocation, not of the node) and `apptainer sif new` and
    `apptainer sif add` (the script never asks `apptainer build` for a SIF), runs the
    prefix python from the SIF, and copies the SIF to
    `STORE/images/<dir>/<dir>-<revision id>-<profile>-<sha12>.sif` and the receipt beside
@@ -198,6 +199,10 @@ stay out of the image. Steps 3 to 5 and 7 add `--writable`.
 
 stdout carries one JSON line, `{"path", "sha256", "size", "receipt_sha256"}`, with `path`
 relative to the store: the object record of the image for a profile's `containers`.
+
+Packing holds resident memory of the order of the tree being packed: `mksquashfs`
+reaches about 16.7 GB for a 10.2 GB sandbox. Request about 32 GB of memory for the
+allocation that runs a tool image build.
 
 ### Gates
 

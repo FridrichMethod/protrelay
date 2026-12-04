@@ -88,6 +88,10 @@ with open(os.environ["STUB_LOG"], "a") as log:
 Path(sys.argv[2]).write_bytes(b"squashfs of " + sys.argv[1].encode() + b"\n")
 """
 
+# Stands in for `nproc`: the number of processors the allocation grants the script.
+PROCESSORS = "3"
+NPROC_STUB = f"print({PROCESSORS})\n"
+
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -117,6 +121,8 @@ class Build:
         self.prebuild.write_text("echo prebuild\n")
         apptainer = _stub(tmp_path / "stub-bin/apptainer", APPTAINER_STUB)
         mksquashfs = _stub(tmp_path / "stub-bin/mksquashfs", MKSQUASHFS_STUB)
+        self.path = tmp_path / "stub-path"
+        _stub(self.path / "nproc", NPROC_STUB)
         self.script = tmp_path / "build.sh"
         self.script.write_text(
             render_build_script(
@@ -137,6 +143,7 @@ class Build:
     def run(self, *, env: str = "PATH=/usr/bin\nLD_LIBRARY_PATH=/.singularity.d/libs\n",
             stray: str | None = None, prefix: str | None = None) -> subprocess.CompletedProcess:
         variables = {**os.environ, "STUB_LOG": str(self.log), "STUB_ENV": env}
+        variables["PATH"] = f"{self.path}{os.pathsep}{os.environ.get('PATH', os.defpath)}"
         for name, value in (("STUB_STRAY", stray), ("STUB_PREFIX", prefix)):
             variables.pop(name, None)
             if value is not None:
@@ -434,7 +441,11 @@ def test_pack_wraps_a_squashfs_and_never_builds_a_sif(tmp_path):
     calls = build.calls()
     squashfs = str(build.work / "rfd4.squashfs")
     sif = str(build.work / "rfd4.sif")
-    assert ["mksquashfs", str(build.work / "sandbox"), squashfs, "-noappend", "-all-root"] in calls
+    # mksquashfs packs with the processors of the allocation, as `nproc` prints them.
+    assert [
+        "mksquashfs", str(build.work / "sandbox"), squashfs, "-noappend", "-all-root",
+        "-processors", PROCESSORS,
+    ] in calls
     assert ["apptainer", "sif", "new", sif] in calls
     assert [
         "apptainer", "sif", "add", "--datatype", "4", "--partfs", "1", "--parttype", "2",
@@ -468,6 +479,13 @@ def test_gate_refuses_a_python_variable_in_the_image_environment(tmp_path, varia
 def test_gate_accepts_the_base_library_path(tmp_path):
     build = Build(tmp_path)
     done = build.run(env="PATH=/usr/bin\nLD_LIBRARY_PATH=/usr/local/nvidia/lib:/usr/local/nvidia/lib64\n")
+    assert done.returncode == 0, done.stderr
+    # The value inside a CUDA base image, with the entry Apptainer appends.
+    appended = Build(tmp_path / "appended")
+    done = appended.run(env=(
+        "PATH=/usr/bin\nLD_LIBRARY_PATH=/usr/local/nvidia/lib:/usr/local/nvidia/lib64"
+        ":/usr/local/cuda/lib64:/.singularity.d/libs\n"
+    ))
     assert done.returncode == 0, done.stderr
     refused = Build(tmp_path / "refused")
     done = refused.run(env="LD_LIBRARY_PATH=/usr/local/nvidia/lib:/opt/protrelay/x/lib\n")
