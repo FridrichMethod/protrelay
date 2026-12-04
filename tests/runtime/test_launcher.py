@@ -11,6 +11,7 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import tarfile
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -221,6 +222,18 @@ def test_launcher_runs_the_entry_inside_the_image(site):
     assert f"{site.job_cache}:/cache" in argv
     assert f"{site.work}:{site.work}" in argv
     assert not any(arg.startswith("--env") for arg in argv)
+
+
+def test_the_protrelay_entry_runs_the_installed_command_line():
+    # The entry's interpreter is the controller's; any interpreter with ProtRelay installed
+    # must run the rest of the entry as the ProtRelay command line.
+    interpreter, *rest = ENTRIES["protrelay"]
+    assert interpreter == "/ctl/venv/bin/python"
+    done = subprocess.run(
+        [sys.executable, "-I", *rest, "--help"], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith("usage: protrelay")
 
 
 def test_identity_reaches_the_container(site):
