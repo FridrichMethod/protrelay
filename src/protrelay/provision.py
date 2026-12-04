@@ -60,6 +60,7 @@ BACKENDS = {
     "esmfold2-fast": Backend("esmfold2", "esm"),
     "esmfold2-full": Backend("esmfold2", "esm"),
     "boltz": Backend("boltz", "boltz"),
+    "protenix": Backend("protenix", "protenix", "setup.py"),
     "bioemu2": Backend("bioemu2", "bioemu2"),
 }
 RESOLUTION_FILES = ("resolution.json", "requirements.txt", "conda-explicit.txt")
