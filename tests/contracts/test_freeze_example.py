@@ -8,6 +8,7 @@ is resolved, downloaded or installed.
 import hashlib
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -340,9 +341,25 @@ def test_freeze_passes_overrides_to_the_resolver(freeze, setup):
         assert not refused.exists()
     assert len(setup.calls()) == 2
 
-    # The resolution states only overrides of packages it locks.
-    with pytest.raises(ValueError, match="'gamma==1.0' names no locked package"):
-        freeze.main(setup.argv(setup.root / "unlocked", "--override", "gamma==1.0"))
+    # The resolution states only overrides of packages it locks, each once and at its locked
+    # version. A refused resolution writes nothing, so the corrected freeze is not blocked.
+    unlocked = setup.root / "unlocked"
+    refusals = (
+        (["gamma==1.0"], "'gamma==1.0' names no locked package"),
+        (["beta==2.0.post1", "Beta==2.0.post1"], "policy overrides name beta twice"),
+        (["alpha-pkg==1"], "'alpha-pkg==1' differs from the locked alpha-pkg==1.0"),
+    )
+    for entries, message in refusals:
+        options = [option for entry in entries for option in ("--override", entry)]
+        with pytest.raises(ValueError, match=re.escape(message)):
+            freeze.main(setup.argv(unlocked, *options))
+        assert not unlocked.exists()
+    assert freeze.main(setup.argv(unlocked, "--override", "beta==2.0.post1")) == 0
+    assert sorted(path.name for path in unlocked.iterdir()) == [
+        "conda-explicit.txt",
+        "requirements.txt",
+        "resolution.json",
+    ]
 
 
 @pytest.mark.parametrize(

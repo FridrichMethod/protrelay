@@ -81,9 +81,11 @@ package at its locked version; absent means none:
 "overrides": ["torch==2.9.0", "triton==3.5.0"]
 ```
 
-The editable install receives them as `uv pip install --override`. The final
-`uv pip check` then accepts only version conflicts on the overridden packages and
-`installed.json` lists them as `metadata_conflicts`; without overrides the check must pass
+The editable install receives them as `uv pip install --override`; the hashed install does
+not, so the locked distributions must agree with one another. The final `uv pip check` then
+accepts only version conflicts on the overridden packages and `installed.json` lists them
+as `metadata_conflicts`, each with `package`, `requires` and `installed`; without overrides
+the check must pass
 ([freezing with overrides](../examples/resolutions/README.md#overrides)).
 
 A destination is dedicated to one source checkout and one resolution. This operation

@@ -97,9 +97,10 @@ The script refuses, before it writes anything, a label outside `BACKENDS`, a che
 tracked changes or an unregistered HEAD, an output path for another label, revision or
 profile, an output directory that already holds files, an explicit file that lists a
 line or a package name twice or lacks `python` or `uv`, an `--override` that is not
-`NAME==VERSION`, and a printed package line without a hash. It finishes with
-`validate_resolution(LABEL, OUTPUT)`. A frozen resolution is not GPU-qualified: its
-`gpu_validation` is `pending`.
+`NAME==VERSION`, and a printed package line without a hash. It writes the three files to
+`OUTPUT` only after `validate_resolution` accepts them, so a refused resolution, such as one
+whose `--override` names a package the lock does not hold, leaves `OUTPUT` as it was. A
+frozen resolution is not GPU-qualified: its `gpu_validation` is `pending`.
 
 ## Overrides
 
@@ -117,3 +118,13 @@ overrides to the editable install of the checkout and then accepts from `uv pip 
 version conflicts on the overridden packages; `installed.json` lists them as
 `metadata_conflicts`. A resolution without `policy.overrides` has none, and its
 `uv pip check` must pass.
+
+An override acts where requirements are read: in `uv pip compile` at the freeze, and at the
+install in the editable install of the checkout. Git sources install without their
+dependencies, so what they require never applies. The hashed install of `requirements.txt`
+receives no override and resolves the locked distributions against one another, so it
+refuses a lock in which a distribution's own metadata excludes a locked version. Override
+together the packages that pin one another: with `--override torch==2.9.0` alone, the
+resolver locks the `torchvision` that the checkout names, whose metadata requires another
+`torch`. A tool without a project file has no editable install; its overrides record how
+the lock was resolved.

@@ -11,10 +11,10 @@ The script runs ``uv pip compile`` with ``--generate-hashes`` on the checkout's 
 to the checkout, ``requirements.in`` holds the ``--requirement`` specifications and
 ``constraints.txt`` the ``--constraint`` ones. With ``--override`` it also writes
 ``overrides.txt`` and passes it as ``--override``. A printed line ``NAME @ git+URL@SHA`` becomes
-a ``git_sources`` entry; every other package line must carry a hash. The output directory
-receives ``requirements.txt``, a copy of the Conda explicit file and ``resolution.json``, and
-the result must pass ``protrelay.provision.validate_resolution``. It uses the standard library
-and ``protrelay`` only.
+a ``git_sources`` entry; every other package line must carry a hash. ``requirements.txt``, a
+copy of the Conda explicit file and ``resolution.json`` must pass
+``protrelay.provision.validate_resolution`` in the scratch directory; only then does the output
+directory receive them. It uses the standard library and ``protrelay`` only.
 """
 
 from __future__ import annotations
@@ -178,12 +178,18 @@ def freeze(arguments: argparse.Namespace) -> dict:
             record["git_sources"] = git_sources
         if arguments.override:
             record["policy"]["overrides"] = list(arguments.override)
+        # The three files reach --output only after validate_resolution accepts them.
+        resolution = work / "resolution"
+        resolution.mkdir()
+        shutil.copyfile(staged, resolution / "requirements.txt")
+        shutil.copyfile(explicit, resolution / "conda-explicit.txt")
+        text = json.dumps(record, indent=2, sort_keys=True) + "\n"
+        (resolution / "resolution.json").write_text(text, encoding="ascii")
+        validated = provision.validate_resolution(label, resolution)
         output.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(staged, output / "requirements.txt")
-    shutil.copyfile(explicit, output / "conda-explicit.txt")
-    text = json.dumps(record, indent=2, sort_keys=True) + "\n"
-    (output / "resolution.json").write_text(text, encoding="ascii")
-    return provision.validate_resolution(label, output)
+        for name in ("requirements.txt", "conda-explicit.txt", "resolution.json"):
+            shutil.copyfile(resolution / name, output / name)
+    return validated
 
 
 def parser() -> argparse.ArgumentParser:

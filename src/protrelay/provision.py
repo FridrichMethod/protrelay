@@ -547,16 +547,19 @@ print(json.dumps({'python':sys.version,'executable':sys.executable,'libc':platfo
 def _metadata_conflicts(uv: list[str], prefix: Path, overrides: dict[str, str]) -> list[dict]:
     """Run ``uv pip check`` on the prefix and return the conflicts the overrides explain.
 
-    Without overrides the check must pass. With overrides it may report incompatibilities:
-    each must be a version requirement on an overridden package whose installed version is
-    the locked one. A missing dependency, a conflict on another package and output that is
-    not recognized in full are refused. Each returned conflict is
+    Without overrides the check must pass. With overrides it may report incompatibilities.
+    The report is the lines after the one line ``Found N incompatibilities``: there must be
+    N of them, each a version requirement on an overridden package whose installed version
+    is the locked one. A missing dependency, a conflict on another package and a report of
+    another shape are refused. Each returned conflict is
     ``{"package", "requires", "installed"}``.
     """
     command = [*uv, "check", "--python", str(prefix / "bin/python")]
     if not overrides:
         subprocess.run(command, check=True)
         return []
+    # The report is parsed as text, and uv colors it when the environment forces color.
+    command += ["--color", "never"]
     result = subprocess.run(command, check=False, capture_output=True, text=True)
     if result.returncode == 0:
         return []

@@ -235,12 +235,12 @@ proceeds in this order and writes nothing at the destination before step 6:
    A resolution with `policy.overrides` passes them to the editable install as
    `--override`, and its `uv pip check` may report version conflicts on the overridden
    packages, each with the locked version installed; a missing dependency, a conflict on
-   another package or a report that is not recognized in full refuses the prefix. The
-   isolated import origin of the backend module must lie inside the checkout (a backend
-   without a module skips this check and records `import_origin` null), every version in
-   `packages` must be installed, and the `direct_url.json` of each Git source must record
-   its `sha` as `vcs_info.commit_id`. `installed.json`, `requirements.resolved.txt` and
-   `binding.json` are written last.
+   another package or a report of another shape than uv's count line followed by that
+   many conflicts refuses the prefix. The isolated import origin of the backend module
+   must lie inside the checkout (a backend without a module skips this check and records
+   `import_origin` null), every version in `packages` must be installed, and the
+   `direct_url.json` of each Git source must record its `sha` as `vcs_info.commit_id`.
+   `installed.json`, `requirements.resolved.txt` and `binding.json` are written last.
 
 `installation.json` holds `source` (the resolved checkout path), `resolution` (the sha256
 of `resolution.json`) and `profile` (its label), so a resume with another checkout or
