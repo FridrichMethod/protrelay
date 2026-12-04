@@ -124,3 +124,103 @@ the source checkout at its declared path for the editable upstream installation 
 drivers that run from it.
 Installing or updating the CPU wheel and running an ordinary worker do not run this
 recipe.
+
+## Build a tool image
+
+A tool image is an Apptainer image that holds one tool at `/opt/protrelay/<dir>`, the
+layout of [container images](environments.md#container-images). `<dir>` is the label,
+except that the labels of one family share a directory: `esmfold2-fast` and
+`esmfold2-full` use `esmfold2`, and `esm3dg` and `saprotdg` use `absolute-stability`. A
+tool image is built for a label that installs with `--apply`, from a base image and a
+frozen resolution.
+
+### Base image
+
+[examples/containers/base/Dockerfile](../examples/containers/base/Dockerfile) defines the
+base image: an upstream CUDA development image (the argument `BASE`, by default
+`nvidia/cuda:12.9.2-devel-ubuntu24.04`; pass the Ubuntu 22.04 tag for that variant), the
+build tools `git`, `curl`, `build-essential`, `cmake`, `ninja-build` and `squashfs-tools`,
+runtime libraries that wheels in tool environments link against, and `uv` and
+`micromamba` in `/usr/local/bin` at stated versions, each verified against its stated
+SHA-256. It sets no Python or Conda environment variable, and it creates `/opt/protrelay`
+and `/build` as empty directories. Build it where Docker or Podman runs and convert it to
+a file that Apptainer expands, such as a SIF; the build script takes that file and its
+sha256.
+
+### Build script
+
+```sh
+protrelay container build-script rfd4 \
+  --resolution /path/to/protrelay/examples/resolutions/rfd4/<id>/cuda12 \
+  --resolution-sha256 <sha256 of resolution.json> \
+  --base /images/base.sif --base-sha256 <sha256 of base.sif> \
+  --protrelay-wheel /path/to/protrelay-<version>-py3-none-any.whl \
+  --store /store --work /scratch/build-rfd4 --output build-rfd4.sh \
+  [--prebuild prebuild.sh] [--apptainer PATH] [--mksquashfs PATH]
+```
+
+The command stages and validates the resolution, selects the registered revision it was
+resolved for and writes an executable bash script. `--resolution` is a resolution
+directory or the http(s) URL of its `resolution.json`, as for `protrelay install`. The
+base image, wheel, store, work directory and prebuild file are paths on the host that
+runs the script; the work directory must not contain `,` or `:`. Run the script inside
+one allocation that reaches the network. Every write goes under the work directory until
+the image and its receipt are copied into the store; the work directory must hold no
+`sandbox` or `build` from an earlier run, and the script leaves them for the operator to
+delete. The script:
+
+1. verifies the base image against its sha256 and expands it with `apptainer build
+   --sandbox` into `WORK/sandbox`, then records the paths under `/root`, `/home` and
+   `/tmp` of the sandbox;
+2. creates a build environment outside the image: `WORK/build` is bound at `/build`,
+   receives copies of the wheel, a local resolution and the prebuild file, and holds
+   `/build/venv` with the wheel installed by `uv`;
+3. clones the revision's `source.url` into `/opt/protrelay/<dir>/src`, checks out its
+   `source.sha` and adds the checkout to the system Git `safe.directory`;
+4. installs the tool with `/build/venv/bin/protrelay install LABEL ... --source
+   /opt/protrelay/<dir>/src --destination /opt/protrelay/<dir>/env --conda micromamba
+   --apply`;
+5. runs the prebuild file, when given, with bash and the prefix's `bin` first on `PATH`;
+6. runs the gates;
+7. writes the receipt with `protrelay container receipt`;
+8. packs the sandbox with `mksquashfs ... -noappend -all-root` and `apptainer sif new` and
+   `apptainer sif add` (the script never asks `apptainer build` for a SIF), runs the
+   prefix python from the SIF, and copies the SIF to
+   `STORE/images/<dir>/<dir>-<revision id>-<profile>-<sha12>.sif` and the receipt beside
+   it as `<dir>-<revision id>-<profile>-<sha12>.receipt.json`, each through a `.partial`
+   name and verified. `<sha12>` is the first twelve hex digits of the SIF's sha256.
+
+Steps 2 to 5 and 7 run `apptainer exec` with `--no-home`, `--cleanenv`, `--bind
+WORK/build:/build` and `--pwd /build`; `--home /build/home` sets `HOME` (Apptainer refuses
+it through `--env`) and `--env` sets `XDG_CACHE_HOME`, `UV_CACHE_DIR`,
+`MAMBA_ROOT_PREFIX` and `TMPDIR` under `/build`, so downloads, caches and temporary files
+stay out of the image. Steps 3 to 5 and 7 add `--writable`.
+
+stdout carries one JSON line, `{"path", "sha256", "size", "receipt_sha256"}`, with `path`
+relative to the store: the object record of the image for a profile's `containers`.
+
+### Gates
+
+Each gate stops the script with a `protrelay image build:` message and status 1 before
+anything is packed:
+
+- after the install and the prebuild file, and again after the receipt, `/root`, `/home`
+  and `/tmp` of the sandbox hold no path that was absent after step 1; the message names
+  the paths;
+- the image environment (`apptainer exec --cleanenv`) sets no `PYTHONPATH`, `PYTHONHOME`
+  or `CONDA_*` and no `LD_LIBRARY_PATH` entry under `/opt/protrelay`;
+- `git status --porcelain --untracked-files=no` of the checkout is empty;
+- with the sandbox read-only, the prefix python imports the backend's module (skipped for
+  a backend without one);
+- no file under `/opt/protrelay/<dir>` names the work directory.
+
+### Receipt
+
+```sh
+protrelay container receipt LABEL --root /opt/protrelay/<dir> --base-sha256 HEX \
+  --resolution-location TEXT --output /opt/protrelay/<dir>/receipt.json
+```
+
+runs inside the sandbox from the build environment. It reads `env/installation.json`,
+`env/binding.json` and `env/installed.json` under the root, writes the receipt and prints
+it. Its keys are listed under [image receipts](environments.md#image-receipts).

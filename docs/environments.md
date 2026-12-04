@@ -162,10 +162,36 @@ A tool image obeys these rules:
 - It reads only the host variables that the profile's `pass_env` names, and it needs no
   host path outside the profile's `binds`.
 - For a GPU container its kernels serve every compute capability listed in
-  `compute_capabilities`.
+  `compute_capabilities`, as derived from its receipt's `arch_list`
+  ([image receipts](#image-receipts)).
 
 A label without a tool image of its own, such as ColabFold, names the base image as its
 `image` in `containers`.
+
+### Image receipts
+
+A tool image built with `protrelay container build-script` holds
+`/opt/protrelay/<tool>/receipt.json` ([build a tool image](installation.md#build-a-tool-image)),
+`schema_version` 1, with exactly these keys:
+
+| Key | Content |
+| --- | --- |
+| `label`, `directory` | The label and its directory under `/opt/protrelay`. |
+| `revision` | `id` and `sha` of the registered revision the checkout is at. |
+| `resolution` | `profile`, `sha256` of `resolution.json` and the `location` it was read from. |
+| `base_image_sha256` | The sha256 of the base image file. |
+| `python` | The version of the prefix python, such as `3.12.7`. |
+| `accelerator` | `{"framework": "torch", "version", "arch_list"}` for an environment with torch, `{"framework": "jax", "version"}` for one with JAX and without torch, otherwise null. |
+| `protrelay` | `version` of the ProtRelay that built the image. |
+| `packages` | Installed distribution names (normalized to lowercase with `-`) and versions. |
+
+`arch_list` is what `torch._C._cuda_getArchFlags()` reports in the prefix python, which
+needs no visible device. The compute capabilities an image serves are derived from it with
+`protrelay.runtime.image.served(arch_list, "X.Y")`: true when the list holds `sm_XZ` (or
+the family form `sm_XZf`) with `Z <= Y`, or the architecture-specific `sm_XYa`. So
+`["sm_70", "sm_80"]` serves 7.0, 7.5, 8.0, 8.6 and 8.9 but not 9.0, and `sm_100` serves
+nothing below 10.0. `validate_receipt` refuses a receipt with a missing or unknown key, a
+malformed digest or another `schema_version`.
 
 ### Kernel seeds
 

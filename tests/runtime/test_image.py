@@ -1,14 +1,176 @@
 """Fixture evidence for tool image builds.
 
-The base image check reads the example Dockerfile as text. Nothing here builds an
-image, starts a container or touches a GPU.
+The build script runs against a stub Apptainer and a stub `mksquashfs` that record their
+argv; the receipt is written from a fake installation with a stand-in python. The base
+image check reads the example Dockerfile as text. Nothing here builds an image, starts a
+container or touches a GPU.
 """
 
+import hashlib
+import json
+import os
 import re
+import subprocess
+import sys
+from importlib.metadata import version
 from pathlib import Path
 
-DOCKERFILE = Path(__file__).parents[2] / "examples/containers/base/Dockerfile"
+import pytest
+
+from protrelay import revisions
+from protrelay.cli import main
+from protrelay.runtime.image import (
+    render_build_script,
+    served,
+    tool_directory,
+    validate_receipt,
+    write_receipt,
+)
+
+EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
+DOCKERFILE = EXAMPLES / "containers/base/Dockerfile"
+RESOLUTION = EXAMPLES / "resolutions/rfd4/v0.0.3-26-gdb115af/cuda12"
 HEX64 = re.compile(r"[0-9a-f]{64}")
+REVISION = revisions.lock("rfd4").by_id("v0.0.3-26-gdb115af")
+TOOL = "/opt/protrelay/rfd4"
+PYTHON = f"{TOOL}/env/prefix/bin/python"
+WHEEL_NAME = "protrelay-0.2.0-py3-none-any.whl"
+
+# Records each call as one JSON line and stands in for the effects the script reads back.
+APPTAINER_STUB = r"""
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with open(os.environ["STUB_LOG"], "a") as log:
+    log.write(json.dumps(["apptainer", *args]) + "\n")
+if args[:2] == ["build", "--sandbox"]:
+    sandbox = Path(args[2])
+    for name in ("root", "home", "tmp", "opt/protrelay", "build", "etc"):
+        (sandbox / name).mkdir(parents=True)
+    (sandbox / "root/.bashrc").write_text("# present in the base image\n")
+elif args[:2] == ["sif", "new"]:
+    Path(args[2]).write_bytes(b"SIF\n")
+elif args[:2] == ["sif", "add"]:
+    with open(args[-2], "ab") as sif:
+        sif.write(Path(args[-1]).read_bytes())
+elif args[0] == "exec":
+    index = 1
+    while args[index].startswith("--"):
+        index += 1 if args[index] in ("--writable", "--no-home", "--cleanenv") else 2
+    image, command = Path(args[index]), args[index + 1:]
+    if command == ["env"]:
+        sys.stdout.write(os.environ["STUB_ENV"])
+    elif command[:2] == ["git", "clone"]:
+        source = image / command[-1].lstrip("/")
+        source.mkdir(parents=True)
+        (source / "README").write_text("source\n")
+    elif command[:2] == ["/build/venv/bin/protrelay", "install"]:
+        destination = image / command[command.index("--destination") + 1].lstrip("/")
+        (destination / "prefix/bin").mkdir(parents=True)
+        (destination / "prefix/bin/python").write_text(os.environ.get("STUB_PREFIX", "python\n"))
+        if os.environ.get("STUB_STRAY"):
+            stray = image / os.environ["STUB_STRAY"]
+            stray.parent.mkdir(parents=True, exist_ok=True)
+            stray.write_text("stray\n")
+    elif command[1:3] == ["container", "receipt"]:
+        output = image / command[command.index("--output") + 1].lstrip("/")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps({"label": command[3]}) + "\n")
+"""
+
+MKSQUASHFS_STUB = r"""
+import json, os, sys
+from pathlib import Path
+
+with open(os.environ["STUB_LOG"], "a") as log:
+    log.write(json.dumps(["mksquashfs", *sys.argv[1:]]) + "\n")
+Path(sys.argv[2]).write_bytes(b"squashfs of " + sys.argv[1].encode() + b"\n")
+"""
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _stub(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"#!{sys.executable}\n{body}")
+    path.chmod(0o755)
+    return path
+
+
+class Build:
+    """One rendered build script with its stubs, inputs and recorded calls."""
+
+    def __init__(self, tmp_path: Path, *, prebuild: bool = True, base_sha256: str | None = None):
+        self.root = tmp_path
+        self.work = tmp_path / "work"
+        self.store = tmp_path / "store"
+        self.log = tmp_path / "calls.jsonl"
+        self.base = tmp_path / "inputs/base.sif"
+        self.base.parent.mkdir(parents=True)
+        self.base.write_bytes(os.urandom(256))
+        self.wheel = tmp_path / "inputs" / WHEEL_NAME
+        self.wheel.write_bytes(b"wheel\n")
+        self.prebuild = tmp_path / "inputs/prebuild.sh"
+        self.prebuild.write_text("echo prebuild\n")
+        apptainer = _stub(tmp_path / "stub-bin/apptainer", APPTAINER_STUB)
+        mksquashfs = _stub(tmp_path / "stub-bin/mksquashfs", MKSQUASHFS_STUB)
+        self.script = tmp_path / "build.sh"
+        self.script.write_text(
+            render_build_script(
+                "rfd4",
+                resolution=str(RESOLUTION),
+                resolution_sha256=sha256(RESOLUTION / "resolution.json"),
+                base=str(self.base),
+                base_sha256=base_sha256 or sha256(self.base),
+                protrelay_wheel=str(self.wheel),
+                store=str(self.store),
+                work=str(self.work),
+                apptainer=str(apptainer),
+                mksquashfs=str(mksquashfs),
+                prebuild=str(self.prebuild) if prebuild else None,
+            )
+        )
+
+    def run(self, *, env: str = "PATH=/usr/bin\nLD_LIBRARY_PATH=/.singularity.d/libs\n",
+            stray: str | None = None, prefix: str | None = None) -> subprocess.CompletedProcess:
+        variables = {**os.environ, "STUB_LOG": str(self.log), "STUB_ENV": env}
+        for name, value in (("STUB_STRAY", stray), ("STUB_PREFIX", prefix)):
+            variables.pop(name, None)
+            if value is not None:
+                variables[name] = value
+        return subprocess.run(
+            ["bash", str(self.script)], env=variables, capture_output=True, text=True, check=False
+        )
+
+    def calls(self) -> list[list[str]]:
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+
+def _exec(call: list[str]) -> tuple[list[str], str, list[str]] | None:
+    """Split an `apptainer exec` call into (options, image, command); None for other calls."""
+    if call[:2] != ["apptainer", "exec"]:
+        return None
+    index = 2
+    while call[index].startswith("--"):
+        index += 1 if call[index] in ("--writable", "--no-home", "--cleanenv") else 2
+    return call[2:index], call[index], call[index + 1 :]
+
+
+def _pairs(options: list[str]) -> list[tuple[str, str]]:
+    pairs, index = [], 0
+    while index < len(options):
+        if options[index] in ("--writable", "--no-home", "--cleanenv"):
+            pairs.append((options[index], ""))
+            index += 1
+        else:
+            pairs.append((options[index], options[index + 1]))
+            index += 2
+    return pairs
 
 
 def _instructions(text: str) -> list[tuple[str, str]]:
@@ -101,3 +263,375 @@ def test_base_dockerfile_sets_no_python_or_conda_environment():
             raise AssertionError(f"{keyword} {rest}")
     assert not re.search(r"chmod\b[^&;]*(/opt/protrelay|/build)\b", runs)
     assert not re.search(r"chown\b", runs)
+
+
+@pytest.mark.parametrize(
+    "arch,capability,expected",
+    [
+        (["sm_70", "sm_75", "sm_80", "sm_86", "sm_90", "sm_100", "sm_120"], "7.0", True),
+        (["sm_75", "sm_80", "sm_86", "sm_90", "sm_100", "sm_120"], "7.0", False),
+        (["sm_75", "sm_80"], "7.5", True),
+        (["sm_80"], "8.9", True),
+        (["sm_80"], "9.0", False),
+        (["sm_100"], "9.0", False),
+        ([], "8.0", False),
+        (["sm_90a"], "9.0", True),
+        (["sm_80a"], "8.6", False),
+        (["compute_80"], "8.0", False),
+    ],
+)
+def test_served(arch, capability, expected):
+    assert served(arch, capability) is expected
+
+
+def test_tool_directory_groups_labels_of_one_family():
+    assert tool_directory("esmfold2-full") == "esmfold2" and tool_directory("opendde") == "opendde"
+    assert tool_directory("esmfold2-fast") == "esmfold2"
+    assert tool_directory("esm3dg") == tool_directory("saprotdg") == "absolute-stability"
+    with pytest.raises(ValueError, match="nope"):
+        tool_directory("nope")
+
+
+# The steps of the build, each a predicate over one recorded call, in the order they run.
+def _steps(build: Build) -> list[tuple[str, object]]:
+    sandbox, sif = str(build.work / "sandbox"), str(build.work / "rfd4.sif")
+
+    def in_sandbox(prefix):
+        def match(call):
+            split = _exec(call)
+            return split is not None and split[1] == sandbox and split[2][: len(prefix)] == prefix
+
+        return match
+
+    return [
+        ("build", lambda c: c == ["apptainer", "build", "--sandbox", sandbox, str(build.base)]),
+        ("venv", in_sandbox(["uv", "venv", "/build/venv"])),
+        ("wheel", in_sandbox(["uv", "pip", "install", "--python", "/build/venv/bin/python",
+                              f"/build/{WHEEL_NAME}"])),
+        ("clone", in_sandbox(["git", "clone", "--", REVISION.source_url, f"{TOOL}/src"])),
+        ("checkout", lambda c: in_sandbox(["git", "-C", f"{TOOL}/src"])(c)
+         and c[-2:] == ["--detach", REVISION.sha]),
+        ("safe", in_sandbox(["git", "config", "--system", "--add", "safe.directory",
+                             f"{TOOL}/src"])),
+        ("install", in_sandbox(["/build/venv/bin/protrelay", "install", "rfd4",
+                                "--resolution", "/build/resolution", "--resolution-sha256",
+                                sha256(RESOLUTION / "resolution.json"), "--source",
+                                f"{TOOL}/src", "--destination", f"{TOOL}/env", "--conda",
+                                "micromamba", "--apply"])),
+        ("prebuild", lambda c: in_sandbox(["bash", "-c"])(c)
+         and c[-2:] == [f"{TOOL}/env/prefix/bin", "/build/prebuild.sh"]),
+        ("env", in_sandbox(["env"])),
+        ("status", in_sandbox(["git", "-C", f"{TOOL}/src", "status", "--porcelain",
+                               "--untracked-files=no"])),
+        ("import", in_sandbox([PYTHON, "-I", "-c", "import rfd4_proteina"])),
+        ("receipt", in_sandbox(["/build/venv/bin/protrelay", "container", "receipt", "rfd4",
+                                "--root", TOOL, "--base-sha256", sha256(build.base),
+                                "--resolution-location", str(RESOLUTION), "--output",
+                                f"{TOOL}/receipt.json"])),
+        ("mksquashfs", lambda c: c[0] == "mksquashfs"),
+        ("sif new", lambda c: c[:3] == ["apptainer", "sif", "new"]),
+        ("sif add", lambda c: c[:3] == ["apptainer", "sif", "add"]),
+        ("readback", lambda c: (s := _exec(c)) is not None and s[1] == sif
+         and s[2] == [PYTHON, "-c", "import sys"]),
+    ]
+
+
+def test_build_script_runs_the_steps_in_order(tmp_path):
+    build = Build(tmp_path)
+    done = build.run()
+    assert done.returncode == 0, done.stderr
+    calls = build.calls()
+    steps = _steps(build)
+    # Every call is exactly one step, and the steps occur once each, in order.
+    matched = []
+    for call in calls:
+        names = [name for name, match in steps if match(call)]
+        assert len(names) == 1, (call, names)
+        matched.append(names[0])
+    assert matched == [name for name, _ in steps]
+
+    # The writing steps change the sandbox; the gates and the read-back read it.
+    writable = {name for name, call in zip(matched, calls, strict=True)
+                if (s := _exec(call)) and "--writable" in s[0]}
+    assert writable == {"clone", "checkout", "safe", "install", "prebuild", "receipt"}
+
+    # The resolution and the wheel reach the build through /build, copied from the host.
+    for name in ("resolution.json", "requirements.txt", "conda-explicit.txt"):
+        assert sha256(build.work / "build/resolution" / name) == sha256(RESOLUTION / name)
+    assert (build.work / f"build/{WHEEL_NAME}").read_bytes() == b"wheel\n"
+    assert (build.work / "build/prebuild.sh").read_text() == "echo prebuild\n"
+
+    # stdout is one JSON line naming the stored image, relative to the store.
+    lines = done.stdout.splitlines()
+    assert len(lines) == 1
+    result = json.loads(lines[0])
+    assert set(result) == {"path", "sha256", "size", "receipt_sha256"}
+    image = build.store / result["path"]
+    assert result["path"] == (
+        f"images/rfd4/rfd4-{REVISION.id}-cuda12-{result['sha256'][:12]}.sif"
+    )
+    assert sha256(image) == result["sha256"]
+    assert image.stat().st_size == result["size"]
+    assert image.read_bytes() == (build.work / "rfd4.sif").read_bytes()
+    receipt = image.with_name(image.name.removesuffix(".sif") + ".receipt.json")
+    assert sha256(receipt) == result["receipt_sha256"]
+    assert json.loads(receipt.read_text()) == {"label": "rfd4"}
+    assert not list(build.store.rglob("*.partial"))
+
+
+def test_build_steps_run_isolated_under_work(tmp_path):
+    build = Build(tmp_path)
+    done = build.run()
+    assert done.returncode == 0, done.stderr
+    isolated = {"venv", "wheel", "clone", "checkout", "safe", "install", "prebuild", "receipt"}
+    steps = _steps(build)
+    seen = set()
+    for call in build.calls():
+        name = next(name for name, match in steps if match(call))
+        if name not in isolated:
+            continue
+        seen.add(name)
+        options, _, _ = _exec(call)
+        pairs = _pairs(options)
+        assert ("--no-home", "") in pairs and ("--cleanenv", "") in pairs, (name, options)
+        assert ("--bind", f"{build.work}/build:/build") in pairs, (name, options)
+        assert ("--pwd", "/build") in pairs, (name, options)
+        # Apptainer refuses HOME through --env; --home sets it, and --no-home mounts nothing.
+        assert ("--home", "/build/home") in pairs, (name, options)
+        variables = dict(value.split("=", 1) for option, value in pairs if option == "--env")
+        for variable in ("XDG_CACHE_HOME", "UV_CACHE_DIR", "MAMBA_ROOT_PREFIX", "TMPDIR"):
+            assert variables[variable].startswith("/build/"), (name, variable)
+        for directory in ("/build/home", *variables.values()):
+            relative = directory.removeprefix("/build/")
+            assert (build.work / "build" / relative).is_dir(), directory
+    assert seen == isolated
+
+
+@pytest.mark.parametrize("stray", ["root/.cache/uv/stray.txt", "home/someone/.condarc", "tmp/x"])
+def test_gate_refuses_a_stray_file_outside_build(tmp_path, stray):
+    build = Build(tmp_path)
+    done = build.run(stray=stray)
+    assert done.returncode != 0
+    assert f"/{stray}" in done.stderr
+    # The pre-existing /root/.bashrc of the base image is not reported.
+    assert ".bashrc" not in done.stderr
+    assert not [call for call in build.calls() if call[0] == "mksquashfs"]
+    assert done.stdout == ""
+
+
+def test_gate_refuses_an_installation_that_names_the_work_directory(tmp_path):
+    build = Build(tmp_path)
+    done = build.run(prefix=f"#!{build.work}/build/venv/bin/python\n")
+    assert done.returncode != 0
+    assert f"{TOOL}/env/prefix/bin/python" in done.stderr and str(build.work) in done.stderr
+    assert not [call for call in build.calls() if call[0] == "mksquashfs"]
+
+
+def test_pack_wraps_a_squashfs_and_never_builds_a_sif(tmp_path):
+    build = Build(tmp_path, prebuild=False)
+    done = build.run()
+    assert done.returncode == 0, done.stderr
+    calls = build.calls()
+    squashfs = str(build.work / "rfd4.squashfs")
+    sif = str(build.work / "rfd4.sif")
+    assert ["mksquashfs", str(build.work / "sandbox"), squashfs, "-noappend", "-all-root"] in calls
+    assert ["apptainer", "sif", "new", sif] in calls
+    assert [
+        "apptainer", "sif", "add", "--datatype", "4", "--partfs", "1", "--parttype", "2",
+        "--partarch", "2", "--groupid", "1", sif, squashfs,
+    ] in calls
+    builds = [call for call in calls if call[1] == "build"]
+    assert builds and all("--sandbox" in call for call in builds)
+    assert not os.path.exists(squashfs)
+    # Without a prebuild file no prebuild step runs.
+    assert not [call for call in calls if (s := _exec(call)) and s[2][:2] == ["bash", "-c"]]
+
+
+def test_build_script_refuses_a_wrong_base_digest(tmp_path):
+    build = Build(tmp_path, base_sha256="0" * 64)
+    done = build.run()
+    assert done.returncode != 0
+    assert "0" * 64 in done.stderr and sha256(build.base) in done.stderr
+    assert build.calls() == []
+    assert not (build.work / "sandbox").exists()
+
+
+@pytest.mark.parametrize("variable", ["PYTHONPATH", "PYTHONHOME", "CONDA_PREFIX"])
+def test_gate_refuses_a_python_variable_in_the_image_environment(tmp_path, variable):
+    build = Build(tmp_path)
+    done = build.run(env=f"PATH=/usr/bin\n{variable}=/x\n")
+    assert done.returncode != 0
+    assert variable in done.stderr
+    assert not [call for call in build.calls() if call[0] == "mksquashfs"]
+
+
+def test_gate_accepts_the_base_library_path(tmp_path):
+    build = Build(tmp_path)
+    done = build.run(env="PATH=/usr/bin\nLD_LIBRARY_PATH=/usr/local/nvidia/lib:/usr/local/nvidia/lib64\n")
+    assert done.returncode == 0, done.stderr
+    refused = Build(tmp_path / "refused")
+    done = refused.run(env="LD_LIBRARY_PATH=/usr/local/nvidia/lib:/opt/protrelay/x/lib\n")
+    assert done.returncode != 0
+    assert "LD_LIBRARY_PATH" in done.stderr and "/opt/protrelay/x/lib" in done.stderr
+    assert not [call for call in refused.calls() if call[0] == "mksquashfs"]
+
+
+def _installation(root: Path, packages: dict[str, str], arch: str = "sm_70 sm_80 sm_90") -> str:
+    """Write the three install files of a fake installation; return its resolution digest."""
+    env = root / "env"
+    (env / "prefix/bin").mkdir(parents=True)
+    digest = sha256(RESOLUTION / "resolution.json")
+    (env / "installation.json").write_text(json.dumps(
+        {"source": f"{root}/src", "resolution": digest, "profile": "cuda12"}
+    ))
+    (env / "binding.json").write_text(json.dumps({
+        "kind": "conda",
+        "entrypoint": "python",
+        "prefix": str(env / "prefix"),
+        "source": {
+            "checkout": f"{root}/src",
+            "revision": REVISION.sha,
+            "resolution": {"profile": "cuda12", "sha256": digest},
+        },
+    }))
+    (env / "installed.json").write_text(json.dumps({
+        "python": "3.12.7 | packaged by conda-forge | (main, Oct  4 2024) [GCC 13.3.0]",
+        "packages": [{"name": name, "version": value, "direct_url": None}
+                     for name, value in packages.items()],
+    }))
+    # The stand-in python prints the architecture list only for the exact torch query.
+    python = env / "prefix/bin/python"
+    python.write_text(
+        "#!/bin/bash\n"
+        '[[ $* == "-I -c import torch; print(torch._C._cuda_getArchFlags())" ]] || exit 3\n'
+        f"echo '{arch}'\n"
+    )
+    python.chmod(0o755)
+    return digest
+
+
+def test_receipt_records_resolution_revision_and_architectures(tmp_path, capsys):
+    root = tmp_path / "opt/protrelay/rfd4"
+    digest = _installation(root, {"torch": "2.11.0+cu128", "PyYAML": "6.0.2", "numpy": "2.1.0"})
+    base = "a" * 64
+    location = "https://example.org/resolutions/rfd4/cuda12/resolution.json"
+    output = tmp_path / "receipt.json"
+    record = write_receipt("rfd4", root, base_sha256=base, resolution_location=location,
+                           output=output)
+    assert record == {
+        "schema_version": 1,
+        "label": "rfd4",
+        "directory": "rfd4",
+        "revision": {"id": REVISION.id, "sha": REVISION.sha},
+        "resolution": {"profile": "cuda12", "sha256": digest, "location": location},
+        "base_image_sha256": base,
+        "python": "3.12.7",
+        "accelerator": {"framework": "torch", "version": "2.11.0+cu128",
+                        "arch_list": ["sm_70", "sm_80", "sm_90"]},
+        "protrelay": {"version": version("protrelay")},
+        "packages": {"torch": "2.11.0+cu128", "pyyaml": "6.0.2", "numpy": "2.1.0"},
+    }
+    assert json.loads(output.read_text()) == record
+    assert validate_receipt(record) == record
+
+    # The command writes the same receipt and prints it.
+    cli_output = tmp_path / "cli/receipt.json"
+    assert main(["container", "receipt", "rfd4", "--root", str(root), "--base-sha256", base,
+                 "--resolution-location", location, "--output", str(cli_output)]) in (None, 0)
+    assert json.loads(capsys.readouterr().out) == record
+    assert json.loads(cli_output.read_text()) == record
+
+
+def test_receipt_records_jax_or_no_accelerator(tmp_path):
+    jax_root = tmp_path / "jax"
+    _installation(jax_root, {"jax": "0.6.2", "numpy": "2.1.0"})
+    record = write_receipt("rfd4", jax_root, base_sha256="b" * 64, resolution_location="x",
+                           output=tmp_path / "jax.json")
+    assert record["accelerator"] == {"framework": "jax", "version": "0.6.2"}
+    plain = tmp_path / "plain"
+    _installation(plain, {"numpy": "2.1.0"})
+    record = write_receipt("rfd4", plain, base_sha256="b" * 64, resolution_location="x",
+                           output=tmp_path / "plain.json")
+    assert record["accelerator"] is None
+
+
+def test_receipt_refuses_an_installation_of_another_resolution(tmp_path):
+    root = tmp_path / "rfd4"
+    _installation(root, {"numpy": "2.1.0"})
+    marker = root / "env/installation.json"
+    marker.write_text(json.dumps({**json.loads(marker.read_text()), "resolution": "c" * 64}))
+    with pytest.raises(ValueError, match="resolution"):
+        write_receipt("rfd4", root, base_sha256="b" * 64, resolution_location="x",
+                      output=tmp_path / "r.json")
+    assert not (tmp_path / "r.json").exists()
+
+
+def _receipt() -> dict:
+    return {
+        "schema_version": 1,
+        "label": "esmfold2-fast",
+        "directory": "esmfold2",
+        "revision": {"id": "v1", "sha": "1" * 40},
+        "resolution": {"profile": "cuda12", "sha256": "2" * 64, "location": "/r"},
+        "base_image_sha256": "3" * 64,
+        "python": "3.12.7",
+        "accelerator": {"framework": "torch", "version": "2.11.0", "arch_list": ["sm_80"]},
+        "protrelay": {"version": "0.2.0"},
+        "packages": {"torch": "2.11.0"},
+    }
+
+
+def test_receipt_is_strict():
+    good = _receipt()
+    assert validate_receipt(good) == good
+    assert validate_receipt({**good, "accelerator": None})["accelerator"] is None
+    assert validate_receipt({**good, "accelerator": {"framework": "jax", "version": "0.6"}})
+    refused = [
+        {**good, "extra": 1},
+        {key: value for key, value in good.items() if key != "packages"},
+        {**good, "schema_version": 2},
+        {**good, "schema_version": True},
+        {**good, "base_image_sha256": "XYZ"},
+        {**good, "base_image_sha256": "3" * 63},
+        {**good, "resolution": {**good["resolution"], "sha256": "z" * 64}},
+        {**good, "resolution": {**good["resolution"], "extra": 1}},
+        {**good, "revision": {"id": "v1", "sha": "1" * 39}},
+        {**good, "directory": "esmfold2-fast"},
+        {**good, "label": "nope"},
+        {**good, "accelerator": {"framework": "torch", "version": "2.11.0"}},
+        {**good, "accelerator": {"framework": "jax", "version": "0.6", "arch_list": []}},
+        {**good, "accelerator": {"framework": "tf", "version": "2"}},
+        {**good, "packages": {"torch": 2}},
+        {**good, "protrelay": {}},
+    ]
+    for record in refused:
+        with pytest.raises(ValueError):
+            validate_receipt(record)
+
+
+def test_build_script_command_writes_an_executable_script(tmp_path, capsys):
+    base = tmp_path / "base.sif"
+    base.write_bytes(b"base")
+    wheel = tmp_path / WHEEL_NAME
+    wheel.write_bytes(b"wheel")
+    output = tmp_path / "out/build.sh"
+    argv = [
+        "container", "build-script", "rfd4", "--resolution", str(RESOLUTION),
+        "--resolution-sha256", sha256(RESOLUTION / "resolution.json"), "--base", str(base),
+        "--base-sha256", sha256(base), "--protrelay-wheel", str(wheel),
+        "--store", str(tmp_path / "store"), "--work", str(tmp_path / "work"),
+        "--output", str(output),
+    ]
+    assert main(argv) in (None, 0)
+    assert json.loads(capsys.readouterr().out) == {"label": "rfd4", "script": str(output)}
+    assert output.stat().st_mode & 0o777 == 0o755
+    text = output.read_text()
+    assert text.startswith("#!/bin/bash\nset -euo pipefail\n")
+    assert "PR_MKSQUASHFS=mksquashfs" in text and "PR_APPTAINER=apptainer" in text
+    # A resolution digest that does not match is refused before anything is written.
+    bad = [*argv[:6], "0" * 64, *argv[7:-1], str(tmp_path / "bad.sh")]
+    with pytest.raises(SystemExit) as stopped:
+        main(bad)
+    assert stopped.value.code == 2
+    assert "sha256" in capsys.readouterr().err
+    assert not (tmp_path / "bad.sh").exists()

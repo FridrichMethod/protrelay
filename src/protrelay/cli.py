@@ -75,9 +75,11 @@ _CONTAINER_IDENTITY = {
 
 
 def _container_arguments(commands) -> None:
-    """Add `protrelay container launchers|mirror|kernel-seed`."""
+    """Add `protrelay container launchers|mirror|kernel-seed|build-script|receipt`."""
     container = commands.add_parser(
-        "container", help="Render container launchers and mirror scripts; export kernel seeds"
+        "container",
+        help="Render container launchers, mirror scripts and image builds; export kernel seeds; "
+        "write image receipts",
     )
     actions = container.add_subparsers(dest="action", required=True)
     launchers = actions.add_parser(
@@ -108,6 +110,58 @@ def _container_arguments(commands) -> None:
         metavar="PATH",
         help="Paths relative to the cache to archive (default: home)",
     )
+    build = actions.add_parser(
+        "build-script", help="Write the bash script that builds the tool image of one label"
+    )
+    build.add_argument("label")
+    build.add_argument(
+        "--resolution",
+        required=True,
+        metavar="LOCATION",
+        help="Frozen resolution directory, or the http(s) URL of its resolution.json",
+    )
+    build.add_argument(
+        "--resolution-sha256", required=True, metavar="HEX", help="sha256 of resolution.json"
+    )
+    build.add_argument("--base", required=True, type=Path, help="Base image file")
+    build.add_argument("--base-sha256", required=True, metavar="HEX", help="sha256 of --base")
+    build.add_argument(
+        "--protrelay-wheel",
+        required=True,
+        type=Path,
+        help="ProtRelay wheel installed into the build environment",
+    )
+    build.add_argument(
+        "--store", required=True, type=Path, help="Source root that receives the image"
+    )
+    build.add_argument(
+        "--work", required=True, type=Path, help="Directory that receives every build write"
+    )
+    build.add_argument("--output", required=True, type=Path, help="Build script to write")
+    build.add_argument(
+        "--prebuild",
+        type=Path,
+        help="Bash file run in the sandbox after the install, with the prefix's bin on PATH",
+    )
+    build.add_argument("--apptainer", default="apptainer", help="Apptainer executable")
+    build.add_argument("--mksquashfs", default="mksquashfs", help="mksquashfs executable")
+    receipt = actions.add_parser(
+        "receipt", help="Write the receipt of a tool installation inside an image build"
+    )
+    receipt.add_argument("label")
+    receipt.add_argument(
+        "--root", required=True, type=Path, help="The tool's directory, /opt/protrelay/<dir>"
+    )
+    receipt.add_argument(
+        "--base-sha256", required=True, metavar="HEX", help="sha256 of the base image"
+    )
+    receipt.add_argument(
+        "--resolution-location",
+        required=True,
+        metavar="TEXT",
+        help="Where the resolution was read from, as recorded in the receipt",
+    )
+    receipt.add_argument("--output", required=True, type=Path, help="Receipt file to write")
 
 
 def _container_stop(message: str):
@@ -154,6 +208,37 @@ def _container(args) -> dict:
             path.chmod(0o755)
             result[name] = str(path)
         return {**result, "objects": len(objects), "bytes": sum(obj.size for obj in objects)}
+    if args.action == "build-script":
+        from .runtime.image import render_build_script
+
+        text = render_build_script(
+            args.label,
+            resolution=args.resolution,
+            resolution_sha256=args.resolution_sha256,
+            base=str(args.base.absolute()),
+            base_sha256=args.base_sha256,
+            protrelay_wheel=str(args.protrelay_wheel.absolute()),
+            store=str(args.store.absolute()),
+            work=str(args.work.absolute()),
+            apptainer=args.apptainer,
+            mksquashfs=args.mksquashfs,
+            prebuild=None if args.prebuild is None else str(args.prebuild.absolute()),
+        )
+        output = args.output.absolute()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(text)
+        output.chmod(0o755)
+        return {"label": args.label, "script": str(output)}
+    if args.action == "receipt":
+        from .runtime.image import write_receipt
+
+        return write_receipt(
+            args.label,
+            args.root,
+            base_sha256=args.base_sha256,
+            resolution_location=args.resolution_location,
+            output=args.output,
+        )
     from .runtime.seeds import export_seed
 
     identity = {}
