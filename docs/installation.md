@@ -28,12 +28,26 @@ Record actual source, assets, dtype, device and runtime provenance for each run.
 For a tool whose `resolution_backend` is not null, such as RFD4, an operator can
 build a hash-locked Conda environment from an existing, clean upstream checkout and a
 frozen resolution: `resolution.json`, `requirements.txt` and `conda-explicit.txt`
-resolved for exactly that checkout. The wheel ships no resolution. The repository keeps
+resolved for exactly that checkout. A tool installs with `--apply` once its backend is
+registered in `protrelay.provision.BACKENDS`; the registered tools are those with
+resolutions in the standard set. The wheel ships no resolution. The repository keeps
 a standard set under [examples/resolutions](../examples/resolutions/), one directory per
 tool, registered revision id and label (`<tool>/<id>/<label>/`, where the label is the
 resolution's `profile`). In the standard set the label names the CUDA major version of
 the pinned GPU wheels (`cuda12`, `cuda13`); choose the one the host's driver supports. A
 resolution from elsewhere is checked the same way.
+
+The backend states the kind of project the checkout is, and the resolution's
+`project_file` must name the same file:
+
+| Project | `project_file` | Identified by | Installed |
+| --- | --- | --- | --- |
+| `pyproject.toml` | `"pyproject.toml"`, or absent | its sha256 as `pyproject_sha256` | the locked requirements and the editable checkout |
+| `setup.py` | `"setup.py"` | its sha256 as `pyproject_sha256` | the locked requirements and the editable checkout |
+| none | `null` | `pyproject_sha256` null | the locked requirements only; the policy names no extra |
+
+`--conda EXECUTABLE` names the program that creates the prefix from
+`conda-explicit.txt`, such as `micromamba`; the default is `conda`.
 
 A destination is dedicated to one source checkout and one resolution. This operation
 invokes Conda and uv and may download large dependencies. Run it only during explicit
@@ -63,17 +77,17 @@ after it matches.
 `--apply` selects the registered revision whose source sha equals the checkout's HEAD,
 requires the adapter to serve its `adapter_api`, and refuses a HEAD that no revision
 registers or a resolution resolved for another checkout (its `source_sha`, `source_tree`
-and `pyproject_sha256` must equal the checkout's). The resolution's `profile` is a free
-label. The source, revision and resolution checks run before anything is written at the
-destination; the complete rules and exit statuses are in
+and `pyproject_sha256`, the sha256 of the project file, must equal the checkout's). The
+resolution's `profile` is a free label. The source, revision and resolution checks run
+before anything is written at the destination; the complete rules and exit statuses are in
 [native revisions](revisions.md#provisioning). The destination then holds:
 
 | Path | Content |
 | --- | --- |
 | `installation.json` | `source` (the resolved checkout path), `resolution` (the sha256 of `resolution.json`) and `profile` (its label). A later run into the same destination must match it. |
 | `resolution/` | Copies of `resolution.json`, `requirements.txt` and `conda-explicit.txt`, from which the prefix is built. A resumed run verifies them and never replaces them. |
-| `prefix/` | The Conda prefix from `resolution/conda-explicit.txt`, with the packages of `resolution/requirements.txt` and the editable checkout installed by its own `uv`. |
-| `installed.json` | The interpreter, installed distributions, isolated import origin and checkout identity of the prefix. |
+| `prefix/` | The Conda prefix from `resolution/conda-explicit.txt`, with the packages of `resolution/requirements.txt` and, for a checkout with a project file, the editable checkout installed by its own `uv`. |
+| `installed.json` | The interpreter, installed distributions, isolated import origin (null for a backend without a module) and checkout identity of the prefix. |
 | `requirements.resolved.txt` | The `uv pip freeze` of the prefix. |
 | `binding.json` | The binding the command prints. |
 
@@ -83,6 +97,7 @@ runs. A run into an existing destination of the same checkout and resolution res
 The returned binding is of kind `conda` and names the interpreter prefix and entry
 point; its `source` names the checkout, the revision and the resolution (`profile` and
 `sha256`). Complete its native and asset fields from the chosen adapter's guide. Keep
-the source checkout at its declared path for the editable upstream installation.
+the source checkout at its declared path for the editable upstream installation and the
+drivers that run from it.
 Installing or updating the CPU wheel and running an ordinary worker do not run this
 recipe.

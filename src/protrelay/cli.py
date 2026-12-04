@@ -215,6 +215,13 @@ def main(argv=None):
     install.add_argument("--source", type=Path)
     install.add_argument("--destination", type=Path)
     install.add_argument(
+        "--conda",
+        metavar="EXECUTABLE",
+        default="conda",
+        help="Executable that creates the prefix from conda-explicit.txt with --apply, such as "
+        "micromamba (default: conda)",
+    )
+    install.add_argument(
         "--apply",
         action="store_true",
         help="Build, or resume, the locked environment at --destination",
@@ -276,7 +283,12 @@ def main(argv=None):
                 parser.error("A --resolution URL requires --resolution-sha256")
             try:
                 result = install_runtime(
-                    args.tool, args.resolution, args.source, args.destination, digest
+                    args.tool,
+                    args.resolution,
+                    args.source,
+                    args.destination,
+                    digest,
+                    conda=args.conda,
                 )
             except UnregisteredRevision as error:
                 parser.error(str(error))

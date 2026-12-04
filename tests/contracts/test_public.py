@@ -1,11 +1,13 @@
 import http.server
 import json
+import os
 import re
 import shutil
 import socket
 import subprocess
 import sys
 import threading
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -227,7 +229,9 @@ def stub_identity(monkeypatch, source_sha, source_tree=TREE, pyproject_sha256=PY
         "source_tree": source_tree,
         "pyproject_sha256": pyproject_sha256,
     }
-    monkeypatch.setattr(provision, "source_identity", lambda source: dict(identity))
+    monkeypatch.setattr(
+        provision, "source_identity", lambda source, project="pyproject.toml": dict(identity)
+    )
 
 
 def stub_build(monkeypatch):
@@ -1313,3 +1317,367 @@ def test_install_cli_passes_the_resolution_sha256_on(
     assert server.requested == ["/rfd4/my-label/" + name for name in provision.RESOLUTION_FILES]
     marker = json.loads((destination / "installation.json").read_text())
     assert marker == {"source": str(source.resolve()), "resolution": digest, "profile": "my-label"}
+
+
+# The install route for every kind of project. A tool's checkout carries a pyproject.toml, a
+# setup.py or no project file at all; its Backend states which. These tests build from a
+# temporary Git checkout with stand-ins for conda, micromamba and the prefix's python and uv.
+STAND_IN_HEADER = """import json, os, pathlib, shutil, sys
+ROOT = pathlib.Path({root!r})
+with open(ROOT / "calls.jsonl", "a") as stream:
+    stream.write(json.dumps([os.path.basename(sys.argv[0]), *sys.argv[1:]]) + "\\n")
+"""
+CONDA_STAND_IN = """argv = sys.argv[1:]
+prefix = pathlib.Path(argv[argv.index("--prefix") + 1])
+(prefix / "conda-meta").mkdir(parents=True)
+(prefix / "conda-meta" / "history").write_text("")
+(prefix / "bin").mkdir()
+for name in ("python", "uv"):
+    shutil.copy2(ROOT / "prefix" / name, prefix / "bin" / name)
+"""
+PYTHON_STAND_IN = """sys.stdout.write((ROOT / "inspected.json").read_text())
+"""
+UV_STAND_IN = """if sys.argv[1:3] == ["pip", "freeze"]:
+    sys.stdout.write("alpha-pkg==1.0\\nbeta==2.0.post1\\n")
+"""
+
+
+def git_checkout(directory, files):
+    """Commit ``files`` ({relative path: text}) into a new Git checkout at ``directory``."""
+    for name, text in files.items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    git = [
+        "git",
+        "-C",
+        str(directory),
+        "-c",
+        "user.name=ProtRelay test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "--", *files], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "source"], check=True)
+    sha, tree = subprocess.check_output(
+        [*git, "rev-parse", "HEAD", "HEAD^{tree}"], text=True
+    ).split()
+    return SimpleNamespace(path=directory.resolve(), sha=sha, tree=tree)
+
+
+@pytest.fixture
+def register_head(tmp_path, monkeypatch):
+    """Register one revision of a given source sha, served by the adapter, under given labels."""
+    real = revisions.lock_path
+    paths = {}
+    monkeypatch.setattr(revisions, "lock_path", lambda tool: paths.get(tool) or real(tool))
+
+    def register(sha, *tools):
+        for tool in tools:
+            api = min(import_module(TOOLS[tool]).ADAPTER_API)
+            document = {
+                "schema_version": 2,
+                "entrypoint": "python",
+                "revisions": [{"id": "head", "adapter_api": api, "source": {"sha": sha}}],
+            }
+            path = tmp_path / "registry" / tool / "lock.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(document))
+            paths[tool] = path
+        revisions._lock.cache_clear()
+
+    yield register
+    revisions._lock.cache_clear()
+
+
+@pytest.fixture
+def stand_ins(tmp_path, monkeypatch):
+    """Put stand-ins for conda and micromamba first on PATH; return their call log.
+
+    Either creates the prefix it is given, with stand-ins for its python and uv. Every
+    stand-in appends its name and arguments to the log. The python stand-in prints the
+    record that ``imports`` writes in place of the inspection of the prefix.
+    """
+    root = tmp_path / "stand-ins"
+    (root / "bin").mkdir(parents=True)
+    (root / "prefix").mkdir()
+    header = f"#!{sys.executable}\n" + STAND_IN_HEADER.format(root=str(root))
+    for path, body in (
+        (root / "bin" / "conda", CONDA_STAND_IN),
+        (root / "bin" / "micromamba", CONDA_STAND_IN),
+        (root / "prefix" / "python", PYTHON_STAND_IN),
+        (root / "prefix" / "uv", UV_STAND_IN),
+    ):
+        path.write_text(header + body)
+        path.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{root / 'bin'}:{os.environ['PATH']}")
+
+    def calls(name=None):
+        log = root / "calls.jsonl"
+        lines = log.read_text().splitlines() if log.exists() else []
+        return [call for call in map(json.loads, lines) if name is None or call[0] == name]
+
+    def imports(source, module):
+        origin = (
+            None
+            if module is None
+            else {
+                "origin": str(source / module / "__init__.py"),
+                "locations": [str(source / module)],
+            }
+        )
+        packages = [
+            {"name": "alpha_pkg", "version": "1.0", "direct_url": None},
+            {"name": "beta", "version": "2.0.post1", "direct_url": None},
+        ]
+        record = {
+            "python": "3.12.0",
+            "executable": "python",
+            "libc": ["glibc", "2.39"],
+            "packages": packages,
+            "import_origin": origin,
+        }
+        (root / "inspected.json").write_text(json.dumps(record))
+
+    return SimpleNamespace(calls=calls, imports=imports)
+
+
+def create_call(name, destination):
+    return [
+        name,
+        "create",
+        "-y",
+        "--prefix",
+        str(destination / "prefix"),
+        "--file",
+        str(destination / "resolution" / "conda-explicit.txt"),
+    ]
+
+
+def test_registered_backends_keep_their_project_file():
+    assert {b.project for b in provision.BACKENDS.values()} == {"pyproject.toml"}
+
+
+def test_setup_py_project_is_identified_by_its_setup_file(
+    register_head, stand_ins, tmp_path, monkeypatch
+):
+    monkeypatch.setitem(
+        provision.BACKENDS, "protenix", provision.Backend("protenix", "protenix", "setup.py")
+    )
+    source = git_checkout(
+        tmp_path / "source",
+        {
+            "setup.py": "from setuptools import setup\nsetup(name='protenix')\n",
+            "pyproject.toml": "[build-system]\nrequires = ['setuptools']\n",
+            "protenix/__init__.py": "",
+        },
+    )
+    setup_digest = file_digest(source.path / "setup.py")
+    assert setup_digest != file_digest(source.path / "pyproject.toml")
+    identity = {"source_sha": source.sha, "source_tree": source.tree}
+    assert provision.source_identity(source.path, "setup.py") == {
+        **identity,
+        "pyproject_sha256": setup_digest,
+    }
+    assert provision.source_identity(source.path)["pyproject_sha256"] == file_digest(
+        source.path / "pyproject.toml"
+    )
+
+    register_head(source.sha, "protenix")
+    stand_ins.imports(source.path, "protenix")
+    fields = {"backend": "protenix", "project_file": "setup.py", **identity}
+    resolution = write_resolution(tmp_path / "resolution", pyproject_sha256=setup_digest, **fields)
+    assert provision.validate_resolution("protenix", resolution)["project_file"] == "setup.py"
+    destination = tmp_path / "environment"
+    provision.install_runtime("protenix", resolution, source.path, destination)
+    editable = [call for call in stand_ins.calls("uv") if "--editable" in call]
+    assert len(editable) == 1
+    assert editable[0][editable[0].index("--editable") + 1] == str(source.path)
+    installed = json.loads((destination / "installed.json").read_text())
+    assert installed["pyproject_sha256"] == setup_digest
+    assert installed["import_origin"]["origin"] == str(source.path / "protenix" / "__init__.py")
+
+    pyproject_digest = file_digest(source.path / "pyproject.toml")
+    other = write_resolution(tmp_path / "other", pyproject_sha256=pyproject_digest, **fields)
+    with pytest.raises(ValueError, match="pyproject_sha256 differ$"):
+        provision.install_runtime("protenix", other, source.path, tmp_path / "envs" / "x")
+    assert not (tmp_path / "envs").exists()
+
+
+def test_project_file_must_match_the_backend(tmp_path, monkeypatch):
+    monkeypatch.setitem(
+        provision.BACKENDS, "protenix", provision.Backend("protenix", "protenix", "setup.py")
+    )
+    fields = {
+        "backend": "protenix",
+        "source_sha": revisions.lock("protenix").revisions[0].sha,
+        "pyproject_sha256": "6" * 64,
+    }
+    accepted = write_resolution(tmp_path / "accepted", project_file="setup.py", **fields)
+    assert provision.validate_resolution("protenix", accepted)["project_file"] == "setup.py"
+    refused = "resolution.json project_file must be 'setup.py' for protenix"
+    for name, extra in (
+        ("absent", {}),
+        ("pyproject", {"project_file": "pyproject.toml"}),
+        ("null", {"project_file": None}),
+    ):
+        directory = write_resolution(tmp_path / name, **fields, **extra)
+        with pytest.raises(ValueError, match=refused):
+            provision.validate_resolution("protenix", directory)
+    without_digest = write_resolution(
+        tmp_path / "without-digest", project_file="setup.py", **{**fields, "pyproject_sha256": None}
+    )
+    with pytest.raises(ValueError, match="pyproject_sha256 must be 64 lowercase hex digits"):
+        provision.validate_resolution("protenix", without_digest)
+
+    rfd4 = revisions.lock("rfd4").revisions[0].sha
+    explicit = write_resolution(tmp_path / "rfd4", source_sha=rfd4, project_file="pyproject.toml")
+    assert provision.validate_resolution("rfd4", explicit)["project_file"] == "pyproject.toml"
+    setup = write_resolution(tmp_path / "rfd4-setup", source_sha=rfd4, project_file="setup.py")
+    with pytest.raises(ValueError, match="project_file must be 'pyproject.toml' for rfd4"):
+        provision.validate_resolution("rfd4", setup)
+
+
+def test_projectless_tool_installs_requirements_only(
+    register_head, stand_ins, tmp_path, monkeypatch
+):
+    monkeypatch.setitem(
+        provision.BACKENDS, "ligandmpnn", provision.Backend("ligandmpnn", None, None)
+    )
+    source = git_checkout(tmp_path / "source", {"run.py": "print('run')\n"})
+    assert provision.source_identity(source.path, None) == {
+        "source_sha": source.sha,
+        "source_tree": source.tree,
+        "pyproject_sha256": None,
+    }
+    register_head(source.sha, "ligandmpnn")
+    stand_ins.imports(source.path, None)
+    resolution = write_resolution(
+        tmp_path / "resolution",
+        backend="ligandmpnn",
+        project_file=None,
+        pyproject_sha256=None,
+        source_sha=source.sha,
+        source_tree=source.tree,
+        policy={"torch_backend": "cu128", "extra": None},
+    )
+    destination = tmp_path / "environment"
+    binding = provision.install_runtime("ligandmpnn", resolution, source.path, destination)
+    assert binding["prefix"] == str(destination / "prefix")
+    assert stand_ins.calls("conda") == [create_call("conda", destination)]
+    uv = stand_ins.calls("uv")
+    assert [call[1:3] for call in uv] == [["pip", "install"], ["pip", "check"], ["pip", "freeze"]]
+    assert "--require-hashes" in uv[0] and "--torch-backend" in uv[0]
+    assert not any("--editable" in call for call in uv)
+    (inspection,) = stand_ins.calls("python")
+    assert inspection[1:3] == ["-I", "-c"] and len(inspection) == 4
+    installed = json.loads((destination / "installed.json").read_text())
+    assert installed["import_origin"] is None and installed["pyproject_sha256"] is None
+    assert installed["source_sha"] == source.sha
+
+
+def test_projectless_resolution_cannot_name_an_extra(tmp_path, monkeypatch):
+    monkeypatch.setitem(
+        provision.BACKENDS, "ligandmpnn", provision.Backend("ligandmpnn", None, None)
+    )
+    fields = {
+        "backend": "ligandmpnn",
+        "source_sha": revisions.lock("ligandmpnn").revisions[0].sha,
+        "project_file": None,
+        "pyproject_sha256": None,
+    }
+    accepted = write_resolution(
+        tmp_path / "accepted", **fields, policy={"torch_backend": "cu128", "extra": None}
+    )
+    assert provision.validate_resolution("ligandmpnn", accepted)["project_file"] is None
+    extra = write_resolution(
+        tmp_path / "extra", **fields, policy={"torch_backend": "cu128", "extra": "cuda12"}
+    )
+    with pytest.raises(ValueError, match="policy extra must be null for ligandmpnn"):
+        provision.validate_resolution("ligandmpnn", extra)
+    digest = write_resolution(tmp_path / "digest", **{**fields, "pyproject_sha256": "6" * 64})
+    with pytest.raises(ValueError, match="resolution.json pyproject_sha256 must be null"):
+        provision.validate_resolution("ligandmpnn", digest)
+    absent = write_resolution(tmp_path / "absent", drop=("project_file",), **fields)
+    with pytest.raises(ValueError, match="project_file must be null for ligandmpnn"):
+        provision.validate_resolution("ligandmpnn", absent)
+
+
+def test_conda_executable_is_configurable(register_head, stand_ins, tmp_path, capsys):
+    source = git_checkout(
+        tmp_path / "source",
+        {"pyproject.toml": "[project]\nname = 'rfd4'\n", "rfd4_proteina/__init__.py": ""},
+    )
+    register_head(source.sha, "rfd4")
+    stand_ins.imports(source.path, "rfd4_proteina")
+    resolution = write_resolution(
+        tmp_path / "resolution",
+        source_sha=source.sha,
+        source_tree=source.tree,
+        pyproject_sha256=file_digest(source.path / "pyproject.toml"),
+    )
+    by_call = tmp_path / "by-call"
+    provision.install_runtime("rfd4", resolution, source.path, by_call, conda="micromamba")
+    assert stand_ins.calls("micromamba") == [create_call("micromamba", by_call)]
+    assert stand_ins.calls("conda") == []
+
+    by_cli = tmp_path / "by-cli"
+    arguments = ["--source", str(source.path), "--destination", str(by_cli)]
+    main(
+        [
+            "install",
+            "rfd4",
+            "--resolution",
+            str(resolution),
+            *arguments,
+            "--conda",
+            "micromamba",
+            "--apply",
+        ]
+    )
+    assert json.loads(capsys.readouterr().out) == json.loads((by_cli / "binding.json").read_text())
+    assert stand_ins.calls("micromamba")[1:] == [create_call("micromamba", by_cli)]
+
+    by_default = tmp_path / "by-default"
+    provision.install_runtime("rfd4", resolution, source.path, by_default)
+    assert stand_ins.calls("conda") == [create_call("conda", by_default)]
+    assert len(stand_ins.calls("micromamba")) == 2
+
+    with pytest.raises(SystemExit):
+        main(["install", "--help"])
+    assert "--conda EXECUTABLE" in " ".join(capsys.readouterr().out.split())
+
+
+def test_two_labels_of_one_family_accept_one_resolution(
+    register_head, stand_ins, tmp_path, monkeypatch
+):
+    labels = ("esmfold2-fast", "esmfold2-full")
+    for label in labels:
+        monkeypatch.setitem(provision.BACKENDS, label, provision.Backend("esmfold2", "esm"))
+    source = git_checkout(
+        tmp_path / "source", {"pyproject.toml": "[project]\nname = 'esm'\n", "esm/__init__.py": ""}
+    )
+    register_head(source.sha, *labels)
+    stand_ins.imports(source.path, "esm")
+    resolution = write_resolution(
+        tmp_path / "resolution",
+        backend="esmfold2",
+        source_sha=source.sha,
+        source_tree=source.tree,
+        pyproject_sha256=file_digest(source.path / "pyproject.toml"),
+    )
+    record = json.loads((resolution / "resolution.json").read_text())
+    assert [provision.validate_resolution(label, resolution) for label in labels] == [record] * 2
+    for label in labels:
+        destination = tmp_path / label
+        binding = provision.install_runtime(label, resolution, source.path, destination)
+        assert binding["source"]["revision"] == source.sha
+        installed = json.loads((destination / "installed.json").read_text())
+        assert installed["import_origin"]["origin"] == str(source.path / "esm" / "__init__.py")
+    inspections = stand_ins.calls("python")
+    assert [call[-1] for call in inspections] == ["esm", "esm"]

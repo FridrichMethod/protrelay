@@ -37,16 +37,22 @@ from .tools import TOOLS
 class Backend:
     """How ``install_runtime`` builds and checks one tool's environment.
 
-    ``name`` is the ``backend`` a resolution of the tool records; ``module`` is the module whose
-    isolated import origin must lie inside the source checkout.
+    ``name`` is the ``backend`` a resolution of the tool records; labels of one family share
+    it, with one ``module`` and ``project``. ``module`` is the module whose isolated import
+    origin must lie inside the source checkout, or None when nothing is importable from the
+    checkout. ``project`` is the checkout's project file, ``"pyproject.toml"`` or
+    ``"setup.py"``, which identifies the checkout and is installed editable; None for a
+    checkout without one, which only the locked requirements install.
     """
 
     name: str
-    module: str
+    module: str | None
+    project: str | None = "pyproject.toml"
 
 
 # The tools whose environment install_runtime builds from a frozen resolution, and how. Every
-# other tool is installed with its upstream recipe.
+# other tool is installed with its upstream recipe. A label enters this table together with its
+# resolutions under examples/resolutions.
 BACKENDS = {
     "rfd4": Backend("rfd4-proteina", "rfd4_proteina"),
     "bindcraft2": Backend("bindcraft2", "bindcraft"),
@@ -69,8 +75,11 @@ def write_json(path: Path, data: Any) -> None:
     temporary.replace(path)
 
 
-def source_identity(source: Path) -> dict:
-    """Require a clean exact source checkout and capture its build metadata."""
+def source_identity(source: Path, project: str | None = "pyproject.toml") -> dict:
+    """Require a clean exact source checkout and capture its build metadata.
+
+    ``pyproject_sha256`` is the sha256 of the checkout's ``project`` file, None without one.
+    """
     source = source.resolve(strict=True)
 
     def git(*args):
@@ -91,7 +100,7 @@ def source_identity(source: Path) -> dict:
     return {
         "source_sha": git("rev-parse", "HEAD"),
         "source_tree": git("rev-parse", "HEAD^{tree}"),
-        "pyproject_sha256": sha256(source / "pyproject.toml"),
+        "pyproject_sha256": None if project is None else sha256(source / project),
     }
 
 
@@ -173,6 +182,11 @@ def _backend(tool: str) -> Backend:
     return BACKENDS[tool]
 
 
+def _family(name: str) -> Backend:
+    """The backend that a resolution's ``backend`` name records."""
+    return next(backend for backend in BACKENDS.values() if backend.name == name)
+
+
 def _require(record: dict, key: str, check, what: str) -> Any:
     value = record.get(key)
     if key not in record or not check(value):
@@ -214,6 +228,9 @@ def validate_resolution(tool: str, directory: Path | str) -> dict:
         f"the integer {RESOLUTION_SCHEMA_VERSION}",
     )
     _require(record, "backend", lambda v: v == backend.name, f"{backend.name!r} for {tool}")
+    if record.get("project_file", "pyproject.toml") != backend.project:
+        expected = "null" if backend.project is None else repr(backend.project)
+        raise ValueError(f"resolution.json project_file must be {expected} for {tool}")
     _require(record, "gpu_validation", lambda v: v == "pending", "'pending'")
     _require(
         record,
@@ -223,7 +240,11 @@ def validate_resolution(tool: str, directory: Path | str) -> dict:
     )
     for key in ("source_sha", "source_tree"):
         _require(record, key, _is_hex(_GIT_OBJECT), "40 lowercase hex digits")
-    for key in ("pyproject_sha256", "requirements_sha256", "conda_explicit_sha256"):
+    if backend.project is None:
+        _require(record, "pyproject_sha256", lambda v: v is None, "null without a project file")
+    else:
+        _require(record, "pyproject_sha256", _is_hex(_SHA256), "64 lowercase hex digits")
+    for key in ("requirements_sha256", "conda_explicit_sha256"):
         _require(record, key, _is_hex(_SHA256), "64 lowercase hex digits")
     _require(
         record,
@@ -257,6 +278,10 @@ def validate_resolution(tool: str, directory: Path | str) -> dict:
         ),
         "an object whose torch_backend and extra are null or a plain token",
     )
+    if backend.project is None and record["policy"]["extra"] is not None:
+        raise ValueError(
+            f"resolution.json policy extra must be null for {tool}, which has no project file"
+        )
     requirements = directory / "requirements.txt"
     explicit = directory / "conda-explicit.txt"
     if sha256(requirements) != record["requirements_sha256"]:
@@ -374,19 +399,24 @@ def _place_resolution(staged: Path, target: Path) -> None:
 
 
 def inspect(prefix: Path, source: Path, backend: str) -> dict:
-    """Record installed distributions and actual -I import origins without loading models."""
-    module = next(b.module for b in BACKENDS.values() if b.name == backend)
+    """Record installed distributions and actual -I import origins without loading models.
+
+    A backend without a module skips the import-origin check and records ``import_origin``
+    null.
+    """
+    family = _family(backend)
     code = """import importlib.metadata as m,importlib.util,json,platform,sys
-module=sys.argv[1]; spec=importlib.util.find_spec(module)
+module=sys.argv[1] if len(sys.argv)>1 else None
+spec=None if module is None else importlib.util.find_spec(module)
 packages=sorted([{'name':d.metadata['Name'],'version':d.version,'direct_url':d.read_text('direct_url.json')} for d in m.distributions()],key=lambda d:d['name'].lower())
 print(json.dumps({'python':sys.version,'executable':sys.executable,'libc':platform.libc_ver(),'packages':packages,'import_origin':None if spec is None else {'origin':spec.origin,'locations':list(spec.submodule_search_locations or [])}}))
 """
-    record = json.loads(
-        subprocess.check_output(
-            [str(prefix / "bin/python"), "-I", "-c", code, module],
-            text=True,
-        )
-    )
+    command = [str(prefix / "bin/python"), "-I", "-c", code]
+    if family.module is not None:
+        command.append(family.module)
+    record = json.loads(subprocess.check_output(command, text=True))
+    if family.module is None:
+        record["import_origin"] = None
     origin = record["import_origin"]
     paths = (
         []
@@ -397,12 +427,15 @@ print(json.dumps({'python':sys.version,'executable':sys.executable,'libc':platfo
             if p and p not in {"namespace", "built-in"}
         ]
     )
-    if not paths or any(
-        not Path(path).resolve().is_relative_to(source.resolve()) for path in paths
+    if family.module is not None and (
+        not paths
+        or any(not Path(path).resolve().is_relative_to(source.resolve()) for path in paths)
     ):
         raise ValueError("Actual isolated import origin does not match canonical source")
     record.update(
-        source_identity(source), source_dir=str(source.resolve()), gpu_validation="pending"
+        source_identity(source, family.project),
+        source_dir=str(source.resolve()),
+        gpu_validation="pending",
     )
     return record
 
@@ -410,7 +443,10 @@ print(json.dumps({'python':sys.version,'executable':sys.executable,'libc':platfo
 def _install_packages(
     record: dict, requirements: Path, source: Path, prefix: Path, uv_binary: Path, receipts: Path
 ) -> Path:
-    """Install and check the same locked wheels and source in either form of prefix."""
+    """Install and check the same locked wheels and source in either form of prefix.
+
+    A checkout with a project file is installed editable; one without is not installed.
+    """
     uv = [str(uv_binary), "pip"]
     sync = [
         *uv,
@@ -424,24 +460,25 @@ def _install_packages(
     if record["policy"]["torch_backend"]:
         sync.extend(["--torch-backend", record["policy"]["torch_backend"]])
     subprocess.run(sync, check=True)
-    editable = str(source.resolve())
-    if record["policy"]["extra"]:
-        editable += "[" + record["policy"]["extra"] + "]"
-    subprocess.run(
-        [
-            *uv,
-            "install",
-            "--python",
-            str(prefix / "bin/python"),
-            "--editable",
-            editable,
-            "--no-build-isolation",
-            "--offline",
-            "--constraint",
-            str(requirements),
-        ],
-        check=True,
-    )
+    if _family(record["backend"]).project is not None:
+        editable = str(source.resolve())
+        if record["policy"]["extra"]:
+            editable += "[" + record["policy"]["extra"] + "]"
+        subprocess.run(
+            [
+                *uv,
+                "install",
+                "--python",
+                str(prefix / "bin/python"),
+                "--editable",
+                editable,
+                "--no-build-isolation",
+                "--offline",
+                "--constraint",
+                str(requirements),
+            ],
+            check=True,
+        )
     subprocess.run(
         [*uv, "check", "--python", str(prefix / "bin/python")],
         check=True,
@@ -498,20 +535,23 @@ def install_runtime(
     source: Path,
     destination: Path,
     resolution_sha256: str | None = None,
+    *,
+    conda: str = "conda",
 ) -> dict:
     """Build or resume a locked Conda prefix from a frozen resolution and a source checkout.
 
     The checkout's HEAD must be a registered revision of the tool whose adapter API is served.
     ``resolution`` is staged and checked with ``stage_resolution`` and ``validate_resolution``
     and must have been resolved for exactly this checkout (``source_sha``, ``source_tree`` and
-    ``pyproject_sha256``). The destination keeps a copy of it in ``resolution/``;
+    ``pyproject_sha256``, the sha256 of the backend's project file). ``conda`` names the
+    executable that creates the prefix from ``conda-explicit.txt``, such as ``micromamba``. The destination keeps a copy of it in ``resolution/``;
     ``installation.json`` names the checkout, the sha256 of ``resolution.json`` and its
     profile label, and a resume with any other checkout or resolution is refused.
     """
-    _backend(tool)
+    backend = _backend(tool)
     registry = revisions.lock(tool)
     source = source.resolve(strict=True)
-    identity = source_identity(source)
+    identity = source_identity(source, backend.project)
     revision = registry.select(identity["source_sha"])
     revision.require_api(import_module(TOOLS[tool]).ADAPTER_API)
     with tempfile.TemporaryDirectory(prefix="protrelay-resolution-") as staging:
@@ -548,7 +588,7 @@ def install_runtime(
             if not (prefix / "conda-meta/history").is_file():
                 subprocess.run(
                     [
-                        "conda",
+                        conda,
                         "create",
                         "-y",
                         "--prefix",

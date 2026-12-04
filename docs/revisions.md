@@ -135,14 +135,18 @@ options.
 
 ```sh
 protrelay install TOOL --resolution LOCATION [--resolution-sha256 HEX] \
-  --source CHECKOUT --destination DIR --apply
+  --source CHECKOUT --destination DIR [--conda EXECUTABLE] --apply
 ```
 
 `--apply` builds a hash-locked Conda environment for a tool in
 `protrelay.provision.BACKENDS`, the table of tools it builds; every other tool is
 installed with its upstream recipe. Each `Backend` entry names the `backend` its
-resolutions record and the module whose isolated import origin must lie inside the
-checkout. The wheel ships no resolution: the operator supplies one, and the repository
+resolutions record, the `module` whose isolated import origin must lie inside the
+checkout (None when nothing is importable from it) and the `project` file of the
+checkout: `pyproject.toml` (the default), `setup.py`, or None for a checkout without one.
+Labels of one family, such as `esmfold2-fast` and `esmfold2-full`, share one backend, so
+one resolution serves both. A label enters `BACKENDS` together with its example
+resolutions. The wheel ships no resolution: the operator supplies one, and the repository
 keeps a standard set under [examples/resolutions](../examples/resolutions/), one directory
 per tool, registered revision id and label (`<tool>/<revision id>/<label>/`, where the
 label is the resolution's `profile`).
@@ -181,11 +185,12 @@ resolution is refused.
 | `gpu_validation` | `"pending"`. |
 | `profile` | A free label matching `[A-Za-z0-9][A-Za-z0-9._+-]*`. It is recorded in the installation and the binding and never compared with a list. |
 | `source_sha`, `source_tree` | 40 lowercase hex digits: the HEAD commit and tree of the checkout the resolution was resolved for. `source_sha` must be a registered revision of the tool. |
-| `pyproject_sha256` | 64 lowercase hex digits: the sha256 of that checkout's `pyproject.toml`. |
+| `project_file` | Optional. The backend's `project`: `"pyproject.toml"` (also when absent), `"setup.py"`, or null for a backend without a project file. |
+| `pyproject_sha256` | 64 lowercase hex digits: the sha256 of that checkout's project file; null exactly when `project_file` is null. |
 | `requirements_sha256`, `conda_explicit_sha256` | The sha256 of `requirements.txt` and `conda-explicit.txt`. |
 | `packages` | Normalized distribution name (lowercase, each run of `-`, `_` and `.` replaced by `-`) to version: exactly the pins of `requirements.txt`. |
 | `conda_packages` | Objects with `name`, `url` and `sha256` (a `version` member is provenance): exactly the packages of `conda-explicit.txt`, each `name` the package name of its URL. The names include `python` and `uv`, because the build runs the interpreter and `uv` of the created prefix. |
-| `policy` | An object whose `torch_backend` and `extra` are null or a token matching `[A-Za-z0-9][A-Za-z0-9._-]*`. `torch_backend` is passed to `uv pip install --torch-backend`; `extra` is the extra of the editable checkout installation. |
+| `policy` | An object whose `torch_backend` and `extra` are null or a token matching `[A-Za-z0-9][A-Za-z0-9._-]*`. `torch_backend` is passed to `uv pip install --torch-backend`; `extra` is the extra of the editable checkout installation and must be null without a project file. |
 
 `provision.validate_resolution(tool, directory)` performs these checks without a source
 checkout and returns the parsed `resolution.json`. It raises `ValueError` for a tool not
@@ -198,13 +203,13 @@ with `expected_sha256` when given; a URL requires it.
 ### Installation
 
 `--apply` calls `provision.install_runtime(tool, resolution, source, destination,
-resolution_sha256=None)`, which proceeds in this order and writes nothing at the
-destination before step 6:
+resolution_sha256=None, *, conda="conda")`, with `conda` taken from `--conda`. It
+proceeds in this order and writes nothing at the destination before step 6:
 
 1. The tool must be in `BACKENDS`, checked before the source is read.
 2. The source must exist and be the root of a git checkout without tracked changes
    (untracked files are ignored). Its identity is its HEAD `source_sha`, its
-   `source_tree` and the sha256 of its `pyproject.toml`.
+   `source_tree` and the sha256 of the backend's project file (null without one).
 3. HEAD must be a registered revision of the tool, or `UnregisteredRevision` is raised
    before any resolution is read, and the adapter must serve its `adapter_api`.
 4. The resolution is staged in a temporary directory, the sha256 of its
@@ -216,14 +221,16 @@ destination before step 6:
    `installation.json` equal to the one this run would write; any other destination,
    including an empty directory or a symbolic link, is refused. The three resolution
    files are copied into `DIR/resolution/`; a resumed run verifies the copies and never
-   replaces them. `conda create --prefix DIR/prefix --file
-   DIR/resolution/conda-explicit.txt` runs unless the prefix already holds
-   `conda-meta/history`. The prefix's `uv` installs `DIR/resolution/requirements.txt`
-   with `--require-hashes` (and `--torch-backend` when the policy sets one), installs the
-   checkout editable (with the policy's extra when set), offline, without build isolation
-   and constrained by the same requirements, and runs `uv pip check`. The isolated import
-   origin of the backend module must lie inside the checkout, and every version in
-   `packages` must be installed. `installed.json`, `requirements.resolved.txt` and
+   replaces them. `CONDA create -y --prefix DIR/prefix --file
+   DIR/resolution/conda-explicit.txt`, where `CONDA` is the `conda` executable, runs
+   unless the prefix already holds `conda-meta/history`. The prefix's `uv` installs
+   `DIR/resolution/requirements.txt` with `--require-hashes` (and `--torch-backend` when
+   the policy sets one). For a backend with a project file it installs the checkout
+   editable (with the policy's extra when set), offline, without build isolation and
+   constrained by the same requirements; a checkout without one is not installed. It then
+   runs `uv pip check`. The isolated import origin of the backend module must lie inside
+   the checkout (a backend without a module skips this check and records
+   `import_origin` null), and every version in `packages` must be installed. `installed.json`, `requirements.resolved.txt` and
    `binding.json` are written last.
 
 `installation.json` holds `source` (the resolved checkout path), `resolution` (the sha256
@@ -252,7 +259,7 @@ is the `uv pip freeze` of the prefix. The command prints the binding that
 | --- | --- |
 | 0 | The binding was printed. |
 | 2 | Usage error: `--resolution`, `--source` or `--destination` is missing, the tool is not in `BACKENDS` (`Use the upstream installation recipe for TOOL`), `--resolution-sha256` is not 64 lowercase hex digits, a URL lacks `--resolution-sha256`, or the checkout HEAD or the resolution's `source_sha` is not registered (`UnregisteredRevision`). |
-| 1 | Any other `ValueError` or `OSError`, reported as the single line `protrelay: cannot install TOOL: REASON`: a missing source or resolution file, a source below its checkout root or with tracked changes, an unserved `adapter_api`, a refused URL, a failed fetch, a digest mismatch, a malformed or inconsistent resolution, a resolution for another checkout, or a destination that holds another installation. A source that is not a readable git checkout is reported the same way, and a failing `conda` or `uv` command as `protrelay: cannot install TOOL: COMMAND exited with status N`. |
+| 1 | Any other `ValueError` or `OSError`, reported as the single line `protrelay: cannot install TOOL: REASON`: a missing source or resolution file, a source below its checkout root or with tracked changes, an unserved `adapter_api`, a refused URL, a failed fetch, a digest mismatch, a malformed or inconsistent resolution, a resolution for another checkout, or a destination that holds another installation. A source that is not a readable git checkout is reported the same way, and a failing `conda` (or `--conda` executable) or `uv` command as `protrelay: cannot install TOOL: COMMAND exited with status N`. |
 
 ## Upgrade a revision
 
