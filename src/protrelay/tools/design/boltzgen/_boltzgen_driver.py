@@ -11,18 +11,19 @@ import sys
 
 def _select_kernels(argv, selection, requested_dtype, directory):
     """Resolve the cold request or reuse the resident decision, then set native options."""
+    if selection is None and requested_dtype is None:
+        return None
+    policy = runpy.run_path(
+        str(Path(__file__).resolve().parents[3] / "runtime/native/_kernel_policy.py")
+    )
     if selection is None:
-        if requested_dtype is None:
-            return None
         selection = directory / "kernel-selection.json"
-        policy = runpy.run_path(
-            str(Path(__file__).resolve().parents[3] / "runtime/native/_kernel_policy.py")
-        )
         decision = policy["decision"]("boltzgen", requested_dtype, selection)
     else:
         decision = json.loads(selection.read_text(encoding="utf-8"))
         if decision["requested_dtype"] != requested_dtype:
             raise ValueError("BoltzGen kernel decision differs from the requested dtype")
+    policy["verify_device"](decision)
     fused = decision["selected_kernel_backend"] == "fused"
     argv[argv.index("--use_kernels") + 1] = str(fused).lower()
     if decision["selected_dtype"] == "fp32":
@@ -40,6 +41,10 @@ def main():
     parser.add_argument("--kernel-selection", type=Path)
     parser.add_argument("--auto-kernel-dtype", choices=("bf16", "fp32"))
     args, remaining = parser.parse_known_args()
+    resolved = _select_kernels(
+        remaining, args.kernel_selection, args.auto_kernel_dtype, args.protocol_report.parent,
+    )
+
     from pytorch_lightning import seed_everything
 
     seed_everything(args.seed, workers=True)
@@ -60,9 +65,6 @@ def main():
     policy = importlib.util.module_from_spec(policy_spec)
     policy_spec.loader.exec_module(policy)
     policy.install_policy(native, args.protocol_report)
-    resolved = _select_kernels(
-        remaining, args.kernel_selection, args.auto_kernel_dtype, args.protocol_report.parent,
-    )
     if resolved is None:
         sys.argv = ["boltzgen", *remaining, "--no_subprocess"]
         native.main()

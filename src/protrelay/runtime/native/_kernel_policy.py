@@ -311,10 +311,21 @@ def probe(
 PROBE_TIMEOUT_SECONDS = {"opendde_kernel": 1800}
 
 
+def _isolated_device() -> dict[str, Any]:
+    """Let the inspecting interpreter release its CUDA context before any probe."""
+    result = subprocess.run(
+        [sys.executable, "-P", "-B", str(HERE), "device"],
+        capture_output=True, text=True, timeout=60,
+    )
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "CUDA device inspection failed")
+    return json.loads(result.stdout)
+
+
 def _isolated_probe(
-    backend: str, dtype: str, binding: Path | None = None, route: str | None = None
+    backend: str, dtype: str, uuid: str, binding: Path | None = None, route: str | None = None
 ) -> str | None:
-    command = [sys.executable, "-P", "-B", str(HERE), "probe", backend, dtype]
+    command = [sys.executable, "-P", "-B", str(HERE), "probe", backend, dtype, "--device-uuid", uuid]
     if binding is not None:
         command.extend(["--pxdesign-layernorm", str(binding)])
     if route is not None:
@@ -344,9 +355,7 @@ def decision(
     """
     if dtype not in {"bf16", "fp32"}:
         raise ValueError(f"Unsupported native precision: {dtype!r}")
-    import torch
-
-    device = allocated_device(torch)
+    device = _isolated_device()
     cc = tuple(device["cc"])
     binding_path = receipt.with_name("pxdesign-layernorm-binding.json")
     binding = (
@@ -356,7 +365,7 @@ def decision(
     )
     context = {**(context or {}), "pxdesign_layernorm_bound": binding is not None}
     errors = {}
-    reference_error = _isolated_probe("reference", "fp32")
+    reference_error = _isolated_probe("reference", "fp32", device["uuid"])
     if reference_error is not None:
         errors["reference"] = reference_error
     route = None
@@ -368,7 +377,7 @@ def decision(
             dtype,
             routes(backend),
             lambda name: _isolated_probe(
-                backend, dtype, binding_path if binding is not None else None, name
+                backend, dtype, device["uuid"], binding_path if binding is not None else None, name
             ),
             context,
         )
@@ -431,6 +440,12 @@ def shell_selection(
     )
 
 
+def prepare_resident_kernels(request: dict[str, Any]) -> dict[str, Any] | None:
+    if request.get("use_kernels") == "auto":
+        return resident_decision(request)
+    return None
+
+
 def resident_decision(request: dict[str, Any]) -> dict[str, Any]:
     """Resolve once per new resident CUDA process."""
     dtype = request["settings"].get("dtype", "bf16")
@@ -473,14 +488,17 @@ def forced_route(request: dict[str, Any]) -> str:
     return route
 
 
-def bind_resident_selection(selection: dict[str, Any], output: Path) -> None:
-    """Keep one decision receipt per task and refuse a changed CUDA device."""
+def verify_device(selection: dict[str, Any]) -> None:
+    """Recheck the selected GPU in the native process before consuming a decision."""
     import torch
 
     if selection["device"] != allocated_device(torch):
-        raise RuntimeError(
-            "Resident model CUDA device differs from its kernel selection"
-        )
+        raise RuntimeError("Native CUDA device differs from its kernel selection")
+
+
+def bind_resident_selection(selection: dict[str, Any], output: Path) -> None:
+    """Keep one decision receipt per task and refuse a changed CUDA device."""
+    verify_device(selection)
     receipt = output.parent / "kernel-selection.json"
     if receipt.exists():
         if json.loads(receipt.read_text(encoding="utf-8")) != selection:
@@ -492,6 +510,11 @@ def bind_resident_selection(selection: dict[str, Any], output: Path) -> None:
 
 
 def main() -> None:
+    if sys.argv[1:] == ["device"]:
+        import torch
+
+        print(json.dumps(allocated_device(torch)))
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("decide", "probe"))
     parser.add_argument("backend")
@@ -499,6 +522,7 @@ def main() -> None:
     parser.add_argument("receipt", nargs="?", type=Path)
     parser.add_argument("--pxdesign-layernorm", type=Path)
     parser.add_argument("--route")
+    parser.add_argument("--device-uuid")
     args = parser.parse_args()
     if args.pxdesign_layernorm is not None and (args.action, args.backend) != (
         "probe",
@@ -508,6 +532,11 @@ def main() -> None:
     if args.route is not None and args.action != "probe":
         parser.error("A route is probed, not decided")
     if args.action == "probe":
+        if args.device_uuid:
+            import torch
+
+            if allocated_device(torch)["uuid"] != args.device_uuid:
+                raise RuntimeError("Probe CUDA device differs from its kernel selection")
         probe(args.backend, args.dtype, args.pxdesign_layernorm, args.route)
     else:
         if args.receipt is None:

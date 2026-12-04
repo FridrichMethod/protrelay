@@ -107,10 +107,19 @@ def main(batch):
             os.dup2(err.fileno(), 2)
             try:
                 if adapter is None:
-                    lib, device = native_engine(engine)
                     module = importlib.import_module(f"{package.__name__}.{path.stem}")
+                    prepare = getattr(module, "prepare_kernels", None)
+                    selection = prepare(request) if prepare is not None else None
+                    # The model process may now claim an exclusive GPU for its lifetime.
+                    lib, device = native_engine(engine)
+                    if selection is not None and engine == "torch":
+                        policy = importlib.import_module(f"{package.__name__}._kernel_policy")
+                        policy.verify_device(selection)
                     seed_model(engine, lib, request["seed"])
-                    adapter = module.Adapter(request)
+                    if selection is None:
+                        adapter = module.Adapter(request)
+                    else:
+                        adapter = module.Adapter(request, selection=selection)
                 seed_model(engine, lib, request["seed"])
                 metrics = adapter.predict(request)
                 if engine == "torch":

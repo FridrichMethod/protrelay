@@ -14,10 +14,13 @@ from . import _boltzgen_driver, _kernel_policy
 RNG_POLICY = "boltzgen-task-seed-after-checkpoint-v1"
 
 
+prepare_kernels = _kernel_policy.prepare_resident_kernels
+
+
 class Adapter:
     """Reuse only weights; each native CLI run builds its own data, trainer, hooks and writer."""
 
-    def __init__(self, request):
+    def __init__(self, request, *, selection=None):
         from boltzgen.cli import boltzgen
         from boltzgen.data.feature.featurizer import Featurizer
         from boltzgen.model.models.boltz import Boltz
@@ -26,7 +29,7 @@ class Adapter:
         from pytorch_lightning.strategies import SingleDeviceStrategy
 
         self.selection = (
-            _kernel_policy.resident_decision(request)
+            (selection or _kernel_policy.resident_decision(request))
             if request["use_kernels"] == "auto"
             else None
         )

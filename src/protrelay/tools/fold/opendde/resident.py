@@ -22,10 +22,13 @@ from . import _kernel_policy, _opendde_driver
 RNG_POLICY = "opendde-native-per-job-seed-v1"
 
 
+prepare_kernels = _kernel_policy.prepare_resident_kernels
+
+
 class Adapter:
     """Retain verified weights and rebind the input pipeline for every complex."""
 
-    def __init__(self, request):
+    def __init__(self, request, *, selection=None):
         self.binding = _opendde_driver.asset_binding(request["runtime"])
         model_name = request["model"]["name"]
         source = _opendde_driver.verify_binding(self.binding, model_name=model_name)
@@ -46,7 +49,7 @@ class Adapter:
         self.selection = None
         policy = _kernel_policy.normalize_policy(request["use_kernels"])
         if policy == "auto":
-            self.selection = _kernel_policy.resident_decision(request)
+            self.selection = selection or _kernel_policy.resident_decision(request)
             _kernel_policy.require_selected_dtype(self.selection, request["settings"]["dtype"])
             self.route = self.selection["selected_route"]
         elif policy == "true":

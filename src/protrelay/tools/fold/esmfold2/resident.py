@@ -57,10 +57,17 @@ def _input(request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     return payload, _driver.msa_fold_settings(payload, config, request["seed"])
 
 
+def prepare_kernels(request):
+    policy = import_module(
+        f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
+    )
+    return policy.prepare_resident_kernels(request)
+
+
 class Adapter:
     """Keep one folding model and ESMC resident; build fresh task-local features."""
 
-    def __init__(self, request: dict[str, Any]) -> None:
+    def __init__(self, request: dict[str, Any], *, selection=None) -> None:
         """Validate the first request before importing or loading native models."""
         started = perf_counter()
         _input(request)
@@ -71,7 +78,7 @@ class Adapter:
             f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
         )
         if requested == "auto":
-            self.selection = policy.resident_decision(request)
+            self.selection = selection or policy.resident_decision(request)
             policy.require_selected_dtype(self.selection, request["settings"]["dtype"])
         if self.selection:
             self.route = self.selection["selected_route"]

@@ -4,6 +4,7 @@ Fixture evidence only: stand-in modules play the vendor and the tool driver.
 """
 
 import json
+import random
 import subprocess
 import sys
 import venv
@@ -294,3 +295,79 @@ def test_pxdesign_entry_loads_its_resident_module_through_the_shared_loader(tmp_
     )
     assert done.returncode == 0, done.stderr
     assert json.loads(out.read_text()) == ["_protrelay_native._resident_pxdesign", "tool"]
+
+
+def test_resident_probes_before_model_construction_and_member_seeds(tmp_path):
+    binding = vendor_environment(tmp_path, {
+        "jax.py": (
+            "from types import SimpleNamespace\n"
+            "held = False\n"
+            "__version__ = 'fixture'\n"
+            "def devices(platform):\n"
+            "    global held\n"
+            "    held = True\n"
+            "    return [SimpleNamespace(device_kind='fixture GPU')]\n"
+            "def effects_barrier(): pass\n"
+        ),
+        "numpy.py": "from types import SimpleNamespace\nrandom = SimpleNamespace(seed=lambda n: None)\n",
+    })
+    module = tmp_path / "stand_in.py"
+    module.write_text(
+        "import random, jax\n"
+        "def prepare_kernels(request):\n"
+        "    assert not jax.held\n"
+        "    random.seed(999)\n"
+        "    return {'uuid': 'allocated'}\n"
+        "class Adapter:\n"
+        "    def __init__(self, request, selection=None):\n"
+        "        assert jax.held\n"
+        "        assert selection == {'uuid': 'allocated'}\n"
+        "        self.model_draw = random.random()\n"
+        "    def predict(self, request):\n"
+        "        return {'model': self.model_draw, 'member': random.random()}\n"
+    )
+
+    def member(seed):
+        directory = tmp_path / str(seed)
+        directory.mkdir()
+        spec = {"module": str(module), "engine": "jax", "compatibility": {},
+                "request": {"seed": seed}}
+        return NativeInvocation("stand-in", (), str(directory), {}, {"resident": spec})
+
+    results = run_resident(
+        binding,
+        [member(1), member(2)], timeout=20,
+    )
+    for seed, result in enumerate(results, 1):
+        assert result.returncode == 0, result.stderr
+        assert result.provenance["resident"]["metrics"] == {
+            "model": random.Random(1).random(), "member": random.Random(seed).random(),
+        }
+
+
+def test_bindcraft_prepares_one_decision_and_rechecks_the_device(tmp_path):
+    from protrelay.runtime.native._loader import load
+    from protrelay.tools.design import bindcraft2
+
+    module = load(Path(bindcraft2.__file__).with_name("_resident_bindcraft2.py"),
+                  name="_bc2_probe_order_test")
+    marker = tmp_path / "probed"
+    uuid = tmp_path / "uuid"
+    uuid.write_text("allocated")
+    compute = tmp_path / "compute.py"
+    compute.write_text(
+        "from pathlib import Path\n"
+        f"def allocated_device(): return {{'uuid': Path({str(uuid)!r}).read_text()}}\n"
+        "def select_policy(source):\n"
+        f"    Path({str(marker)!r}).open('x').close()\n"
+        "    return {'device': allocated_device()}\n"
+    )
+    request = {"native_argv": ["--compute-driver", str(compute)],
+               "runtime": {"source_dir": str(tmp_path)}}
+    assert module.prepare_kernels({"native_argv": []}) is None
+    chosen = module.prepare_kernels(request)
+    adapter = module.Adapter(request, selection=chosen)
+    assert adapter.compute["select_policy"](tmp_path) == chosen
+    uuid.write_text("other")
+    with pytest.raises(RuntimeError, match="device differs"):
+        adapter.compute["select_policy"](tmp_path)

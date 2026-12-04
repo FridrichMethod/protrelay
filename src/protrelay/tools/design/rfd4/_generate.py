@@ -27,6 +27,22 @@ def main():
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
     if config.get("ccd_mirror"):
         os.environ["CCD_MIRROR_PATH"] = config["ccd_mirror"]
+    selection = config.get("kernel_selection")
+    if selection:
+        import torch
+
+        policy = runpy.run_path(str(HERE.parents[2] / "runtime/native/_kernel_policy.py"))
+        provided = json.loads(Path(selection).read_text())
+        if provided["device"] != policy["allocated_device"](torch):
+            raise ValueError("RFD4 kernel_selection belongs to a different allocated device")
+    elif (
+        config.get("use_kernels") == "auto" or config["dtype"] == "fp32"
+    ):
+        selection = str(directory / "kernel-selection.json")
+        policy = runpy.run_path(
+            str(HERE.parents[2] / "runtime/native/_kernel_policy.py")
+        )
+        policy["decision"]("rfd4", config["dtype"], Path(selection))
     inputs = directory / "inputs"
     inputs.mkdir()
     driver = runpy.run_path(str(HERE / "_rfd4_driver.py"))
@@ -56,22 +72,6 @@ def main():
         str(HERE / "_rfd4_insertion_observer.py"),
         sys.argv[1],
     ]
-    selection = config.get("kernel_selection")
-    if selection:
-        import torch
-
-        policy = runpy.run_path(str(HERE.parents[2] / "runtime/native/_kernel_policy.py"))
-        provided = json.loads(Path(selection).read_text())
-        if provided["device"] != policy["allocated_device"](torch):
-            raise ValueError("RFD4 kernel_selection belongs to a different allocated device")
-    elif (
-        config.get("use_kernels") == "auto" or config["dtype"] == "fp32"
-    ):
-        selection = str(directory / "kernel-selection.json")
-        policy = runpy.run_path(
-            str(HERE.parents[2] / "runtime/native/_kernel_policy.py")
-        )
-        policy["decision"]("rfd4", config["dtype"], Path(selection))
     if selection:
         argv.extend(["--kernel-selection", selection])
     sys.argv = [*argv, *config["native_argv"]]

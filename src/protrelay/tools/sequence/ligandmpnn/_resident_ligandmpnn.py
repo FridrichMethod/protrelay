@@ -178,10 +178,19 @@ def _load_driver(source: Path, lock_path: Path | None = None) -> dict:
             sys.path.pop(0)
 
 
+def prepare_kernels(request):
+    if request["use_kernels"] == "auto":
+        policy = importlib.import_module(f"{__package__}._kernel_policy")
+        receipt = Path(request["out"]).parent / "kernel-selection.json"
+        return policy.decision("ligandmpnn", "fp32", receipt)
+    return None
+
+
 class Adapter:
     """Keep the checkpoint loaded while the native runner handles each backbone."""
 
-    def __init__(self, request: dict) -> None:
+    def __init__(self, request: dict, *, selection=None) -> None:
+        self.selection = selection or prepare_kernels(request)
         import torch
 
         rt = request["runtime"]
@@ -191,10 +200,6 @@ class Adapter:
         self.policy = importlib.import_module(f"{__package__}._kernel_policy")
         self.model_type = request["model_type"]
         self.use_side_chain_context = request["use_side_chain_context"]
-        self.selection = None
-        if request["use_kernels"] == "auto":
-            selection_path = Path(request["out"]).parent / "kernel-selection.json"
-            self.selection = self.policy.decision("ligandmpnn", "fp32", selection_path)
         started = time.monotonic()
         with patch.object(torch, "load", wraps=torch.load) as loads:
             self.loaded = self.driver["load_models"](

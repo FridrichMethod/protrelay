@@ -15,10 +15,13 @@ from ._paths import DATA_FILES, native_assets
 RNG_POLICY = "pxdesign-native-inference-seed-after-model-init-v1"
 
 
+prepare_kernels = _kernel_policy.prepare_resident_kernels
+
+
 class Adapter:
     """Run the native CLI input preparation, inference loop and writer for every task."""
 
-    def __init__(self, request):
+    def __init__(self, request, *, selection=None):
         runtime = request["runtime"]
         self.data = Path(runtime["data_dir"]).resolve(strict=True)
         self.checkpoints = Path(runtime["checkpoints"]).resolve(strict=True)
@@ -32,9 +35,10 @@ class Adapter:
         self.runner = None
         self.loads = 0
         policy = request["use_kernels"]
-        self.selection = (
-            _kernel_policy.resident_decision(request) if policy == "auto" else None
-        )
+        self.selection = selection
+        if policy == "auto" and selection is None:
+            self.selection = _kernel_policy.resident_decision(request)
+            _kernel_policy.verify_device(self.selection)
         self.fast_ln = (
             self.selection["selected_kernel_backend"] == "fused"
             if self.selection

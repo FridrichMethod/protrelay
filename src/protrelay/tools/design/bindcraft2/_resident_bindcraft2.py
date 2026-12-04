@@ -77,22 +77,34 @@ class _Models:
         return used_by_role
 
 
+def prepare_kernels(request):
+    argv = request["native_argv"]
+    if "--compute-driver" in argv:
+        path = Path(argv[argv.index("--compute-driver") + 1])
+        compute = runpy.run_path(str(path))
+        return compute["select_policy"](Path(request["runtime"]["source_dir"]))
+    return None
+
+
 class Adapter:
     """Delegate task preparation and observed native execution to the frozen driver."""
 
-    def __init__(self, request):
+    def __init__(self, request, *, selection=None):
         self.models = _Models()
         self.compute = None
         argv = request["native_argv"]
         if "--compute-driver" in argv:
             path = Path(argv[argv.index("--compute-driver") + 1])
             self.compute = runpy.run_path(str(path))
-            # These isolated smoke processes must finish before importing campaign,
-            # which initializes the JAX GPU client and reserves most device memory.
-            decision = self.compute["select_policy"](
-                Path(request["runtime"]["source_dir"])
-            )
-            self.compute["select_policy"] = lambda source: decision
+            decision = selection or prepare_kernels(request)
+
+            def checked_selection(source):
+                if decision["device"] != self.compute["allocated_device"]():
+                    raise RuntimeError("BC2 CUDA device differs from its kernel selection")
+                return decision
+
+            checked_selection(Path(request["runtime"]["source_dir"]))
+            self.compute["select_policy"] = checked_selection
 
     def _launch(self, cold_launch, source, args, settings, receipt):
         from bindcraft import MPNN_stage, campaign, model_weights

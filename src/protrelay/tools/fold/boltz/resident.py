@@ -44,10 +44,17 @@ def _identity(request: dict) -> str:
     )
 
 
+def prepare_kernels(request):
+    policy = importlib.import_module(
+        f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
+    )
+    return policy.prepare_resident_kernels(request)
+
+
 class Adapter:
     """Keep one Boltz2 model on GPU; create task-local data and writer objects."""
 
-    def __init__(self, request: dict) -> None:
+    def __init__(self, request: dict, *, selection=None) -> None:
         """Load the frozen confidence checkpoint once, with native CLI defaults."""
         started = time.perf_counter()
         self.identity = _identity(request)
@@ -57,7 +64,7 @@ class Adapter:
             policy = importlib.import_module(
                 f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
             )
-            self.selection = policy.resident_decision(request)
+            self.selection = selection or policy.resident_decision(request)
             policy.require_selected_dtype(self.selection, request["settings"]["dtype"])
         self.dtype = (
             self.selection["selected_dtype"]

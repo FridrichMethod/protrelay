@@ -17,6 +17,8 @@ def main() -> None:
     backend, receipt, *args = sys.argv[1:]
     selection = Path(receipt)
     decision = json.loads(selection.read_text(encoding="utf-8"))
+    policy = runpy.run_path(str(Path(__file__).with_name("_kernel_policy.py")))
+    policy["verify_device"](decision)
     extension = None
     native: Any
     if backend == "boltz":

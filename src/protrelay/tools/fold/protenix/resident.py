@@ -116,10 +116,17 @@ def _arguments(request: dict, selection: dict | None = None) -> str:
     )
 
 
+def prepare_kernels(request):
+    policy = importlib.import_module(
+        f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
+    )
+    return policy.prepare_resident_kernels(request)
+
+
 class Adapter:
     """Load a single model and run independent one-complex, one-seed tasks."""
 
-    def __init__(self, request: dict):
+    def __init__(self, request: dict, *, selection=None):
         """Initialize vendor modules and model once inside the backend environment."""
         started = time.perf_counter()
         _arguments(request)
@@ -129,7 +136,7 @@ class Adapter:
             policy_module = importlib.import_module(
                 f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
             )
-            self.selection = policy_module.resident_decision(request)
+            self.selection = selection or policy_module.resident_decision(request)
             policy_module.require_selected_dtype(self.selection, request["settings"]["dtype"])
         root = Path(request["runtime"]["runtime_root"]).resolve()
         source = Path(request["runtime"]["source_dir"]).resolve()

@@ -280,7 +280,10 @@ Every adapter that declares `use_kernels` defaults to `auto`. Under `auto`,
 `_kernel_policy.ROUTES` lists a tool's optional routes, fastest first. The decision takes the
 first route that the allocated device's compute capability and the requested dtype admit and
 whose smoke passes in an isolated subprocess on that device. When none passes, the reference
-path serves. `True` takes the first admitted route without a smoke, and `False` keeps the
+path serves. Automatic selection completes before the resident process initializes its GPU
+framework or seeds a model. Device inspection and operator probes use the allocated CUDA
+UUID, so one process at a time can own the context on an exclusive-process GPU. The model
+checks its device against the selected device before using the receipt. `True` takes the first admitted route without a smoke, and `False` keeps the
 reference path. `kernel-selection.json` records `selected_route`, `route_attempts` (each
 route's eligibility, the reason when it is not eligible, and its smoke result and error) and
 `selected_kernel_backend` (`fused` for any optional route, otherwise `reference`).

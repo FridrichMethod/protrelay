@@ -90,6 +90,7 @@ def test_kernel_facts_equal_the_shared_decision(package, cc, tmp_path, monkeypat
 
     facts = capability.KERNELS[package]
     monkeypatch.setitem(sys.modules, "torch", fake_torch(cc))
+    monkeypatch.setattr(_kernel_policy, "_isolated_device", lambda: _kernel_policy.allocated_device(fake_torch(cc)))
     monkeypatch.setattr(_kernel_policy, "_isolated_probe", lambda *a, **k: None)
     decision = _kernel_policy.decision(LABELS[package], "bf16", tmp_path / "receipt.json")
     assert decision["optional_path_applicable"] is (
@@ -137,11 +138,13 @@ def decide(backend, cc, dtype, tmp_path, monkeypatch, failing=(), context=None):
 
     smoked = []
 
-    def smoke(backend, dtype, binding=None, route=None):
+    def smoke(backend, dtype, uuid, binding=None, route=None):
+        assert uuid == "GPU-u"
         smoked.append(route)
         return f"{route} failed" if route in failing else None
 
     monkeypatch.setitem(sys.modules, "torch", fake_torch(cc))
+    monkeypatch.setattr(_kernel_policy, "_isolated_device", lambda: _kernel_policy.allocated_device(fake_torch(cc)))
     monkeypatch.setattr(_kernel_policy, "_isolated_probe", smoke)
     receipt = tmp_path / f"{backend}-{cc[0]}{cc[1]}-{dtype}.json"
     result = _kernel_policy.decision(backend, dtype, receipt, context)
@@ -718,3 +721,77 @@ def test_worker_accepts_a_verified_clean_checkout(tmp_path, checkout):
 
     done = run_worker(shard(tmp_path, checkout, clean="all"))
     assert [r["state"] for r in done["results"]] == ["complete"]
+
+
+def test_decision_coordinator_never_claims_the_probe_device(tmp_path, monkeypatch):
+    from protrelay.runtime.native import _kernel_policy as policy
+
+    torch = fake_torch((8, 0))
+    device = policy.allocated_device(torch)
+    held = []
+
+    def claim():
+        held.append(True)
+        return True
+
+    def smoke(*args, **kwargs):
+        return "CUDA device busy" if held else None
+
+    monkeypatch.setattr(torch.cuda, "is_available", claim)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setattr(policy, "_isolated_device", lambda: device)
+    monkeypatch.setattr(policy, "_isolated_probe", smoke)
+    result = policy.decision("boltz", "bf16", tmp_path / "selection.json")
+    assert result["selected_route"] == "cuequivariance"
+    assert not held
+
+
+def test_cold_decision_and_probes_use_serial_exclusive_cuda_contexts(tmp_path):
+    """File locks implement one CUDA context at a time in real vendor subprocesses."""
+    from protrelay.runtime.native import _kernel_policy as policy
+
+    (tmp_path / "torch.py").write_text(
+        "import fcntl, os\n"
+        "from contextlib import nullcontext as inference_mode\n"
+        "from pathlib import Path\n"
+        "from types import SimpleNamespace\n"
+        "root = Path(__file__).parent\n"
+        "lock = (root / 'cuda.lock').open('a')\n"
+        "def claim():\n"
+        "    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+        "    with (root / 'contexts').open('a') as log: print(os.getpid(), file=log)\n"
+        "    return True\n"
+        "def properties(index):\n"
+        "    return SimpleNamespace(uuid='fixture', name='stand-in', total_memory=2**30)\n"
+        "cuda = SimpleNamespace(is_available=claim, device_count=lambda: 1,\n"
+        "    get_device_properties=properties, get_device_capability=lambda index: (8, 0),\n"
+        "    synchronize=lambda: None)\n"
+        "__version__ = 'fixture'\n"
+        "version = SimpleNamespace(cuda='12')\n"
+        "float32 = 'float32'\n"
+        "class Tensor:\n"
+        "    shape = (16, 16)\n"
+        "    is_cuda = True\n"
+        "    def __matmul__(self, other): return self\n"
+        "    def all(self): return self\n"
+        "    def item(self): return True\n"
+        "def eye(*args, **kwargs):\n"
+        "    claim()\n"
+        "    return Tensor()\n"
+        "def isfinite(value): return value\n"
+        "def equal(a, b): return a is b\n"
+    )
+    env = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    receipt = tmp_path / "selection.json"
+    cli = [sys.executable, "-P", "-B", str(policy.HERE)]
+    result = subprocess.run(
+        [*cli, "decide", "rfd4", "bf16", receipt], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(receipt.read_text())["reference_smoke_ok"]
+    assert len(set((tmp_path / "contexts").read_text().splitlines())) == 2
+    mismatch = subprocess.run(
+        [*cli, "probe", "reference", "fp32", "--device-uuid", "GPU-other"],
+        env=env, capture_output=True, text=True,
+    )
+    assert mismatch.returncode != 0 and "Probe CUDA device differs" in mismatch.stderr
