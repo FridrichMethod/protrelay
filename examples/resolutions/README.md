@@ -1,0 +1,98 @@
+# Frozen resolutions
+
+This directory holds the standard set of frozen resolutions that
+`protrelay install TOOL --apply --resolution LOCATION` builds a tool environment from,
+and `freeze.py`, the script that freezes one. The wheel ships none of it: an operator
+supplies a resolution from a checkout of this repository, from its raw URL, or from
+elsewhere, and `protrelay.provision.validate_resolution` checks it the same way.
+
+## Layout
+
+```
+examples/resolutions/<label>/<revision id>/<profile>/
+    resolution.json
+    requirements.txt
+    conda-explicit.txt
+```
+
+- `<label>` is a key of `protrelay.provision.BACKENDS`. Every label has its own directory,
+  also when it shares a backend with another label.
+- `<revision id>` is the id of a registered revision of the label (its `lock.json`).
+- `<profile>` is the resolution's `profile`. In the standard set it names the CUDA major
+  version of the pinned GPU wheels: `cuda12`, `cuda13`.
+
+The labels of one family share one `Backend`, so one resolution serves them all, and their
+directories hold identical files, byte for byte: `esmfold2-fast` and `esmfold2-full`;
+`esm3dg` and `saprotdg`. Freeze the resolution once and copy the directory to every label
+of the family.
+
+A label enters `provision.BACKENDS` in the commit that adds its directory here. The
+contract tests `tests/contracts/test_example_resolutions.py` and
+`tests/contracts/test_freeze_example.py` require a resolution for every registered revision
+of every label in `BACKENDS`, refuse a directory of any other label, revision id or profile,
+and compare the directories of the labels of one family.
+
+## Freeze a resolution
+
+Start from a clean checkout of the tool at a registered revision, and a Conda explicit file
+of the base prefix. Produce that file from a prefix that holds the interpreter, `uv`, `pip`,
+`setuptools`, `wheel` and `packaging`:
+
+```bash
+conda create --prefix P python=3.12 uv pip setuptools wheel packaging
+conda list --prefix P --explicit --sha256 > conda-explicit.txt
+```
+
+Then run, from the repository root, with an environment that has `protrelay` installed:
+
+```bash
+python examples/resolutions/freeze.py LABEL --source DIR --profile cuda12 --python 3.12 \
+    --conda-explicit conda-explicit.txt --output examples/resolutions/LABEL/REVISION_ID/cuda12 \
+    [--platform x86_64-manylinux_2_28] [--torch-backend cu128] [--extra NAME] \
+    [--constraint SPEC ...] [--requirement SPEC ...] [--uv uv]
+```
+
+| Option | Meaning |
+| --- | --- |
+| `LABEL` | A key of `provision.BACKENDS`. |
+| `--source DIR` | The clean checkout root; its HEAD must be a registered revision of `LABEL`. |
+| `--profile` | The resolution's `profile` and the last directory of `--output`. |
+| `--python` | The Python version passed to `uv pip compile --python-version`. |
+| `--conda-explicit FILE` | The Conda explicit file, copied as `conda-explicit.txt`. |
+| `--output` | `.../LABEL/REVISION_ID/PROFILE`, where `REVISION_ID` is the registered id of the checkout's HEAD; empty or absent. |
+| `--platform` | `uv pip compile --python-platform`; default `x86_64-manylinux_2_28`. |
+| `--torch-backend` | `uv pip compile --torch-backend`, such as `cu128`; none by default. |
+| `--extra NAME` | The project extra to resolve; refused for a label without a project file. |
+| `--constraint SPEC` | A constraint, written to `constraints.txt`; repeatable. |
+| `--requirement SPEC` | An additional requirement, written to `requirements.in`; repeatable. |
+| `--uv` | The `uv` executable; default `uv`. |
+
+The script works in a scratch directory where `upstream` links to the checkout. It runs
+
+```bash
+uv pip compile upstream/PROJECT requirements.in --constraint constraints.txt \
+    --python-version PYTHON --python-platform PLATFORM --generate-hashes \
+    [--torch-backend BACKEND] [--extra NAME]
+```
+
+where `PROJECT` is the label's project file (`pyproject.toml` or `setup.py`), or the
+checkout's `requirements.txt` for a label without one. From the printed requirements:
+
+- a line `NAME @ git+URL@SHA` (a 40-hex commit) moves to `git_sources`, ordered by name;
+  `validate_resolution` accepts it only when the revision registers that `URL` and `SHA`
+  under `transitive_sources`;
+- every other package line must carry a `--hash=sha256:` and stays in `requirements.txt`.
+
+`resolution.json` then records `schema_version`, `backend`, `profile`,
+`gpu_validation: "pending"`, `source_sha`, `source_tree`, `pyproject_sha256`,
+`project_file`, the digests of the other two files, `packages`, one `conda_packages` entry
+`{"name", "version", "url", "sha256"}` per line of the explicit file, the `policy`
+(`python`, `platform`, `torch_backend`, `extra`, `constraints`, `requirements`),
+`resolver_command`, `resolver_version` and, when there are any, `git_sources`.
+
+The script refuses, before it writes anything, a label outside `BACKENDS`, a checkout with
+tracked changes or an unregistered HEAD, an output path for another label, revision or
+profile, an output directory that already holds files, an explicit file that lists a
+line or a package name twice or lacks `python` or `uv`, and a printed package line without
+a hash. It finishes with `validate_resolution(LABEL, OUTPUT)`. A frozen resolution is not
+GPU-qualified: its `gpu_validation` is `pending`.

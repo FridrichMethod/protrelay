@@ -17,6 +17,8 @@ from protrelay.tools import TOOLS
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 RESOLUTIONS = EXAMPLES / "resolutions"
+# The regular files beside the tool directories: the freezing script and its guide.
+ROOT_FILES = ("README.md", "freeze.py")
 
 if not EXAMPLES.is_dir():
     pytest.skip("no examples/ beside the tests", allow_module_level=True)
@@ -51,14 +53,25 @@ def test_the_standard_set_is_not_empty():
 
 
 def test_the_tree_has_no_stray_entries():
-    """Above the label directories lie only tool and revision id directories, none empty."""
+    """Above the label directories lie only tool and revision id directories, none empty.
+
+    The root also holds the freezing script and its guide, ROOT_FILES, as regular files.
+    """
     assert RESOLUTIONS.is_dir(), f"{RESOLUTIONS} is missing"
     tools = subdirectories(RESOLUTIONS)
     identifiers = [identifier for tool in tools for identifier in subdirectories(tool)]
     stray = []
     for parent in [RESOLUTIONS, *tools, *identifiers]:
         stray += [
-            name(child) for child in parent.iterdir() if child.is_symlink() or not child.is_dir()
+            name(child)
+            for child in parent.iterdir()
+            if (child.is_symlink() or not child.is_dir())
+            and not (
+                parent == RESOLUTIONS
+                and child.name in ROOT_FILES
+                and child.is_file()
+                and not child.is_symlink()
+            )
         ]
         if not subdirectories(parent):
             stray.append(f"{name(parent)} (empty)")
