@@ -60,6 +60,7 @@ BACKENDS = {
     "esmfold2-fast": Backend("esmfold2", "esm"),
     "esmfold2-full": Backend("esmfold2", "esm"),
     "boltz": Backend("boltz", "boltz"),
+    "bioemu2": Backend("bioemu2", "bioemu2"),
 }
 RESOLUTION_FILES = ("resolution.json", "requirements.txt", "conda-explicit.txt")
 # The Conda packages every resolution provides: install_runtime runs the prefix's python and uv.
