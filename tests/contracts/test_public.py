@@ -1372,19 +1372,21 @@ def git_checkout(directory, files):
 
 @pytest.fixture
 def register_head(tmp_path, monkeypatch):
-    """Register one revision of a given source sha, served by the adapter, under given labels."""
+    """Register one revision of a given source sha, served by the adapter, under given labels.
+
+    ``transitive_sources``, when given, is the revision's ``transitive_sources`` list.
+    """
     real = revisions.lock_path
     paths = {}
     monkeypatch.setattr(revisions, "lock_path", lambda tool: paths.get(tool) or real(tool))
 
-    def register(sha, *tools):
+    def register(sha, *tools, transitive_sources=None):
         for tool in tools:
             api = min(import_module(TOOLS[tool]).ADAPTER_API)
-            document = {
-                "schema_version": 2,
-                "entrypoint": "python",
-                "revisions": [{"id": "head", "adapter_api": api, "source": {"sha": sha}}],
-            }
+            revision = {"id": "head", "adapter_api": api, "source": {"sha": sha}}
+            if transitive_sources is not None:
+                revision["transitive_sources"] = transitive_sources
+            document = {"schema_version": 2, "entrypoint": "python", "revisions": [revision]}
             path = tmp_path / "registry" / tool / "lock.json"
             path.parent.mkdir(parents=True)
             path.write_text(json.dumps(document))
@@ -1401,7 +1403,8 @@ def stand_ins(tmp_path, monkeypatch):
 
     Either creates the prefix it is given, with stand-ins for its python and uv. Every
     stand-in appends its name and arguments to the log. The python stand-in prints the
-    record that ``imports`` writes in place of the inspection of the prefix.
+    record that ``imports`` writes in place of the inspection of the prefix; ``extra`` adds
+    installed distributions to the two locked ones.
     """
     root = tmp_path / "stand-ins"
     (root / "bin").mkdir(parents=True)
@@ -1422,7 +1425,7 @@ def stand_ins(tmp_path, monkeypatch):
         lines = log.read_text().splitlines() if log.exists() else []
         return [call for call in map(json.loads, lines) if name is None or call[0] == name]
 
-    def imports(source, module):
+    def imports(source, module, extra=()):
         origin = (
             None
             if module is None
@@ -1434,6 +1437,7 @@ def stand_ins(tmp_path, monkeypatch):
         packages = [
             {"name": "alpha_pkg", "version": "1.0", "direct_url": None},
             {"name": "beta", "version": "2.0.post1", "direct_url": None},
+            *extra,
         ]
         record = {
             "python": "3.12.0",
@@ -1681,3 +1685,230 @@ def test_two_labels_of_one_family_accept_one_resolution(
         assert installed["import_origin"]["origin"] == str(source.path / "esm" / "__init__.py")
     inspections = stand_ins.calls("python")
     assert [call[-1] for call in inspections] == ["esm", "esm"]
+
+
+# Git sources of a resolution: vendor packages a revision registers under transitive_sources,
+# installed from Git at their pinned commit after the hashed requirements. The URLs are never
+# fetched: the uv stand-in records the install and the python stand-in reports direct_url.json.
+HELPER_URL, HELPER_SHA = "https://git.example.org/vendor/helper.git", "8" * 40
+ZETA_URL, ZETA_SHA = "https://git.example.org/vendor/zeta-tools.git", "9" * 40
+OTHER_URL, OTHER_SHA = "https://git.example.org/vendor/other.git", "a" * 40
+HELPER = {"name": "helper", "url": HELPER_URL, "sha": HELPER_SHA}
+ZETA = {"name": "zeta_tools", "url": ZETA_URL, "sha": ZETA_SHA}
+# As a lock.json states them: the registry label need not be the distribution name.
+REGISTERED = [
+    {"name": "zeta-label", "url": ZETA_URL, "ref": "main", "sha": ZETA_SHA},
+    {"name": "helper-label", "url": HELPER_URL, "ref": "v1.0", "sha": HELPER_SHA},
+]
+
+
+def installed_from_git(name, url, commit_id):
+    """An inspected distribution whose direct_url.json records a Git commit."""
+    direct_url = {"url": url, "vcs_info": {"vcs": "git", "commit_id": commit_id}}
+    return {"name": name, "version": "0.1.0", "direct_url": json.dumps(direct_url)}
+
+
+def git_source_checkout(tmp_path, register_head, stand_ins, extra):
+    """A registered rfd4 checkout whose revision registers HELPER and ZETA, and its resolution."""
+    source = git_checkout(
+        tmp_path / "source",
+        {"pyproject.toml": "[project]\nname = 'rfd4'\n", "rfd4_proteina/__init__.py": ""},
+    )
+    register_head(source.sha, "rfd4", transitive_sources=REGISTERED)
+    stand_ins.imports(source.path, "rfd4_proteina", extra)
+    resolution = write_resolution(
+        tmp_path / "resolution",
+        source_sha=source.sha,
+        source_tree=source.tree,
+        pyproject_sha256=file_digest(source.path / "pyproject.toml"),
+        git_sources=[HELPER, ZETA],
+    )
+    return source, resolution
+
+
+def test_git_sources_must_be_registered_transitive_sources(two_revision_registry, tmp_path):
+    document = two_revision_registry.document
+    document["revisions"][0]["transitive_sources"] = [*REGISTERED, "a note"]
+    document["revisions"][1]["transitive_sources"] = [
+        {"name": "other", "url": OTHER_URL, "sha": OTHER_SHA}
+    ]
+    two_revision_registry.path.write_text(json.dumps(document))
+    revisions._lock.cache_clear()
+
+    accepted = write_resolution(tmp_path / "accepted", git_sources=[HELPER, ZETA])
+    assert provision.validate_resolution("rfd4", accepted)["git_sources"] == [HELPER, ZETA]
+    single = write_resolution(tmp_path / "single", git_sources=[ZETA])
+    assert provision.validate_resolution("rfd4", single)["git_sources"] == [ZETA]
+
+    unregistered = {
+        "unknown url": {**HELPER, "url": "https://git.example.org/vendor/unknown.git"},
+        "wrong sha": {**HELPER, "sha": "b" * 40},
+        "another revision's source": {"name": "helper", "url": OTHER_URL, "sha": OTHER_SHA},
+        "url of one, sha of another": {**HELPER, "sha": ZETA_SHA},
+        "url without .git": {**HELPER, "url": HELPER_URL.removesuffix(".git")},
+    }
+    for case, entry in unregistered.items():
+        directory = write_resolution(tmp_path / case.replace(" ", "-"), git_sources=[entry])
+        message = (
+            f"resolution.json git_sources entry 'helper' ({entry['url']}@{entry['sha']}) "
+            "is not a transitive source of revision r1"
+        )
+        with pytest.raises(ValueError, match=re.escape(message)):
+            provision.validate_resolution("rfd4", directory)
+
+    malformed = {
+        "not a list": ({"helper": HELPER}, "git_sources must be a list"),
+        "not an object": (["helper"], "git_sources must be a list"),
+        "no sha": ([{"name": "helper", "url": HELPER_URL}], "entry 'helper' must have a sha of 40"),
+        "short sha": ([{**HELPER, "sha": HELPER_SHA[:-1]}], "entry 'helper' must have a sha"),
+        "upper sha": ([{**HELPER, "sha": "C" * 40}], "entry 'helper' must have a sha"),
+        "plain http": (
+            [{**HELPER, "url": "http://git.example.org/vendor/helper.git"}],
+            "entry 'helper' must have a url that starts with https://",
+        ),
+        "ssh": (
+            [{**HELPER, "url": "git@git.example.org:vendor/helper.git"}],
+            "entry 'helper' must have a url that starts with https://",
+        ),
+        "name with a space": (
+            [{**HELPER, "name": "helper tools"}],
+            "entry 'helper tools' must have a package name",
+        ),
+        "name with a specifier": (
+            [{**HELPER, "name": "helper>=1"}],
+            "entry 'helper>=1' must have a package name",
+        ),
+        "unordered": ([ZETA, HELPER], "git_sources must be ordered by name"),
+        "twice": ([HELPER, {**HELPER, "name": "Helper"}], "names 'Helper' twice"),
+    }
+    for case, (entries, message) in malformed.items():
+        directory = write_resolution(tmp_path / case.replace(" ", "-"), git_sources=entries)
+        with pytest.raises(ValueError, match=re.escape(message)):
+            provision.validate_resolution("rfd4", directory)
+
+
+def test_git_sources_install_between_packages_and_project(register_head, stand_ins, tmp_path):
+    extra = [
+        installed_from_git("helper", HELPER_URL, HELPER_SHA),
+        installed_from_git("zeta-tools", ZETA_URL, ZETA_SHA),
+    ]
+    source, resolution = git_source_checkout(tmp_path, register_head, stand_ins, extra)
+    destination = tmp_path / "environment"
+    binding = provision.install_runtime("rfd4", resolution, source.path, destination)
+    assert binding["source"]["revision"] == source.sha
+
+    python = str(destination / "prefix" / "bin" / "python")
+    requirements = str(destination / "resolution" / "requirements.txt")
+    install = ["uv", "pip", "install", "--python", python]
+    git = [*install, "--no-deps", "--constraint", requirements]
+    assert stand_ins.calls("uv") == [
+        [*install, "--require-hashes", "--requirements", requirements],
+        [*git, f"helper @ git+{HELPER_URL}@{HELPER_SHA}"],
+        [*git, f"zeta_tools @ git+{ZETA_URL}@{ZETA_SHA}"],
+        [
+            *install,
+            "--editable",
+            str(source.path),
+            "--no-build-isolation",
+            "--offline",
+            "--constraint",
+            requirements,
+        ],
+        ["uv", "pip", "check", "--python", python],
+        ["uv", "pip", "freeze", "--python", python],
+    ]
+    installed = json.loads((destination / "installed.json").read_text())
+    assert [p["name"] for p in installed["packages"]][-2:] == ["helper", "zeta-tools"]
+    kept = json.loads((destination / "resolution" / "resolution.json").read_text())
+    assert kept["git_sources"] == [HELPER, ZETA]
+
+
+def test_installed_commit_must_equal_the_pin(register_head, stand_ins, tmp_path):
+    helper = installed_from_git("helper", HELPER_URL, HELPER_SHA)
+    stale = "c" * 40
+    without_vcs = {**helper, "direct_url": json.dumps({"url": "file:///wheels/helper.whl"})}
+    cases = {
+        "another commit": (
+            [helper, installed_from_git("zeta_tools", ZETA_URL, stale)],
+            f"The installed zeta_tools records commit {stale}, not the pinned {ZETA_SHA}",
+        ),
+        "no direct_url.json": (
+            [{**helper, "direct_url": None}, installed_from_git("Zeta.Tools", ZETA_URL, ZETA_SHA)],
+            f"The installed helper records commit None, not the pinned {HELPER_SHA}",
+        ),
+        "no vcs_info": (
+            [without_vcs, installed_from_git("zeta_tools", ZETA_URL, ZETA_SHA)],
+            f"The installed helper records commit None, not the pinned {HELPER_SHA}",
+        ),
+        "not installed": (
+            [helper],
+            f"The installed zeta_tools records commit None, not the pinned {ZETA_SHA}",
+        ),
+    }
+    source, resolution = git_source_checkout(tmp_path, register_head, stand_ins, ())
+    for case, (extra, message) in cases.items():
+        stand_ins.imports(source.path, "rfd4_proteina", extra)
+        destination = tmp_path / case.replace(" ", "-")
+        with pytest.raises(ValueError, match=re.escape(message)):
+            provision.install_runtime("rfd4", resolution, source.path, destination)
+        assert (destination / "prefix").is_dir()
+        assert not (destination / "installed.json").exists()
+        assert not (destination / "binding.json").exists()
+
+
+def test_git_source_cannot_shadow_a_locked_package(two_revision_registry, tmp_path):
+    document = two_revision_registry.document
+    shadows = [
+        {"name": "alpha_pkg", "url": HELPER_URL, "sha": HELPER_SHA},
+        {"name": "Alpha.Pkg", "url": HELPER_URL, "sha": HELPER_SHA},
+        {"name": "beta", "url": ZETA_URL, "sha": ZETA_SHA},
+    ]
+    document["revisions"][0]["transitive_sources"] = REGISTERED
+    two_revision_registry.path.write_text(json.dumps(document))
+    revisions._lock.cache_clear()
+    for index, entry in enumerate(shadows):
+        locked = re.sub(r"[-_.]+", "-", entry["name"]).lower()
+        directory = write_resolution(tmp_path / str(index), git_sources=[entry])
+        message = (
+            f"resolution.json git_sources entry {entry['name']!r} shadows the locked "
+            f"package {locked}"
+        )
+        with pytest.raises(ValueError, match=re.escape(message)):
+            provision.validate_resolution("rfd4", directory)
+    other_name = write_resolution(tmp_path / "other-name", git_sources=[HELPER])
+    assert provision.validate_resolution("rfd4", other_name)["git_sources"] == [HELPER]
+
+
+def test_resolution_without_git_sources_is_unchanged(register_head, stand_ins, tmp_path):
+    examples = sorted(RESOLUTIONS.glob("*/*/*/resolution.json")) if RESOLUTIONS.is_dir() else []
+    if not examples:
+        pytest.skip("no example resolution beside the tests")
+    for path in examples:
+        record = json.loads(path.read_bytes())
+        assert "git_sources" not in record
+        assert provision.validate_resolution(path.parts[-4], path.parent) == record
+
+    source = git_checkout(
+        tmp_path / "source",
+        {"pyproject.toml": "[project]\nname = 'rfd4'\n", "rfd4_proteina/__init__.py": ""},
+    )
+    register_head(source.sha, "rfd4")
+    stand_ins.imports(source.path, "rfd4_proteina")
+    fields = {
+        "source_sha": source.sha,
+        "source_tree": source.tree,
+        "pyproject_sha256": file_digest(source.path / "pyproject.toml"),
+    }
+    for name, extra in (("absent", {}), ("empty", {"git_sources": []})):
+        resolution = write_resolution(tmp_path / name, **fields, **extra)
+        destination = tmp_path / f"environment-{name}"
+        provision.install_runtime("rfd4", resolution, source.path, destination)
+        python = str(destination / "prefix" / "bin" / "python")
+        uv = stand_ins.calls("uv")[-4:]
+        assert [call[1:3] for call in uv] == [["pip", "install"]] * 2 + [
+            ["pip", "check"],
+            ["pip", "freeze"],
+        ]
+        assert "--require-hashes" in uv[0] and "--editable" in uv[1]
+        assert all("--no-deps" not in call for call in stand_ins.calls("uv"))
+        assert uv[0][uv[0].index("--python") + 1] == python

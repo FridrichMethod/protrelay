@@ -49,6 +49,29 @@ The backend states the kind of project the checkout is, and the resolution's
 `--conda EXECUTABLE` names the program that creates the prefix from
 `conda-explicit.txt`, such as `micromamba`; the default is `conda`.
 
+A vendor dependency that has no hashed wheel is a Git source. `resolution.json` lists them
+under `git_sources`, ordered by `name`; absent means none:
+
+```json
+"git_sources": [
+  {"name": "<distribution name>", "url": "https://<host>/<repository>.git", "sha": "<40 hex commit>"}
+]
+```
+
+Each `(url, sha)` must be one of the `transitive_sources` that the selected revision
+registers ([native revisions](revisions.md#lock-file)); `name` is the distribution name, which need not
+equal the label the registry gives the source. The `url` starts with `https://`, the `name`
+is a package name as in `requirements.txt`, and no Git source may share its name with a
+locked package. `requirements.txt` stays hash-only. The install runs in this order:
+
+1. the hashed requirements of `requirements.txt`;
+2. each Git source, as `uv pip install --python <prefix>/bin/python --no-deps --constraint
+   requirements.txt "<name> @ git+<url>@<sha>"`, which needs network access to its host;
+3. the editable checkout, offline, for a checkout with a project file.
+
+After the install, the `direct_url.json` of each Git source must record `vcs_info.commit_id`
+equal to its `sha`; any other commit refuses the prefix before `installed.json` is written.
+
 A destination is dedicated to one source checkout and one resolution. This operation
 invokes Conda and uv and may download large dependencies. Run it only during explicit
 deployment. Pass a resolution directory, for example from a ProtRelay checkout:
@@ -86,7 +109,7 @@ before anything is written at the destination; the complete rules and exit statu
 | --- | --- |
 | `installation.json` | `source` (the resolved checkout path), `resolution` (the sha256 of `resolution.json`) and `profile` (its label). A later run into the same destination must match it. |
 | `resolution/` | Copies of `resolution.json`, `requirements.txt` and `conda-explicit.txt`, from which the prefix is built. A resumed run verifies them and never replaces them. |
-| `prefix/` | The Conda prefix from `resolution/conda-explicit.txt`, with the packages of `resolution/requirements.txt` and, for a checkout with a project file, the editable checkout installed by its own `uv`. |
+| `prefix/` | The Conda prefix from `resolution/conda-explicit.txt`, with the packages of `resolution/requirements.txt`, the resolution's Git sources and, for a checkout with a project file, the editable checkout installed by its own `uv`. |
 | `installed.json` | The interpreter, installed distributions, isolated import origin (null for a backend without a module) and checkout identity of the prefix. |
 | `requirements.resolved.txt` | The `uv pip freeze` of the prefix. |
 | `binding.json` | The binding the command prints. |

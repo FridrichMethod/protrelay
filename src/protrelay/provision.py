@@ -67,6 +67,8 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _GIT_OBJECT = re.compile(r"[0-9a-f]{40}")
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# The package names validate_requirements accepts.
+_PACKAGE_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
 
 def write_json(path: Path, data: Any) -> None:
@@ -164,6 +166,43 @@ def validate_conda_explicit(path: Path) -> list[tuple[str, str]]:
     return packages
 
 
+def _distribution(name: str) -> str:
+    """The normalized form of a distribution name."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _git_sources(record: dict) -> list[dict]:
+    """Check the form of a resolution's ``git_sources``; absent means none.
+
+    Each entry is ``{"name", "url", "sha"}``: a package name that no locked package has, an
+    https URL and a 40-hex commit. The list is ordered by name and names each package once.
+    """
+    entries = record.get("git_sources", [])
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise ValueError("resolution.json git_sources must be a list of objects")
+    seen = set()
+    for entry in entries:
+        name, url, sha = entry.get("name"), entry.get("url"), entry.get("sha")
+        if not isinstance(name, str) or _PACKAGE_NAME.fullmatch(name) is None:
+            raise ValueError(f"resolution.json git_sources entry {name!r} must have a package name")
+        prefix = f"resolution.json git_sources entry {name!r} must have"
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise ValueError(f"{prefix} a url that starts with https://")
+        if not isinstance(sha, str) or _GIT_OBJECT.fullmatch(sha) is None:
+            raise ValueError(f"{prefix} a sha of 40 lowercase hex digits")
+        if _distribution(name) in seen:
+            raise ValueError(f"resolution.json git_sources names {name!r} twice")
+        seen.add(_distribution(name))
+        if _distribution(name) in record["packages"]:
+            raise ValueError(
+                f"resolution.json git_sources entry {name!r} shadows the locked package "
+                f"{_distribution(name)}"
+            )
+    if [e["name"] for e in entries] != sorted(e["name"] for e in entries):
+        raise ValueError("resolution.json git_sources must be ordered by name")
+    return entries
+
+
 def conda_package_name(url: str) -> str:
     """The package name of a Conda package URL, ``.../<name>-<version>-<build>.conda``."""
     filename = posixpath.basename(urllib.parse.urlsplit(url).path)
@@ -208,9 +247,10 @@ def validate_resolution(tool: str, directory: Path | str) -> dict:
     The check needs no source checkout. ``resolution.json`` must be schema 1 for the tool's
     backend; its ``profile`` is a free label. ``requirements.txt`` and ``conda-explicit.txt``
     must have the digests it records and pin every package by sha256, with the packages it
-    lists. Its ``source_sha`` must be a registered revision of the tool. Raises ``ValueError``
-    (``revisions.UnregisteredRevision`` for an unregistered sha) and ``OSError`` for a file
-    that cannot be read.
+    lists. Its ``source_sha`` must be a registered revision of the tool. Its optional
+    ``git_sources`` must each be a ``(url, sha)`` that the revision registers under
+    ``transitive_sources``. Raises ``ValueError`` (``revisions.UnregisteredRevision`` for an
+    unregistered sha) and ``OSError`` for a file that cannot be read.
     """
     backend = _backend(tool)
     directory = Path(directory)
@@ -292,6 +332,7 @@ def validate_resolution(tool: str, directory: Path | str) -> dict:
         )
     if validate_requirements(requirements) != record["packages"]:
         raise ValueError("requirements.txt and resolution.json packages differ")
+    git_sources = _git_sources(record)
     listed = sorted((p["url"], p["sha256"]) for p in record["conda_packages"])
     if sorted(validate_conda_explicit(explicit)) != listed:
         raise ValueError("conda-explicit.txt and resolution.json conda_packages differ")
@@ -304,7 +345,19 @@ def validate_resolution(tool: str, directory: Path | str) -> dict:
     missing = sorted(set(CONDA_TOOLS) - {p["name"] for p in record["conda_packages"]})
     if missing:
         raise ValueError(f"resolution.json conda_packages must provide {', '.join(missing)}")
-    revisions.lock(tool).select(record["source_sha"])
+    revision = revisions.lock(tool).select(record["source_sha"])
+    registered = {
+        (source.get("url"), source.get("sha"))
+        for source in revision.documentation.get("transitive_sources", [])
+        if isinstance(source, dict)
+    }
+    for entry in git_sources:
+        if (entry["url"], entry["sha"]) not in registered:
+            raise ValueError(
+                f"resolution.json git_sources entry {entry['name']!r} "
+                f"({entry['url']}@{entry['sha']}) is not a transitive source of revision "
+                f"{revision.id}"
+            )
     return record
 
 
@@ -445,7 +498,9 @@ def _install_packages(
 ) -> Path:
     """Install and check the same locked wheels and source in either form of prefix.
 
-    A checkout with a project file is installed editable; one without is not installed.
+    The hashed requirements install first, then each Git source at its pinned commit without
+    its dependencies, then the checkout: editable with a project file, not at all without one.
+    Every Git source's ``direct_url.json`` must record its pinned commit.
     """
     uv = [str(uv_binary), "pip"]
     sync = [
@@ -460,6 +515,21 @@ def _install_packages(
     if record["policy"]["torch_backend"]:
         sync.extend(["--torch-backend", record["policy"]["torch_backend"]])
     subprocess.run(sync, check=True)
+    git_sources = record.get("git_sources", [])
+    for entry in git_sources:
+        subprocess.run(
+            [
+                *uv,
+                "install",
+                "--python",
+                str(prefix / "bin/python"),
+                "--no-deps",
+                "--constraint",
+                str(requirements),
+                f"{entry['name']} @ git+{entry['url']}@{entry['sha']}",
+            ],
+            check=True,
+        )
     if _family(record["backend"]).project is not None:
         editable = str(source.resolve())
         if record["policy"]["extra"]:
@@ -490,6 +560,19 @@ def _install_packages(
     }
     if any(actual.get(name) != version for name, version in record["packages"].items()):
         raise ValueError("Installed distribution versions differ from the resolved lock")
+    direct_urls = {
+        _distribution(item["name"]): item["direct_url"] for item in inspected["packages"]
+    }
+    for entry in git_sources:
+        try:
+            commit = json.loads(direct_urls[_distribution(entry["name"])])["vcs_info"]["commit_id"]
+        except (KeyError, TypeError, ValueError):
+            commit = None
+        if commit != entry["sha"]:
+            raise ValueError(
+                f"The installed {entry['name']} records commit {commit}, not the pinned "
+                f"{entry['sha']}"
+            )
     write_json(receipts / "installed.json", inspected)
     (receipts / "requirements.resolved.txt").write_text(
         subprocess.check_output(
