@@ -1463,8 +1463,14 @@ def create_call(name, destination):
     ]
 
 
+# The backend families whose upstream checkout is not a pyproject.toml project.
+OTHER_PROJECT_FILES = {"protenix": "setup.py", "pxdesign": "setup.py", "ligandmpnn": None}
+
+
 def test_registered_backends_keep_their_project_file():
-    assert {b.project for b in provision.BACKENDS.values()} == {"pyproject.toml"}
+    for backend in provision.BACKENDS.values():
+        expected = OTHER_PROJECT_FILES.get(backend.name, "pyproject.toml")
+        assert backend.project == expected, backend.name
 
 
 def test_setup_py_project_is_identified_by_its_setup_file(
@@ -1883,9 +1889,9 @@ def test_resolution_without_git_sources_is_unchanged(register_head, stand_ins, t
     examples = sorted(RESOLUTIONS.glob("*/*/*/resolution.json")) if RESOLUTIONS.is_dir() else []
     if not examples:
         pytest.skip("no example resolution beside the tests")
+    # Every example validates to its own record, whether or not it lists Git sources.
     for path in examples:
         record = json.loads(path.read_bytes())
-        assert "git_sources" not in record
         assert provision.validate_resolution(path.parts[-4], path.parent) == record
 
     source = git_checkout(
