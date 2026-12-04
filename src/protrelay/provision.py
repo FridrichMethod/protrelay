@@ -57,6 +57,8 @@ BACKENDS = {
     "rfd4": Backend("rfd4-proteina", "rfd4_proteina"),
     "bindcraft2": Backend("bindcraft2", "bindcraft"),
     "boltzgen": Backend("boltzgen", "boltzgen"),
+    "esmfold2-fast": Backend("esmfold2", "esm"),
+    "esmfold2-full": Backend("esmfold2", "esm"),
     "boltz": Backend("boltz", "boltz"),
 }
 RESOLUTION_FILES = ("resolution.json", "requirements.txt", "conda-explicit.txt")
