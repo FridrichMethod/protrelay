@@ -69,6 +69,13 @@ def test_a_different_bundle_set_is_refused():
             check_container(binding, env)
 
 
+def test_a_guest_with_an_equals_sign_matches():
+    bundles = {"/assets/a=b": "5" * 64, "/assets/fold": "3" * 64}
+    env = ENV | {"PROTRELAY_CONTAINER_BUNDLES": f"/assets/a=b={'5' * 64},/assets/fold={'3' * 64}"}
+    seen = check_container({"source": {"container": IDENTITY | {"bundles": bundles}}}, env)
+    assert seen["bundles"] == bundles
+
+
 def _shard(tmp_path, monkeypatch, *, environ):
     """Write one colabfold member whose binding states IDENTITY, with a stand-in native run."""
     calls = []

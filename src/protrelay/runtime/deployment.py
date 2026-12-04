@@ -270,10 +270,13 @@ class Deployment:
 
 
 def _launcher_bundles(text: str) -> dict[str, str]:
-    """Parse `PROTRELAY_CONTAINER_BUNDLES`: `guest=sha256` joined by ",", empty for none."""
+    """Parse `PROTRELAY_CONTAINER_BUNDLES`: `guest=sha256` joined by ",", empty for none.
+
+    A guest may contain "=" and a sha256 never does, so each entry splits at its last "=".
+    """
     bundles: dict[str, str] = {}
     for entry in text.split(",") if text else ():
-        guest, separator, sha256 = entry.partition("=")
+        guest, separator, sha256 = entry.rpartition("=")
         if not separator or not guest or guest in bundles:
             raise ValueError(f"PROTRELAY_CONTAINER_BUNDLES has an invalid entry: {entry!r}")
         bundles[guest] = sha256
