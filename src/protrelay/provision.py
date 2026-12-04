@@ -56,6 +56,7 @@ class Backend:
 BACKENDS = {
     "rfd4": Backend("rfd4-proteina", "rfd4_proteina"),
     "bindcraft2": Backend("bindcraft2", "bindcraft"),
+    "boltz": Backend("boltz", "boltz"),
 }
 RESOLUTION_FILES = ("resolution.json", "requirements.txt", "conda-explicit.txt")
 # The Conda packages every resolution provides: install_runtime runs the prefix's python and uv.
