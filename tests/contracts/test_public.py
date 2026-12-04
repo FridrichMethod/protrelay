@@ -1,7 +1,11 @@
-import glob
+import http.server
 import json
-import tomllib
-from importlib.resources import files
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +15,11 @@ from protrelay import provision, revisions
 from protrelay.cli import main
 from protrelay.contracts import Artifact, Component, Molecule, file_digest
 from protrelay.tools import TOOLS, adapter
+
+# The standard resolution set: examples/resolutions/<tool>/<revision id>/<label>/.
+RESOLUTIONS = Path(__file__).resolve().parents[2] / "examples" / "resolutions"
+SHA_ONE, SHA_TWO, SHA_UNREGISTERED = "1" * 40, "2" * 40, "3" * 40
+TREE, PYPROJECT = "4" * 40, "5" * 64
 
 
 def test_registry_is_complete_and_target_independent(capsys):
@@ -50,47 +59,23 @@ def test_artifact_bytes_and_molecular_instances(tmp_path):
         Molecule((component, component))
 
 
-def test_packaged_resolution_and_instructions(capsys):
-    from protrelay.provision import install_plan, validate_requirements
-    from protrelay.contracts import file_digest
-
+def test_install_plan_instructions_and_resolution_backend(capsys):
+    assert set(provision.BACKENDS) <= set(TOOLS)
     for tool in TOOLS:
-        plan = install_plan(tool)
-        assert plan["instructions"].strip()
-    locked = {tool for tool, _, _ in FROZEN_RESOLUTION_SHA256}
-    assert locked == {"bindcraft2", "rfd4"}
-    for tool in sorted(locked):
-        plan = install_plan(tool)
-        registry = revisions.lock(tool)
-        assert [row["source_sha"] for row in plan["revisions"]] == [
-            revision.sha for revision in registry.revisions
-        ]
-        assert plan["locked_profiles"] == sorted(
-            {profile for revision in registry.revisions for profile in revision.environments}
-        )
-        environments = [
-            (entry.sha, profile, relative)
-            for entry in registry.revisions
-            for profile, relative in entry.environments.items()
-        ]
-        for sha, profile, relative in environments:
-            directory = files(TOOLS[tool]).joinpath(relative)
-            resolution = json.loads(directory.joinpath("resolution.json").read_text())
-            assert (resolution["source_sha"], resolution["profile"]) == (sha, profile)
-            assert (
-                file_digest(directory.joinpath("requirements.txt"))
-                == resolution["requirements_sha256"]
-            )
-            assert (
-                file_digest(directory.joinpath("conda-explicit.txt"))
-                == resolution["conda_explicit_sha256"]
-            )
-            assert (
-                validate_requirements(directory.joinpath("requirements.txt"))
-                == resolution["packages"]
-            )
+        plan = provision.install_plan(tool)
+        assert plan["tool"] == tool and plan["instructions"].strip()
+        backend = provision.BACKENDS.get(tool)
+        assert plan["resolution_backend"] == (None if backend is None else backend.name)
+    assert provision.install_plan("rfd4")["resolution_backend"] == "rfd4-proteina"
+    assert provision.install_plan("bindcraft2")["resolution_backend"] == "bindcraft2"
+    assert provision.install_plan("colabfold")["resolution_backend"] is None
     main(["install", "rfd4"])
-    assert json.loads(capsys.readouterr().out)["tool"] == "rfd4"
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["tool"] == "rfd4" and plan["resolution_backend"] == "rfd4-proteina"
+    assert "locked_profiles" not in plan
+    assert plan["revisions"] and all(
+        set(row) == {"id", "source_sha", "adapter_api"} for row in plan["revisions"]
+    )
 
 
 def test_collect_checks_exact_model_variant(tmp_path):
@@ -101,62 +86,91 @@ def test_collect_checks_exact_model_variant(tmp_path):
     assert error.value.code == 2
 
 
-# sha256 of every packaged resolution.json, by (tool, source sha, profile). installation.json
-# markers of built prefixes store these digests, so the bytes of a registered revision must never
-# change. The table is complete: upgrading a revision replaces its rows.
-FROZEN_RESOLUTION_SHA256 = {
-    ("rfd4", "db115afc6ebd9e00157e22151dda3dea94b8f183", "local-blackwell"): (
-        "cba525267aec5c8a7c38d903eaad83a37908ecdf7ce964b7ddafdcc4cf3b7ccc"
-    ),
-    ("rfd4", "db115afc6ebd9e00157e22151dda3dea94b8f183", "sherlock-h100"): (
-        "b8e37350f68d39b62c1779b85349ad7f761e3923a7e9fa2656bc725f1877b2e1"
-    ),
-    ("bindcraft2", "b972681f4910fd4e343f06b70d6b86cde0b22896", "local-blackwell"): (
-        "a0e41a33fd17db12aec6ae3de046699ee173141c4dd4406d51324ae92033c129"
-    ),
-    ("bindcraft2", "b972681f4910fd4e343f06b70d6b86cde0b22896", "sherlock-h100"): (
-        "785e072b20d7fde840534523cb171f80fea9f9dbb0ee87874a41ed95e5da5a4b"
-    ),
-}
-LOCKED_ENVIRONMENTS = sorted(FROZEN_RESOLUTION_SHA256)
-SHA_ONE, SHA_TWO = "1" * 40, "2" * 40
+# A synthetic resolution: requirements in the format `uv pip compile --generate-hashes` writes
+# and a Conda explicit file, both pinned by sha256. Nothing is downloaded from these URLs.
+SYNTHETIC_REQUIREMENTS = (
+    "# A synthetic lock\n"
+    "alpha_pkg==1.0 \\\n"
+    f"    --hash=sha256:{'a' * 64}\n"
+    "beta==2.0.post1 \\\n"
+    f"    --hash=sha256:{'b' * 64} \\\n"
+    f"    --hash=sha256:{'c' * 64}\n"
+)
+SYNTHETIC_PACKAGES = {"alpha-pkg": "1.0", "beta": "2.0.post1"}
+CONDA_PACKAGES = (
+    ("https://conda.example.org/linux-64/python-3.12.0-h0_0.conda", "d" * 64),
+    ("https://conda.example.org/linux-64/uv-0.13.6-h0_0.conda", "e" * 64),
+)
+CONDA_NAMES = ("python", "uv")
+SYNTHETIC_EXPLICIT = "# platform: linux-64\n@EXPLICIT\n" + "".join(
+    f"{url}#{digest}\n" for url, digest in CONDA_PACKAGES
+)
 
 
-def packaged_resolution(tool, sha, profile):
-    """The resolution.json that registered revision `sha` of `tool` names for `profile`."""
-    revision = revisions.lock(tool).select(sha)
-    return revisions.lock_path(tool).parent / revision.environments[profile] / "resolution.json"
+def write_resolution(
+    directory,
+    *,
+    requirements=SYNTHETIC_REQUIREMENTS,
+    explicit=SYNTHETIC_EXPLICIT,
+    drop=(),
+    **fields,
+):
+    """Write a valid synthetic rfd4 resolution of revision SHA_ONE labeled 'my-label'.
 
-
-def test_every_packaged_environment_is_frozen():
-    registered = {
-        (tool, revision.sha, profile)
-        for tool in TOOLS
-        if (registry := revisions.lock(tool)) is not None
-        for revision in registry.revisions
-        for profile in revision.environments
+    ``fields`` replace or add keys of resolution.json and the keys in ``drop`` are removed.
+    The recorded file digests are those of the ``requirements`` and ``explicit`` texts given.
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "requirements.txt").write_text(requirements)
+    (directory / "conda-explicit.txt").write_text(explicit)
+    record = {
+        "schema_version": 1,
+        "backend": "rfd4-proteina",
+        "gpu_validation": "pending",
+        "profile": "my-label",
+        "source_sha": SHA_ONE,
+        "source_tree": TREE,
+        "pyproject_sha256": PYPROJECT,
+        "requirements_sha256": file_digest(directory / "requirements.txt"),
+        "conda_explicit_sha256": file_digest(directory / "conda-explicit.txt"),
+        "packages": dict(SYNTHETIC_PACKAGES),
+        "conda_packages": [
+            {"name": name, "url": url, "sha256": digest}
+            for name, (url, digest) in zip(CONDA_NAMES, CONDA_PACKAGES, strict=True)
+        ],
+        "policy": {"torch_backend": None, "extra": None},
+        **fields,
     }
-    assert registered == set(FROZEN_RESOLUTION_SHA256)
+    for key in drop:
+        del record[key]
+    (directory / "resolution.json").write_text(json.dumps(record, indent=2) + "\n")
+    return directory
+
+
+@pytest.fixture
+def example_resolution():
+    """The first resolution of the standard set beside the tests."""
+    found = sorted(RESOLUTIONS.glob("*/*/*/resolution.json")) if RESOLUTIONS.is_dir() else []
+    if not found:
+        pytest.skip("no example resolution beside the tests")
+    path = found[0]
+    return SimpleNamespace(
+        tool=path.parts[-4],
+        directory=path.parent,
+        record=json.loads(path.read_text()),
+        digest=file_digest(path),
+    )
 
 
 @pytest.fixture
 def two_revision_registry(tmp_path, monkeypatch):
-    """Register a toy two-revision lock under the rfd4 label, each revision with one profile."""
+    """Register a toy two-revision lock under the rfd4 label."""
     document = {
         "schema_version": 2,
         "revisions": [
-            {
-                "id": "r1",
-                "adapter_api": 1,
-                "source": {"sha": SHA_ONE},
-                "environments": {"alpha": "locks/alpha"},
-            },
-            {
-                "id": "r2",
-                "adapter_api": 1,
-                "source": {"sha": SHA_TWO},
-                "environments": {"beta": "envs/beta"},
-            },
+            {"id": "r1", "adapter_api": 1, "source": {"sha": SHA_ONE}},
+            {"id": "r2", "adapter_api": 1, "source": {"sha": SHA_TWO}},
         ],
     }
     directory = tmp_path / "registry"
@@ -170,11 +184,43 @@ def two_revision_registry(tmp_path, monkeypatch):
     revisions._lock.cache_clear()
 
 
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    """Serve tmp_path/served over HTTP on 127.0.0.1 and log every path requested."""
+    root = tmp_path / "served"
+    root.mkdir()
+    requested = []
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(root), **kwargs)
+
+        def do_GET(self):
+            requested.append(self.path)
+            super().do_GET()
+
+        def log_message(self, *args):
+            pass
+
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.setenv(name, "127.0.0.1")
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    host = f"127.0.0.1:{httpd.server_address[1]}"
+    try:
+        yield SimpleNamespace(root=root, host=host, base=f"http://{host}", requested=requested)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=10)
+
+
 class Reached(Exception):
-    """Raised by a stand-in for the resolution check to stop install_runtime there."""
+    """Raised by a stand-in to show that install_runtime got that far."""
 
 
-def stub_identity(monkeypatch, source_sha, source_tree="0" * 40, pyproject_sha256="0" * 64):
+def stub_identity(monkeypatch, source_sha, source_tree=TREE, pyproject_sha256=PYPROJECT):
     """Stand in for the Git inspection of the source checkout."""
     identity = {
         "source_sha": source_sha,
@@ -184,216 +230,220 @@ def stub_identity(monkeypatch, source_sha, source_tree="0" * 40, pyproject_sha25
     monkeypatch.setattr(provision, "source_identity", lambda source: dict(identity))
 
 
-def stop_at_resolution(monkeypatch):
-    reached = []
+def stub_build(monkeypatch):
+    """Stand in for conda and uv; record the commands run and the packages installed."""
+    calls = SimpleNamespace(run=[], packages=[])
+    monkeypatch.setattr(
+        provision,
+        "subprocess",
+        SimpleNamespace(run=lambda command, **kwargs: calls.run.append(command)),
+    )
+    monkeypatch.setattr(
+        provision,
+        "_install_packages",
+        lambda record, requirements, *args: calls.packages.append((record, requirements)),
+    )
+    return calls
 
-    def check(path, source):
-        reached.append(path)
+
+def watch_staging(monkeypatch):
+    """Stop install_runtime where it would read the resolution; return the locations reached."""
+    staged = []
+
+    def stage(location, expected_sha256, staging):
+        staged.append(location)
         raise Reached
 
-    monkeypatch.setattr(provision, "_validated_resolution", check)
-    return reached
+    monkeypatch.setattr(provision, "stage_resolution", stage)
+    return staged
+
+
+def checkout(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    return source
 
 
 def test_install_plan_lists_every_registered_revision():
     for tool in TOOLS:
         plan = provision.install_plan(tool)
         registry = revisions.lock(tool)
-        assert "source_sha" not in plan
+        assert set(plan) == {"tool", "instructions", "resolution_backend", "revisions", "lock"}
         assert plan["lock"] == json.loads(revisions.lock_path(tool).read_text())
         if registry is None:
             assert tool in revisions.NO_REVISIONS
-            assert plan["revisions"] == [] and plan["locked_profiles"] == []
+            assert plan["revisions"] == []
             continue
         assert plan["revisions"] == [
-            {
-                "id": revision.id,
-                "source_sha": revision.sha,
-                "adapter_api": revision.adapter_api,
-                "profiles": sorted(revision.environments),
-            }
+            {"id": revision.id, "source_sha": revision.sha, "adapter_api": revision.adapter_api}
             for revision in registry.revisions
         ]
-        profiles = ["local-blackwell", "sherlock-h100"] if tool in {"rfd4", "bindcraft2"} else []
-        assert plan["locked_profiles"] == profiles
-        assert all(row["profiles"] == profiles for row in plan["revisions"])
 
 
-def test_install_plan_with_several_revisions_unions_their_profiles(two_revision_registry):
+def test_install_plan_with_several_revisions(two_revision_registry):
     plan = provision.install_plan("rfd4")
-    assert [(row["id"], row["source_sha"], row["profiles"]) for row in plan["revisions"]] == [
-        ("r1", SHA_ONE, ["alpha"]),
-        ("r2", SHA_TWO, ["beta"]),
+    assert plan["resolution_backend"] == "rfd4-proteina"
+    assert plan["revisions"] == [
+        {"id": "r1", "source_sha": SHA_ONE, "adapter_api": 1},
+        {"id": "r2", "source_sha": SHA_TWO, "adapter_api": 1},
     ]
-    assert plan["locked_profiles"] == ["alpha", "beta"]
     assert plan["lock"] == two_revision_registry.document
     plan["lock"]["revisions"].clear()
     assert revisions.lock("rfd4").raw == two_revision_registry.document
 
 
-def test_environment_directories_exist_and_are_all_registered():
-    for tool in TOOLS:
-        registry = revisions.lock(tool)
-        if registry is None:
-            continue
-        base = revisions.lock_path(tool).parent
-        declared = set()
-        for revision in registry.revisions:
-            for profile, relative in revision.environments.items():
-                directory = base / relative
-                declared.add(relative)
-                for name in ("resolution.json", "requirements.txt", "conda-explicit.txt"):
-                    assert (directory / name).is_file(), (tool, profile, name)
-                record = json.loads((directory / "resolution.json").read_text())
-                assert record["source_sha"] == revision.sha, (tool, profile)
-        on_disk = {
-            path.parent.relative_to(base).as_posix()
-            for path in (base / "locks").rglob("resolution.json")
-        }
-        assert on_disk == declared, tool
-
-
-def test_package_data_ships_nested_environment_locks(tmp_path):
-    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
-    if not pyproject.is_file():
-        pytest.skip("no pyproject.toml beside the tests")
-    configuration = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-    patterns = configuration["tool"]["setuptools"]["package-data"]["*"]
-    for nested in ("locks/profile", "locks/v2/profile", "locks/v2/site/profile"):
-        directory = tmp_path / nested
-        directory.mkdir(parents=True)
-        for name in ("resolution.json", "requirements.txt", "conda-explicit.txt"):
-            (directory / name).write_text("x")
-    shipped = {
-        match
-        for pattern in patterns
-        for match in glob.glob(pattern, root_dir=tmp_path, recursive=True)
-    }
-    expected = {path.relative_to(tmp_path).as_posix() for path in (tmp_path / "locks").rglob("*.*")}
-    assert len(expected) == 9 and expected <= shipped
-
-
-@pytest.mark.parametrize(("tool", "sha", "profile"), LOCKED_ENVIRONMENTS)
-def test_install_runtime_marker_is_unchanged(tool, sha, profile, tmp_path, monkeypatch):
-    resolution = packaged_resolution(tool, sha, profile)
-    digest = FROZEN_RESOLUTION_SHA256[tool, sha, profile]
-    assert file_digest(resolution) == digest
-    record = json.loads(resolution.read_text())
-    source = tmp_path / "source"
-    source.mkdir()
+def test_install_runtime_builds_and_resumes_from_an_example_resolution(
+    example_resolution, tmp_path, monkeypatch
+):
+    tool, directory = example_resolution.tool, example_resolution.directory
+    record, digest = example_resolution.record, example_resolution.digest
+    assert provision.validate_resolution(tool, directory) == record
+    source = checkout(tmp_path)
     destination = tmp_path / "environment"
     stub_identity(
         monkeypatch, record["source_sha"], record["source_tree"], record["pyproject_sha256"]
     )
-    monkeypatch.setattr(provision, "_install_packages", lambda *args, **kwargs: None)
-    monkeypatch.setattr(provision, "subprocess", SimpleNamespace(run=lambda *a, **k: None))
-    binding = provision.install_runtime(tool, profile, source, destination)
-    marker = {"source": str(source.resolve()), "resolution": digest}
-    assert (destination / "installation.json").read_text() == json.dumps(marker, indent=2) + "\n"
+    calls = stub_build(monkeypatch)
+    binding = provision.install_runtime(tool, directory, source, destination)
+
+    marker = {"source": str(source.resolve()), "resolution": digest, "profile": record["profile"]}
+    marker_bytes = (json.dumps(marker, indent=2) + "\n").encode()
+    assert (destination / "installation.json").read_bytes() == marker_bytes
+    copies = destination / "resolution"
+    assert sorted(path.name for path in copies.iterdir()) == sorted(provision.RESOLUTION_FILES)
+    for name in provision.RESOLUTION_FILES:
+        assert (copies / name).read_bytes() == (directory / name).read_bytes()
     assert binding == {
         "kind": "conda",
-        "entrypoint": "python",
+        "entrypoint": revisions.lock(tool).entry or "python",
         "prefix": str(destination / "prefix"),
-        "source": {"checkout": str(source.resolve()), "revision": record["source_sha"]},
+        "source": {
+            "checkout": str(source.resolve()),
+            "revision": record["source_sha"],
+            "resolution": {"profile": record["profile"], "sha256": digest},
+        },
     }
     assert json.loads((destination / "binding.json").read_text()) == binding
-    assert provision.install_runtime(tool, profile, source, destination) == binding
+    create = ["conda", "create", "-y", "--prefix", str(destination / "prefix")]
+    assert calls.run == [[*create, "--file", str(copies / "conda-explicit.txt")]]
+    assert calls.packages == [(record, copies / "requirements.txt")]
+
+    assert provision.install_runtime(tool, directory, source, destination) == binding
+    assert (destination / "installation.json").read_bytes() == marker_bytes
+
+    for name in provision.RESOLUTION_FILES:
+        kept = copies / name
+        original = kept.read_bytes()
+        kept.write_bytes(original + b"\n")
+        with pytest.raises(ValueError, match="differs from the resolution of this installation"):
+            provision.install_runtime(tool, directory, source, destination)
+        assert kept.read_bytes() == original + b"\n"
+        kept.write_bytes(original)
+
+    shutil.rmtree(copies)
+    assert provision.install_runtime(tool, directory, source, destination) == binding
+    for name in provision.RESOLUTION_FILES:
+        assert (copies / name).read_bytes() == (directory / name).read_bytes()
+
+    for name in provision.RESOLUTION_FILES:
+        kept = copies / name
+        original = kept.read_bytes()
+        twin = tmp_path / f"twin-{name}"
+        twin.write_bytes(original)
+        kept.unlink()
+        kept.symlink_to(twin)
+        with pytest.raises(ValueError, match="is not a regular file"):
+            provision.install_runtime(tool, directory, source, destination)
+        assert kept.is_symlink()
+        kept.unlink()
+        kept.mkdir()
+        with pytest.raises(ValueError, match="is not a regular file"):
+            provision.install_runtime(tool, directory, source, destination)
+        kept.rmdir()
+        kept.write_bytes(original)
+
+    shutil.rmtree(copies)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    copies.symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(ValueError, match="is not a directory of this installation"):
+        provision.install_runtime(tool, directory, source, destination)
+    assert list(elsewhere.iterdir()) == []
+    copies.unlink()
+    copies.write_text("not a directory")
+    with pytest.raises(ValueError, match="is not a directory of this installation"):
+        provision.install_runtime(tool, directory, source, destination)
+    copies.unlink()
+    assert provision.install_runtime(tool, directory, source, destination) == binding
+
+    relabeled = tmp_path / "relabeled"
+    shutil.copytree(directory, relabeled)
+    (relabeled / "resolution.json").write_text(json.dumps({**record, "profile": "relabeled"}))
+    with pytest.raises(ValueError, match="Destination contains another installation"):
+        provision.install_runtime(tool, relabeled, source, destination)
+    assert (destination / "installation.json").read_bytes() == marker_bytes
 
 
-def test_install_runtime_refuses_unknown_profiles_and_unregistered_sources(tmp_path, monkeypatch):
-    source = tmp_path / "source"
-    source.mkdir()
-    destination = tmp_path / "environment"
-    with pytest.raises(ValueError, match="Use the upstream installation recipe for boltzgen"):
-        provision.install_runtime("boltzgen", "local-blackwell", source, destination)
-    with pytest.raises(ValueError, match="Use the upstream installation recipe for colabfold"):
-        provision.install_runtime("colabfold", "local-blackwell", source, destination)
-    with pytest.raises(ValueError, match="locked profiles: local-blackwell, sherlock-h100"):
-        provision.install_runtime("rfd4", "future-site", source, destination)
-    stub_identity(monkeypatch, "0" * 40)
-    registered = revisions.lock("rfd4").revisions[0]
-    with pytest.raises(revisions.UnregisteredRevision) as error:
-        provision.install_runtime("rfd4", "local-blackwell", source, destination)
-    assert f"registered: {registered.id}={registered.sha}" in str(error.value)
-    assert not destination.exists()
-
-
-def test_install_runtime_takes_the_resolution_from_the_head_revision(
-    two_revision_registry, tmp_path, monkeypatch
+def test_install_runtime_takes_the_path_of_resolution_json_and_checks_its_sha256(
+    example_resolution, tmp_path, monkeypatch
 ):
-    source = tmp_path / "source"
-    source.mkdir()
-    reached = stop_at_resolution(monkeypatch)
-    base = two_revision_registry.path.parent
-    for head, profile, directory in (
-        (SHA_ONE, "alpha", "locks/alpha"),
-        (SHA_TWO, "beta", "envs/beta"),
-    ):
-        stub_identity(monkeypatch, head)
-        with pytest.raises(Reached):
-            provision.install_runtime("rfd4", profile, source, tmp_path / "environment")
-        assert reached.pop() == base / directory / "resolution.json"
-    stub_identity(monkeypatch, SHA_ONE)
-    with pytest.raises(ValueError, match="rfd4 revision r1 has no locked profile 'beta'") as error:
-        provision.install_runtime("rfd4", "beta", source, tmp_path / "environment")
-    assert "locked profiles: alpha" in str(error.value)
-    with pytest.raises(ValueError, match="locked profiles: alpha, beta"):
-        provision.install_runtime("rfd4", "gamma", source, tmp_path / "environment")
-    stub_identity(monkeypatch, "3" * 40)
-    with pytest.raises(revisions.UnregisteredRevision, match=f"r1={SHA_ONE}, r2={SHA_TWO}"):
-        provision.install_runtime("rfd4", "alpha", source, tmp_path / "environment")
-    assert reached == [] and not (tmp_path / "environment").exists()
-
-
-def test_install_profile_is_free_form_and_checked_against_the_registry(tmp_path, capsys):
-    main(["install", "rfd4", "--profile", "future-site"])
-    assert json.loads(capsys.readouterr().out)["tool"] == "rfd4"
-    arguments = ["--source", str(tmp_path), "--destination", str(tmp_path / "environment")]
-    with pytest.raises(SystemExit) as refused:
-        main(["install", "rfd4", "--profile", "future-site", *arguments, "--apply"])
-    assert refused.value.code == 2
-    assert "locked profiles: local-blackwell, sherlock-h100" in capsys.readouterr().err
-    assert not (tmp_path / "environment").exists()
-    with pytest.raises(SystemExit) as refused:
-        main(["install", "boltzgen", "--profile", "local-blackwell", *arguments, "--apply"])
-    assert refused.value.code == 2
-    assert "Use the upstream installation recipe for boltzgen" in capsys.readouterr().err
-    with pytest.raises(SystemExit) as error:
-        main(["install", "--help"])
-    assert error.value.code == 0
-    help_text = capsys.readouterr().out
-    assert "--profile PROFILE" in help_text and "registered revision" in help_text
-    assert "{local-blackwell" not in help_text
-
-
-def test_install_cli_reports_an_unregistered_checkout_as_a_usage_error(
-    tmp_path, capsys, monkeypatch
-):
-    stub_identity(monkeypatch, "0" * 40)
-    arguments = ["--source", str(tmp_path), "--destination", str(tmp_path / "environment")]
-    with pytest.raises(SystemExit) as refused:
-        main(["install", "rfd4", "--profile", "local-blackwell", *arguments, "--apply"])
-    assert refused.value.code == 2
-    assert "is not registered" in capsys.readouterr().err
-    assert not (tmp_path / "environment").exists()
-
-
-@pytest.mark.parametrize("change", [{"profile": "sherlock-h100"}, {"source_sha": "0" * 40}])
-def test_install_runtime_refuses_a_resolution_recorded_for_another_target(
-    change, tmp_path, monkeypatch
-):
-    sha = revisions.lock("rfd4").revisions[0].sha
-    record = json.loads(packaged_resolution("rfd4", sha, "local-blackwell").read_text())
-    stub_identity(monkeypatch, sha, record["source_tree"], record["pyproject_sha256"])
-    monkeypatch.setattr(
-        provision, "_validated_resolution", lambda path, source: ({**record, **change}, [], [])
+    tool, directory = example_resolution.tool, example_resolution.directory
+    record, digest = example_resolution.record, example_resolution.digest
+    source = checkout(tmp_path)
+    stub_identity(
+        monkeypatch, record["source_sha"], record["source_tree"], record["pyproject_sha256"]
     )
-    source = tmp_path / "source"
-    source.mkdir()
-    with pytest.raises(ValueError, match="records profile .* and source_sha") as refused:
-        provision.install_runtime("rfd4", "local-blackwell", source, tmp_path / "environment")
-    assert "local-blackwell" in str(refused.value) and sha in str(refused.value)
-    assert not (tmp_path / "environment").exists()
+    stub_build(monkeypatch)
+    wrong = "0" * 64
+    with pytest.raises(ValueError, match=f"resolution.json has sha256 {digest}, expected {wrong}"):
+        provision.install_runtime(tool, directory, source, tmp_path / "envs" / "x", wrong)
+    for malformed in (digest.upper(), digest[:-1]):
+        with pytest.raises(ValueError, match="sha256 must be 64 lowercase hex digits"):
+            provision.install_runtime(tool, directory, source, tmp_path / "envs" / "x", malformed)
+    assert not (tmp_path / "envs").exists()
+
+    location = directory / "resolution.json"
+    by_path = provision.install_runtime(tool, location, source, tmp_path / "by-path")
+    pinned = provision.install_runtime(tool, str(location), source, tmp_path / "pinned", digest)
+    by_directory = provision.install_runtime(tool, directory, source, tmp_path / "dir", digest)
+    assert by_path["source"] == pinned["source"] == by_directory["source"]
+    assert by_path["source"]["resolution"] == {"profile": record["profile"], "sha256": digest}
+    markers = {
+        (tmp_path / name / "installation.json").read_bytes()
+        for name in ("by-path", "pinned", "dir")
+    }
+    assert len(markers) == 1
+
+
+@pytest.mark.parametrize("tool", sorted(set(TOOLS) - set(provision.BACKENDS)))
+def test_install_runtime_refuses_other_tools_before_reading_anything(tool, tmp_path, monkeypatch):
+    def forbidden(source):
+        raise AssertionError("the source checkout was inspected")
+
+    monkeypatch.setattr(provision, "source_identity", forbidden)
+    staged = watch_staging(monkeypatch)
+    message = f"Use the upstream installation recipe for {tool}"
+    with pytest.raises(ValueError, match=message):
+        provision.install_runtime(
+            tool, tmp_path / "missing", tmp_path / "missing-source", tmp_path / "envs" / "x"
+        )
+    with pytest.raises(ValueError, match=message):
+        provision.validate_resolution(tool, tmp_path / "missing")
+    assert staged == [] and not (tmp_path / "envs").exists()
+
+
+@pytest.mark.parametrize("tool", sorted(provision.BACKENDS))
+def test_install_runtime_refuses_an_unregistered_checkout_before_reading_the_resolution(
+    tool, tmp_path, monkeypatch
+):
+    source = checkout(tmp_path)
+    stub_identity(monkeypatch, SHA_UNREGISTERED)
+    staged = watch_staging(monkeypatch)
+    registered = ", ".join(f"{r.id}={r.sha}" for r in revisions.lock(tool).revisions)
+    with pytest.raises(revisions.UnregisteredRevision) as error:
+        provision.install_runtime(tool, tmp_path / "missing", source, tmp_path / "envs" / "x")
+    assert f"registered: {registered}" in str(error.value)
+    assert staged == [] and not (tmp_path / "envs").exists()
 
 
 def test_install_runtime_requires_an_adapter_api_the_adapter_serves(
@@ -402,10 +452,864 @@ def test_install_runtime_requires_an_adapter_api_the_adapter_serves(
     two_revision_registry.document["revisions"][0]["adapter_api"] = 2
     two_revision_registry.path.write_text(json.dumps(two_revision_registry.document))
     revisions._lock.cache_clear()
-    reached = stop_at_resolution(monkeypatch)
+    staged = watch_staging(monkeypatch)
     stub_identity(monkeypatch, SHA_ONE)
-    source = tmp_path / "source"
-    source.mkdir()
+    source = checkout(tmp_path)
     with pytest.raises(ValueError, match=r"needs adapter_api 2; this adapter serves \[1\]"):
-        provision.install_runtime("rfd4", "alpha", source, tmp_path / "environment")
-    assert reached == [] and not (tmp_path / "environment").exists()
+        provision.install_runtime("rfd4", tmp_path / "missing", source, tmp_path / "envs" / "x")
+    assert staged == [] and not (tmp_path / "envs").exists()
+
+
+@pytest.mark.parametrize("head", [SHA_ONE, SHA_TWO])
+def test_install_runtime_builds_a_resolution_of_the_head_revision(
+    head, two_revision_registry, tmp_path, monkeypatch
+):
+    resolution = write_resolution(tmp_path / "resolution", source_sha=head)
+    digest = file_digest(resolution / "resolution.json")
+    source = checkout(tmp_path)
+    stub_identity(monkeypatch, head)
+    stub_build(monkeypatch)
+    binding = provision.install_runtime("rfd4", resolution, source, tmp_path / "environment")
+    assert binding["source"] == {
+        "checkout": str(source.resolve()),
+        "revision": head,
+        "resolution": {"profile": "my-label", "sha256": digest},
+    }
+    marker = json.loads((tmp_path / "environment" / "installation.json").read_text())
+    assert marker == {"source": str(source.resolve()), "resolution": digest, "profile": "my-label"}
+
+
+@pytest.mark.parametrize(
+    ("field", "resolved"),
+    [("source_sha", SHA_TWO), ("source_tree", "6" * 40), ("pyproject_sha256", "7" * 64)],
+)
+def test_install_runtime_refuses_a_resolution_resolved_for_another_checkout(
+    field, resolved, two_revision_registry, tmp_path, monkeypatch
+):
+    resolution = write_resolution(tmp_path / "resolution", **{field: resolved})
+    source = checkout(tmp_path)
+    stub_identity(monkeypatch, SHA_ONE)
+    calls = stub_build(monkeypatch)
+    with pytest.raises(ValueError, match=f"{field} differ$") as error:
+        provision.install_runtime("rfd4", resolution, source, tmp_path / "envs" / "x")
+    message = str(error.value)
+    assert "'my-label'" in message and f"not for the checkout at r1 ({SHA_ONE})" in message
+    assert not (tmp_path / "envs").exists()
+    assert calls.run == [] and calls.packages == []
+
+
+def test_a_resolution_of_an_unregistered_revision_is_refused(
+    two_revision_registry, tmp_path, monkeypatch
+):
+    resolution = write_resolution(tmp_path / "resolution", source_sha=SHA_UNREGISTERED)
+    registered = f"registered: r1={SHA_ONE}, r2={SHA_TWO}"
+    with pytest.raises(revisions.UnregisteredRevision, match=registered):
+        provision.validate_resolution("rfd4", resolution)
+    stub_identity(monkeypatch, SHA_ONE)
+    calls = stub_build(monkeypatch)
+    with pytest.raises(revisions.UnregisteredRevision, match=SHA_UNREGISTERED):
+        provision.install_runtime("rfd4", resolution, checkout(tmp_path), tmp_path / "envs" / "x")
+    assert not (tmp_path / "envs").exists() and calls.run == []
+
+
+@pytest.mark.parametrize(
+    ("label", "policy"),
+    [
+        ("my-label", {"torch_backend": None, "extra": None}),
+        ("cuda12", {"torch_backend": "cu128", "extra": "cuda12"}),
+        ("A.b_c+d-1", {"torch_backend": "cpu", "extra": None}),
+    ],
+)
+def test_validate_resolution_takes_any_label(label, policy, two_revision_registry, tmp_path):
+    directory = write_resolution(tmp_path / "resolution", profile=label, policy=policy)
+    record = provision.validate_resolution("rfd4", str(directory))
+    assert record == json.loads((directory / "resolution.json").read_text())
+    assert record["profile"] == label
+
+
+def edited(name, text):
+    """A valid resolution whose ``name`` file gains ``text`` after its digest was recorded."""
+
+    def make(directory):
+        write_resolution(directory)
+        with (directory / name).open("a") as stream:
+            stream.write(text)
+
+    return make
+
+
+def raw(text):
+    """A valid resolution whose resolution.json is ``text``."""
+
+    def make(directory):
+        write_resolution(directory)
+        (directory / "resolution.json").write_text(text)
+
+    return make
+
+
+def duplicated(directory):
+    write_resolution(directory)
+    path = directory / "resolution.json"
+    path.write_text('{"profile": "other",' + path.read_text()[1:])
+
+
+REQUIRED_KEYS = (
+    "schema_version",
+    "backend",
+    "gpu_validation",
+    "profile",
+    "source_sha",
+    "source_tree",
+    "pyproject_sha256",
+    "requirements_sha256",
+    "conda_explicit_sha256",
+    "packages",
+    "conda_packages",
+    "policy",
+)
+FIRST_URL, FIRST_DIGEST = CONDA_PACKAGES[0]
+REQUIREMENTS_REFUSED = "Runtime requirements must be exact, SHA256-locked packages"
+CONDA_REFUSED = "Conda explicit packages must be https URLs pinned by sha256"
+LABEL_REFUSED = "resolution.json profile must be a label"
+POLICY_REFUSED = "resolution.json policy must be an object whose torch_backend and extra"
+SCHEMA_REFUSED = "resolution.json schema_version must be the integer 1"
+
+
+def case(make, message, name):
+    return pytest.param(make, message, id=name)
+
+
+INVALID_RESOLUTIONS = [
+    case(
+        lambda d: write_resolution(d, backend="bindcraft2"),
+        "backend must be 'rfd4-proteina'",
+        "backend",
+    ),
+    case(lambda d: write_resolution(d, schema_version=2), SCHEMA_REFUSED, "schema-2"),
+    case(lambda d: write_resolution(d, schema_version=True), SCHEMA_REFUSED, "schema-true"),
+    case(lambda d: write_resolution(d, schema_version="1"), SCHEMA_REFUSED, "schema-string"),
+    case(lambda d: write_resolution(d, schema_version=1.0), SCHEMA_REFUSED, "schema-float"),
+    case(
+        lambda d: write_resolution(d, gpu_validation="passed"),
+        "resolution.json gpu_validation must be 'pending'",
+        "gpu-validation",
+    ),
+    *(
+        case(lambda d, label=label: write_resolution(d, profile=label), LABEL_REFUSED, f"label-{n}")
+        for n, label in enumerate(
+            ["", "-cuda", ".cuda", "cuda 12", "cuda/12", "cuda12\n", 12, None]
+        )
+    ),
+    *(
+        case(
+            lambda d, key=key: write_resolution(d, drop=(key,)),
+            f"resolution.json {key} must be",
+            f"missing-{key}",
+        )
+        for key in REQUIRED_KEYS
+    ),
+    case(
+        lambda d: write_resolution(d, source_sha="AB" * 20),
+        "source_sha must be 40 lowercase",
+        "sha-case",
+    ),
+    case(
+        lambda d: write_resolution(d, pyproject_sha256="5" * 63),
+        "pyproject_sha256 must be 64",
+        "short-digest",
+    ),
+    case(raw("[]"), "resolution.json must be a JSON object", "json-array"),
+    case(raw("null"), "resolution.json must be a JSON object", "json-null"),
+    case(raw('"resolution"'), "resolution.json must be a JSON object", "json-string"),
+    case(raw("{"), "resolution.json is not valid JSON", "json-truncated"),
+    case(duplicated, "resolution.json is not valid JSON", "duplicate-key"),
+    case(
+        edited("requirements.txt", "# edited\n"),
+        "requirements.txt differs from the requirements_sha256",
+        "requirements-digest",
+    ),
+    case(
+        edited("conda-explicit.txt", "# edited\n"),
+        "conda-explicit.txt differs from the conda_explicit_sha256",
+        "conda-digest",
+    ),
+    case(
+        lambda d: write_resolution(
+            d, requirements=SYNTHETIC_REQUIREMENTS.replace("alpha_pkg==", "alpha_pkg>=")
+        ),
+        REQUIREMENTS_REFUSED,
+        "requirement-unpinned",
+    ),
+    case(
+        lambda d: write_resolution(d, requirements="alpha_pkg==1.0\nbeta==2.0.post1\n"),
+        REQUIREMENTS_REFUSED,
+        "requirement-unhashed",
+    ),
+    case(
+        lambda d: write_resolution(
+            d,
+            requirements=SYNTHETIC_REQUIREMENTS.replace(
+                "alpha_pkg==1.0", "alpha_pkg @ https://example.org/alpha_pkg-1.0.whl"
+            ),
+        ),
+        REQUIREMENTS_REFUSED,
+        "requirement-direct-url",
+    ),
+    case(
+        lambda d: write_resolution(
+            d, requirements=SYNTHETIC_REQUIREMENTS + "--extra-index-url https://example.org\n"
+        ),
+        REQUIREMENTS_REFUSED,
+        "requirement-index-option",
+    ),
+    case(
+        lambda d: write_resolution(d, requirements="# no packages\n"),
+        "Runtime requirements must contain locked packages",
+        "requirements-empty",
+    ),
+    case(
+        lambda d: write_resolution(d, packages={**SYNTHETIC_PACKAGES, "beta": "2.0"}),
+        "requirements.txt and resolution.json packages differ",
+        "packages-version",
+    ),
+    case(
+        lambda d: write_resolution(d, packages={**SYNTHETIC_PACKAGES, "gamma": "1"}),
+        "requirements.txt and resolution.json packages differ",
+        "packages-extra",
+    ),
+    case(
+        lambda d: write_resolution(d, packages={"alpha-pkg": "1.0"}),
+        "requirements.txt and resolution.json packages differ",
+        "packages-missing",
+    ),
+    case(
+        lambda d: write_resolution(d, packages={**SYNTHETIC_PACKAGES, "beta": 2}),
+        "resolution.json packages must be an object of package versions",
+        "packages-type",
+    ),
+    case(
+        lambda d: write_resolution(
+            d, explicit=SYNTHETIC_EXPLICIT.replace("https://", "http://", 1)
+        ),
+        CONDA_REFUSED,
+        "conda-http",
+    ),
+    case(
+        lambda d: write_resolution(d, explicit=SYNTHETIC_EXPLICIT.replace(f"#{FIRST_DIGEST}", "")),
+        CONDA_REFUSED,
+        "conda-no-sha256",
+    ),
+    case(
+        lambda d: write_resolution(
+            d, explicit=SYNTHETIC_EXPLICIT.replace(FIRST_DIGEST, FIRST_DIGEST[:32])
+        ),
+        CONDA_REFUSED,
+        "conda-md5-length",
+    ),
+    case(
+        lambda d: write_resolution(
+            d, explicit=SYNTHETIC_EXPLICIT.replace("https://", "https://user:secret@", 1)
+        ),
+        CONDA_REFUSED,
+        "conda-credentials",
+    ),
+    case(
+        lambda d: write_resolution(d, explicit=SYNTHETIC_EXPLICIT.replace("@EXPLICIT\n", "")),
+        "A Conda explicit file must start with @EXPLICIT",
+        "conda-no-explicit",
+    ),
+    case(
+        lambda d: write_resolution(d, explicit="@EXPLICIT\n"),
+        "A Conda explicit file must list locked packages",
+        "conda-empty",
+    ),
+    case(
+        lambda d: write_resolution(
+            d,
+            conda_packages=[
+                {"name": "python", "url": FIRST_URL, "sha256": "f" * 64},
+                {"name": "uv", "url": CONDA_PACKAGES[1][0], "sha256": CONDA_PACKAGES[1][1]},
+            ],
+        ),
+        "conda-explicit.txt and resolution.json conda_packages differ",
+        "conda-packages-digest",
+    ),
+    case(
+        lambda d: write_resolution(
+            d, conda_packages=[{"name": "python", "url": FIRST_URL, "sha256": FIRST_DIGEST}]
+        ),
+        "conda-explicit.txt and resolution.json conda_packages differ",
+        "conda-packages-missing",
+    ),
+    *(
+        case(
+            lambda d, entry=entry: write_resolution(d, conda_packages=[entry]),
+            "resolution.json conda_packages must be a list of objects with name, url and sha256",
+            name,
+        )
+        for name, entry in [
+            ("conda-packages-shape", {"name": "python", "url": FIRST_URL}),
+            ("conda-packages-without-name", {"url": FIRST_URL, "sha256": FIRST_DIGEST}),
+            (
+                "conda-packages-list-name",
+                {"name": ["python"], "url": FIRST_URL, "sha256": FIRST_DIGEST},
+            ),
+        ]
+    ),
+    case(
+        lambda d: write_resolution(
+            d,
+            conda_packages=[
+                {"name": name, "url": url, "sha256": digest}
+                for name, (url, digest) in zip(("python", "pip"), CONDA_PACKAGES, strict=True)
+            ],
+        ),
+        "resolution.json conda_packages name 'pip' differs from the package of",
+        "conda-packages-name-not-of-url",
+    ),
+    case(
+        lambda d: write_resolution(
+            d,
+            explicit=f"@EXPLICIT\n{FIRST_URL}#{FIRST_DIGEST}\n",
+            conda_packages=[{"name": "python", "url": FIRST_URL, "sha256": FIRST_DIGEST}],
+        ),
+        "resolution.json conda_packages must provide uv",
+        "conda-packages-without-uv",
+    ),
+    case(
+        lambda d: write_resolution(
+            d,
+            explicit=SYNTHETIC_EXPLICIT + f"{FIRST_URL}#{FIRST_DIGEST}\n",
+            conda_packages=[
+                {"name": name, "url": url, "sha256": digest}
+                for name, (url, digest) in zip(
+                    ("python", "uv", "python"), (*CONDA_PACKAGES, CONDA_PACKAGES[0]), strict=True
+                )
+            ],
+        ),
+        "A Conda explicit file lists a package twice",
+        "conda-duplicate-line",
+    ),
+    *(
+        case(
+            lambda d, url=url: write_resolution(
+                d, explicit=SYNTHETIC_EXPLICIT.replace(FIRST_URL, url)
+            ),
+            CONDA_REFUSED,
+            name,
+        )
+        for name, url in [
+            ("conda-url-query", FIRST_URL + "?token=x"),
+            ("conda-url-no-host", "https:///linux-64/python-3.12.0-h0_0.conda"),
+        ]
+    ),
+    case(
+        lambda d: write_resolution(
+            d,
+            explicit=SYNTHETIC_EXPLICIT.replace(
+                FIRST_URL, "https://conda.example.org/linux-64/python.conda"
+            ),
+            conda_packages=[
+                {
+                    "name": "python",
+                    "url": "https://conda.example.org/linux-64/python.conda",
+                    "sha256": FIRST_DIGEST,
+                },
+                {"name": "uv", "url": CONDA_PACKAGES[1][0], "sha256": CONDA_PACKAGES[1][1]},
+            ],
+        ),
+        "does not name <name>-<version>-<build>",
+        "conda-url-without-version",
+    ),
+    *(
+        case(lambda d, policy=policy: write_resolution(d, policy=policy), POLICY_REFUSED, name)
+        for name, policy in [
+            ("policy-spaces", {"torch_backend": "cu128 --index-url https://x", "extra": None}),
+            ("policy-flag", {"torch_backend": "--x", "extra": None}),
+            ("policy-extra-flag", {"torch_backend": None, "extra": "--x"}),
+            ("policy-extra-spaces", {"torch_backend": None, "extra": "cuda12 x"}),
+            ("policy-extra-brackets", {"torch_backend": None, "extra": "a]"}),
+            ("policy-number", {"torch_backend": 128, "extra": None}),
+            ("policy-missing-extra", {"torch_backend": None}),
+            ("policy-null", None),
+        ]
+    ),
+]
+
+
+@pytest.mark.parametrize(("make", "message"), INVALID_RESOLUTIONS)
+def test_validate_resolution_refuses_a_malformed_resolution(
+    make, message, two_revision_registry, tmp_path
+):
+    directory = tmp_path / "resolution"
+    make(directory)
+    with pytest.raises(ValueError, match=re.escape(message)) as error:
+        provision.validate_resolution("rfd4", directory)
+    assert type(error.value) is ValueError
+
+
+def test_stage_resolution_copies_or_downloads_the_three_files(server, tmp_path):
+    directory = write_resolution(server.root / "rfd4" / "my-label")
+    digest = file_digest(directory / "resolution.json")
+    url = f"{server.base}/rfd4/my-label/resolution.json"
+    locations = [
+        (directory, None),
+        (str(directory), digest),
+        (directory / "resolution.json", None),
+        (str(directory / "resolution.json"), digest),
+        (url, digest),
+    ]
+    for index, (location, expected) in enumerate(locations):
+        staging = tmp_path / f"staging-{index}"
+        staging.mkdir()
+        assert provision.stage_resolution(location, expected, staging) == staging
+        for name in provision.RESOLUTION_FILES:
+            assert (staging / name).read_bytes() == (directory / name).read_bytes()
+    assert server.requested == ["/rfd4/my-label/" + name for name in provision.RESOLUTION_FILES]
+
+    staging = tmp_path / "refused"
+    staging.mkdir()
+    for malformed in (digest.upper(), digest[:-1], "x" * 64):
+        with pytest.raises(ValueError, match="64 lowercase hex digits"):
+            provision.stage_resolution(directory, malformed, staging)
+    with pytest.raises(ValueError, match=f"resolution.json has sha256 {digest}, expected"):
+        provision.stage_resolution(directory, "0" * 64, staging)
+    (tmp_path / "partial").mkdir()
+    shutil.copyfile(directory / "resolution.json", tmp_path / "partial" / "resolution.json")
+    with pytest.raises(OSError):
+        provision.stage_resolution(tmp_path / "partial", None, staging)
+
+
+def test_install_runtime_fetches_a_resolution_url_pinned_by_sha256(
+    server, two_revision_registry, tmp_path, monkeypatch
+):
+    directory = write_resolution(server.root / "rfd4" / "my-label")
+    digest = file_digest(directory / "resolution.json")
+    url = f"{server.base}/rfd4/my-label/resolution.json"
+    source = checkout(tmp_path)
+    stub_identity(monkeypatch, SHA_ONE)
+    stub_build(monkeypatch)
+
+    with pytest.raises(ValueError, match="requires the sha256 of its resolution.json"):
+        provision.install_runtime("rfd4", url, source, tmp_path / "envs" / "x")
+    assert server.requested == []
+    wrong = "0" * 64
+    with pytest.raises(ValueError, match=f"resolution.json has sha256 {digest}, expected {wrong}"):
+        provision.install_runtime("rfd4", url, source, tmp_path / "envs" / "x", wrong)
+    assert server.requested == ["/rfd4/my-label/resolution.json"]
+    assert not (tmp_path / "envs").exists()
+    server.requested.clear()
+
+    local = provision.install_runtime("rfd4", directory, source, tmp_path / "local")
+    fetched = provision.install_runtime("rfd4", url, source, tmp_path / "fetched", digest)
+    assert server.requested == ["/rfd4/my-label/" + name for name in provision.RESOLUTION_FILES]
+    assert fetched["source"] == local["source"]
+    assert fetched["source"]["resolution"] == {"profile": "my-label", "sha256": digest}
+    assert (tmp_path / "fetched" / "installation.json").read_bytes() == (
+        tmp_path / "local" / "installation.json"
+    ).read_bytes()
+    for name in provision.RESOLUTION_FILES:
+        fetched_copy = tmp_path / "fetched" / "resolution" / name
+        assert fetched_copy.read_bytes() == (directory / name).read_bytes()
+
+    (directory / "conda-explicit.txt").unlink()
+    missing = re.escape(f"cannot fetch {server.base}/rfd4/my-label/conda-explicit.txt")
+    with pytest.raises(OSError, match=missing):
+        provision.install_runtime("rfd4", url, source, tmp_path / "envs" / "x", digest)
+    assert not (tmp_path / "envs").exists()
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "{base}/r/resolution.json?version=1",
+        "{base}/r/resolution.json#top",
+        "http://user:secret@{host}/r/resolution.json",
+        "http://user@{host}/r/resolution.json",
+        "ftp://{host}/r/resolution.json",
+        "file:///r/resolution.json",
+        "http:///r/resolution.json",
+        "{base}/r/resolution.txt",
+        "{base}/r/my-resolution.json",
+        "{base}/r/",
+    ],
+)
+def test_stage_resolution_refuses_a_malformed_url(template, server, tmp_path):
+    directory = write_resolution(server.root / "r")
+    digest = file_digest(directory / "resolution.json")
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    location = template.format(base=server.base, host=server.host)
+    with pytest.raises(ValueError, match="A resolution URL must be an http"):
+        provision.stage_resolution(location, digest, staging)
+    with pytest.raises(ValueError, match="A resolution URL must be an http"):
+        provision.stage_resolution(location, None, staging)
+    assert server.requested == [] and list(staging.iterdir()) == []
+
+
+def test_stage_resolution_refuses_an_oversized_file(server, tmp_path, monkeypatch):
+    padding = "#" * 4096 + "\n"
+    directory = write_resolution(server.root / "r", requirements=SYNTHETIC_REQUIREMENTS + padding)
+    digest = file_digest(directory / "resolution.json")
+    url = f"{server.base}/r/resolution.json"
+
+    monkeypatch.setattr(provision, "MAX_RESOLUTION_FILE_BYTES", 16)
+    staging = tmp_path / "small"
+    staging.mkdir()
+    with pytest.raises(ValueError, match=re.escape(f"{url} exceeds 16 bytes")):
+        provision.stage_resolution(url, digest, staging)
+    assert server.requested == ["/r/resolution.json"]
+
+    limit = (directory / "resolution.json").stat().st_size
+    assert (directory / "requirements.txt").stat().st_size > limit
+    monkeypatch.setattr(provision, "MAX_RESOLUTION_FILE_BYTES", limit)
+    staging = tmp_path / "sibling"
+    staging.mkdir()
+    sibling = re.escape(f"{server.base}/r/requirements.txt exceeds {limit} bytes")
+    with pytest.raises(ValueError, match=sibling):
+        provision.stage_resolution(url, digest, staging)
+
+
+def test_install_without_apply_prints_the_plan_and_ignores_install_flags(tmp_path, capsys):
+    main(
+        [
+            "install",
+            "rfd4",
+            "--resolution",
+            "https://example.invalid/r/resolution.json",
+            "--resolution-sha256",
+            "not-hex",
+            "--source",
+            str(tmp_path / "source"),
+            "--destination",
+            str(tmp_path / "environment"),
+        ]
+    )
+    assert json.loads(capsys.readouterr().out) == provision.install_plan("rfd4")
+    assert not (tmp_path / "environment").exists()
+    with pytest.raises(SystemExit) as refused:
+        main(["install", "rfd4", "--profile", "cuda12"])
+    assert refused.value.code == 2
+    assert "unrecognized arguments: --profile cuda12" in capsys.readouterr().err
+
+
+APPLY_REQUIRES = "--apply requires --resolution, --source and --destination"
+URL = "https://example.invalid/r/resolution.json"
+
+
+@pytest.mark.parametrize(
+    ("tool", "options", "message"),
+    [
+        ("rfd4", ["--source", "{source}", "--destination", "{destination}"], APPLY_REQUIRES),
+        (
+            "rfd4",
+            ["--resolution", "{resolution}", "--destination", "{destination}"],
+            APPLY_REQUIRES,
+        ),
+        ("rfd4", ["--resolution", "{resolution}", "--source", "{source}"], APPLY_REQUIRES),
+        (
+            "rfd4",
+            ["--resolution", URL, "--source", "{source}", "--destination", "{destination}"],
+            "A --resolution URL requires --resolution-sha256",
+        ),
+        *(
+            (
+                "rfd4",
+                [
+                    "--resolution",
+                    "{resolution}",
+                    "--resolution-sha256",
+                    malformed,
+                    "--source",
+                    "{source}",
+                    "--destination",
+                    "{destination}",
+                ],
+                "--resolution-sha256 must be 64 lowercase hex digits",
+            )
+            for malformed in ("ABC", "A" * 64, "0" * 63)
+        ),
+        (
+            "boltzgen",
+            [
+                "--resolution",
+                "{resolution}",
+                "--source",
+                "{source}",
+                "--destination",
+                "{destination}",
+            ],
+            "Use the upstream installation recipe for boltzgen",
+        ),
+    ],
+)
+def test_install_apply_usage_errors(tool, options, message, tmp_path, capsys, monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise AssertionError("install_runtime was called")
+
+    monkeypatch.setattr(provision, "install_runtime", forbidden)
+    paths = {
+        "resolution": str(tmp_path / "resolution"),
+        "source": str(tmp_path),
+        "destination": str(tmp_path / "envs" / "environment"),
+    }
+    argv = ["install", tool, *(option.format(**paths) for option in options), "--apply"]
+    with pytest.raises(SystemExit) as refused:
+        main(argv)
+    assert refused.value.code == 2
+    assert message in capsys.readouterr().err
+    assert not (tmp_path / "envs").exists()
+
+
+def test_install_cli_reports_an_unregistered_checkout_as_a_usage_error(
+    tmp_path, capsys, monkeypatch
+):
+    stub_identity(monkeypatch, SHA_UNREGISTERED)
+    staged = watch_staging(monkeypatch)
+    arguments = [
+        "--resolution",
+        str(tmp_path / "resolution"),
+        "--source",
+        str(tmp_path),
+        "--destination",
+        str(tmp_path / "envs" / "environment"),
+    ]
+    with pytest.raises(SystemExit) as refused:
+        main(["install", "rfd4", *arguments, "--apply"])
+    assert refused.value.code == 2
+    assert "is not registered" in capsys.readouterr().err
+    assert staged == [] and not (tmp_path / "envs").exists()
+
+
+def test_install_cli_applies_a_resolution(two_revision_registry, tmp_path, capsys, monkeypatch):
+    resolution = write_resolution(tmp_path / "resolution")
+    digest = file_digest(resolution / "resolution.json")
+    source = checkout(tmp_path)
+    destination = tmp_path / "environment"
+    stub_identity(monkeypatch, SHA_ONE)
+    stub_build(monkeypatch)
+    arguments = ["--source", str(source), "--destination", str(destination), "--apply"]
+    main(
+        [
+            "install",
+            "rfd4",
+            "--resolution",
+            str(resolution),
+            "--resolution-sha256",
+            digest,
+            *arguments,
+        ]
+    )
+    binding = json.loads(capsys.readouterr().out)
+    assert binding == json.loads((destination / "binding.json").read_text())
+    assert binding["source"]["resolution"] == {"profile": "my-label", "sha256": digest}
+
+
+def test_install_cli_ends_a_refused_resolution_with_one_line(
+    two_revision_registry, tmp_path, capsys, monkeypatch
+):
+    resolution = write_resolution(tmp_path / "resolution", backend="bindcraft2")
+    source = checkout(tmp_path)
+    stub_identity(monkeypatch, SHA_ONE)
+    calls = stub_build(monkeypatch)
+    arguments = ["--source", str(source), "--destination", str(tmp_path / "envs" / "x")]
+    with pytest.raises(SystemExit) as refused:
+        main(["install", "rfd4", "--resolution", str(resolution), *arguments, "--apply"])
+    # A string exit code is printed on stderr with exit status 1.
+    message = refused.value.code
+    assert isinstance(message, str) and "\n" not in message
+    assert message.startswith("protrelay: cannot install rfd4: resolution.json backend must be")
+    assert capsys.readouterr().out == ""
+    assert not (tmp_path / "envs").exists() and calls.run == []
+
+
+def test_install_cli_exits_with_status_one_and_one_line(tmp_path):
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "protrelay.cli",
+            "install",
+            "rfd4",
+            "--resolution",
+            str(tmp_path / "resolution"),
+            "--source",
+            str(tmp_path / "missing-source"),
+            "--destination",
+            str(tmp_path / "envs" / "environment"),
+            "--apply",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 1 and completed.stdout == ""
+    (line,) = completed.stderr.splitlines()
+    assert line.startswith("protrelay: cannot install rfd4: ")
+    assert not (tmp_path / "envs").exists()
+
+
+def test_install_help_names_the_resolution_options(capsys):
+    with pytest.raises(SystemExit) as error:
+        main(["install", "--help"])
+    assert error.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "--resolution LOCATION" in help_text and "--resolution-sha256 HEX" in help_text
+    assert "--profile" not in help_text and "registered revision" in help_text
+
+
+def test_install_cli_ends_a_failed_build_command_with_one_line(
+    two_revision_registry, tmp_path, monkeypatch
+):
+    resolution = write_resolution(tmp_path / "resolution")
+    source = checkout(tmp_path)
+    stub_identity(monkeypatch, SHA_ONE)
+
+    def fail(command, **kwargs):
+        raise subprocess.CalledProcessError(7, command)
+
+    monkeypatch.setattr(provision, "subprocess", SimpleNamespace(run=fail))
+    arguments = ["--source", str(source), "--destination", str(tmp_path / "environment")]
+    with pytest.raises(SystemExit) as refused:
+        main(["install", "rfd4", "--resolution", str(resolution), *arguments, "--apply"])
+    assert refused.value.code == (
+        "protrelay: cannot install rfd4: conda create exited with status 7"
+    )
+
+
+def test_source_identity_refuses_a_directory_that_is_no_git_checkout(tmp_path, monkeypatch):
+    # Keep git from finding a repository that encloses the temporary directory.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    with pytest.raises(ValueError, match="is not a readable git checkout") as error:
+        provision.source_identity(tmp_path)
+    assert type(error.value) is ValueError
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-m",
+            "protrelay.cli",
+            "install",
+            "rfd4",
+            "--resolution",
+            str(tmp_path / "resolution"),
+            "--source",
+            str(tmp_path),
+            "--destination",
+            str(tmp_path / "envs" / "environment"),
+            "--apply",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert completed.returncode == 1 and completed.stdout == ""
+    (line,) = completed.stderr.splitlines()
+    assert line.startswith("protrelay: cannot install rfd4: Runtime source ")
+    assert "is not a readable git checkout" in line
+    assert not (tmp_path / "envs").exists()
+
+
+@pytest.mark.parametrize("kind", ["empty", "unrelated-file", "symlink-to-installation"])
+def test_install_runtime_refuses_a_destination_it_did_not_create(
+    kind, two_revision_registry, tmp_path, monkeypatch
+):
+    resolution = write_resolution(tmp_path / "resolution")
+    source = checkout(tmp_path)
+    stub_identity(monkeypatch, SHA_ONE)
+    installed = tmp_path / "installed"
+    stub_build(monkeypatch)
+    provision.install_runtime("rfd4", resolution, source, installed)
+    calls = stub_build(monkeypatch)
+    destination = tmp_path / "destination"
+    if kind == "symlink-to-installation":
+        destination.symlink_to(installed, target_is_directory=True)
+    else:
+        destination.mkdir()
+        if kind == "unrelated-file":
+            (destination / "notes.txt").write_text("keep")
+    with pytest.raises(ValueError, match="Destination contains another installation"):
+        provision.install_runtime("rfd4", resolution, source, destination)
+    assert calls.run == [] and calls.packages == []
+    if kind != "symlink-to-installation":
+        assert not (destination / "resolution").exists()
+        assert not (destination / "installation.json").exists()
+
+
+def test_stage_resolution_reports_an_http_protocol_error_as_cannot_fetch(tmp_path, monkeypatch):
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.setenv(name, "127.0.0.1")
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def answer():
+        connection, _ = listener.accept()
+        with connection:
+            connection.recv(65536)
+            connection.sendall(b"HELLO THIS IS NOT HTTP\r\n\r\n")
+
+    thread = threading.Thread(target=answer, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{listener.getsockname()[1]}/rfd4/my-label/resolution.json"
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    try:
+        with pytest.raises(OSError, match=re.escape(f"cannot fetch {url}: BadStatusLine")):
+            provision.stage_resolution(url, "0" * 64, staging)
+    finally:
+        thread.join(timeout=10)
+        listener.close()
+
+
+def test_install_cli_passes_the_resolution_sha256_on(
+    two_revision_registry, server, tmp_path, monkeypatch
+):
+    resolution = write_resolution(server.root / "rfd4" / "my-label")
+    digest = file_digest(resolution / "resolution.json")
+    source = checkout(tmp_path)
+    stub_identity(monkeypatch, SHA_ONE)
+    calls = stub_build(monkeypatch)
+    wrong = "0" * 64
+    arguments = ["--source", str(source), "--apply"]
+    with pytest.raises(SystemExit) as refused:
+        main(
+            [
+                "install",
+                "rfd4",
+                "--resolution",
+                str(resolution),
+                "--resolution-sha256",
+                wrong,
+                "--destination",
+                str(tmp_path / "local"),
+                *arguments,
+            ]
+        )
+    assert refused.value.code == (
+        f"protrelay: cannot install rfd4: resolution.json has sha256 {digest}, expected {wrong}"
+    )
+    assert not (tmp_path / "local").exists() and calls.run == []
+
+    url = f"{server.base}/rfd4/my-label/resolution.json"
+    destination = tmp_path / "remote"
+    main(
+        [
+            "install",
+            "rfd4",
+            "--resolution",
+            url,
+            "--resolution-sha256",
+            digest,
+            "--destination",
+            str(destination),
+            *arguments,
+        ]
+    )
+    assert server.requested == ["/rfd4/my-label/" + name for name in provision.RESOLUTION_FILES]
+    marker = json.loads((destination / "installation.json").read_text())
+    assert marker == {"source": str(source.resolve()), "resolution": digest, "profile": "my-label"}

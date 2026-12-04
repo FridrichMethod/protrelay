@@ -1,12 +1,27 @@
-"""Provision a tool environment independently of the CPU distribution."""
+"""Provision a tool environment independently of the CPU distribution.
+
+The environment of a tool in ``BACKENDS`` is built from a frozen resolution supplied at
+installation: a directory, or the http(s) URL of its ``resolution.json``, holding
+``resolution.json``, ``requirements.txt`` and ``conda-explicit.txt``. The wheel ships no
+resolution (the repository keeps a standard set under ``examples/resolutions``); each one is
+checked against the tool's registered revisions before it is used.
+"""
 
 from __future__ import annotations
 
 import copy
 import fcntl
+import http.client
 import json
+import posixpath
 import re
+import shutil
 import subprocess
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
 from importlib import import_module
 from importlib.resources import files
 from pathlib import Path
@@ -14,7 +29,38 @@ from typing import Any
 
 from . import revisions
 from .contracts import file_digest as sha256
+from .contracts import wire
 from .tools import TOOLS
+
+
+@dataclass(frozen=True)
+class Backend:
+    """How ``install_runtime`` builds and checks one tool's environment.
+
+    ``name`` is the ``backend`` a resolution of the tool records; ``module`` is the module whose
+    isolated import origin must lie inside the source checkout.
+    """
+
+    name: str
+    module: str
+
+
+# The tools whose environment install_runtime builds from a frozen resolution, and how. Every
+# other tool is installed with its upstream recipe.
+BACKENDS = {
+    "rfd4": Backend("rfd4-proteina", "rfd4_proteina"),
+    "bindcraft2": Backend("bindcraft2", "bindcraft"),
+}
+RESOLUTION_FILES = ("resolution.json", "requirements.txt", "conda-explicit.txt")
+# The Conda packages every resolution provides: install_runtime runs the prefix's python and uv.
+CONDA_TOOLS = ("python", "uv")
+RESOLUTION_SCHEMA_VERSION = 1
+MAX_RESOLUTION_FILE_BYTES = 64 * 1024 * 1024
+FETCH_TIMEOUT_SECONDS = 60
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_GIT_OBJECT = re.compile(r"[0-9a-f]{40}")
+_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def write_json(path: Path, data: Any) -> None:
@@ -28,7 +74,15 @@ def source_identity(source: Path) -> dict:
     source = source.resolve(strict=True)
 
     def git(*args):
-        return subprocess.check_output(["git", "-C", str(source), *args], text=True).strip()
+        try:
+            return subprocess.check_output(
+                ["git", "-C", str(source), *args], text=True, stderr=subprocess.PIPE
+            ).strip()
+        except subprocess.CalledProcessError as error:
+            raise ValueError(
+                f"Runtime source {source} is not a readable git checkout: "
+                f"{(error.stderr or '').strip() or error}"
+            ) from None
 
     if Path(git("rev-parse", "--show-toplevel")).resolve() != source:
         raise ValueError("Runtime source must be an exact vendor checkout root")
@@ -67,27 +121,261 @@ def validate_requirements(path: Path) -> dict[str, str]:
     return packages
 
 
-def _validated_resolution(path: Path, source: Path) -> tuple[dict, Path, Path]:
-    record = json.loads(path.read_text(encoding="utf-8"))
-    requirements, explicit = path.parent / "requirements.txt", path.parent / "conda-explicit.txt"
-    if record.get("schema_version") != 1 or record.get("gpu_validation") != "pending":
-        raise ValueError("Unsupported runtime resolution")
-    if (
-        sha256(requirements) != record["requirements_sha256"]
-        or sha256(explicit) != record["conda_explicit_sha256"]
-    ):
-        raise ValueError("Locked runtime package bytes changed")
+def validate_conda_explicit(path: Path) -> list[tuple[str, str]]:
+    """Reject a Conda explicit file whose packages are not https URLs pinned by sha256.
+
+    Returns the ``(url, sha256)`` of every package line, in file order.
+    """
+    lines = [
+        line.strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if not lines or lines[0] != "@EXPLICIT":
+        raise ValueError("A Conda explicit file must start with @EXPLICIT")
+    packages = []
+    for line in lines[1:]:
+        url, separator, digest = line.rpartition("#")
+        parts = urllib.parse.urlsplit(url)
+        if (
+            not separator
+            or _SHA256.fullmatch(digest) is None
+            or parts.scheme != "https"
+            or not parts.hostname
+            or "@" in parts.netloc
+            or parts.query
+            or parts.fragment
+        ):
+            raise ValueError("Conda explicit packages must be https URLs pinned by sha256")
+        packages.append((url, digest))
+    if not packages:
+        raise ValueError("A Conda explicit file must list locked packages")
+    if len(set(packages)) != len(packages):
+        raise ValueError("A Conda explicit file lists a package twice")
+    return packages
+
+
+def conda_package_name(url: str) -> str:
+    """The package name of a Conda package URL, ``.../<name>-<version>-<build>.conda``."""
+    filename = posixpath.basename(urllib.parse.urlsplit(url).path)
+    for extension in (".conda", ".tar.bz2"):
+        if filename.endswith(extension):
+            parts = filename[: -len(extension)].rsplit("-", 2)
+            if len(parts) == 3 and all(parts):
+                return parts[0]
+    raise ValueError(f"Conda package URL {url} does not name <name>-<version>-<build>")
+
+
+def _backend(tool: str) -> Backend:
+    """The backend of a tool that install_runtime builds; refuse every other tool."""
+    if tool not in BACKENDS:
+        raise ValueError(f"Use the upstream installation recipe for {tool}")
+    return BACKENDS[tool]
+
+
+def _require(record: dict, key: str, check, what: str) -> Any:
+    value = record.get(key)
+    if key not in record or not check(value):
+        raise ValueError(f"resolution.json {key} must be {what}")
+    return value
+
+
+def _is_hex(pattern: re.Pattern):
+    return lambda value: isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _is_token_or_none(value: Any) -> bool:
+    return value is None or (isinstance(value, str) and _TOKEN.fullmatch(value) is not None)
+
+
+def validate_resolution(tool: str, directory: Path | str) -> dict:
+    """Check a frozen resolution directory of ``tool`` and return its ``resolution.json``.
+
+    The check needs no source checkout. ``resolution.json`` must be schema 1 for the tool's
+    backend; its ``profile`` is a free label. ``requirements.txt`` and ``conda-explicit.txt``
+    must have the digests it records and pin every package by sha256, with the packages it
+    lists. Its ``source_sha`` must be a registered revision of the tool. Raises ``ValueError``
+    (``revisions.UnregisteredRevision`` for an unregistered sha) and ``OSError`` for a file
+    that cannot be read.
+    """
+    backend = _backend(tool)
+    directory = Path(directory)
+    data = (directory / "resolution.json").read_bytes()
+    try:
+        record = wire.parse(data, "resolution")
+    except wire.WireError as error:
+        raise ValueError(f"resolution.json is not valid JSON: {error}") from None
+    if not isinstance(record, dict):
+        raise ValueError("resolution.json must be a JSON object")  # noqa: TRY004 - one error type
+    _require(
+        record,
+        "schema_version",
+        lambda v: type(v) is int and v == RESOLUTION_SCHEMA_VERSION,
+        f"the integer {RESOLUTION_SCHEMA_VERSION}",
+    )
+    _require(record, "backend", lambda v: v == backend.name, f"{backend.name!r} for {tool}")
+    _require(record, "gpu_validation", lambda v: v == "pending", "'pending'")
+    _require(
+        record,
+        "profile",
+        lambda v: isinstance(v, str) and _LABEL.fullmatch(v) is not None,
+        "a label matching [A-Za-z0-9][A-Za-z0-9._+-]*",
+    )
+    for key in ("source_sha", "source_tree"):
+        _require(record, key, _is_hex(_GIT_OBJECT), "40 lowercase hex digits")
+    for key in ("pyproject_sha256", "requirements_sha256", "conda_explicit_sha256"):
+        _require(record, key, _is_hex(_SHA256), "64 lowercase hex digits")
+    _require(
+        record,
+        "packages",
+        lambda v: isinstance(v, dict) and all(isinstance(x, str) for x in v.values()),
+        "an object of package versions",
+    )
+    _require(
+        record,
+        "conda_packages",
+        lambda v: (
+            isinstance(v, list)
+            and all(
+                isinstance(p, dict)
+                and isinstance(p.get("name"), str)
+                and isinstance(p.get("url"), str)
+                and isinstance(p.get("sha256"), str)
+                for p in v
+            )
+        ),
+        "a list of objects with name, url and sha256",
+    )
+    _require(
+        record,
+        "policy",
+        lambda v: (
+            isinstance(v, dict)
+            and {"torch_backend", "extra"} <= v.keys()
+            and _is_token_or_none(v["torch_backend"])
+            and _is_token_or_none(v["extra"])
+        ),
+        "an object whose torch_backend and extra are null or a plain token",
+    )
+    requirements = directory / "requirements.txt"
+    explicit = directory / "conda-explicit.txt"
+    if sha256(requirements) != record["requirements_sha256"]:
+        raise ValueError("requirements.txt differs from the requirements_sha256 of resolution.json")
+    if sha256(explicit) != record["conda_explicit_sha256"]:
+        raise ValueError(
+            "conda-explicit.txt differs from the conda_explicit_sha256 of resolution.json"
+        )
     if validate_requirements(requirements) != record["packages"]:
-        raise ValueError("Runtime package identity differs")
-    identity = source_identity(source)
-    if any(record.get(key) != value for key, value in identity.items()):
-        raise ValueError("Runtime source/build metadata changed after resolution")
-    return record, requirements, explicit
+        raise ValueError("requirements.txt and resolution.json packages differ")
+    listed = sorted((p["url"], p["sha256"]) for p in record["conda_packages"])
+    if sorted(validate_conda_explicit(explicit)) != listed:
+        raise ValueError("conda-explicit.txt and resolution.json conda_packages differ")
+    for package in record["conda_packages"]:
+        if conda_package_name(package["url"]) != package["name"]:
+            raise ValueError(
+                f"resolution.json conda_packages name {package['name']!r} differs from the "
+                f"package of {package['url']}"
+            )
+    missing = sorted(set(CONDA_TOOLS) - {p["name"] for p in record["conda_packages"]})
+    if missing:
+        raise ValueError(f"resolution.json conda_packages must provide {', '.join(missing)}")
+    revisions.lock(tool).select(record["source_sha"])
+    return record
+
+
+def _fetch(url: str, target: Path) -> None:
+    """Download ``url`` into ``target``, refusing a body above the resolution size limit."""
+    try:
+        with (
+            urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_SECONDS) as response,
+            target.open("wb") as stream,
+        ):
+            remaining = MAX_RESOLUTION_FILE_BYTES
+            while chunk := response.read(1 << 20):
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise ValueError(f"{url} exceeds {MAX_RESOLUTION_FILE_BYTES} bytes")
+                stream.write(chunk)
+    except urllib.error.URLError as error:
+        raise OSError(f"cannot fetch {url}: {error.reason}") from error
+    except (OSError, http.client.HTTPException) as error:
+        raise OSError(f"cannot fetch {url}: {type(error).__name__}: {error}") from error
+
+
+def _resolution_url(location: str) -> urllib.parse.SplitResult | None:
+    """The parts of a resolution URL, or None for a local path."""
+    if "://" not in location:
+        return None
+    parts = urllib.parse.urlsplit(location)
+    if (
+        parts.scheme not in {"http", "https"}
+        or not parts.hostname
+        or "@" in parts.netloc
+        or parts.query
+        or parts.fragment
+        or not parts.path.endswith("/resolution.json")
+    ):
+        raise ValueError(
+            "A resolution URL must be an http(s) URL of resolution.json without credentials, "
+            "query or fragment"
+        )
+    return parts
+
+
+def stage_resolution(location: str | Path, expected_sha256: str | None, staging: Path) -> Path:
+    """Copy or download a resolution into ``staging`` and return that directory.
+
+    ``location`` is a local directory holding the three resolution files, the path of its
+    ``resolution.json``, or the http(s) URL of a ``resolution.json`` whose sibling files are
+    read from the same base URL. A URL requires ``expected_sha256``, the sha256 of
+    ``resolution.json``; for a local location it is optional. Raises ``ValueError`` for a
+    refused location or digest and ``OSError`` for a file or URL that cannot be read.
+    """
+    if expected_sha256 is not None and _SHA256.fullmatch(expected_sha256) is None:
+        raise ValueError("The resolution sha256 must be 64 lowercase hex digits")
+    staging = Path(staging)
+    location = str(location)
+    url = _resolution_url(location)
+    if url is None:
+        directory = Path(location)
+        if not directory.is_dir() and directory.name == "resolution.json":
+            directory = directory.parent
+        for name in RESOLUTION_FILES:
+            shutil.copyfile(directory / name, staging / name)
+    elif expected_sha256 is None:
+        raise ValueError("A resolution URL requires the sha256 of its resolution.json")
+    else:
+        _fetch(location, staging / "resolution.json")
+    actual = sha256(staging / "resolution.json")
+    if expected_sha256 is not None and actual != expected_sha256:
+        raise ValueError(f"resolution.json has sha256 {actual}, expected {expected_sha256}")
+    if url is not None:
+        for name in RESOLUTION_FILES[1:]:
+            _fetch(urllib.parse.urljoin(location, name), staging / name)
+    return staging
+
+
+def _place_resolution(staged: Path, target: Path) -> None:
+    """Keep a copy of the validated resolution in the installation; never replace one."""
+    if target.is_symlink() or (target.exists() and not target.is_dir()):
+        raise ValueError(f"{target} is not a directory of this installation")
+    target.mkdir(exist_ok=True)
+    for name in RESOLUTION_FILES:
+        copy_path = target / name
+        if copy_path.is_symlink() or (copy_path.exists() and not copy_path.is_file()):
+            raise ValueError(f"{copy_path} is not a regular file")
+        if copy_path.exists():
+            if sha256(copy_path) != sha256(staged / name):
+                raise ValueError(f"{copy_path} differs from the resolution of this installation")
+            continue
+        partial = target / (name + ".partial")
+        shutil.copyfile(staged / name, partial)
+        partial.replace(copy_path)
 
 
 def inspect(prefix: Path, source: Path, backend: str) -> dict:
     """Record installed distributions and actual -I import origins without loading models."""
-    module = {"bindcraft2": "bindcraft", "rfd4-proteina": "rfd4_proteina"}[backend]
+    module = next(b.module for b in BACKENDS.values() if b.name == backend)
     code = """import importlib.metadata as m,importlib.util,json,platform,sys
 module=sys.argv[1]; spec=importlib.util.find_spec(module)
 packages=sorted([{'name':d.metadata['Name'],'version':d.version,'direct_url':d.read_text('direct_url.json')} for d in m.distributions()],key=lambda d:d['name'].lower())
@@ -176,15 +464,12 @@ def _install_packages(
     return receipts / "installed.json"
 
 
-def _locked_profiles(registry: revisions.Lock | None) -> list[str]:
-    """Names of the environment profiles that any registered revision provides, sorted."""
-    if registry is None:
-        return []
-    return sorted({name for revision in registry.revisions for name in revision.environments})
-
-
 def install_plan(tool: str) -> dict:
-    """Read the upstream installation instructions, the lock and its registered revisions."""
+    """Read the upstream installation instructions, the lock and its registered revisions.
+
+    ``resolution_backend`` is the ``backend`` a resolution of the tool must record, or None
+    for a tool that ``install_runtime`` does not build.
+    """
     package = files(TOOLS[tool])
     guide = next((item for item in package.iterdir() if item.name.lower() == "install.md"), None)
     if guide is None:
@@ -195,83 +480,96 @@ def install_plan(tool: str) -> dict:
     else:
         document = copy.deepcopy(registry.raw)
         rows = [
-            {
-                "id": revision.id,
-                "source_sha": revision.sha,
-                "adapter_api": revision.adapter_api,
-                "profiles": sorted(revision.environments),
-            }
+            {"id": revision.id, "source_sha": revision.sha, "adapter_api": revision.adapter_api}
             for revision in registry.revisions
         ]
     return {
         "tool": tool,
         "instructions": guide.read_text(encoding="utf-8"),
-        "locked_profiles": _locked_profiles(registry),
+        "resolution_backend": BACKENDS[tool].name if tool in BACKENDS else None,
         "revisions": rows,
         "lock": document,
     }
 
 
-def install_runtime(tool: str, profile: str, source: Path, destination: Path) -> dict:
-    """Build or resume a locked Conda prefix for the revision the source checkout is at.
+def install_runtime(
+    tool: str,
+    resolution: str | Path,
+    source: Path,
+    destination: Path,
+    resolution_sha256: str | None = None,
+) -> dict:
+    """Build or resume a locked Conda prefix from a frozen resolution and a source checkout.
 
-    The checkout's HEAD must be a registered revision of the tool, and that revision must
-    declare the profile; its resolution directory is the one the revision names.
+    The checkout's HEAD must be a registered revision of the tool whose adapter API is served.
+    ``resolution`` is staged and checked with ``stage_resolution`` and ``validate_resolution``
+    and must have been resolved for exactly this checkout (``source_sha``, ``source_tree`` and
+    ``pyproject_sha256``). The destination keeps a copy of it in ``resolution/``;
+    ``installation.json`` names the checkout, the sha256 of ``resolution.json`` and its
+    profile label, and a resume with any other checkout or resolution is refused.
     """
+    _backend(tool)
     registry = revisions.lock(tool)
-    profiles = _locked_profiles(registry)
-    if not profiles:
-        raise ValueError(f"Use the upstream installation recipe for {tool}")
-    if profile not in profiles:
-        raise ValueError(
-            f"{tool} has no locked profile {profile!r}; locked profiles: {', '.join(profiles)}"
-        )
     source = source.resolve(strict=True)
-    revision = registry.select(source_identity(source)["source_sha"])
+    identity = source_identity(source)
+    revision = registry.select(identity["source_sha"])
     revision.require_api(import_module(TOOLS[tool]).ADAPTER_API)
-    environments = revision.environments
-    if profile not in environments:
-        raise ValueError(
-            f"{tool} revision {revision.id} has no locked profile {profile!r}; "
-            f"locked profiles: {', '.join(sorted(environments)) or 'none'}"
-        )
-    resolution = revisions.lock_path(tool).parent / environments[profile] / "resolution.json"
-    record, requirements, explicit = _validated_resolution(resolution, source)
-    if record.get("profile") != profile or record.get("source_sha") != revision.sha:
-        raise ValueError(
-            f"{tool} revision {revision.id} ({revision.sha}) profile {profile!r} names "
-            f"{resolution}, which records profile {record.get('profile')!r} and source_sha "
-            f"{record.get('source_sha')!r}"
-        )
-    destination = destination.absolute()
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    lock = destination.parent / (destination.name + ".install.lock")
-    with lock.open("a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        marker = destination / "installation.json"
-        expected = {"source": str(source), "resolution": sha256(resolution)}
-        if destination.exists():
-            if (
-                destination.is_symlink()
-                or not marker.is_file()
-                or json.loads(marker.read_text()) != expected
-            ):
-                raise ValueError("Destination contains another installation")
-        else:
-            destination.mkdir()
-            write_json(marker, expected)
-        prefix = destination / "prefix"
-        if not (prefix / "conda-meta/history").is_file():
-            subprocess.run(
-                ["conda", "create", "-y", "--prefix", str(prefix), "--file", str(explicit)],
-                check=True,
+    with tempfile.TemporaryDirectory(prefix="protrelay-resolution-") as staging:
+        staged = stage_resolution(resolution, resolution_sha256, Path(staging))
+        record = validate_resolution(tool, staged)
+        differing = sorted(key for key, value in identity.items() if record[key] != value)
+        if differing:
+            raise ValueError(
+                f"The {tool} resolution {record['profile']!r} was resolved for source_sha "
+                f"{record['source_sha']}, not for the checkout at {revision.id} "
+                f"({revision.sha}): {', '.join(differing)} differ"
             )
-        _install_packages(record, requirements, source, prefix, prefix / "bin/uv", destination)
-        binding = {
-            "kind": "conda",
-            "entrypoint": registry.entry or "python",
-            "prefix": str(prefix),
-            "source": {"checkout": str(source), "revision": record["source_sha"]},
-        }
-        write_json(destination / "binding.json", binding)
-        return binding
+        digest = sha256(staged / "resolution.json")
+        destination = destination.absolute()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        lock = destination.parent / (destination.name + ".install.lock")
+        with lock.open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            marker = destination / "installation.json"
+            expected = {"source": str(source), "resolution": digest, "profile": record["profile"]}
+            if destination.exists():
+                if (
+                    destination.is_symlink()
+                    or not marker.is_file()
+                    or json.loads(marker.read_text()) != expected
+                ):
+                    raise ValueError("Destination contains another installation")
+            else:
+                destination.mkdir()
+                write_json(marker, expected)
+            copies = destination / "resolution"
+            _place_resolution(staged, copies)
+            prefix = destination / "prefix"
+            if not (prefix / "conda-meta/history").is_file():
+                subprocess.run(
+                    [
+                        "conda",
+                        "create",
+                        "-y",
+                        "--prefix",
+                        str(prefix),
+                        "--file",
+                        str(copies / "conda-explicit.txt"),
+                    ],
+                    check=True,
+                )
+            _install_packages(
+                record, copies / "requirements.txt", source, prefix, prefix / "bin/uv", destination
+            )
+            binding = {
+                "kind": "conda",
+                "entrypoint": registry.entry or "python",
+                "prefix": str(prefix),
+                "source": {
+                    "checkout": str(source),
+                    "revision": record["source_sha"],
+                    "resolution": {"profile": record["profile"], "sha256": digest},
+                },
+            }
+            write_json(destination / "binding.json", binding)
+            return binding

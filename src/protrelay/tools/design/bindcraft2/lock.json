@@ -104,10 +104,6 @@
         "mpnn_variant": "negative",
         "mpnn_model": "v_48_020",
         "bundled_mpnn_path": "bindcraft/weights/proteinmpnn/weights_negative/v_48_020.npz"
-      },
-      "environments": {
-        "local-blackwell": "locks/v1.0.4-5-gb972681/local-blackwell",
-        "sherlock-h100": "locks/v1.0.4-5-gb972681/sherlock-h100"
       }
     }
   ]

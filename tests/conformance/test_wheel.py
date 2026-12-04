@@ -65,21 +65,26 @@ def test_adapter_resources_are_readable(package):
 
 
 @pytest.mark.parametrize("label", LABELS)
-def test_registry_and_environments_are_readable(label):
+def test_registry_is_readable(label):
     lock = revisions.lock(label)
     document = json.loads(adapter_resource(label, "lock.json").read_text(encoding="utf-8"))
     if lock is None:
         assert "revisions" not in document
         return
     assert [r.sha for r in lock.revisions] == [r["source"]["sha"] for r in document["revisions"]]
-    for revision in lock.revisions:
-        for profile, relative in revision.environments.items():
-            record = json.loads(
-                adapter_resource(label, relative, "resolution.json").read_text(encoding="utf-8")
-            )
-            assert record["profile"] == profile and record["source_sha"] == revision.sha
-            for name in ("requirements.txt", "conda-explicit.txt"):
-                assert adapter_resource(label, relative, name).read_bytes()
+
+
+def is_resolution_path(name):
+    """A path an environment resolution would occupy; the distribution ships none."""
+    return "/locks/" in name or name.endswith(("resolution.json", "conda-explicit.txt"))
+
+
+def test_the_installed_distribution_ships_no_environment_resolution():
+    distribution = metadata.distribution("protrelay")
+    listed = {str(f) for f in distribution.files or ()}
+    if "protrelay/__init__.py" not in listed:
+        pytest.skip("not a regular installation (editable); run make check")
+    assert sorted(name for name in listed if is_resolution_path(name)) == []
 
 
 def source_resources():
@@ -100,7 +105,7 @@ def test_the_source_tree_declares_resources_to_check():
     found = source_resources()
     assert any(name.endswith(".patch") for name in found)
     assert any(name.endswith("lock.json") for name in found)
-    assert any(name.endswith("conda-explicit.txt") for name in found)
+    assert not any(is_resolution_path(f"protrelay/{name}") for name in found)
 
 
 def test_every_non_python_resource_in_the_source_is_readable_from_the_install():

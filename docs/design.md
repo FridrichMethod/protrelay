@@ -45,10 +45,13 @@ materialization. The CPU operation checks protected literal atom and chemistry
 fields and resolves both endpoints of each authored connection against the atom
 inventory. It performs the projection in memory and returns `None` on success.
 
-Source and model locks, installation recipes and applicable license texts live
-beside each adapter. Model environments are provisioned separately from the CPU
-wheel. Native implementation and source-level regression fixtures provide no
-current GPU qualification for a changed runtime.
+Source and model locks (`lock.json`), installation recipes and applicable license
+texts live beside each adapter. Model environments are provisioned separately from
+the CPU wheel, and the wheel ships no frozen environment resolution: an operator
+supplies one to `protrelay install --apply`, and the repository keeps a standard set
+under [examples/resolutions](../examples/resolutions/). Native implementation and
+source-level regression fixtures provide no current GPU qualification for a changed
+runtime.
 
 A BoltzGen binding pairs the native design checkpoint, configuration-time folding
 checkpoint and molecule archive with the corresponding registered asset roles.

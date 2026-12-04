@@ -13,28 +13,76 @@ The installed `direct_url.json` records the resolved revision. For development,
 Test a specific artifact with `make WHEEL=/absolute/path/to/FILENAME.whl check`.
 CPU installation includes adapter code,
 native drivers and small input resources. Supply upstream sources, model weights,
-databases and any required license separately.
+databases, frozen environment resolutions and any required license separately.
 
 `protrelay install TOOL` prints the adapter's native installation instructions, its
-`lock`, the registered source `revisions` (id, source sha, adapter API level and
-profiles) and the pre-resolved profiles any revision provides, as described in
-[native revisions](revisions.md). Existing local installations
+`lock`, the registered source `revisions` (id, source sha and adapter API level) and
+`resolution_backend`, the backend a frozen resolution of the tool records (null for a
+tool without a resolution build), as described in
+[native revisions](revisions.md#provisioning). Existing local installations
 or Apptainer images can be bound directly as described in [environments](environments.md).
 Record actual source, assets, dtype, device and runtime provenance for each run.
 
-For RFD4 and BindCraft2 an operator can install a hash-locked Conda environment
-from an existing, clean upstream checkout. A destination is dedicated to that
-source and package resolution. This operation invokes Conda and uv and may
-download large dependencies. Run it only during explicit deployment.
+## Build a locked Conda environment
+
+For a tool whose `resolution_backend` is not null, such as RFD4, an operator can
+build a hash-locked Conda environment from an existing, clean upstream checkout and a
+frozen resolution: `resolution.json`, `requirements.txt` and `conda-explicit.txt`
+resolved for exactly that checkout. The wheel ships no resolution. The repository keeps
+a standard set under [examples/resolutions](../examples/resolutions/), one directory per
+tool, registered revision id and label (`<tool>/<id>/<label>/`, where the label is the
+resolution's `profile`). In the standard set the label names the CUDA major version of
+the pinned GPU wheels (`cuda12`, `cuda13`); choose the one the host's driver supports. A
+resolution from elsewhere is checked the same way.
+
+A destination is dedicated to one source checkout and one resolution. This operation
+invokes Conda and uv and may download large dependencies. Run it only during explicit
+deployment. Pass a resolution directory, for example from a ProtRelay checkout:
 
 ```sh
-protrelay install rfd4 --profile local-blackwell --source /deploy/RFD4-Proteina \
-  --destination /deploy/envs/rfd4 --apply
+protrelay install rfd4 \
+  --resolution /path/to/protrelay/examples/resolutions/rfd4/<id>/cuda13 \
+  --source /deploy/RFD4-Proteina --destination /deploy/envs/rfd4 --apply
 ```
 
-`--apply` selects the registered revision whose source sha equals the checkout's HEAD
-and refuses a profile that revision does not declare or a HEAD that no revision
-registers. The returned binding names the interpreter prefix and entry point. Complete its
-native and asset fields from the chosen adapter's guide. Keep the source checkout
-at its declared path for the editable upstream installation. Installing or
-updating the CPU wheel and running an ordinary worker do not run this recipe.
+or the raw URL of its `resolution.json` at a stated ProtRelay commit, together with the
+sha256 of that file:
+
+```sh
+protrelay install rfd4 \
+  --resolution https://raw.githubusercontent.com/FridrichMethod/protrelay/<commit>/examples/resolutions/rfd4/<id>/cuda13/resolution.json \
+  --resolution-sha256 <sha256> \
+  --source /deploy/RFD4-Proteina --destination /deploy/envs/rfd4 --apply
+```
+
+`<id>` is the registered revision id of the checkout's HEAD, which `protrelay install
+rfd4` lists. `<sha256>` is the `sha256sum` of that `resolution.json`; a URL requires it,
+and `requirements.txt` and `conda-explicit.txt` are fetched from the same base URL only
+after it matches.
+
+`--apply` selects the registered revision whose source sha equals the checkout's HEAD,
+requires the adapter to serve its `adapter_api`, and refuses a HEAD that no revision
+registers or a resolution resolved for another checkout (its `source_sha`, `source_tree`
+and `pyproject_sha256` must equal the checkout's). The resolution's `profile` is a free
+label. The source, revision and resolution checks run before anything is written at the
+destination; the complete rules and exit statuses are in
+[native revisions](revisions.md#provisioning). The destination then holds:
+
+| Path | Content |
+| --- | --- |
+| `installation.json` | `source` (the resolved checkout path), `resolution` (the sha256 of `resolution.json`) and `profile` (its label). A later run into the same destination must match it. |
+| `resolution/` | Copies of `resolution.json`, `requirements.txt` and `conda-explicit.txt`, from which the prefix is built. A resumed run verifies them and never replaces them. |
+| `prefix/` | The Conda prefix from `resolution/conda-explicit.txt`, with the packages of `resolution/requirements.txt` and the editable checkout installed by its own `uv`. |
+| `installed.json` | The interpreter, installed distributions, isolated import origin and checkout identity of the prefix. |
+| `requirements.resolved.txt` | The `uv pip freeze` of the prefix. |
+| `binding.json` | The binding the command prints. |
+
+A lock file `<destination>.install.lock` beside the destination serializes concurrent
+runs. A run into an existing destination of the same checkout and resolution resumes it.
+
+The returned binding is of kind `conda` and names the interpreter prefix and entry
+point; its `source` names the checkout, the revision and the resolution (`profile` and
+`sha256`). Complete its native and asset fields from the chosen adapter's guide. Keep
+the source checkout at its declared path for the editable upstream installation.
+Installing or updating the CPU wheel and running an ordinary worker do not run this
+recipe.

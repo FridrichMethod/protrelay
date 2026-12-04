@@ -41,7 +41,6 @@ REVISION_KEYS = frozenset(
         "models",
         "artifacts",
         "guarded_files",
-        "environments",
         "bundled_source_weights",
         "asset_policy",
         "transitive_sources",
@@ -175,14 +174,6 @@ def _validate_revision(entry: Any, index: int) -> None:
                 raise ValueError(f"{where} guarded file {name!r} must name a file")
             if not (isinstance(digest, str) and _SHA256.fullmatch(digest)):
                 raise ValueError(f"{where} guarded file {name!r} sha256 must be 64 hex digits")
-    if "environments" in entry:
-        environments = entry["environments"]
-        if not isinstance(environments, dict):
-            raise ValueError(f"{where} environments must be an object")
-        for name, path in environments.items():
-            if not isinstance(name, str) or _ID.fullmatch(name) is None:
-                raise ValueError(f"{where} environment name {name!r} is not a valid label")
-            _relative(path, f"{where} environment {name!r}")
 
 
 def _validate(document: Any) -> None:
@@ -225,8 +216,8 @@ def _validate(document: Any) -> None:
 class Revision:
     """One registered source revision.
 
-    The registry is cached per process, so ``source``, ``models``, ``artifact()``,
-    ``guarded`` and ``environments`` return copies. ``raw`` is the parsed entry itself:
+    The registry is cached per process, so ``source``, ``models``, ``artifact()`` and
+    ``guarded`` return copies. ``raw`` is the parsed entry itself:
     read it, never modify it.
     """
 
@@ -304,10 +295,6 @@ class Revision:
     def documentation(self) -> dict[str, Any]:
         """The documentation-only properties this revision states, by key."""
         return {k: copy.deepcopy(self.raw[k]) for k in sorted(DOCUMENTATION_KEYS & self.raw.keys())}
-
-    @property
-    def environments(self) -> dict[str, str]:
-        return dict(self.raw.get("environments", {}))
 
     @property
     def guarded(self) -> tuple[str, dict[str, str]] | None:

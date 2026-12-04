@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import subprocess
 import sys
 from dataclasses import asdict
 from importlib.metadata import version
@@ -75,9 +77,7 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=version("protrelay"))
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("tools", help="List installed native adapters and model variants")
-    commands.add_parser(
-        "sherlock-kit", help="Plan a Slurm array through a bound Kit executable"
-    )
+    commands.add_parser("sherlock-kit", help="Plan a Slurm array through a bound Kit executable")
     worker = commands.add_parser("worker", help="Run a finite shard on this host")
     worker.add_argument("shard", type=Path)
     preflight = commands.add_parser(
@@ -99,16 +99,24 @@ def main(argv=None):
     )
     install.add_argument("tool", choices=TOOLS)
     install.add_argument(
-        "--profile",
-        default="local-blackwell",
-        help="Locked environment profile to build with --apply (default: %(default)s). The "
-        "source checkout must be at a registered revision that declares it; "
-        "'protrelay install TOOL' lists the registered revisions and their profiles",
+        "--resolution",
+        metavar="LOCATION",
+        help="Frozen resolution to build with --apply: a directory holding resolution.json, "
+        "requirements.txt and conda-explicit.txt, or the http(s) URL of a resolution.json whose "
+        "sibling files share its base URL. It must be resolved for the source checkout, which "
+        "must be at a registered revision; 'protrelay install TOOL' lists them",
+    )
+    install.add_argument(
+        "--resolution-sha256",
+        metavar="HEX",
+        help="sha256 of resolution.json; required for a URL, checked when given for a directory",
     )
     install.add_argument("--source", type=Path)
     install.add_argument("--destination", type=Path)
     install.add_argument(
-        "--apply", action="store_true", help="Install packages in a fresh destination"
+        "--apply",
+        action="store_true",
+        help="Build, or resume, the locked environment at --destination",
     )
     args = parser.parse_args(argv)
     if args.command == "tools":
@@ -147,23 +155,32 @@ def main(argv=None):
             parser.error("Invocation and adapter identify different tools")
         result = asdict(adapter(args.tool).collect(invocation, args.member))
     else:
-        from .provision import install_plan, install_runtime
+        from .provision import BACKENDS, install_plan, install_runtime
 
         if args.apply:
-            if not args.source or not args.destination:
-                parser.error("--apply requires --source and --destination")
-            profiles = install_plan(args.tool)["locked_profiles"]
-            if not profiles:
+            if not (args.resolution and args.source and args.destination):
+                parser.error("--apply requires --resolution, --source and --destination")
+            if args.tool not in BACKENDS:
                 parser.error(f"Use the upstream installation recipe for {args.tool}")
-            if args.profile not in profiles:
-                parser.error(
-                    f"{args.tool} has no locked profile {args.profile!r}; "
-                    f"locked profiles: {', '.join(profiles)}"
-                )
+            digest = args.resolution_sha256
+            if digest is not None and re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+                parser.error("--resolution-sha256 must be 64 lowercase hex digits")
+            if "://" in args.resolution and digest is None:
+                parser.error("A --resolution URL requires --resolution-sha256")
             try:
-                result = install_runtime(args.tool, args.profile, args.source, args.destination)
+                result = install_runtime(
+                    args.tool, args.resolution, args.source, args.destination, digest
+                )
             except UnregisteredRevision as error:
                 parser.error(str(error))
+            except (ValueError, OSError) as error:
+                raise SystemExit(f"protrelay: cannot install {args.tool}: {error}") from None
+            except subprocess.CalledProcessError as error:
+                command = " ".join(str(part) for part in error.cmd[:2])
+                raise SystemExit(
+                    f"protrelay: cannot install {args.tool}: {command} exited with status "
+                    f"{error.returncode}"
+                ) from None
         else:
             result = install_plan(args.tool)
     print(json.dumps(result, indent=2, allow_nan=False))

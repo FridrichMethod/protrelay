@@ -43,7 +43,11 @@ worker in an allocation with the resources your project selects.
 | Analysis | Directional ipSAE, contacts, fitted RMSD, TM-align, Foldseek clustering |
 
 Install native tools separately. `protrelay install TOOL` shows the upstream
-recipe, supported profiles, and source/model lock. Bind an executable, venv,
+recipe, the registered source revisions, and the source/model lock. For a
+tool with a `resolution_backend`, such as RFD4, `protrelay install TOOL --apply`
+builds a hash-locked Conda environment from a frozen resolution you supply;
+the repository keeps a standard set in
+[examples/resolutions](examples/resolutions/). Bind an executable, venv,
 Conda prefix, or Apptainer image for each deployed tool. For remote dispatch,
 monitoring and collection through sherlock-kit, supply your project's
 `shk >= 0.13` and an explicit site profile. The [Slurm guide](docs/slurm.md)

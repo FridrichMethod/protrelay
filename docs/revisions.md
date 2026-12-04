@@ -26,20 +26,20 @@ live in the lock, not in Python; the remaining revision-bound literals are liste
 | `models` | Registered model ids. |
 | `artifacts` | Weights and data with `id`, `kind` and `sha256` (64 hex or null). |
 | `guarded_files` | `root` (relative to the checkout) and `files` (relative path to sha256). Used where an adapter must prove source bytes. |
-| `environments` | Profile name to a directory of frozen resolution files, relative to the adapter. |
 | `bundled_source_weights`, `asset_policy`, `transitive_sources`, `metadata_overrides`, `source_snapshot_exceptions` | Upstream facts carried verbatim. |
 
 The validator is strict. It rejects duplicate keys, non-finite numbers, booleans where
 an integer is required, unknown keys, absolute or non-normalized paths, duplicate ids and
 duplicate source shas. Every malformed lock raises `ValueError`.
 
-A registered revision is never edited in place: requests, receipts and installed prefixes
-name its source sha, digests and frozen resolution bytes. A change is a new revision that
-replaces it. Two complete tables freeze the registry: `FROZEN_REVISIONS` in
-`tests/contracts/test_revisions.py` holds the id and the digest of the canonical JSON of
-every registered revision, and `FROZEN_RESOLUTION_SHA256` in `tests/contracts/test_public.py`
-holds the digest of every packaged `resolution.json`. Both must equal the registry, so a
-changed, added or removed revision fails until its rows are updated.
+The source sha, artifacts and `adapter_api` of a registered revision never change in
+place: requests, receipts, bindings and installed prefixes name them. A change is a new
+revision that replaces it. `FROZEN_REVISIONS` in `tests/contracts/test_revisions.py`
+freezes the registry: it holds the id and the digest of the canonical JSON of every
+registered revision and must equal the registry, so a changed, added or removed revision
+fails until its row is updated. A lock names no environment resolution, and no table
+freezes resolution digests: a frozen resolution is supplied at installation and checked
+against the registered revision then (see [Provisioning](#provisioning)).
 
 An earlier revision is not kept in the tree. Git history holds every revision ProtRelay
 has registered: a study that must replay or read an earlier tool version pins the ProtRelay
@@ -76,7 +76,7 @@ a caller cannot change the cached registry.
 | Accessor | Meaning |
 | --- | --- |
 | `Revision.python`, `source_url`, `source_branch`, `provenance_url` | Declared source facts (`None` when absent). |
-| `Revision.artifacts`, `artifact_ids`, `artifact(id)`, `models`, `model_ids`, `environments`, `guarded` | Registered assets, models, environment profiles and guard table. |
+| `Revision.artifacts`, `artifact_ids`, `artifact(id)`, `models`, `model_ids`, `guarded` | Registered assets, models and guard table. |
 | `Revision.documentation` | The documentation-only properties the revision states, by key: `bundled_source_weights`, `asset_policy`, `transitive_sources`, `metadata_overrides` and `source_snapshot_exceptions` (`DOCUMENTATION_KEYS`). No code decides anything from them; each also has a property of its own. |
 | `Lock.binding_kinds` | The binding kinds the tool states (empty when it states none). |
 | `Lock.entry` | The interpreter entry name from `entrypoint`. |
@@ -116,7 +116,7 @@ registered revision. The adapters add these checks:
 | BioEmu2 | Preparation requires the model `source_sha` to be registered with a served `adapter_api`, the model `name`, when given, to be one of the revision's models, and the `checkpoint` and `config` asset digests to equal the revision's `checkpoint.ckpt` and `config.yaml` artifacts. The driver requires the checkout HEAD to equal the sha the request declares, a clean tree and a registered revision with a served `adapter_api`. |
 | BoltzGen | Every preparation, with or without `controls`, selects a registered revision with a served `adapter_api` whose guard root names `boltzgen`. With `controls`, the request embeds that revision's `guarded_files` table as `vendor_sha256`, and the native process compares it with the imported `boltzgen` package. |
 | LigandMPNN | The upstream `run.py` digest selects the revisions that guard it (`root` `.`). Every other file those revisions guard must have its registered digest, and every matching revision's `adapter_api` must be served, before the resident patch is applied. |
-| RFD4, BindCraft2 | `protrelay install --apply` selects the revision from the checkout HEAD, requires a served `adapter_api`, and validates the frozen resolution of the profile. At launch the BindCraft2 driver requires the checkout HEAD to equal the declared `--source_sha` and the tracked tree to be clean; RFD4 records the declared revision as `source_revision`. |
+| RFD4, BindCraft2 | `protrelay install --apply` selects the revision from the checkout HEAD, requires a served `adapter_api`, and requires the supplied frozen resolution to be resolved for exactly that checkout ([Provisioning](#provisioning)). At launch the BindCraft2 driver requires the checkout HEAD to equal the declared `--source_sha` and the tracked tree to be clean; RFD4 records the declared revision as `source_revision`. |
 | Boltz, ESMFold2, Protenix, PXDesign, absolute stability | The worker check above. |
 
 Readback verifies a receipt against the revision recorded in the stored request, never
@@ -126,29 +126,150 @@ read with the ProtRelay commit that registered it.
 
 ## Provisioning
 
-`protrelay install TOOL` prints `instructions`, `locked_profiles` (the profiles any
-revision provides), `revisions` (one row per revision with `id`, `source_sha`,
-`adapter_api` and `profiles`) and the full `lock`.
+`protrelay install TOOL` prints `tool`, `instructions` (the adapter's installation
+guide), `resolution_backend`, `revisions` (one row per registered revision with `id`,
+`source_sha` and `adapter_api`) and the full `lock`. `resolution_backend` is the `backend`
+a frozen resolution of the tool must record, or null for a tool that `--apply` does not
+build. Without `--apply` the command prints this plan and ignores the other install
+options.
 
-With `--apply`, the revision is the registered one whose `source.sha` equals the clean
-source checkout's HEAD, the adapter must serve its `adapter_api`, and `--profile` must be
-a profile that revision declares in `environments`. That profile's `resolution.json` must
-record the same profile and source sha. An unknown profile or an unregistered checkout
-is a usage error (exit status 2). The frozen files of a profile (`resolution.json`, `requirements.txt`,
-`conda-explicit.txt`) are byte-stable: their digests are recorded in the
-`installation.json` marker of every prefix built from them.
+```sh
+protrelay install TOOL --resolution LOCATION [--resolution-sha256 HEX] \
+  --source CHECKOUT --destination DIR --apply
+```
+
+`--apply` builds a hash-locked Conda environment for a tool in
+`protrelay.provision.BACKENDS`, the table of tools it builds; every other tool is
+installed with its upstream recipe. Each `Backend` entry names the `backend` its
+resolutions record and the module whose isolated import origin must lie inside the
+checkout. The wheel ships no resolution: the operator supplies one, and the repository
+keeps a standard set under [examples/resolutions](../examples/resolutions/), one directory
+per tool, registered revision id and label (`<tool>/<revision id>/<label>/`, where the
+label is the resolution's `profile`).
+
+### Resolution location
+
+`LOCATION` is one of:
+
+- a local directory holding `resolution.json`, `requirements.txt` and
+  `conda-explicit.txt`;
+- the local path of such a `resolution.json`, whose directory is read;
+- the `http` or `https` URL of a `resolution.json`, without credentials, query or
+  fragment, whose path ends in `/resolution.json`. The two other files are fetched from
+  the same base URL.
+
+A `LOCATION` containing `://` is a URL. A URL requires `--resolution-sha256`, the sha256 of
+`resolution.json`, which is compared before the other files are fetched. For a local
+location the digest is optional and compared when given. Each fetched file is at most
+64 MiB, and connecting or waiting for data times out after 60 seconds; a failed request,
+including an HTTP protocol error, is reported as `cannot fetch URL: REASON`. `resolution.json` records the sha256 of the other two files,
+so its digest pins all three: a plain `http` server delivers the same bytes or the
+resolution is refused.
+
+### Resolution files
+
+| File | Requirement |
+| --- | --- |
+| `resolution.json` | A JSON object without duplicate members, with the members below. Other members, such as `resolver_command` and `resolver_version`, are provenance and are not checked. |
+| `requirements.txt` | At least one requirement. Each is `name==version`, an optional environment marker and one or more `--hash=sha256:` digests; names are unique after normalization. Options, URLs, editable and direct references are refused. |
+| `conda-explicit.txt` | `@EXPLICIT`, then at least one `https` package URL with a host and without credentials, query or fragment, each followed by `#` and its sha256, and no line twice. Each URL names a file `<name>-<version>-<build>.conda` or `.tar.bz2`. |
+
+| `resolution.json` member | Requirement |
+| --- | --- |
+| `schema_version` | The integer 1. |
+| `backend` | The tool's `resolution_backend`. |
+| `gpu_validation` | `"pending"`. |
+| `profile` | A free label matching `[A-Za-z0-9][A-Za-z0-9._+-]*`. It is recorded in the installation and the binding and never compared with a list. |
+| `source_sha`, `source_tree` | 40 lowercase hex digits: the HEAD commit and tree of the checkout the resolution was resolved for. `source_sha` must be a registered revision of the tool. |
+| `pyproject_sha256` | 64 lowercase hex digits: the sha256 of that checkout's `pyproject.toml`. |
+| `requirements_sha256`, `conda_explicit_sha256` | The sha256 of `requirements.txt` and `conda-explicit.txt`. |
+| `packages` | Normalized distribution name (lowercase, each run of `-`, `_` and `.` replaced by `-`) to version: exactly the pins of `requirements.txt`. |
+| `conda_packages` | Objects with `name`, `url` and `sha256` (a `version` member is provenance): exactly the packages of `conda-explicit.txt`, each `name` the package name of its URL. The names include `python` and `uv`, because the build runs the interpreter and `uv` of the created prefix. |
+| `policy` | An object whose `torch_backend` and `extra` are null or a token matching `[A-Za-z0-9][A-Za-z0-9._-]*`. `torch_backend` is passed to `uv pip install --torch-backend`; `extra` is the extra of the editable checkout installation. |
+
+`provision.validate_resolution(tool, directory)` performs these checks without a source
+checkout and returns the parsed `resolution.json`. It raises `ValueError` for a tool not
+in `BACKENDS` and for every malformed or inconsistent resolution, `UnregisteredRevision`
+for an unregistered `source_sha`, and `OSError` for a file it cannot read.
+`provision.stage_resolution(location, expected_sha256, staging)` copies or downloads a
+`LOCATION` into the directory `staging` and compares the sha256 of its `resolution.json`
+with `expected_sha256` when given; a URL requires it.
+
+### Installation
+
+`--apply` calls `provision.install_runtime(tool, resolution, source, destination,
+resolution_sha256=None)`, which proceeds in this order and writes nothing at the
+destination before step 6:
+
+1. The tool must be in `BACKENDS`, checked before the source is read.
+2. The source must exist and be the root of a git checkout without tracked changes
+   (untracked files are ignored). Its identity is its HEAD `source_sha`, its
+   `source_tree` and the sha256 of its `pyproject.toml`.
+3. HEAD must be a registered revision of the tool, or `UnregisteredRevision` is raised
+   before any resolution is read, and the adapter must serve its `adapter_api`.
+4. The resolution is staged in a temporary directory, the sha256 of its
+   `resolution.json` is compared with `resolution_sha256` when given, and it is checked
+   as `validate_resolution` does.
+5. Its `source_sha`, `source_tree` and `pyproject_sha256` must equal the checkout's.
+6. Under an exclusive lock on the file `DIR.install.lock` beside the destination, a new
+   destination is created with `installation.json`. An existing destination must hold an
+   `installation.json` equal to the one this run would write; any other destination,
+   including an empty directory or a symbolic link, is refused. The three resolution
+   files are copied into `DIR/resolution/`; a resumed run verifies the copies and never
+   replaces them. `conda create --prefix DIR/prefix --file
+   DIR/resolution/conda-explicit.txt` runs unless the prefix already holds
+   `conda-meta/history`. The prefix's `uv` installs `DIR/resolution/requirements.txt`
+   with `--require-hashes` (and `--torch-backend` when the policy sets one), installs the
+   checkout editable (with the policy's extra when set), offline, without build isolation
+   and constrained by the same requirements, and runs `uv pip check`. The isolated import
+   origin of the backend module must lie inside the checkout, and every version in
+   `packages` must be installed. `installed.json`, `requirements.resolved.txt` and
+   `binding.json` are written last.
+
+`installation.json` holds `source` (the resolved checkout path), `resolution` (the sha256
+of `resolution.json`) and `profile` (its label), so a resume with another checkout or
+resolution is refused. `installed.json` records the interpreter, the installed
+distributions, the import origin and the checkout identity; `requirements.resolved.txt`
+is the `uv pip freeze` of the prefix. The command prints the binding that
+`binding.json` holds:
+
+```json
+{
+  "kind": "conda",
+  "entrypoint": "python",
+  "prefix": "DIR/prefix",
+  "source": {
+    "checkout": "CHECKOUT",
+    "revision": "SOURCE_SHA",
+    "resolution": {"profile": "LABEL", "sha256": "RESOLUTION_JSON_SHA256"}
+  }
+}
+```
+
+`entrypoint` is `Lock.entry`, or `python` when the lock declares none.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | The binding was printed. |
+| 2 | Usage error: `--resolution`, `--source` or `--destination` is missing, the tool is not in `BACKENDS` (`Use the upstream installation recipe for TOOL`), `--resolution-sha256` is not 64 lowercase hex digits, a URL lacks `--resolution-sha256`, or the checkout HEAD or the resolution's `source_sha` is not registered (`UnregisteredRevision`). |
+| 1 | Any other `ValueError` or `OSError`, reported as the single line `protrelay: cannot install TOOL: REASON`: a missing source or resolution file, a source below its checkout root or with tracked changes, an unserved `adapter_api`, a refused URL, a failed fetch, a digest mismatch, a malformed or inconsistent resolution, a resolution for another checkout, or a destination that holds another installation. A source that is not a readable git checkout is reported the same way, and a failing `conda` or `uv` command as `protrelay: cannot install TOOL: COMMAND exited with status N`. |
 
 ## Upgrade a revision
 
 1. Replace the tool's revision entry in `lock.json` with the new one. Keep `adapter_api`
    equal to a level the adapter serves. Add `guarded_files` or artifacts with their
-   digests as the adapter requires. For RFD4 and BindCraft2 replace `environments` and the
-   frozen resolution directory `locks/<id>/<profile>` (each `resolution.json` records its
-   profile and the revision's `source_sha`).
+   digests as the adapter requires. For a tool in `BACKENDS`, replace its example
+   resolutions under `examples/resolutions/<tool>/<id>/<label>/` with resolutions of the
+   new revision, each recording its `source_sha`, `source_tree` and `pyproject_sha256`.
+   The examples contract test `tests/contracts/test_example_resolutions.py` requires a
+   resolution for every registered revision of every tool in `BACKENDS`, and refuses an
+   example whose tool is not in `BACKENDS`, whose revision id is not registered, whose
+   `source_sha` is not that revision's, whose `profile` differs from its label directory,
+   or that fails `validate_resolution`. Adding a tool to `BACKENDS` adds its resolutions
+   in the same change.
 2. Replace the revision's rows in `FROZEN_REVISIONS` in `tests/contracts/test_revisions.py`,
    one per tool label that reads the lock, its entries in `HISTORY` and the digests that
-   freeze its guarded files and environments, and the environment rows in
-   `FROZEN_RESOLUTION_SHA256` in `tests/contracts/test_public.py`.
+   freeze its guarded files.
 3. Replace the `THIRD_PARTY_NOTICES.md` row with one for the new source sha and the
    revision's `code_license`; a contract test compares that table with the registry.
 4. Update the adapter's installation guide where it names a revision or asset.

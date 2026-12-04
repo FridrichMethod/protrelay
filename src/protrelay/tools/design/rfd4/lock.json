@@ -76,11 +76,7 @@
           "size": 1533,
           "role": "native_bundle"
         }
-      ],
-      "environments": {
-        "local-blackwell": "locks/v0.0.3-26-gdb115af/local-blackwell",
-        "sherlock-h100": "locks/v0.0.3-26-gdb115af/sherlock-h100"
-      }
+      ]
     }
   ]
 }

@@ -44,7 +44,6 @@ GOOD = {
                 {"id": "a3"},
             ],
             "guarded_files": {"root": "src/pkg", "files": {"b/c.py": "2" * 64, "a.py": "3" * 64}},
-            "environments": {"local": "locks/local", "site-2": "locks/site-2"},
         }
     ],
 }
@@ -84,14 +83,12 @@ def test_valid_lock_exposes_the_registered_revision():
     assert [model["id"] for model in entry.models] == ["m1", "m2"]
     assert entry.artifact("a1")["sha256"] == DIGEST
     assert entry.raw == GOOD["revisions"][0]
-    assert entry.environments == {"local": "locks/local", "site-2": "locks/site-2"}
+    assert not hasattr(entry, "environments")
     root, files = entry.guarded
     assert root == "src/pkg"
     assert list(files) == ["b/c.py", "a.py"]
     files["extra"] = "x"
     assert "extra" not in entry.guarded[1]
-    entry.environments["extra"] = "x"
-    assert "extra" not in entry.environments
 
 
 def test_optional_revision_fields_default_to_empty():
@@ -101,7 +98,6 @@ def test_optional_revision_fields_default_to_empty():
     }
     (entry,) = parse_lock(json.dumps(document), "toy").revisions
     assert entry.guarded is None
-    assert entry.environments == {}
     assert entry.models == () and entry.model_ids == ()
     assert entry.code_license is None
     assert parse_lock(json.dumps(document), "toy").binding == {}
@@ -291,30 +287,9 @@ REJECTED = {
         lambda d: revision_of(d)["guarded_files"].update(files={"a.py": 1}),
         "sha256",
     ),
-    "environments not object": (
-        lambda d: revision_of(d).update(environments=["a"]),
-        "environments",
-    ),
-    "environment absolute": (
-        lambda d: revision_of(d).update(environments={"a": "/abs"}),
-        "relative",
-    ),
-    "environment parent": (
-        lambda d: revision_of(d).update(environments={"a": "../x"}),
-        "relative",
-    ),
-    "environment dotdot": (
-        lambda d: revision_of(d).update(environments={"a": "x/../y"}),
-        "relative",
-    ),
-    "environment number": (lambda d: revision_of(d).update(environments={"a": 3}), "environment"),
-    "environment name space": (
-        lambda d: revision_of(d).update(environments={"a b": "x"}),
-        "not a valid label",
-    ),
-    "environment name empty": (
-        lambda d: revision_of(d).update(environments={"": "x"}),
-        "not a valid label",
+    "environments": (
+        lambda d: revision_of(d).update(environments={"local": "locks/local"}),
+        r"unsupported keys \['environments'\]",
     ),
 }
 
@@ -433,7 +408,7 @@ def test_second_revision_keeps_its_own_fields():
     older, newer = several.revisions
     assert (older.adapter_api, newer.adapter_api) == (1, 2)
     assert older.model_ids == ("m1", "m2") and newer.model_ids == ("m3",)
-    assert newer.guarded is None and newer.environments == {}
+    assert newer.guarded is None
     assert newer.code_license is None
 
 
@@ -537,16 +512,16 @@ print(json.dumps({
 
 # Every registered revision, by (tool label, source sha): its id and the sha256 of its
 # canonical entry, json.dumps(entry, sort_keys=True, separators=(",", ":")). The table is
-# complete: a revision has one row per tool label that reads its lock, a row is never edited,
-# and upgrading a tool replaces its rows.
+# complete: a revision has one row per tool label that reads its lock. A row changes only
+# when its revision is replaced or the lock schema changes.
 FROZEN_REVISIONS = {
     ("rfd4", "db115afc6ebd9e00157e22151dda3dea94b8f183"): (
         "v0.0.3-26-gdb115af",
-        "89ed4f4b16d9abe2b586fb120e52551de065ea7b130f35142a54ea7a80ba0b09",
+        "d0089dadca9e5d4c5c77b2803e108cd63e8b98e65ad51801e80f5afc23c180ad",
     ),
     ("bindcraft2", "b972681f4910fd4e343f06b70d6b86cde0b22896"): (
         "v1.0.4-5-gb972681",
-        "e34ddad3e8a3be08a0203c8f25426d55493799b8909732311d2aed6c819d4803",
+        "8b18c71482d284a8b7db7da6b19252d46fc47c2aae8aac9ffd18543008671f27",
     ),
     ("boltzgen", "6472b44e8072187e6eaa51271ae6838245206013"): (
         "v0.3.2-153-g6472b44",
@@ -644,50 +619,11 @@ BOLTZGEN_GUARDED = {
     "model/loss/diffusion.py": "91a175d7506ab7e435271a9061b3e54e624aa29388265a5ee068495f575409de",
 }
 LIGANDMPNN_DRIVER = "10c588aeb8eb7280289b317bbbc78caab98760c15cf19a4c09517dd8eeeb1bd1"
-ENVIRONMENTS = {
-    tool: {profile: f"locks/{HISTORY[tool][0]}/{profile}" for profile in ("local-blackwell", "sherlock-h100")}
-    for tool in ("bindcraft2", "rfd4")
-}
 
 COLABFOLD_LOCK_SHA256 = "2346400328fcea5bcae4fc61be9aa17c6bcbf6eabd2e557584056dad325db4b4"
-FROZEN_LOCK_FILES = {
-    ("bindcraft2", "local-blackwell", "resolution.json"): (
-        "a0e41a33fd17db12aec6ae3de046699ee173141c4dd4406d51324ae92033c129"
-    ),
-    ("bindcraft2", "local-blackwell", "requirements.txt"): (
-        "358c1758e5da2422938f11a5bce293498fb6d6089b110d844c0a690f19dfa5be"
-    ),
-    ("bindcraft2", "local-blackwell", "conda-explicit.txt"): (
-        "ac5427d5d5f3f672f965b5c94809950436dfb8ed8bc1e81b9d0139a9060bca35"
-    ),
-    ("bindcraft2", "sherlock-h100", "resolution.json"): (
-        "785e072b20d7fde840534523cb171f80fea9f9dbb0ee87874a41ed95e5da5a4b"
-    ),
-    ("bindcraft2", "sherlock-h100", "requirements.txt"): (
-        "75defccbffa886ece51e61a1f5d075b1697302c9ec37962e1beac969f499b72f"
-    ),
-    ("bindcraft2", "sherlock-h100", "conda-explicit.txt"): (
-        "ac5427d5d5f3f672f965b5c94809950436dfb8ed8bc1e81b9d0139a9060bca35"
-    ),
-    ("rfd4", "local-blackwell", "resolution.json"): (
-        "cba525267aec5c8a7c38d903eaad83a37908ecdf7ce964b7ddafdcc4cf3b7ccc"
-    ),
-    ("rfd4", "local-blackwell", "requirements.txt"): (
-        "123c0cd2b386c8373db7b52b9f82a81dace7033aebb603fc1fe798d9e38be354"
-    ),
-    ("rfd4", "local-blackwell", "conda-explicit.txt"): (
-        "ac5427d5d5f3f672f965b5c94809950436dfb8ed8bc1e81b9d0139a9060bca35"
-    ),
-    ("rfd4", "sherlock-h100", "resolution.json"): (
-        "b8e37350f68d39b62c1779b85349ad7f761e3923a7e9fa2656bc725f1877b2e1"
-    ),
-    ("rfd4", "sherlock-h100", "requirements.txt"): (
-        "4aa4f815fe78e61bcbbe43f2c9437eb22d8d74c97ec791995299439bbb698fd0"
-    ),
-    ("rfd4", "sherlock-h100", "conda-explicit.txt"): (
-        "ac5427d5d5f3f672f965b5c94809950436dfb8ed8bc1e81b9d0139a9060bca35"
-    ),
-}
+# Frozen environment resolutions live outside the package (examples/resolutions holds the
+# standard set); no adapter directory carries one.
+RESOLUTION_NAMES = frozenset({"resolution.json", "requirements.txt", "conda-explicit.txt"})
 
 
 def digest(data: bytes) -> str:
@@ -710,11 +646,18 @@ def registered_revisions():
 def test_every_registered_revision_is_frozen():
     """The table equals the registry: a new, changed or removed revision fails until its row follows."""
     registered = registered_revisions()
-    changed = {key for key in FROZEN_REVISIONS.keys() & registered.keys()
-               if FROZEN_REVISIONS[key] != registered[key]}
+    changed = {
+        key
+        for key in FROZEN_REVISIONS.keys() & registered.keys()
+        if FROZEN_REVISIONS[key] != registered[key]
+    }
     assert changed == set()
-    assert FROZEN_REVISIONS.keys() - registered.keys() == set(), "a frozen row names a revision that is no longer registered; replace the row"
-    assert registered.keys() - FROZEN_REVISIONS.keys() == set(), "add a FROZEN_REVISIONS row for the new revision"
+    assert FROZEN_REVISIONS.keys() - registered.keys() == set(), (
+        "a frozen row names a revision that is no longer registered; replace the row"
+    )
+    assert registered.keys() - FROZEN_REVISIONS.keys() == set(), (
+        "add a FROZEN_REVISIONS row for the new revision"
+    )
 
 
 @pytest.mark.parametrize("tool", HISTORY)
@@ -771,30 +714,18 @@ def test_shipped_locks_use_canonical_ascii_json():
         assert data.decode("ascii") == json.dumps(document, indent=2) + "\n", tool
 
 
-def test_environment_directories_exist_and_match_their_revision():
-    seen = set()
+def test_no_adapter_directory_carries_an_environment_resolution():
     for tool in TOOLS:
-        registered = lock(tool)
-        if registered is None or lock_path(tool) in seen:
+        if lock(tool) is None:
             continue
-        seen.add(lock_path(tool))
-        for revision in registered.revisions:
-            for name, relative in revision.environments.items():
-                directory = lock_path(tool).parent / relative
-                assert directory.is_dir(), (tool, name)
-                for member in ("resolution.json", "requirements.txt", "conda-explicit.txt"):
-                    assert (directory / member).is_file(), (tool, name, member)
-                resolution = json.loads((directory / "resolution.json").read_text())
-                assert resolution["source_sha"] == revision.sha, (tool, name)
-    for tool in ("bindcraft2", "rfd4"):
-        assert lock(tool).select(HISTORY[tool][1]).environments == ENVIRONMENTS[tool]
-
-
-def test_frozen_environment_bytes_are_unchanged():
-    for (tool, environment, member), expected in FROZEN_LOCK_FILES.items():
-        revision = lock(tool).select(HISTORY[tool][1])
-        directory = lock_path(tool).parent / revision.environments[environment]
-        assert digest((directory / member).read_bytes()) == expected
+        adapter = lock_path(tool).parent
+        found = sorted(
+            path.relative_to(adapter).as_posix()
+            for path in adapter.rglob("*")
+            if (path.is_dir() and path.name == "locks")
+            or (path.is_file() and path.name in RESOLUTION_NAMES)
+        )
+        assert found == [], (tool, found)
 
 
 # -- no revision-bound literal remains in Python -----------------------------------------------
