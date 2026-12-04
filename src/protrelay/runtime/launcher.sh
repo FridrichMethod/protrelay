@@ -9,6 +9,11 @@
 #
 # Exit codes: 78 configuration (no allocation, a bind path holding ',' or ':'), 66 an
 # object cannot be obtained.
+#
+# A list that can be rendered empty, such as the kernel seeds of a label with none, is
+# expanded as `${NAME[@]+"${NAME[@]}"}`: under `set -u` bash before 4.4 reads plain
+# `"${NAME[@]}"` of an empty array as an unbound variable, and compute nodes run the
+# system bash (Sherlock's is 4.2.46).
 
 pr_require_allocation() {
     local name=$1 value=$2
@@ -61,7 +66,7 @@ pr_fetch() {
         printf '%s\n' "$cache"
         return 0
     fi
-    for root in "${PR_SOURCES[@]}"; do
+    for root in ${PR_SOURCES[@]+"${PR_SOURCES[@]}"}; do
         [[ -n $root ]] || continue
         source="$root/$path"
         [[ -f $source ]] || continue
@@ -88,7 +93,7 @@ pr_image_file=$(pr_fetch "${PR_IMAGE[@]}")
 pr_controller_file=$(pr_fetch "${PR_CONTROLLER[@]}")
 pr_bundle_binds=()
 pr_bundle_identity=""
-for pr_entry in "${PR_BUNDLES[@]}"; do
+for pr_entry in ${PR_BUNDLES[@]+"${PR_BUNDLES[@]}"}; do
     # Path, digest and size hold no spaces; the guest is the rest of the entry, verbatim.
     read -r pr_path pr_sha pr_size _ <<<"$pr_entry"
     pr_guest=${pr_entry#* * * }
@@ -105,7 +110,7 @@ if [[ $PR_GPU == 1 ]]; then
     pr_model=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null) || pr_model=""
     pr_model=${pr_model%%$'\n'*}
     pr_model=${pr_model//[!A-Za-z0-9._-]/_}
-    for pr_entry in "${PR_KERNELS[@]}"; do
+    for pr_entry in ${PR_KERNELS[@]+"${PR_KERNELS[@]}"}; do
         read -r pr_token pr_path pr_sha pr_size <<<"$pr_entry"
         [[ -n $pr_model && $pr_token == "$pr_model" ]] || continue
         pr_marker="$pr_job/cache/.seed-$pr_sha"
@@ -133,7 +138,7 @@ for pr_name in $(compgen -e); do
     case $pr_name in
     APPTAINER* | SINGULARITY* | PROTRELAY_CONTAINER_*) continue ;;
     esac
-    for pr_pattern in "${PR_PASS_ENV[@]}"; do
+    for pr_pattern in ${PR_PASS_ENV[@]+"${PR_PASS_ENV[@]}"}; do
         # shellcheck disable=SC2053  # each entry is a glob pattern
         if [[ $pr_name == $pr_pattern ]]; then
             export "APPTAINERENV_$pr_name=${!pr_name}"
@@ -154,7 +159,7 @@ pr_node=$(cat /proc/sys/kernel/hostname 2>/dev/null || hostname)
 export APPTAINERENV_PROTRELAY_CONTAINER_NODE="$pr_node"
 
 pr_pwd=/cache/home
-for pr_bind_path in "${PR_BINDS[@]}"; do
+for pr_bind_path in ${PR_BINDS[@]+"${PR_BINDS[@]}"}; do
     if [[ $PWD == "$pr_bind_path" || $PWD == "${pr_bind_path%/}"/* ]]; then
         pr_pwd=$PWD
         break
@@ -188,7 +193,7 @@ pr_bind "$pr_controller_file" /ctl "image-src=/,ro"
 pr_bind "$pr_job/cache" /cache
 # Under --containall /tmp is a small tmpfs; back it with the job's tmp directory.
 pr_bind "$pr_job/cache/tmp" /tmp
-for pr_bind_path in "${PR_BINDS[@]}"; do
+for pr_bind_path in ${PR_BINDS[@]+"${PR_BINDS[@]}"}; do
     pr_bind "$pr_bind_path" "$pr_bind_path"
 done
 pr_args+=(--pwd "$pr_pwd" "$pr_image_file" "${PR_ENTRY[@]}")

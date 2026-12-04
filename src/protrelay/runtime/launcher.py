@@ -190,7 +190,7 @@ if [[ ! -e $pr_marker ]] && ! (set -o noclobber && : >"$pr_marker"); then
         'it cannot be created' >&2
     exit 66
 fi
-for pr_entry in "${PR_OBJECTS[@]}"; do
+for pr_entry in ${PR_OBJECTS[@]+"${PR_OBJECTS[@]}"}; do
     read -r pr_path pr_sha pr_size <<<"$pr_entry"
     pr_target="$PR_MIRROR/$pr_path"
     if pr_linked_dir "$pr_path"; then
@@ -200,7 +200,7 @@ for pr_entry in "${PR_OBJECTS[@]}"; do
     fi
     pr_verified "$pr_target" "$pr_sha" "$pr_size" && continue
     pr_done=0
-    for pr_root in "${PR_SOURCES[@]}"; do
+    for pr_root in ${PR_SOURCES[@]+"${PR_SOURCES[@]}"}; do
         [[ -n $pr_root && -f $pr_root/$pr_path ]] || continue
         # Unlink any leftover .partial first: cp writes through an existing symlink.
         if mkdir -p -- "${pr_target%/*}" && ! pr_linked_dir "$pr_path" &&
@@ -228,7 +228,7 @@ _MIRROR_REMOVE = r"""if [[ ! -f $PR_MIRROR/.protrelay-mirror || -L $PR_MIRROR/.p
         "$PR_MIRROR" >&2
     exit 78
 fi
-for pr_path in "${PR_PATHS[@]}"; do
+for pr_path in ${PR_PATHS[@]+"${PR_PATHS[@]}"}; do
     if pr_linked_dir "$pr_path"; then
         printf 'protrelay mirror: %s: %s; nothing removed\n' "$pr_path" \
             'a directory on its path is a symbolic link' >&2
@@ -243,7 +243,7 @@ for pr_path in "${PR_PATHS[@]}"; do
         fi
     done
 done
-for pr_path in "${PR_PATHS[@]}"; do
+for pr_path in ${PR_PATHS[@]+"${PR_PATHS[@]}"}; do
     if ! rm -f -- "$PR_MIRROR/$pr_path" "$PR_MIRROR/$pr_path.partial"; then
         printf 'protrelay mirror: cannot remove %s; removal stopped, marker kept\n' \
             "$pr_path" >&2
@@ -255,7 +255,7 @@ if ! rm -f -- "$PR_MIRROR/.protrelay-mirror"; then
     exit 78
 fi
 # rmdir removes only empty directories, so a directory holding anything unlisted stays.
-for pr_path in "${PR_PATHS[@]}"; do
+for pr_path in ${PR_PATHS[@]+"${PR_PATHS[@]}"}; do
     while [[ $pr_path == */* ]]; do
         pr_path=${pr_path%/*}
         rmdir -- "$PR_MIRROR/$pr_path" 2>/dev/null || break

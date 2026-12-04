@@ -7,6 +7,7 @@ stand in for the host tools. Nothing here starts a container or touches a GPU.
 import hashlib
 import io
 import os
+import re
 import shutil
 import socket
 import stat
@@ -19,7 +20,13 @@ from pathlib import Path
 import pytest
 
 from protrelay.runtime.deployment import Bundle, Deployment, StoredObject
-from protrelay.runtime.launcher import ENTRIES, render_launcher, write_launchers
+from protrelay.runtime.launcher import (
+    ENTRIES,
+    render_launcher,
+    render_mirror_fill,
+    render_mirror_remove,
+    write_launchers,
+)
 
 GPU_NAME = "NVIDIA A100-SXM4-80GB"
 GPU_TOKEN = "NVIDIA_A100-SXM4-80GB"
@@ -507,3 +514,29 @@ def test_unknown_label_or_entry_is_refused(site):
     for mirror in ("relative/mirror", "/mirror/../store"):
         with pytest.raises(ValueError, match="mirror"):
             render_launcher(site.deployment, "fold", "protrelay", mirror=mirror)
+
+
+def test_a_list_rendered_empty_is_expanded_with_a_guard(site):
+    """Under `set -u`, bash before 4.4 reads `"${name[@]}"` of an empty array as unbound.
+
+    Compute nodes run the system bash, which on Sherlock is 4.2.46, so a launcher that
+    expands a list the header rendered empty, such as the kernel seeds of a GPU label
+    that has none yet, would exit before it reached the image.
+    """
+    container = replace(site.deployment.containers["fold"], bundles=(), kernels={})
+    bare = replace(site.deployment, containers={**site.deployment.containers, "fold": container})
+    scripts = [render_launcher(bare, "fold", entry) for entry in ENTRIES]
+    scripts += [render_launcher(site.deployment, "relax", "protrelay")]
+    scripts += [
+        render_mirror_fill(site.deployment, ["relax"], "/mirror"),
+        render_mirror_remove(site.deployment, ["relax"], "/mirror"),
+    ]
+    seen = set()
+    for text in scripts:
+        for name in re.findall(r"^(PR_\w+)=\(\)$", text, re.MULTILINE):
+            seen.add(name)
+            guard = f'${{{name}[@]+"${{{name}[@]}}"}}'
+            assert f'"${{{name}[@]}}"' not in text.replace(guard, ""), (
+                f"{name} can be rendered empty and is expanded without the guard"
+            )
+    assert {"PR_KERNELS", "PR_BUNDLES"} <= seen, seen
