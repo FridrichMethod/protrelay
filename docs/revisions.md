@@ -77,7 +77,7 @@ a caller cannot change the cached registry.
 | --- | --- |
 | `Revision.python`, `source_url`, `source_branch`, `provenance_url` | Declared source facts (`None` when absent). |
 | `Revision.artifacts`, `artifact_ids`, `artifact(id)`, `models`, `model_ids`, `guarded` | Registered assets, models and guard table. |
-| `Revision.documentation` | The documentation-only properties the revision states, by key: `bundled_source_weights`, `asset_policy`, `transitive_sources`, `metadata_overrides` and `source_snapshot_exceptions` (`DOCUMENTATION_KEYS`). No code decides anything from them; each also has a property of its own. |
+| `Revision.documentation` | The properties carrying upstream facts that the revision states, by key: `bundled_source_weights`, `asset_policy`, `transitive_sources`, `metadata_overrides` and `source_snapshot_exceptions` (`DOCUMENTATION_KEYS`); each also has a property of its own. `transitive_sources` bounds the Git sources a resolution of the revision may install ([Git sources](installation.md#build-a-locked-conda-environment)); no code decides anything from the other keys. |
 | `Lock.binding_kinds` | The binding kinds the tool states (empty when it states none). |
 | `Lock.entry` | The interpreter entry name from `entrypoint`. |
 
@@ -174,7 +174,7 @@ resolution is refused.
 
 | File | Requirement |
 | --- | --- |
-| `resolution.json` | A JSON object without duplicate members, with the members below. Other members, such as `resolver_command` and `resolver_version`, are provenance and are not checked. |
+| `resolution.json` | A JSON object without duplicate members, with the members below. Other members, such as `resolver_command` and `resolver_version`, are provenance and are not checked; `git_sources` is a checked member. |
 | `requirements.txt` | At least one requirement. Each is `name==version`, an optional environment marker and one or more `--hash=sha256:` digests; names are unique after normalization. Options, URLs, editable and direct references are refused. |
 | `conda-explicit.txt` | `@EXPLICIT`, then at least one `https` package URL with a host and without credentials, query or fragment, each followed by `#` and its sha256, and no line twice. Each URL names a file `<name>-<version>-<build>.conda` or `.tar.bz2`. |
 
@@ -191,6 +191,7 @@ resolution is refused.
 | `packages` | Normalized distribution name (lowercase, each run of `-`, `_` and `.` replaced by `-`) to version: exactly the pins of `requirements.txt`. |
 | `conda_packages` | Objects with `name`, `url` and `sha256` (a `version` member is provenance): exactly the packages of `conda-explicit.txt`, each `name` the package name of its URL. The names include `python` and `uv`, because the build runs the interpreter and `uv` of the created prefix. |
 | `policy` | An object whose `torch_backend` and `extra` are null or a token matching `[A-Za-z0-9][A-Za-z0-9._-]*`. `torch_backend` is passed to `uv pip install --torch-backend`; `extra` is the extra of the editable checkout installation and must be null without a project file. |
+| `git_sources` | Optional; absent means none. A list of objects with `name`, a package name as in `requirements.txt` that names no package of `packages` and no other entry; `url`, which starts with `https://`; and `sha`, 40 lowercase hex digits. The list is ordered by `name`, and each `(url, sha)` must be one of the `transitive_sources` of the revision that `source_sha` selects ([Git sources](installation.md#build-a-locked-conda-environment)). |
 
 `provision.validate_resolution(tool, directory)` performs these checks without a source
 checkout and returns the parsed `resolution.json`. It raises `ValueError` for a tool not
@@ -225,12 +226,16 @@ proceeds in this order and writes nothing at the destination before step 6:
    DIR/resolution/conda-explicit.txt`, where `CONDA` is the `conda` executable, runs
    unless the prefix already holds `conda-meta/history`. The prefix's `uv` installs
    `DIR/resolution/requirements.txt` with `--require-hashes` (and `--torch-backend` when
-   the policy sets one). For a backend with a project file it installs the checkout
-   editable (with the policy's extra when set), offline, without build isolation and
-   constrained by the same requirements; a checkout without one is not installed. It then
-   runs `uv pip check`. The isolated import origin of the backend module must lie inside
-   the checkout (a backend without a module skips this check and records
-   `import_origin` null), and every version in `packages` must be installed. `installed.json`, `requirements.resolved.txt` and
+   the policy sets one). It then installs each Git source at its pinned commit, without
+   its dependencies and constrained by the same requirements, which needs network access
+   to its host ([Git sources](installation.md#build-a-locked-conda-environment)). For a
+   backend with a project file it installs the checkout editable (with the policy's extra
+   when set), offline, without build isolation and constrained by the same requirements;
+   a checkout without one is not installed. It then runs `uv pip check`. The isolated
+   import origin of the backend module must lie inside the checkout (a backend without a
+   module skips this check and records `import_origin` null), every version in `packages`
+   must be installed, and the `direct_url.json` of each Git source must record its `sha`
+   as `vcs_info.commit_id`. `installed.json`, `requirements.resolved.txt` and
    `binding.json` are written last.
 
 `installation.json` holds `source` (the resolved checkout path), `resolution` (the sha256

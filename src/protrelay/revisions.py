@@ -48,8 +48,9 @@ REVISION_KEYS = frozenset(
         "source_snapshot_exceptions",
     }
 )
-# Revision properties that carry upstream facts for readers and reviewers. No code decides
-# anything from them; ``Revision`` exposes them read-only.
+# Revision properties that carry upstream facts for readers and reviewers; ``Revision``
+# exposes them read-only. ``transitive_sources`` bounds the Git sources a resolution may
+# install (``provision.validate_resolution``); no code decides anything from the others.
 DOCUMENTATION_KEYS = frozenset(
     {
         "bundled_source_weights",
@@ -275,7 +276,10 @@ class Revision:
 
     @property
     def transitive_sources(self) -> tuple[Any, ...]:
-        """Further vendor sources the revision depends on (documentation only)."""
+        """Further vendor sources the revision depends on.
+
+        Each ``(url, sha)`` of a resolution's ``git_sources`` must be one of them.
+        """
         return copy.deepcopy(tuple(self.raw.get("transitive_sources", ())))
 
     @property

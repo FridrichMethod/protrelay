@@ -627,9 +627,10 @@ def install_runtime(
     ``resolution`` is staged and checked with ``stage_resolution`` and ``validate_resolution``
     and must have been resolved for exactly this checkout (``source_sha``, ``source_tree`` and
     ``pyproject_sha256``, the sha256 of the backend's project file). ``conda`` names the
-    executable that creates the prefix from ``conda-explicit.txt``, such as ``micromamba``. The destination keeps a copy of it in ``resolution/``;
-    ``installation.json`` names the checkout, the sha256 of ``resolution.json`` and its
-    profile label, and a resume with any other checkout or resolution is refused.
+    executable that creates the prefix from ``conda-explicit.txt``, such as ``micromamba``.
+    The destination keeps a copy of the resolution in ``resolution/``; ``installation.json``
+    names the checkout, the sha256 of ``resolution.json`` and its profile label, and a
+    resume with any other checkout or resolution is refused.
     """
     backend = _backend(tool)
     registry = revisions.lock(tool)
