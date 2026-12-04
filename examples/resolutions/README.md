@@ -49,7 +49,8 @@ Then run, from the repository root, with an environment that has `protrelay` ins
 python examples/resolutions/freeze.py LABEL --source DIR --profile cuda12 --python 3.12 \
     --conda-explicit conda-explicit.txt --output examples/resolutions/LABEL/REVISION_ID/cuda12 \
     [--platform x86_64-manylinux_2_28] [--torch-backend cu128] [--extra NAME] \
-    [--constraint SPEC ...] [--requirement SPEC ...] [--uv uv]
+    [--constraint SPEC ...] [--requirement SPEC ...] [--override NAME==VERSION ...] \
+    [--uv uv]
 ```
 
 | Option | Meaning |
@@ -65,6 +66,7 @@ python examples/resolutions/freeze.py LABEL --source DIR --profile cuda12 --pyth
 | `--extra NAME` | The project extra to resolve; refused for a label without a project file. |
 | `--constraint SPEC` | A constraint, written to `constraints.txt`; repeatable. |
 | `--requirement SPEC` | An additional requirement, written to `requirements.in`; repeatable. |
+| `--override NAME==VERSION` | A pin that replaces every requirement on `NAME`, written to `overrides.txt`; repeatable. See [overrides](#overrides). |
 | `--uv` | The `uv` executable; default `uv`. |
 
 The script works in a scratch directory where `upstream` links to the checkout. It runs
@@ -72,7 +74,7 @@ The script works in a scratch directory where `upstream` links to the checkout. 
 ```bash
 uv pip compile upstream/PROJECT requirements.in --constraint constraints.txt \
     --python-version PYTHON --python-platform PLATFORM --generate-hashes \
-    [--torch-backend BACKEND] [--extra NAME]
+    [--torch-backend BACKEND] [--extra NAME] [--override overrides.txt]
 ```
 
 where `PROJECT` is the label's project file (`pyproject.toml` or `setup.py`), or the
@@ -87,12 +89,31 @@ checkout's `requirements.txt` for a label without one. From the printed requirem
 `gpu_validation: "pending"`, `source_sha`, `source_tree`, `pyproject_sha256`,
 `project_file`, the digests of the other two files, `packages`, one `conda_packages` entry
 `{"name", "version", "url", "sha256"}` per line of the explicit file, the `policy`
-(`python`, `platform`, `torch_backend`, `extra`, `constraints`, `requirements`),
-`resolver_command`, `resolver_version` and, when there are any, `git_sources`.
+(`python`, `platform`, `torch_backend`, `extra`, `constraints`, `requirements` and, when
+there are any, `overrides`), `resolver_command`, `resolver_version` and, when there are any,
+`git_sources`.
 
 The script refuses, before it writes anything, a label outside `BACKENDS`, a checkout with
 tracked changes or an unregistered HEAD, an output path for another label, revision or
 profile, an output directory that already holds files, an explicit file that lists a
-line or a package name twice or lacks `python` or `uv`, and a printed package line without
-a hash. It finishes with `validate_resolution(LABEL, OUTPUT)`. A frozen resolution is not
-GPU-qualified: its `gpu_validation` is `pending`.
+line or a package name twice or lacks `python` or `uv`, an `--override` that is not
+`NAME==VERSION`, and a printed package line without a hash. It finishes with
+`validate_resolution(LABEL, OUTPUT)`. A frozen resolution is not GPU-qualified: its
+`gpu_validation` is `pending`.
+
+## Overrides
+
+A constraint narrows what the resolver may choose; an override replaces what a package
+declares. `--override torch==2.9.0` makes the resolver ignore every requirement on `torch`,
+the tool's own included, and lock that version. Use one only to reproduce an environment
+that a downstream has run and validated and that differs from the upstream metadata, for
+example a checkout whose `setup.py` pins an older PyTorch than the one it is run with. Do
+not use one to silence a conflict in an environment nobody has run.
+
+`policy.overrides` records the list. `validate_resolution` requires each entry to name a
+locked package at its locked version (the local version suffix may be left out:
+`torch==2.9.0` names the locked `2.9.0+cu128`). `protrelay install --apply` passes the
+overrides to the editable install of the checkout and then accepts from `uv pip check` only
+version conflicts on the overridden packages; `installed.json` lists them as
+`metadata_conflicts`. A resolution without `policy.overrides` has none, and its
+`uv pip check` must pass.

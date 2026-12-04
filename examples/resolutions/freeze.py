@@ -3,12 +3,14 @@
     python examples/resolutions/freeze.py LABEL --source DIR --profile cuda12 --python 3.12 \\
         --conda-explicit FILE --output examples/resolutions/LABEL/REVISION_ID/cuda12 \\
         [--platform x86_64-manylinux_2_28] [--torch-backend cu128] [--extra NAME] \\
-        [--constraint SPEC ...] [--requirement SPEC ...] [--uv uv]
+        [--constraint SPEC ...] [--requirement SPEC ...] [--override NAME==VERSION ...] \\
+        [--uv uv]
 
 The script runs ``uv pip compile`` with ``--generate-hashes`` on the checkout's project file
 (``requirements.txt`` for a tool without one), in a scratch directory where ``upstream`` links
 to the checkout, ``requirements.in`` holds the ``--requirement`` specifications and
-``constraints.txt`` the ``--constraint`` ones. A printed line ``NAME @ git+URL@SHA`` becomes
+``constraints.txt`` the ``--constraint`` ones. With ``--override`` it also writes
+``overrides.txt`` and passes it as ``--override``. A printed line ``NAME @ git+URL@SHA`` becomes
 a ``git_sources`` entry; every other package line must carry a hash. The output directory
 receives ``requirements.txt``, a copy of the Conda explicit file and ``resolution.json``, and
 the result must pass ``protrelay.provision.validate_resolution``. It uses the standard library
@@ -32,6 +34,8 @@ from protrelay import provision, revisions
 from protrelay.contracts import file_digest
 
 DEFAULT_PLATFORM = "x86_64-manylinux_2_28"
+# An override pins one package: it replaces every requirement on that package.
+OVERRIDE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9._!+-]*")
 # A requirement uv prints for a package installed from a Git commit.
 GIT_LINE = re.compile(r"([A-Za-z0-9_.-]+) @ git\+(https://[^\s@]+)@([0-9a-f]{40})")
 
@@ -112,6 +116,9 @@ def freeze(arguments: argparse.Namespace) -> dict:
     packages_of_conda = conda_packages(explicit)
     if backend.project is None and arguments.extra is not None:
         raise ValueError(f"{label} has no project file, so --extra cannot select an extra")
+    for override in arguments.override:
+        if OVERRIDE.fullmatch(override) is None:
+            raise ValueError(f"--override {override!r} must be NAME==VERSION")
 
     project = "requirements.txt" if backend.project is None else backend.project
     command = [
@@ -131,11 +138,15 @@ def freeze(arguments: argparse.Namespace) -> dict:
         command += ["--torch-backend", arguments.torch_backend]
     if arguments.extra is not None:
         command += ["--extra", arguments.extra]
+    if arguments.override:
+        command += ["--override", "overrides.txt"]
     with tempfile.TemporaryDirectory(prefix="protrelay-freeze-") as scratch:
         work = Path(scratch)
         (work / "upstream").symlink_to(Path(arguments.source).resolve(), target_is_directory=True)
         (work / "requirements.in").write_text("".join(f"{r}\n" for r in arguments.requirement))
         (work / "constraints.txt").write_text("".join(f"{c}\n" for c in arguments.constraint))
+        if arguments.override:
+            (work / "overrides.txt").write_text("".join(f"{o}\n" for o in arguments.override))
         version = run([arguments.uv, "--version"], work).strip()
         requirements, git_sources = split_git_sources(run([arguments.uv, *command], work))
         staged = work / "requirements.txt"
@@ -165,6 +176,8 @@ def freeze(arguments: argparse.Namespace) -> dict:
         }
         if git_sources:
             record["git_sources"] = git_sources
+        if arguments.override:
+            record["policy"]["overrides"] = list(arguments.override)
         output.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(staged, output / "requirements.txt")
     shutil.copyfile(explicit, output / "conda-explicit.txt")
@@ -195,6 +208,12 @@ def parser() -> argparse.ArgumentParser:
     )
     result.add_argument(
         "--requirement", action="append", default=[], help="an extra requirement (repeatable)"
+    )
+    result.add_argument(
+        "--override",
+        action="append",
+        default=[],
+        help="NAME==VERSION that replaces every requirement on NAME (repeatable)",
     )
     result.add_argument("--uv", default="uv", help="the uv executable")
     return result

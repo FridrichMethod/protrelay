@@ -72,6 +72,20 @@ locked package. `requirements.txt` stays hash-only. The install runs in this ord
 After the install, the `direct_url.json` of each Git source must record `vcs_info.commit_id`
 equal to its `sha`; any other commit refuses the prefix before `installed.json` is written.
 
+A resolution may reproduce an environment that differs from the upstream metadata, such as
+a checkout whose project file pins another PyTorch than the validated one. Its
+`policy` then holds `overrides`, the replaced requirements as `NAME==VERSION`, each a locked
+package at its locked version; absent means none:
+
+```json
+"overrides": ["torch==2.9.0", "triton==3.5.0"]
+```
+
+The editable install receives them as `uv pip install --override`. The final
+`uv pip check` then accepts only version conflicts on the overridden packages and
+`installed.json` lists them as `metadata_conflicts`; without overrides the check must pass
+([freezing with overrides](../examples/resolutions/README.md#overrides)).
+
 A destination is dedicated to one source checkout and one resolution. This operation
 invokes Conda and uv and may download large dependencies. Run it only during explicit
 deployment. Pass a resolution directory, for example from a ProtRelay checkout:
@@ -110,7 +124,7 @@ before anything is written at the destination; the complete rules and exit statu
 | `installation.json` | `source` (the resolved checkout path), `resolution` (the sha256 of `resolution.json`) and `profile` (its label). A later run into the same destination must match it. |
 | `resolution/` | Copies of `resolution.json`, `requirements.txt` and `conda-explicit.txt`, from which the prefix is built. A resumed run verifies them and never replaces them. |
 | `prefix/` | The Conda prefix from `resolution/conda-explicit.txt`, with the packages of `resolution/requirements.txt`, the resolution's Git sources and, for a checkout with a project file, the editable checkout installed by its own `uv`. |
-| `installed.json` | The interpreter, installed distributions, isolated import origin (null for a backend without a module) and checkout identity of the prefix. |
+| `installed.json` | The interpreter, installed distributions, isolated import origin (null for a backend without a module) and checkout identity of the prefix; for a resolution with overrides, also the accepted `metadata_conflicts`. |
 | `requirements.resolved.txt` | The `uv pip freeze` of the prefix. |
 | `binding.json` | The binding the command prints. |
 

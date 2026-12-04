@@ -79,7 +79,7 @@ if sys.argv[1:] == ["--version"]:
 args = sys.argv[1:]
 call = {"args": args, "files": {}}
 for name in ("upstream/pyproject.toml", "upstream/requirements.txt", "requirements.in",
-             "constraints.txt"):
+             "constraints.txt", "overrides.txt"):
     if Path(name).is_file():
         call["files"][name] = Path(name).read_text()
 with open(root / "calls.jsonl", "a") as log:
@@ -308,6 +308,41 @@ def test_freeze_writes_a_resolution_that_validates(freeze, setup):
     # A label must be a key of BACKENDS.
     with pytest.raises(ValueError, match="'colabfold' is not a key of provision.BACKENDS"):
         freeze.main(["colabfold", *setup.argv(setup.root / "cuda12")[1:]])
+
+
+def test_freeze_passes_overrides_to_the_resolver(freeze, setup):
+    plain = setup.root / "cuda13"
+    assert freeze.main(setup.argv(plain)) == 0
+    record = json.loads((plain / "resolution.json").read_text())
+    assert "overrides" not in record["policy"]
+    assert "--override" not in record["resolver_command"]
+    assert "overrides.txt" not in setup.calls()[0]["files"]
+
+    output = setup.root / "cuda12"
+    overrides = ["Alpha_Pkg==1.0", "beta==2.0.post1"]
+    options = [option for entry in overrides for option in ("--override", entry)]
+    assert freeze.main(setup.argv(output, "--torch-backend", "cu128", *options)) == 0
+    record = json.loads((output / "resolution.json").read_text())
+    assert record["policy"]["overrides"] == overrides
+    assert provision.validate_resolution("rfd4", output) == record
+    call = setup.calls()[1]
+    assert call["args"][-4:] == ["--torch-backend", "cu128", "--override", "overrides.txt"]
+    assert record["resolver_command"] == ["uv", *call["args"]]
+    assert call["files"]["overrides.txt"].split() == overrides
+
+    # An override is one exact pin; anything else is refused before the resolver runs.
+    for index, malformed in enumerate(
+        ("beta>=2", "beta", f"helper @ git+{HELPER_URL}@{HELPER_SHA}")
+    ):
+        refused = setup.root / f"refused{index}"
+        with pytest.raises(ValueError, match="must be NAME==VERSION"):
+            freeze.main(setup.argv(refused, "--override", malformed))
+        assert not refused.exists()
+    assert len(setup.calls()) == 2
+
+    # The resolution states only overrides of packages it locks.
+    with pytest.raises(ValueError, match="'gamma==1.0' names no locked package"):
+        freeze.main(setup.argv(setup.root / "unlocked", "--override", "gamma==1.0"))
 
 
 @pytest.mark.parametrize(

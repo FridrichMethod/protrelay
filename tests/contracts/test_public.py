@@ -1912,3 +1912,182 @@ def test_resolution_without_git_sources_is_unchanged(register_head, stand_ins, t
         assert "--require-hashes" in uv[0] and "--editable" in uv[1]
         assert all("--no-deps" not in call for call in stand_ins.calls("uv"))
         assert uv[0][uv[0].index("--python") + 1] == python
+
+
+# Overrides of a resolution: pins that replace what a package declares, so that a resolution
+# can reproduce a validated environment that differs from the upstream metadata. The uv
+# stand-in below also keeps the text of an --override file and answers `pip check` with a
+# prepared report.
+OVERRIDE_UV_STAND_IN = (
+    UV_STAND_IN
+    + """if "--override" in sys.argv:
+    listed = pathlib.Path(sys.argv[sys.argv.index("--override") + 1])
+    (ROOT / "overrides.seen").write_text(listed.read_text())
+if sys.argv[1:3] == ["pip", "check"] and (ROOT / "check.json").exists():
+    report = json.loads((ROOT / "check.json").read_text())
+    sys.stderr.write(report["text"])
+    raise SystemExit(report["status"])
+"""
+)
+GAMMA_REQUIREMENTS = SYNTHETIC_REQUIREMENTS + f"gamma==3.0+cu128 \\\n    --hash=sha256:{'f' * 64}\n"
+GAMMA_PACKAGES = {**SYNTHETIC_PACKAGES, "gamma": "3.0+cu128"}
+
+
+def policy(*overrides):
+    return {"torch_backend": None, "extra": None, "overrides": list(overrides)}
+
+
+def check_report(*conflicts, status=1):
+    noun = "incompatibility" if len(conflicts) == 1 else "incompatibilities"
+    lines = ["Checked 3 packages in 1ms", f"Found {len(conflicts)} {noun}", *conflicts]
+    return {"text": "".join(f"{line}\n" for line in lines), "status": status}
+
+
+def override_checkout(tmp_path, register_head, stand_ins, *overrides):
+    """A registered rfd4 checkout, its resolution with ``overrides`` and the stand-in root."""
+    source = git_checkout(
+        tmp_path / "source",
+        {"pyproject.toml": "[project]\nname = 'rfd4'\n", "rfd4_proteina/__init__.py": ""},
+    )
+    register_head(source.sha, "rfd4")
+    stand_ins.imports(source.path, "rfd4_proteina")
+    root = tmp_path / "stand-ins"
+    uv = root / "prefix" / "uv"
+    header = f"#!{sys.executable}\n" + STAND_IN_HEADER.format(root=str(root))
+    uv.write_text(header + OVERRIDE_UV_STAND_IN)
+    fields = {
+        "source_sha": source.sha,
+        "source_tree": source.tree,
+        "pyproject_sha256": file_digest(source.path / "pyproject.toml"),
+    }
+    if overrides:
+        fields["policy"] = policy(*overrides)
+    return source, write_resolution(tmp_path / "resolution", **fields), root
+
+
+def test_resolution_overrides_must_name_locked_versions(two_revision_registry, tmp_path):
+    def resolution(name, overrides):
+        return write_resolution(
+            tmp_path / name,
+            requirements=GAMMA_REQUIREMENTS,
+            packages=GAMMA_PACKAGES,
+            policy={"torch_backend": None, "extra": None, "overrides": overrides},
+        )
+
+    accepted = (
+        ["alpha_pkg==1.0"],
+        ["Alpha.Pkg==1.0", "gamma==3.0"],
+        ["gamma==3.0+cu128", "beta==2.0.post1"],
+    )
+    for index, overrides in enumerate(accepted):
+        record = provision.validate_resolution("rfd4", resolution(f"accepted{index}", overrides))
+        assert record["policy"]["overrides"] == overrides
+    git = f"alpha-pkg @ git+{HELPER_URL}@{HELPER_SHA}"
+    refused = (
+        ([], "resolution.json policy overrides must be a non-empty list"),
+        ("alpha-pkg==1.0", "resolution.json policy overrides must be a non-empty list"),
+        ([1], "resolution.json policy override 1 must be NAME==VERSION"),
+        (["beta>=2"], "resolution.json policy override 'beta>=2' must be NAME==VERSION"),
+        ([git], f"resolution.json policy override {git!r} must be NAME==VERSION"),
+        (["delta==1.0"], "resolution.json policy override 'delta==1.0' names no locked package"),
+        (["beta==2.0"], "'beta==2.0' differs from the locked beta==2.0.post1"),
+        (["gamma==3.0+cu129"], "'gamma==3.0+cu129' differs from the locked gamma==3.0+cu128"),
+        (["alpha-pkg==1.0", "Alpha_Pkg==1.0"], "policy overrides name alpha-pkg twice"),
+    )
+    for index, (overrides, message) in enumerate(refused):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            provision.validate_resolution("rfd4", resolution(f"refused{index}", overrides))
+
+
+def test_install_passes_overrides_to_the_editable_install(register_head, stand_ins, tmp_path):
+    overrides = ("beta==2.0.post1", "Alpha_Pkg==1.0")
+    source, resolution, root = override_checkout(tmp_path, register_head, stand_ins, *overrides)
+    destination = tmp_path / "environment"
+    provision.install_runtime("rfd4", resolution, source.path, destination)
+
+    python = str(destination / "prefix" / "bin" / "python")
+    requirements = str(destination / "resolution" / "requirements.txt")
+    install = ["uv", "pip", "install", "--python", python]
+    packages, editable, check, freeze = stand_ins.calls("uv")
+    assert packages == [*install, "--require-hashes", "--requirements", requirements]
+    assert editable[:-1] == [
+        *install,
+        "--editable",
+        str(source.path),
+        "--no-build-isolation",
+        "--offline",
+        "--constraint",
+        requirements,
+        "--override",
+    ]
+    assert Path(editable[-1]).name == "overrides.txt" and not Path(editable[-1]).exists()
+    assert (root / "overrides.seen").read_text() == "beta==2.0.post1\nAlpha_Pkg==1.0\n"
+    assert check == ["uv", "pip", "check", "--python", python]
+    assert freeze == ["uv", "pip", "freeze", "--python", python]
+    assert sorted(path.name for path in destination.iterdir()) == [
+        "binding.json",
+        "installation.json",
+        "installed.json",
+        "prefix",
+        "requirements.resolved.txt",
+        "resolution",
+    ]
+    installed = json.loads((destination / "installed.json").read_text())
+    assert installed["metadata_conflicts"] == []
+
+
+def test_install_accepts_only_conflicts_an_override_explains(register_head, stand_ins, tmp_path):
+    source, resolution, root = override_checkout(
+        tmp_path, register_head, stand_ins, "beta==2.0.post1"
+    )
+    explained = "The package `rfd4` requires `beta==1.0`, but `2.0.post1` is installed"
+    ranged = "The package `Other.Tool` requires `Beta>=0.1,<2`, but `2.0.post1` is installed"
+    (root / "check.json").write_text(json.dumps(check_report(explained, ranged)))
+    destination = tmp_path / "explained"
+    provision.install_runtime("rfd4", resolution, source.path, destination)
+    installed = json.loads((destination / "installed.json").read_text())
+    assert installed["metadata_conflicts"] == [
+        {"package": "rfd4", "requires": "beta==1.0", "installed": "2.0.post1"},
+        {"package": "Other.Tool", "requires": "Beta>=0.1,<2", "installed": "2.0.post1"},
+    ]
+
+    unexplained = "uv pip check reports a conflict that no override explains: "
+    unrecognized = "uv pip check exited with status 1 and its report is not recognized"
+    other = "The package `rfd4` requires `alpha-pkg<1`, but `1.0` is installed"
+    stale = "The package `rfd4` requires `beta==1.0`, but `9.9` is installed"
+    missing = "The package `rfd4` requires `gamma`, but it's not installed"
+    cases = {
+        "another package": (check_report(explained, other), unexplained + other),
+        "another installed version": (check_report(stale), unexplained + stale),
+        "a missing dependency": (check_report(missing), unexplained + missing),
+        "a wrong count": (
+            {"text": f"Found 2 incompatibilities\n{explained}\n", "status": 1},
+            unrecognized,
+        ),
+        "no report": ({"text": "error: no environment\n", "status": 1}, unrecognized),
+    }
+    for case, (report, message) in cases.items():
+        (root / "check.json").write_text(json.dumps(report))
+        refused = tmp_path / case.replace(" ", "-")
+        with pytest.raises(ValueError, match=re.escape(message)):
+            provision.install_runtime("rfd4", resolution, source.path, refused)
+        assert (refused / "prefix").is_dir()
+        assert not (refused / "installed.json").exists()
+        assert not (refused / "binding.json").exists()
+
+
+def test_install_without_overrides_requires_a_clean_check(register_head, stand_ins, tmp_path):
+    source, resolution, root = override_checkout(tmp_path, register_head, stand_ins)
+    conflict = "The package `rfd4` requires `beta==1.0`, but `2.0.post1` is installed"
+    (root / "check.json").write_text(json.dumps(check_report(conflict)))
+    refused = tmp_path / "refused"
+    with pytest.raises(subprocess.CalledProcessError):
+        provision.install_runtime("rfd4", resolution, source.path, refused)
+    assert not (refused / "installed.json").exists()
+
+    (root / "check.json").unlink()
+    destination = tmp_path / "environment"
+    provision.install_runtime("rfd4", resolution, source.path, destination)
+    assert not any("--override" in call for call in stand_ins.calls("uv"))
+    assert not (root / "overrides.seen").exists()
+    assert "metadata_conflicts" not in json.loads((destination / "installed.json").read_text())
