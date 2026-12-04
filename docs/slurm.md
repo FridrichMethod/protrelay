@@ -160,3 +160,197 @@ directly through ProtRelay.
 See the [Kit command contract](https://github.com/FridrichMethod/sherlock-kit/blob/v0.13.0/docs/cli.md),
 [placement guide](https://github.com/FridrichMethod/sherlock-kit/blob/v0.13.0/docs/campaign-throughput.md)
 and [site configuration](https://github.com/FridrichMethod/sherlock-kit/blob/v0.13.0/docs/install.md).
+
+## Container deployment
+
+A runtime profile can deploy labels as Apptainer images. Three sections next to `bindings`
+describe the deployment; they are all present or all absent, and a profile without them
+binds installations as before. The [portable example](../examples/containers/profile.json)
+deploys one label:
+
+```json
+{
+  "schema_version": 1,
+  "bindings": {
+    "opendde": {
+      "kind": "conda",
+      "prefix": "/opt/protrelay/opendde/env/prefix",
+      "entrypoint": "python"
+    }
+  },
+  "site_runtime": {
+    "apptainer": "/usr/bin/apptainer",
+    "sources": ["/path/to/protrelay-runtime"],
+    "node_cache": "$TMPDIR/protrelay-objects",
+    "job_dir": "$TMPDIR/protrelay-job",
+    "binds": [],
+    "pass_env": []
+  },
+  "controller": {
+    "path": "controller/protrelay-controller",
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "size": 1
+  },
+  "containers": {
+    "opendde": {
+      "image": {
+        "path": "images/opendde",
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "size": 1
+      },
+      "bundles": [
+        {
+          "path": "bundles/opendde-weights",
+          "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+          "size": 1,
+          "guest": "/assets/opendde"
+        }
+      ],
+      "kernels": {},
+      "gpu": true,
+      "compute_capabilities": ["8.0", "9.0"]
+    }
+  }
+}
+```
+
+Every deployed object is a `{path, sha256, size}` record: `path` is relative to a source
+root (segments of `[A-Za-z0-9._+-]` that start with a letter or digit), `sha256` is 64
+lowercase hexadecimal characters and `size` is a positive byte count. `Deployment.load(path)`
+in `protrelay.runtime.deployment` validates the sections and returns `None` for a profile
+without them. Every refusal is a `ValueError` that names the key path; unknown keys are
+refused at every level.
+
+### Profile sections
+
+`site_runtime` states how a launcher on the site finds its tools and objects.
+
+| Key | Meaning |
+| --- | --- |
+| `apptainer` | Absolute path of the Apptainer executable, without `..`. |
+| `sources` | Non-empty list of source roots, searched in order for `ROOT/PATH`. |
+| `node_cache` | Directory on the node that caches verified objects by digest. |
+| `job_dir` | Directory of one job; its `cache/` becomes `/cache` in the container. |
+| `binds` | Absolute host paths bound at the same path in the container. |
+| `pass_env` | Names of host variables passed into the container; a trailing `*` matches a prefix. Names starting with `PROTRELAY_CONTAINER_`, `APPTAINER` or `SINGULARITY` are refused. |
+
+`sources`, `node_cache` and `job_dir` are site expressions: a path that starts with `/` or a
+variable and holds only `[A-Za-z0-9_./-]` and variables (`$NAME` or `${NAME}`), with no `..`
+segment. The variables expand when the launcher runs. An expression expands to the empty
+string when a variable it names is unset or empty, so `$TMPDIR/protrelay-job` cannot
+become `/protrelay-job` outside an allocation.
+
+`controller` is the object record of the controller image mounted at `/ctl`, with an
+optional `inputs` object of strings that records what it was built from.
+
+`containers` maps a label to its container. A label matches `[A-Za-z0-9][A-Za-z0-9._-]*`
+and must be a key of `bindings`; that binding must not be `kind: sif`.
+
+| Key | Meaning |
+| --- | --- |
+| `image` | Object record of the tool image. |
+| `bundles` | Object records with a `guest`: a read-only image mounted at that absolute, normalized path. A guest is not `/`, not `/ctl`, `/cache` or `/tmp` or under them, unique within the container and not under another guest. |
+| `kernels` | Kernel seed records keyed by GPU model token: the GPU name with every character outside `[A-Za-z0-9._-]` replaced by `_`, such as `NVIDIA_A100-SXM4-80GB`. |
+| `gpu` | `true` to run with `--nv` and apply kernel seeds. |
+| `compute_capabilities` | Unique, ascending compute capabilities such as `8.0`; non-empty when `gpu` is true. |
+
+### Commands
+
+Each command prints one JSON object on success. A refused profile, label, path or value
+(a `ValueError` or `OSError`) prints `protrelay: <message>` and exits 2, as does a profile
+without the deployment sections (`no container deployment`).
+
+```sh
+protrelay container launchers PROFILE LABEL --output DIR [--mirror DIR]
+protrelay container mirror PROFILE LABEL [LABEL ...] --mirror DIR --output DIR
+protrelay container kernel-seed CACHE --output FILE [--label L] [--image-sha256 HEX] [--gpu-model M] [--include PATH ...]
+```
+
+- `launchers` writes `DIR/protrelay`, `DIR/python` and `DIR/shk` with mode 0755 and prints
+  `{"label", "launchers": {"protrelay", "python", "shk"}}` with their absolute paths. The
+  entries run `/ctl/venv/bin/python -m protrelay`, `/ctl/venv/bin/python` and
+  `/ctl/venv/bin/shk` inside the image. `--mirror` names an absolute campaign mirror that
+  becomes the first source root.
+- `mirror` writes `DIR/fill.sh` and `DIR/remove.sh` with mode 0755 for the named labels and
+  prints `{"fill", "remove", "objects", "bytes"}`: the script paths, the number of distinct
+  objects and their total size.
+- `kernel-seed` exports a kernel seed archive from a job cache (see
+  [container images](environments.md#container-images)) and prints `{"path", "sha256",
+  "size", "gpu_model"}`. Inside a launcher `--label`, `--image-sha256` and `--gpu-model`
+  default to `PROTRELAY_CONTAINER_LABEL`, `PROTRELAY_CONTAINER_IMAGE` and
+  `PROTRELAY_CONTAINER_GPU_MODEL`. A value that is neither given nor set, or an empty GPU
+  model, is a usage error. `--include` lists paths relative to the cache (default `home`).
+
+In Python, `write_launchers`, `render_mirror_fill` and `render_mirror_remove` in
+`protrelay.runtime.launcher` and `export_seed` in `protrelay.runtime.seeds` do the same.
+
+### Launcher
+
+A launcher is a bash script: `#!/bin/bash`, `set -euo pipefail`, assignments that carry one
+label's deployment, then a static body. On the host it needs only bash, coreutils, `flock`,
+`sha256sum`, `tar`, `df` and Apptainer; it never runs Python there. It takes these steps:
+
+1. Expand `job_dir` and `node_cache`. Either one empty or not absolute exits 78:
+   `protrelay launcher: requires an allocation (<name> expands to '<value>')`.
+2. Obtain the image, the controller and every bundle. An object already in the node cache
+   at `NODE_CACHE/<sha256>` with the right size is used. Otherwise the launcher holds a
+   `flock` on `NODE_CACHE/<sha256>.lock`, checks again and tries each source root that holds
+   `ROOT/PATH` in order. With at least the object size plus 1 GiB free in the node cache it
+   copies the object to a `.partial.<pid>` file, compares its sha256 and renames it into the
+   cache; a wrong digest discards the copy and moves to the next root. With less space it
+   verifies the source file in place and uses it directly. Partial files are never used,
+   and those older than one day are deleted before a copy. An object that no root yields
+   verified exits 66: `protrelay launcher: cannot obtain <PATH> (<SHA>)`.
+3. Create `JOB_DIR/cache/home` and `JOB_DIR/cache/tmp`.
+4. For a container with `gpu`, read the GPU model token of the first GPU from
+   `nvidia-smi` (empty when it is missing or fails). When `kernels` has that token and the
+   marker `JOB_DIR/cache/.seed-<sha256>` is absent, fetch the seed, unpack it into
+   `JOB_DIR/cache` with `--no-same-owner` and create the marker. A seed that cannot be
+   obtained is skipped.
+5. Pass values only through `APPTAINERENV_` variables: every host variable that matches
+   `pass_env`, `TMPDIR=/cache/tmp`, `XDG_CACHE_HOME=/cache/home/.cache` and the identity
+   `PROTRELAY_CONTAINER_LABEL`, `_IMAGE`, `_CONTROLLER`, `_BUNDLES` (`guest=sha256` joined
+   by `,` in ascending guest order), `_SEED` (the applied seed's sha256 or empty),
+   `_GPU_MODEL` and `_NODE` (the kernel host name). Inherited `APPTAINERENV_` and
+   `SINGULARITYENV_` variables are dropped.
+6. `exec` `apptainer exec --containall --cleanenv`, with `--nv` for a GPU container, the home
+   `JOB_DIR/cache/home` at `/cache/home`, every bundle read-only at its guest, the controller
+   read-only at `/ctl`, `JOB_DIR/cache` at `/cache`, `JOB_DIR/cache/tmp` at `/tmp` and every
+   `binds` entry at its own path. The working directory is the current one when it lies
+   under a `binds` entry and `/cache/home` otherwise. The launcher's arguments follow the
+   entry. A bind path that holds `,` or `:` exits 78, because Apptainer splits bind values
+   at those characters.
+
+Exit codes: 78 configuration, 66 an object cannot be obtained; otherwise the entry's own
+status. The worker compares the identity variables with the `source.container` its binding
+states before any member starts. It refuses the shard when the image, the controller or the
+bundles differ, or when only one of the two states an identity; otherwise it records the
+observed identity as `execution["container"]` of every member result.
+
+### Campaign mirror
+
+A mirror holds copies of the objects a set of labels needs, at their paths relative to a
+source root: the controller and, per label, its image, its bundles and every kernel seed,
+each once. Launchers rendered with `--mirror DIR` read it before the site sources.
+
+`fill.sh` creates the marker `DIR/.protrelay-mirror` first. It keeps an object whose mirror
+copy has the right size and digest; otherwise it copies the object from the first source
+root that holds it to `DIR/PATH.partial`, verifies size and digest and renames it over
+`DIR/PATH`. An object that no source yields verified, a marker that is not a regular file
+and a symbolic link between the mirror and an object exit 66 with a `protrelay mirror:`
+message naming the object. Running it again copies only what is missing or wrong.
+
+`remove.sh` refuses with exit 78, removing nothing, unless `DIR/.protrelay-mirror` is a
+regular file. It removes exactly the listed paths and their `.partial` files, then the
+marker, then the directories this leaves empty; it never deletes a path it does not list.
+The mirror directories must not be writable by untrusted users: the scripts guard against
+links and files already present, not against a concurrent writer.
+
+### Workers in containers
+
+The launchers plug into the [Kit dispatch](#kit-dispatch-recovery-and-return) script. With
+launchers written to an absolute site directory `DIR`, call `render_worker_script` with
+`worker` set to `DIR/protrelay`, start every entry of `score_commands` with `DIR/python`,
+and set `remote_kit` to `DIR/shk`. The runtime bindings that the worker manifests carry come
+from `load_binding` on the same profile, so each states the container identity its launcher
+reports.

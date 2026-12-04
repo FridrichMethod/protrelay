@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -66,6 +67,106 @@ def _unreadable(error: WireError):
     return found + [Diagnostic("not_checked", INFO, name, text) for name, text in NOT_CHECKED]
 
 
+_CONTAINER_IDENTITY = {
+    "label": ("--label", "PROTRELAY_CONTAINER_LABEL", "label"),
+    "image_sha256": ("--image-sha256", "PROTRELAY_CONTAINER_IMAGE", "image digest"),
+    "gpu_model": ("--gpu-model", "PROTRELAY_CONTAINER_GPU_MODEL", "GPU model"),
+}
+
+
+def _container_arguments(commands) -> None:
+    """Add `protrelay container launchers|mirror|kernel-seed`."""
+    container = commands.add_parser(
+        "container", help="Render container launchers and mirror scripts; export kernel seeds"
+    )
+    actions = container.add_subparsers(dest="action", required=True)
+    launchers = actions.add_parser(
+        "launchers", help="Write the protrelay, python and shk launchers of one label"
+    )
+    launchers.add_argument("profile", type=Path, help="Runtime profile with a deployment")
+    launchers.add_argument("label")
+    launchers.add_argument("--output", required=True, type=Path, help="Launcher directory")
+    launchers.add_argument("--mirror", help="Absolute campaign mirror read before the sources")
+    mirror = actions.add_parser(
+        "mirror", help="Write the scripts that fill and remove a campaign mirror"
+    )
+    mirror.add_argument("profile", type=Path, help="Runtime profile with a deployment")
+    mirror.add_argument("labels", nargs="+", metavar="LABEL")
+    mirror.add_argument("--mirror", required=True, help="Absolute mirror directory on the site")
+    mirror.add_argument(
+        "--output", required=True, type=Path, help="Directory for fill.sh and remove.sh"
+    )
+    seed = actions.add_parser("kernel-seed", help="Export a kernel seed archive from a job cache")
+    seed.add_argument("cache", type=Path, help="Host side of the job's /cache directory")
+    seed.add_argument("--output", required=True, type=Path, help="Seed archive to write")
+    for flag, variable, _ in _CONTAINER_IDENTITY.values():
+        seed.add_argument(flag, help=f"Default: ${variable}, set by a launcher")
+    seed.add_argument(
+        "--include",
+        nargs="+",
+        default=["home"],
+        metavar="PATH",
+        help="Paths relative to the cache to archive (default: home)",
+    )
+
+
+def _container_stop(message: str):
+    """The one line and status 2 that end a `container` command the input refuses."""
+    print(f"protrelay: {message}", file=sys.stderr)
+    return SystemExit(2)
+
+
+def _container_deployment(profile: Path):
+    from .runtime.deployment import Deployment
+
+    deployment = Deployment.load(profile)
+    if deployment is None:
+        raise ValueError(f"the profile {profile} has no container deployment")
+    return deployment
+
+
+def _container(args) -> dict:
+    """Run one `container` action; a refused input is a ValueError or OSError."""
+    if args.action == "launchers":
+        from .runtime.launcher import write_launchers
+
+        deployment = _container_deployment(args.profile)
+        paths = write_launchers(deployment, args.label, args.output.absolute(), mirror=args.mirror)
+        return {
+            "label": args.label,
+            "launchers": {entry: str(path) for entry, path in paths.items()},
+        }
+    if args.action == "mirror":
+        from .runtime.launcher import mirror_objects, render_mirror_fill, render_mirror_remove
+
+        deployment = _container_deployment(args.profile)
+        objects = mirror_objects(deployment, args.labels)
+        scripts = {
+            "fill": render_mirror_fill(deployment, args.labels, args.mirror),
+            "remove": render_mirror_remove(deployment, args.labels, args.mirror),
+        }
+        directory = args.output.absolute()
+        directory.mkdir(parents=True, exist_ok=True)
+        result = {}
+        for name, text in scripts.items():
+            path = directory / f"{name}.sh"
+            path.write_text(text)
+            path.chmod(0o755)
+            result[name] = str(path)
+        return {**result, "objects": len(objects), "bytes": sum(obj.size for obj in objects)}
+    from .runtime.seeds import export_seed
+
+    identity = {}
+    for key, (flag, variable, name) in _CONTAINER_IDENTITY.items():
+        value = getattr(args, key)
+        if value is None:
+            value = os.environ.get(variable)
+        if not value:
+            raise _container_stop(f"kernel-seed needs a {name}: pass {flag} or set {variable}")
+        identity[key] = value
+    return export_seed(args.cache, args.output, include=args.include, **identity)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "sherlock-kit":
@@ -118,8 +219,14 @@ def main(argv=None):
         action="store_true",
         help="Build, or resume, the locked environment at --destination",
     )
+    _container_arguments(commands)
     args = parser.parse_args(argv)
-    if args.command == "tools":
+    if args.command == "container":
+        try:
+            result = _container(args)
+        except (ValueError, OSError) as error:
+            raise _container_stop(str(error)) from None
+    elif args.command == "tools":
         result = [{"name": name, "module": module} for name, module in TOOLS.items()]
     elif args.command == "worker":
         from .execution.worker import read_shard, run_shard

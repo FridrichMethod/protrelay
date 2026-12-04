@@ -134,6 +134,67 @@ dry run reads the site profile and can run before the native files are mounted.
 Use on_result(index, run) with run_resident to verify and persist each member
 as soon as its native report is visible, even while later group members run.
 
+## Container images
+
+A profile can deploy a label as an Apptainer tool image that a
+[container launcher](slurm.md#container-deployment) runs. The label keeps its ordinary
+binding (`conda`, `venv` or `executable`, never `sif`), whose paths are paths inside the
+image; the launcher supplies the controller, the bundles and a writable cache around it.
+
+| Path in the container | Content |
+| --- | --- |
+| `/opt/protrelay/<tool>/src` | The tool's source checkout. |
+| `/opt/protrelay/<tool>/env` | The tool's installation; a Conda environment's prefix is `env/prefix`. |
+| `/opt/protrelay/<tool>/receipt.json` | The receipt of the image build. |
+| `/assets/<tool>/` | Bundles: weights and databases mounted read-only from their own images. |
+| `/ctl` | The controller, mounted read-only; `/ctl/venv/bin/python` runs ProtRelay and `/ctl/venv/bin/shk` the Kit. |
+| `/cache` | The job's writable cache, with `home/` (the home directory) and `tmp/`. |
+
+A tool image obeys these rules:
+
+- It holds the tool's source, environment and receipt at the paths above, and the binding
+  names them (for example `"prefix": "/opt/protrelay/opendde/env/prefix"`).
+- It holds no weights, databases or kernel caches. Those reach the container as bundles at
+  their `guest` paths and as kernel seeds in `/cache`.
+- It writes only under `/cache` and `/tmp`. The launcher runs with `--containall`
+  and `--cleanenv`; `HOME` is `/cache/home`, `TMPDIR` is `/cache/tmp` and `XDG_CACHE_HOME`
+  is `/cache/home/.cache`, so compiled kernels land in the job cache.
+- It reads only the host variables that the profile's `pass_env` names, and it needs no
+  host path outside the profile's `binds`.
+- For a GPU container its kernels serve every compute capability listed in
+  `compute_capabilities`.
+
+A label without a tool image of its own, such as ColabFold, names the base image as its
+`image` in `containers`.
+
+### Kernel seeds
+
+Compiled kernels depend on the image and the GPU model. After a run on one GPU model, the
+job cache holds them under `home/`; `protrelay container kernel-seed` exports them as a seed.
+Run inside a launcher, it reads the label, image digest and GPU model token from the
+`PROTRELAY_CONTAINER_*` variables:
+
+```sh
+DIR/protrelay container kernel-seed /cache --output /cache/tmp/seed.tar
+```
+
+A seed is an uncompressed tar of the regular files and directories under each `--include`
+path, excluding `tmp/`, sockets, devices and anything a symbolic link would take outside the
+cache. Members are sorted by name with owner fields cleared and modification times kept,
+so the same cache content gives the same bytes. The first member, `seed.json`, records
+`schema_version` 1, the label, `image_sha256`, `gpu_model` and every file's size and
+sha256. Copy the seed to a source root and list its object record under the GPU model token
+in the label's `kernels`; a launcher on that GPU model unpacks it into a new job cache
+before the tool starts and reports its digest as `PROTRELAY_CONTAINER_SEED`.
+
+### Container identity in bindings
+
+`load_binding(profile, tool)` derives `source.container` for a label that the profile's
+`containers` deploy: `{"image": sha256, "controller": sha256, "bundles": {guest: sha256}}`.
+A binding that already states a different `source.container` is a `ValueError`. A worker
+started by a launcher compares that identity with the one the launcher reports, so a worker
+manifest cannot run against an image, controller or bundle it was not bound to.
+
 ## Native interface facts
 
 A cold invocation carries the adapter's actual entry script and arguments.
