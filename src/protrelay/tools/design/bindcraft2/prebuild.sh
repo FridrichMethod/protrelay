@@ -65,8 +65,9 @@ KERNELS = {
     ),
 }
 
-# One update with the arguments that BindCraft2 passes: bfloat16, a pair mask and every
-# weight and bias. cuEquivariance computes sequences of up to 100 residues in plain JAX.
+# One update with the arguments that BindCraft2 passes: bfloat16 activations and weights, a
+# float32 pair mask and every bias. cuEquivariance computes sequences of up to 100 residues
+# in plain JAX.
 LENGTH, CHANNELS = 128, 128
 
 
@@ -103,7 +104,8 @@ def gradient(pair, mask, weights):
 
 
 # Tracing is independent of the platform, so it reaches every kernel call on the CPU.
-pair, mask = array(LENGTH, LENGTH, CHANNELS), array(LENGTH, LENGTH)
+pair = array(LENGTH, LENGTH, CHANNELS)
+mask = jax.ShapeDtypeStruct((LENGTH, LENGTH), jnp.float32)
 traced = jax.make_jaxpr(gradient)(pair, mask, weights).jaxpr
 steps = [e for e in traced.eqns if e.primitive in KERNELS]
 # Two normalizations and two gated projections, each forward and backward.
