@@ -287,6 +287,20 @@ def _excluded(record: dict) -> list[str]:
     return names
 
 
+def _requires_prebuild(record: dict) -> bool:
+    """Check the form of a resolution's ``policy.requires_prebuild``; absent means False.
+
+    True declares that the locked packages do not make a complete environment: a prebuild
+    file must run after the installation, as the compiled extensions of a tool for a CUDA
+    release that its wheels do not carry need.
+    """
+    if "requires_prebuild" not in record["policy"]:
+        return False
+    if record["policy"]["requires_prebuild"] is not True:
+        raise ValueError("resolution.json policy requires_prebuild must be true when present")
+    return True
+
+
 def exclusion_override(name: str) -> str:
     """The ``uv`` override line that drops every requirement on ``name``.
 
@@ -343,8 +357,9 @@ def validate_resolution(tool: str, directory: Path | str) -> dict:
     ``git_sources`` must each be a ``(url, sha)`` that the revision registers under
     ``transitive_sources``. Its optional ``policy.overrides`` must each name a locked package
     at its locked version, and its optional ``policy.excluded_requirements`` distributions
-    that it does not install. Raises ``ValueError`` (``revisions.UnregisteredRevision`` for
-    an unregistered sha) and ``OSError`` for a file that cannot be read.
+    that it does not install. Its optional ``policy.requires_prebuild`` is True. Raises
+    ``ValueError`` (``revisions.UnregisteredRevision`` for an unregistered sha) and
+    ``OSError`` for a file that cannot be read.
     """
     backend = _backend(tool)
     directory = Path(directory)
@@ -429,6 +444,7 @@ def validate_resolution(tool: str, directory: Path | str) -> dict:
     git_sources = _git_sources(record)
     _overrides(record)
     _excluded(record)
+    _requires_prebuild(record)
     listed = sorted((p["url"], p["sha256"]) for p in record["conda_packages"])
     if sorted(validate_conda_explicit(explicit)) != listed:
         raise ValueError("conda-explicit.txt and resolution.json conda_packages differ")

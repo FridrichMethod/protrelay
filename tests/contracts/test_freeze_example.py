@@ -399,6 +399,19 @@ def test_freeze_excludes_requirements_from_the_resolver(freeze, setup):
     assert not locked.exists()
 
 
+def test_freeze_records_a_required_prebuild(freeze, setup):
+    output = setup.root / "cuda12"
+    assert freeze.main(setup.argv(output, "--requires-prebuild")) == 0
+    record = json.loads((output / "resolution.json").read_text())
+    assert record["policy"]["requires_prebuild"] is True
+    assert provision.validate_resolution("rfd4", output) == record
+    assert record["resolver_command"] == ["uv", *setup.calls()[0]["args"]]
+    assert "--requires-prebuild" not in record["resolver_command"]
+    plain = setup.root / "cuda13"
+    assert freeze.main(setup.argv(plain)) == 0
+    assert "requires_prebuild" not in json.loads((plain / "resolution.json").read_text())["policy"]
+
+
 @pytest.mark.parametrize(
     "line",
     [

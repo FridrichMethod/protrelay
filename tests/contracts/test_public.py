@@ -2276,3 +2276,17 @@ def test_install_refuses_an_installed_excluded_requirement(register_head, stand_
         provision.install_runtime("rfd4", resolution, source.path, destination)
     assert not (destination / "installed.json").exists()
     assert not (destination / "binding.json").exists()
+
+
+def test_resolution_may_require_a_prebuild_file(two_revision_registry, tmp_path):
+    def resolution(name, **selected):
+        return write_resolution(
+            tmp_path / name, policy={"torch_backend": None, "extra": None, **selected}
+        )
+
+    record = provision.validate_resolution("rfd4", resolution("declared", requires_prebuild=True))
+    assert record["policy"]["requires_prebuild"] is True
+    message = "resolution.json policy requires_prebuild must be true when present"
+    for index, value in enumerate((False, None, 1, "true")):
+        with pytest.raises(ValueError, match=message):
+            provision.validate_resolution("rfd4", resolution(f"r{index}", requires_prebuild=value))

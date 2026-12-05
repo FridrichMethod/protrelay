@@ -4,14 +4,15 @@
         --conda-explicit FILE --output examples/resolutions/LABEL/REVISION_ID/cuda12 \\
         [--platform x86_64-manylinux_2_28] [--torch-backend cu128] [--extra NAME] \\
         [--constraint SPEC ...] [--requirement SPEC ...] [--override NAME==VERSION ...] \\
-        [--exclude NAME ...] [--uv uv]
+        [--exclude NAME ...] [--requires-prebuild] [--uv uv]
 
 The script runs ``uv pip compile`` with ``--generate-hashes`` on the checkout's project file
 (``requirements.txt`` for a tool without one), in a scratch directory where ``upstream`` links
 to the checkout, ``requirements.in`` holds the ``--requirement`` specifications and
 ``constraints.txt`` the ``--constraint`` ones. With ``--override`` or ``--exclude`` it also writes
 ``overrides.txt`` (the pins, then one line per excluded name whose marker never holds) and passes
-it as ``--override``. A printed line ``NAME @ git+URL@SHA`` becomes
+it as ``--override``. ``--requires-prebuild`` is only recorded, as
+``policy.requires_prebuild``. A printed line ``NAME @ git+URL@SHA`` becomes
 a ``git_sources`` entry; every other package line must carry a hash. ``requirements.txt``, a
 copy of the Conda explicit file and ``resolution.json`` must pass
 ``protrelay.provision.validate_resolution`` in the scratch directory; only then does the output
@@ -188,6 +189,8 @@ def freeze(arguments: argparse.Namespace) -> dict:
             record["policy"]["overrides"] = list(arguments.override)
         if arguments.exclude:
             record["policy"]["excluded_requirements"] = list(arguments.exclude)
+        if arguments.requires_prebuild:
+            record["policy"]["requires_prebuild"] = True
         # The three files reach --output only after validate_resolution accepts them.
         resolution = work / "resolution"
         resolution.mkdir()
@@ -236,6 +239,11 @@ def parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         help="a package name whose requirements are dropped, never installed (repeatable)",
+    )
+    result.add_argument(
+        "--requires-prebuild",
+        action="store_true",
+        help="record that a prebuild file must complete the installed environment",
     )
     result.add_argument("--uv", default="uv", help="the uv executable")
     return result

@@ -385,7 +385,8 @@
       "cuequivariance-ops-torch-cu12==0.13.0",
       "cuda-core==1.2.2"
     ],
-    "torch_backend": "cu126"
+    "torch_backend": "cu126",
+    "requires_prebuild": true
   },
   "profile": "cuda12",
   "project_file": "pyproject.toml",
