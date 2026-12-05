@@ -34,17 +34,30 @@ model instances but retain individual seeds, inputs and writers.
 
 The RFD4 writer stores values that it leaves undefined as the token `nan`, which
 is not a CIF number. Before the chemistry inspection and the digest, the observer
-encodes them: the B factor of an atom that the model added becomes `.`, the ideal
-coordinates of a component without them (a single ion) become `?`, and conditions
-that are not specified for an atom leave their sparse categories, where the vendor
-loader reads them as unspecified. Coordinates, occupancies and every other token
-keep their spelling; any other non-finite value fails the run. The writer's own
-file stays next to the structure with the suffix `.vendor`, and the batch
-observation records its digest and the number of encoded values under
-`missing_values`. The `backbone` role keeps the `raw_native` mode: no value
-differs from the writer's. gemmi reads a missing B factor as 20.0 and biotite as
-0.0, so read it from the raw token or with
-`protrelay.analysis.structure.read_structure`, which keeps it NaN.
+encodes them:
+
+- The B factor of an atom that is not coordinate-conditioned becomes `.`. The
+  model computes no B factor: an atom keeps the one of its input atom, and an
+  atom that the model adds, to a designed or a source residue, has none. A
+  coordinate-conditioned atom without a B factor fails the run.
+- The ideal coordinates of a component without them (a single ion) become `?`.
+- Missing sequence probabilities and missing rows of the sparse condition and
+  reference-coordinate categories are left out, and the vendor loader reads them
+  as unspecified. Coordinate group membership says where a row may be missing:
+  an absolute coordinate target outside group 0, internal coordinates outside the
+  positive groups, a reference coordinate outside any condition or on an unindexed
+  guide atom.
+
+Coordinates, occupancies and every other token keep their spelling; any other
+non-finite value fails the run. The writer's own file stays next to the structure
+with the suffix `.vendor`, and the batch observation records its digest and the
+number of encoded values under `missing_values`. The `backbone` role keeps the
+`raw_native` mode: no value differs from the writer's.
+
+gemmi reads a missing B factor as 20.0 and biotite as 0.0, so read it from the raw
+token or with `protrelay.analysis.structure.read_structure`, which keeps it NaN.
+The vendor loader also reads it as 0.0, so a structure that RFD4 writes again from
+an encoded input states 0.0 where the input had `.`.
 
 The RFD4 source contract carries the raw atom inventory, authored formal charges,
 bonds, required CCDs and optional explicit target selections. For a constrained

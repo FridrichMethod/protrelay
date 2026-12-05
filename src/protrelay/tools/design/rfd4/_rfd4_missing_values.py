@@ -3,18 +3,25 @@
 The writer stores a float NaN as the token ``nan``, which is not a CIF number. A value is
 undefined where the vendor defines it so:
 
-- the B factor of an atom that the model added, which has no source component;
+- the B factor of an atom that is not coordinate-conditioned. The model computes none: an
+  atom keeps the B factor of its input atom, and an atom that the model adds, to a designed
+  or to a source residue, has no input atom;
 - a condition that is not specified for an atom, whose vendor default is NaN: a
-  sequence-probability column of ``_atom_site`` or a row of a ``_condition_*`` category;
+  sequence-probability column of ``_atom_site``, or a row of the ``coordinate``,
+  ``InternalCoordinate`` or ``ChainCentroid`` condition category. An absolute coordinate
+  target exists in coordinate group 0 only, internal coordinates in the positive groups only;
+- the reference coordinates (``coords-with-insertion``) of an atom that is not
+  coordinate-conditioned, or that belongs to an unindexed guide;
 - the ideal coordinates of a chemical component that has none, such as a single ion.
 
-B factors become ``.`` and ideal coordinates ``?``. Unspecified conditions are left out of
-sparse categories, which the vendor loader reads back as unspecified. Every other token is
-kept, and any other value that is not a finite number is an error. The writer's own bytes
-stay next to the structure with the suffix ``.vendor``.
+B factors become ``.`` and ideal coordinates ``?``. Missing rows are left out of the sparse
+categories, which the vendor loader reads back as unspecified. Every other token is kept,
+and any other value that is not a finite number is an error. The writer's own bytes stay
+next to the structure with the suffix ``.vendor``.
 
-gemmi and biotite substitute a default (20.0 and 0.0) for a missing B factor: read the raw
-token to tell a missing value from a number.
+gemmi and biotite substitute a default (20.0 and 0.0) for a missing B factor, and the vendor
+loader reads it as 0.0, so that a structure it writes again states 0.0: read the raw token to
+tell a missing value from a number.
 
 This module runs in the vendor environment, which cannot import protrelay.
 """
@@ -23,7 +30,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -33,13 +39,23 @@ import gemmi
 NONFINITE = {"nan", "inf", "-inf"}
 SITE = "_atom_site."
 B_FACTOR = SITE + "B_iso_or_equiv"
-SOURCE = SITE + "annotation_src-component_1_atom"
 GROUP = SITE + "condition_CoordinateGroup_1_atom"
+UNINDEXED = SITE + "is_unindexed_insertion"
 PROBABILITY = SITE + "condition_sequence-probability-"
-INTERNAL = "_condition_InternalCoordinate_1_atom."
+COORDINATE = "_condition_coordinate_1_atom."
 COMPONENT = "_chem_comp_atom."
-# A designed segment that the specification gives by its length.
-LENGTH_RANGE = re.compile(r"\d+-\d+")
+UNKNOWN_GROUP, ABSOLUTE_GROUP = "-1", "0"
+# When a row of a sparse category may specify nothing, from the coordinate group of its atom
+# ("" without coordinate groups) and whether the atom belongs to an unindexed guide.
+MISSING_ROW = {
+    COORDINATE: lambda group, unindexed: group != ABSOLUTE_GROUP,
+    "_condition_InternalCoordinate_1_atom.": lambda group, unindexed: group
+    in (UNKNOWN_GROUP, ABSOLUTE_GROUP),
+    "_condition_ChainCentroid_1_atom.": lambda group, unindexed: True,
+    "_annotation_coords-with-insertion_1_atom.": lambda group, unindexed: group
+    == UNKNOWN_GROUP
+    or unindexed,
+}
 
 
 def _tokens(block):
@@ -68,26 +84,45 @@ def _write(block, category, tags, rows) -> None:
     loop.set_all_values([list(column) for column in zip(*rows, strict=True)])
 
 
-def _without_source(token: str) -> bool:
-    text = gemmi.cif.as_string(token)
-    return text in ("", "False") or LENGTH_RANGE.fullmatch(text) is not None
-
-
-def _atom_sites(block, counts: Counter) -> list[str] | None:
-    """Encode the atom records; return the coordinate group of every atom."""
+def _atoms(block) -> list[tuple[str, bool]]:
+    """The coordinate group and the unindexed flag of every atom."""
     found = _read(block, SITE)
     if found is None:
-        return None
+        return []
     tags, rows = found
     column = {tag: i for i, tag in enumerate(tags)}
-    groups = [row[column[GROUP]] for row in rows] if GROUP in column else None
+
+    def values(tag):
+        return [gemmi.cif.as_string(row[column[tag]]) if tag in column else "" for row in rows]
+
+    return [(group, flag == "True") for group, flag in zip(values(GROUP), values(UNINDEXED))]
+
+
+def _conditioned(block, atoms) -> set[int]:
+    """The atoms whose coordinates the input conditions."""
+    grouped = {i for i, (group, _) in enumerate(atoms) if group not in ("", UNKNOWN_GROUP)}
+    if any(group for group, _ in atoms) or (found := _read(block, COORDINATE)) is None:
+        return grouped
+    tags, rows = found
+    index = tags.index(COORDINATE + "idx0")
+    return {int(row[index]) for row in rows if any(v != "nan" for v in row[index + 1 :])}
+
+
+def _atom_sites(block, atoms, counts: Counter) -> None:
+    """Encode the missing values of the atom records."""
+    found = _read(block, SITE)
+    if found is None:
+        return
+    tags, rows = found
+    column = {tag: i for i, tag in enumerate(tags)}
     if B_FACTOR in column:
         b = column[B_FACTOR]
+        conditioned = _conditioned(block, atoms)
         for index, row in enumerate(rows):
             if row[b] != "nan":
                 continue
-            if SOURCE not in column or not _without_source(row[column[SOURCE]]):
-                raise ValueError(f"RFD4 atom {index} copied from the source has no B factor")
+            if index in conditioned:
+                raise ValueError(f"RFD4 coordinate-conditioned atom {index} has no B factor")
             row[b] = "."
             counts[B_FACTOR] += 1
     sparse = {}
@@ -107,13 +142,13 @@ def _atom_sites(block, counts: Counter) -> list[str] | None:
             raise ValueError(f"RFD4 wrote {category} and its dense column")
         if values:
             _write(block, category, [category + "idx0", category + "val0"], values)
-    return groups
 
 
-def _conditions(block, groups, counts: Counter) -> None:
-    """Drop the rows of sparse condition categories that specify nothing."""
+def _sparse_categories(block, atoms, counts: Counter) -> None:
+    """Drop the rows of sparse categories that specify nothing, where that is expected."""
     for category in list(block.get_mmcif_category_names()):
-        if not category.startswith("_condition_"):
+        may_be_missing = MISSING_ROW.get(category)
+        if may_be_missing is None:
             continue
         tags, rows = _read(block, category)
         names = [tag[len(category) :] for tag in tags]
@@ -126,10 +161,8 @@ def _conditions(block, groups, counts: Counter) -> None:
                 continue
             if not all(missing):
                 raise ValueError(f"RFD4 {category} specifies a row partly: {row}")
-            if category == INTERNAL and (
-                groups is None or groups[int(row[names.index("idx0")])] != "-1"
-            ):
-                raise ValueError(f"RFD4 {category} lacks a conditioned atom: {row}")
+            if not may_be_missing(*atoms[int(row[names.index("idx0")])]):
+                raise ValueError(f"RFD4 {category} lacks the value of a conditioned atom: {row}")
         if len(kept) == len(rows):
             continue
         counts[category[:-1]] += len(rows) - len(kept)
@@ -177,8 +210,9 @@ def encode_missing_values(path: Path) -> dict | None:
     if not any(token in NONFINITE for _, token in _tokens(block)):
         return None
     counts: Counter = Counter()
-    groups = _atom_sites(block, counts)
-    _conditions(block, groups, counts)
+    atoms = _atoms(block)
+    _atom_sites(block, atoms, counts)
+    _sparse_categories(block, atoms, counts)
     _ideal_coordinates(block, counts)
     for tag, token in _tokens(block):
         if token in NONFINITE:

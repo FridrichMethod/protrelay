@@ -12,18 +12,23 @@ ATOM_TAGS = (
     "group_PDB id type_symbol label_atom_id label_comp_id label_asym_id label_seq_id "
     "Cartn_x Cartn_y Cartn_z occupancy B_iso_or_equiv annotation_src-component_1_atom "
     "condition_sequence_1_residue condition_CoordinateGroup_1_atom "
-    "condition_sequence-probability-ALA_1_residue condition_sequence-probability-CYS_1_residue"
+    "condition_sequence-probability-ALA_1_residue condition_sequence-probability-CYS_1_residue "
+    "is_unindexed_insertion"
 ).split()
 # Two source atoms (one with a true zero B factor), two designed atoms and one source ion.
 ATOMS = [
-    "ATOM 1 N N ALA A 1 1.000 2.000 3.000 1.00 12.34 A1 ALA 1 1.0 0.0",
-    "ATOM 2 C CA ALA A 1 1.100 2.000 3.000 1.00 0.00 A1 ALA 1 1.0 0.0",
-    "ATOM 3 N N GLY B 1 4.000 2.000 3.000 1.00 nan . <M> -1 nan 0.0",
-    "ATOM 4 C CA GLY B 1 4.100 2.000 3.000 1.00 nan . <M> -1 nan 0.0",
-    "HETATM 5 MG MG MG C . 7.000 2.000 3.000 1.00 8.00 A2 MG -1 0.0 0.0",
+    "ATOM 1 N N ALA A 1 1.000 2.000 3.000 1.00 12.34 A1 ALA 1 1.0 0.0 False",
+    "ATOM 2 C CA ALA A 1 1.100 2.000 3.000 1.00 0.00 A1 ALA 1 1.0 0.0 False",
+    "ATOM 3 N N GLY B 1 4.000 2.000 3.000 1.00 nan . <M> -1 nan 0.0 False",
+    "ATOM 4 C CA GLY B 1 4.100 2.000 3.000 1.00 nan . <M> -1 nan 0.0 False",
+    "HETATM 5 MG MG MG C . 7.000 2.000 3.000 1.00 8.00 A2 MG -1 0.0 0.0 False",
 ]
 INTERNAL = ["0 1.5 2.5 3.5", "1 1.6 2.6 3.6", "2 nan nan nan", "3 nan nan nan", "4 nan nan nan"]
 COMPONENTS = ["ALA N 1.2 0.3 0.0", "ALA CA 2.2 0.4 0.1", "MG MG nan nan nan"]
+COORDINATE = "_condition_coordinate_1_atom"
+REFERENCE = "_annotation_coords-with-insertion_1_atom"
+# An atom that the model adds to a source residue: the writer spreads the source id over it.
+ADDED = "ATOM 6 C CB ALA A 1 1.200 2.000 3.000 1.00 nan A1 ALA -1 nan 0.0 False"
 
 
 def loop(category, tags, rows):
@@ -45,6 +50,10 @@ def structure(path, atoms=ATOMS, internal=INTERNAL, components=COMPONENTS, extra
     ]
     path.write_text("\n".join(text) + "\n")
     return path
+
+
+def vectors(category, rows):
+    return loop(category, ["idx0", "val0", "val1", "val2"], rows)
 
 
 def rows(path, category):
@@ -179,3 +188,98 @@ def test_the_observer_encodes_before_it_inspects_and_digests(tmp_path):
     assert inspected == [path.read_bytes()] and path.read_bytes() != vendor
     assert receipt["completed"]["m"] == hashlib.sha256(path.read_bytes()).hexdigest()
     assert receipt["missing_values"]["m"]["vendor_sha256"] == hashlib.sha256(vendor).hexdigest()
+
+
+def categories(path):
+    return gemmi.cif.read(str(path)).sole_block().get_mmcif_category_names()
+
+
+def indices(path, category):
+    return [int(row["idx0"]) for row in rows(path, category)]
+
+
+def test_atoms_of_the_absolute_group_have_no_internal_coordinates(tmp_path):
+    atoms = replaced(ATOMS, 4, "A2 MG -1", "A2 MG 0")
+    path = structure(tmp_path / "x_generated.cif", atoms=atoms)
+
+    encode_missing_values(path)
+
+    assert indices(path, "_condition_InternalCoordinate_1_atom") == [0, 1]
+
+
+def test_an_atom_added_to_a_source_residue_has_no_b_factor(tmp_path):
+    path = structure(tmp_path / "x_generated.cif", atoms=[*ATOMS, ADDED])
+
+    record = encode_missing_values(path)
+
+    assert record["values"]["_atom_site.B_iso_or_equiv"] == 3
+    assert rows(path, "_atom_site")[5]["B_iso_or_equiv"] == "."
+
+
+def test_without_coordinate_groups_the_coordinate_condition_marks_the_conditioned_atoms(tmp_path):
+    group = ATOM_TAGS.index("condition_CoordinateGroup_1_atom")
+    tags = ATOM_TAGS[:group] + ATOM_TAGS[group + 1 :]
+
+    def without_groups(path, conditioned_b):
+        atoms = [row.split() for row in replaced(ATOMS, 0, "12.34", conditioned_b)]
+        atoms = [" ".join(row[:group] + row[group + 1 :]) for row in atoms]
+        condition = ["0 1.0 2.0 3.0", *(f"{i} nan nan nan" for i in (1, 2, 3, 4))]
+        text = ["data_native", "#", loop("_atom_site", tags, atoms), vectors(COORDINATE, condition)]
+        path.write_text("\n".join(text) + "\n")
+        return path
+
+    kept = without_groups(tmp_path / "x_generated.cif", "12.34")
+    encode_missing_values(kept)
+    assert indices(kept, COORDINATE) == [0]
+    assert [row["B_iso_or_equiv"] for row in rows(kept, "_atom_site")][2:4] == [".", "."]
+    with pytest.raises(ValueError, match="B factor"):
+        encode_missing_values(without_groups(tmp_path / "y_generated.cif", "nan"))
+
+
+def test_coordinate_targets_are_missing_outside_the_absolute_group(tmp_path):
+    atoms = replaced(ATOMS, 4, "A2 MG -1", "A2 MG 0")
+    condition = [*(f"{i} nan nan nan" for i in range(4)), "4 7.0 2.0 3.0"]
+    path = structure(tmp_path / "x_generated.cif", atoms=atoms, extra=vectors(COORDINATE, condition))
+
+    encode_missing_values(path)
+
+    assert indices(path, COORDINATE) == [4]
+
+
+def test_reference_coordinates_are_missing_without_an_indexed_condition(tmp_path):
+    # Atom 4 is a conditioned atom of an unindexed guide, which has no reference.
+    atoms = replaced(ATOMS, 4, "A2 MG -1 0.0 0.0 False", "A2 MG 0 0.0 0.0 True")
+    reference = ["0 1.0 2.0 3.0", "1 1.1 2.0 3.0", *(f"{i} nan nan nan" for i in (2, 3, 4))]
+    path = structure(tmp_path / "x_generated.cif", atoms=atoms, extra=vectors(REFERENCE, reference))
+
+    record = encode_missing_values(path)
+
+    assert indices(path, REFERENCE) == [0, 1]
+    assert record["values"][REFERENCE] == 3
+
+
+@pytest.mark.parametrize(
+    "category, group, row",
+    [
+        (COORDINATE, "0", "4 nan nan nan"),
+        ("_condition_InternalCoordinate_1_atom", "2", "4 nan nan nan"),
+        (REFERENCE, "0", "4 nan nan nan"),
+        (REFERENCE, "2", "4 nan nan nan"),
+        (REFERENCE, "-1", "4 nan 1.0 nan"),
+        ("_condition_other_1_atom", "-1", "4 nan nan nan"),
+        ("_annotation_other_1_atom", "-1", "4 nan nan nan"),
+    ],
+)
+def test_a_missing_row_needs_a_reason(tmp_path, category, group, row):
+    atoms = replaced(ATOMS, 4, "A2 MG -1", f"A2 MG {group}")
+    if category == "_condition_InternalCoordinate_1_atom":
+        changes = {"internal": [*INTERNAL[:4], row]}
+    else:
+        changes = {"internal": INTERNAL[:4], "extra": vectors(category, [row])}
+    path = structure(tmp_path / "x_generated.cif", atoms=atoms, **changes)
+    before = path.read_bytes()
+
+    with pytest.raises(ValueError, match=category):
+        encode_missing_values(path)
+
+    assert path.read_bytes() == before
