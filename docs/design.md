@@ -32,6 +32,20 @@ use the same keys directly at the top level. The other three adapters expose
 model-side resident drivers to the runtime. Compatible requests share native
 model instances but retain individual seeds, inputs and writers.
 
+The RFD4 writer stores values that it leaves undefined as the token `nan`, which
+is not a CIF number. Before the chemistry inspection and the digest, the observer
+encodes them: the B factor of an atom that the model added becomes `.`, the ideal
+coordinates of a component without them (a single ion) become `?`, and conditions
+that are not specified for an atom leave their sparse categories, where the vendor
+loader reads them as unspecified. Coordinates, occupancies and every other token
+keep their spelling; any other non-finite value fails the run. The writer's own
+file stays next to the structure with the suffix `.vendor`, and the batch
+observation records its digest and the number of encoded values under
+`missing_values`. The `backbone` role keeps the `raw_native` mode: no value
+differs from the writer's. gemmi reads a missing B factor as 20.0 and biotite as
+0.0, so read it from the raw token or with
+`protrelay.analysis.structure.read_structure`, which keeps it NaN.
+
 The RFD4 source contract carries the raw atom inventory, authored formal charges,
 bonds, required CCDs and optional explicit target selections. For a constrained
 unindexed binder, the campaign declares the hotspot author chain and residues,

@@ -44,6 +44,9 @@ def complete_example(config, receipt, output, inspect, example_id, path):
         or not path.resolve().is_relative_to(Path(config["directory"]) / "native")
     ):
         raise ValueError("Native writer returned a different member path")
+    encode = runpy.run_path(str(Path(__file__).with_name("_rfd4_missing_values.py")))
+    if record := encode["encode_missing_values"](path):
+        receipt.setdefault("missing_values", {})[example] = record
     if "contract" in member:
         stage = Path(member["spec"]).parent
         temporary = stage / "chemistry.partial"
