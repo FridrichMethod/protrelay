@@ -8,7 +8,8 @@
 # compute capability 7.0, 8.0, 8.6 and 9.0 and no PTX: an image is read-only at run time,
 # and a driver older than the toolkit cannot compile PTX just in time. It is installed
 # under the tool root, outside every directory the fork imports it from, so that only the
-# digest-checked record written here loads it.
+# digest-checked record written here loads it. The record is written only after the
+# installed file has loaded and shown every function the fork calls.
 #
 # Usage: prebuild.sh [TOOL_ROOT]    TOOL_ROOT defaults to /opt/protrelay/pxdesign
 set -euo pipefail
@@ -55,7 +56,8 @@ if spec is None or spec.origin is None:
     sys.exit("protenix is not installed in this interpreter")
 package = Path(spec.origin).parent / "model/layer_norm"
 # Load the compile helper by file. Importing protenix.model.layer_norm would build into
-# that package, from which the fork imports the extension by name.
+# that package, from which the fork imports the extension by name. The helper imports what
+# it builds (torch.utils.cpp_extension.load), so an unresolved symbol fails here.
 compile_extension = runpy.run_path(str(package / "torch_ext_compile.py"))["compile"]
 compile_extension(
     name=name,
@@ -73,7 +75,7 @@ if importable is not None:
 if found:
     sys.exit(f"the fork would import {', '.join(found)} without a digest check")
 PY
-    fail "the extension did not compile into a directory of its own"
+    fail "the extension did not compile and import from a directory of its own"
 
 object=$build/$module.so
 [[ -f $object ]] || fail "the compile left no $module.so"
@@ -90,6 +92,28 @@ fi
 # Readable by whoever runs the image, whatever the umask of the build.
 install -d -m 0755 -- "$extensions" "$destination"
 install -m 0755 -- "$object" "$destination/$module.so"
+# Load the installed file by path as the adapter does, torch first, and require every
+# function that the fork's layer_norm.py calls on the module.
+CUDA_VISIBLE_DEVICES='' "$python" -s -P -B - "$destination/$module.so" "$module" <<'PY' ||
+import sys
+from importlib.util import module_from_spec, spec_from_file_location
+
+import torch  # Its native libraries resolve the symbols of the extension.
+
+path, name = sys.argv[1:]
+spec = spec_from_file_location(name, path)
+module = module_from_spec(spec)
+spec.loader.exec_module(module)
+calls = [
+    f"{direction}_{operands}_affine"
+    for direction in ("forward", "backward")
+    for operands in ("none", "with_bias", "with_weight", "with_both")
+]
+missing = [call for call in calls if not callable(getattr(module, call, None))]
+if missing:
+    sys.exit(f"it has no {', '.join(missing)}")
+PY
+    fail "$destination/$module.so does not load as the extension the fork calls"
 "$python" -s -P -B - "$destination/$module.so" "$record" <<'PY' || fail "cannot write $record"
 import hashlib
 import json

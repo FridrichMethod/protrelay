@@ -1,7 +1,7 @@
 """Gate the image prebuild of the PXDesign fused LayerNorm extension.
 
 Fixture evidence only: the packaged script runs under bash against a stand-in Protenix
-package, compiler helper and ``cuobjdump``. Nothing is compiled.
+package, compiler helper, ``torch`` and ``cuobjdump``. Nothing is compiled.
 """
 
 import hashlib
@@ -21,6 +21,31 @@ PACKAGE = "protrelay.tools.design.pxdesign"
 ARCHES = ("sm_70", "sm_80", "sm_86", "sm_90")
 EXTENSION = "fastfold_layer_norm_cuda.so"
 RECORD = "/opt/protrelay/pxdesign/extensions/pxdesign-layernorm-binding.json"
+# The functions of the extension that the fork's layer_norm.py calls.
+FUNCTIONS = tuple(
+    f"{direction}_{operands}_affine"
+    for direction in ("forward", "backward")
+    for operands in ("none", "with_bias", "with_weight", "with_both")
+)
+
+# The stand-in for torch: importing it makes a text file load as a compiled extension, so a
+# load that skips torch fails as it would on a real shared object.
+TORCH = """\
+from importlib.machinery import ExtensionFileLoader
+
+
+def create_module(self, spec):
+    return None
+
+
+def exec_module(self, module):
+    with open(self.path, encoding="utf-8") as handle:
+        exec(compile(handle.read(), self.path, "exec"), module.__dict__)
+
+
+ExtensionFileLoader.create_module = create_module
+ExtensionFileLoader.exec_module = exec_module
+"""
 
 # The stand-in for the fork's torch_ext_compile.py: it writes the shared object that
 # torch.utils.cpp_extension.load would leave in the build directory.
@@ -42,7 +67,7 @@ def compile(name, sources, extra_include_paths, build_directory):
     if os.environ.get("FAKE_COMPILE_FAILS"):
         raise RuntimeError("Error building extension")
     assert all(Path(source).is_file() for source in sources)
-    Path(build_directory, name + ".so").write_bytes(b"stand-in device code")
+    Path(build_directory, name + ".so").write_bytes(Path(os.environ["FAKE_OBJECT"]).read_bytes())
     if os.environ.get("FAKE_STRAY"):
         Path(__file__).with_name(name + ".so").write_bytes(b"built into the package")
 """
@@ -64,6 +89,11 @@ def elf(arches):
         f"ELF file    {index}: fastfold_layer_norm_cuda.{index}.{arch}.cubin\n"
         for index, arch in enumerate(arches, 1)
     )
+
+
+def extension(functions=FUNCTIONS):
+    """The text of a stand-in shared object that defines ``functions``."""
+    return "".join(f"def {name}():\n    pass\n" for name in functions)
 
 
 def executable(path, text):
@@ -92,6 +122,9 @@ class Sandbox:
         (self.vendor / "torch_ext_compile.py").write_text(COMPILE)
         for name in ("layer_norm_cuda.cpp", "layer_norm_cuda_kernel.cu"):
             (self.vendor / "kernel" / name).write_text("")
+        (self.site / "torch").mkdir()
+        (self.site / "torch/__init__.py").write_text(TORCH)
+        (root / "object").write_text(extension())
         # A Triton without NVIDIA tools, so an installed one cannot stand in.
         (self.site / "triton").mkdir()
         (self.site / "triton/__init__.py").write_text("")
@@ -111,6 +144,7 @@ class Sandbox:
             "TMPDIR": str(self.root / "tmp"),
             "PYTHONPATH": str(self.site),
             "FAKE_CALL": str(self.root / "call.json"),
+            "FAKE_OBJECT": str(self.root / "object"),
             "FAKE_ELF": str(self.root / "elf"),
             "FAKE_PTX": str(self.root / "ptx"),
             **environment,
@@ -172,6 +206,33 @@ def test_the_prebuild_freezes_an_extension_outside_the_import_path(sandbox):
     assert call["visible"] == ""
 
 
+def test_the_installed_file_is_loaded_back_without_a_gpu(sandbox):
+    loaded = sandbox.root / "loaded.json"
+    (sandbox.root / "object").write_text(
+        extension()
+        + "import json, os\n"
+        + f"with open({str(loaded)!r}, 'a') as handle:\n"
+        + "    json.dump([__file__, os.environ.get('CUDA_VISIBLE_DEVICES')], handle)\n"
+    )
+    done = sandbox.run()
+    assert done.returncode == 0, done.stderr
+    installed = sandbox.tool / "extensions/layernorm" / EXTENSION
+    assert json.loads(loaded.read_text()) == [str(installed), ""]
+
+
+def test_an_installed_file_that_does_not_load_fails_the_build(sandbox):
+    (sandbox.root / "object").write_text("raise ImportError('undefined symbol: nope')\n")
+    done = sandbox.run()
+    refused(sandbox, done, "does not load as the extension the fork calls")
+    assert "undefined symbol: nope" in done.stderr
+
+
+@pytest.mark.parametrize("missing", FUNCTIONS)
+def test_a_function_the_fork_calls_must_be_in_the_extension(missing, sandbox):
+    (sandbox.root / "object").write_text(extension(f for f in FUNCTIONS if f != missing))
+    refused(sandbox, sandbox.run(), f"it has no {missing}")
+
+
 @pytest.mark.parametrize("missing", ARCHES)
 def test_a_missing_architecture_fails_the_build(missing, sandbox):
     (sandbox.root / "elf").write_text(elf([a for a in ARCHES if a != missing]))
@@ -193,7 +254,7 @@ def test_an_unreadable_shared_object_fails_the_build(sandbox):
 
 
 def test_a_failed_compile_fails_the_build(sandbox):
-    refused(sandbox, sandbox.run(FAKE_COMPILE_FAILS="1"), "did not compile")
+    refused(sandbox, sandbox.run(FAKE_COMPILE_FAILS="1"), "did not compile and import")
 
 
 def test_an_extension_inside_the_vendor_package_fails_the_build(sandbox):
