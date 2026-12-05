@@ -878,3 +878,47 @@ def test_opendde_resolves_weight_identity_and_rejects_contradictory_evidence(tmp
     for key, value in (("name", "opendde_v1"), ("source_sha", "c" * 40), ("checkpoint_sha256", "d" * 64)):
         with pytest.raises(ValueError, match="contradicts"):
             read({**prepared, key: value})
+
+
+def read_pae(tmp_path, change, **group):
+    """Read a one-draw group whose chain B has no frame, after `change` of its summary."""
+    inv = protenix_group(protenix, tmp_path, two_proteins(), **group)
+
+    def edit(summary):
+        summary["gpde"] = 0.5
+        summary["chain_pair_pae_mean"] = [[1.0, None], [None, None]]
+        change(summary)
+
+    rewrite(inv.expected["confidence"], edit)
+    files = [Path(inv.expected[k]) for k in ("structure", "full_confidence", "confidence")]
+    return read_protenix_confidence(*files, {"binder": "A", "target": "B"})
+
+
+def test_missing_pae_of_undefined_chain_pairs_is_read(tmp_path):
+    reading = read_pae(tmp_path / "null", lambda summary: None)
+    assert reading.summary["chain_pair_pae_mean"] == [[1.0, None], [None, None]]
+    legacy = [[1.0, float("nan")], [float("nan"), float("nan")]]
+    reading = read_pae(tmp_path / "nan", lambda s: s.update(chain_pair_pae_mean=legacy))
+    assert reading.summary["chain_pair_pae_mean"] == [[1.0, None], [None, None]]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"chain_pair_pae_mean": [[None, None], [None, None]]},
+        {"chain_pair_pae_mean": [[1.0, 0.0], [None, None]]},
+        {"chain_pair_pae_mean": [[-1.0, None], [None, None]]},
+        {"chain_pair_pae_mean": [[1.0, None]]},
+        {"gpde": None},
+        {"gpde": float("nan")},
+        {"chain_pair_iptm": [[0.9, None], [0.3, 0.8]]},
+    ],
+)
+def test_other_missing_or_invented_values_are_refused(tmp_path, change):
+    with pytest.raises(ValueError):
+        read_pae(tmp_path, lambda summary: summary.update(change))
+
+
+def test_missing_pae_needs_the_frame_mask(tmp_path):
+    with pytest.raises(ValueError, match="token_has_frame"):
+        read_pae(tmp_path, lambda summary: None, frame=False)

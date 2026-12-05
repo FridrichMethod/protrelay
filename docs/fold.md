@@ -80,6 +80,15 @@ chain-pair ipTM. A pLDDT-only layout yields missing PAE. PDE has a separate
 meaning. Selection, metric definitions, cutoffs and nomination belong to
 analysis and campaign code.
 
+Protenix averages `chain_pair_pae_mean` and `chain_pair_pae_min` over the token
+pairs of two chains that both have a token frame. A chain without a frame, such
+as a single-atom ion, leaves its row and column undefined, so the adapter writes
+JSON `null` there. Any other non-finite or negative value, and a number for such
+a pair, fails the draw. The reader returns `None` for these entries and refuses a
+missing value anywhere else in the summary; the global `iptm` and `ptm` read as
+unavailable. Convert the matrices with care: `numpy` turns `None` back into NaN
+under a float dtype.
+
 ## Reading confidence of a collected draw
 
 `read_confidence(result, ordinal, *, instances, variant=None, model=None,

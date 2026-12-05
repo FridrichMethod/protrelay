@@ -18,6 +18,53 @@ from .._confidence import (
 )
 
 
+# Chain-pair matrices that Protenix averages over the token pairs of framed chains.
+_CHAIN_PAIR_PAE = ("chain_pair_pae_mean", "chain_pair_pae_min")
+# Summary keys with their own rule for a missing value: the global scores read as unavailable.
+_CHECKED_ELSEWHERE = {*_CHAIN_PAIR_PAE, "iptm", "ptm"}
+
+
+def _missing(value: Any) -> bool:
+    return value is None or isinstance(value, float) and math.isnan(value)
+
+
+def _chain_pair_pae(summary: dict, frame, asym: np.ndarray, ids: list[int]) -> None:
+    """Read the chain-pair PAE of chains without a frame as None, and nothing else as None.
+
+    The resident writes null there; a summary that the native runner wrote holds NaN. A
+    framed pair holds a non-negative number.
+    """
+    keys = [key for key in _CHAIN_PAIR_PAE if key in summary]
+    if frame is None:
+        if any(_missing(v) for key in keys for row in summary[key] for v in row):
+            raise ValueError("Missing chain-pair PAE needs token_has_frame")
+        return
+    framed = [bool(frame[asym == i].any()) for i in ids]
+    for key in keys:
+        values = summary[key]
+        if len(values) != len(ids) or any(len(row) != len(ids) for row in values):
+            raise ValueError("Invalid chain-pair PAE dimensions")
+        for i, row in enumerate(values):
+            for j, value in enumerate(row):
+                if not (framed[i] and framed[j]):
+                    if not _missing(value):
+                        raise ValueError(f"{key}[{i}][{j}] of chains without a frame has a value")
+                    row[j] = None
+                elif _missing(value) or not 0 <= value < math.inf:
+                    raise ValueError(f"{key}[{i}][{j}] of framed chains is {value}")
+
+
+def _require_values(value: Any, where: str) -> None:
+    if value is None:
+        raise ValueError(f"Protenix summary holds no value for {where}")
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _require_values(item, f"{where}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _require_values(item, f"{where}[{index}]")
+
+
 def _indices(value: Any, name: str, *, size: int | None = None) -> np.ndarray:
     array = np.asarray(value)
     if (
@@ -78,8 +125,14 @@ def read_protenix_confidence(
 
     The original full prediction CIF is required (not *_wounresol.cif). Dense
     summary chain indices follow sorted unique token_asym_id, exactly as upstream.
+    The chain-pair PAE of chains without a frame is None. Apart from it and the global
+    iptm and ptm, a summary with a missing value is refused.
     """
-    return decode_confidence(structure, _json(full_path), summary_path, roles)
+    reading = decode_confidence(structure, _json(full_path), summary_path, roles)
+    for key, value in reading.summary.items():
+        if key not in _CHECKED_ELSEWHERE:
+            _require_values(value, key)
+    return reading
 
 
 def decode_confidence(structure, full, summary_path, roles):
@@ -112,24 +165,7 @@ def decode_confidence(structure, full, summary_path, roles):
             raise ValueError("Invalid token_has_frame mask")
         frame = np.asarray(frame, dtype=bool)
     summary = json.loads(Path(summary_path).read_text())
-    # Native reduction over an empty set of reference frames can emit NaN for ions.
-    if frame is not None:
-        ids = sorted(chain_map)
-        framed = [frame[asym == i].any() for i in ids]
-        for field in ("chain_pair_pae_mean", "chain_pair_pae_min"):
-            if field not in summary:
-                continue
-            values = summary[field]
-            if len(values) != len(ids) or any(len(row) != len(ids) for row in values):
-                raise ValueError("Invalid chain-pair PAE dimensions")
-            for i, row in enumerate(values):
-                for j, value in enumerate(row):
-                    if (
-                        isinstance(value, float)
-                        and math.isnan(value)
-                        and not (framed[i] and framed[j])
-                    ):
-                        row[j] = None
+    _chain_pair_pae(summary, frame, asym, sorted(chain_map))
     json.dumps(summary, allow_nan=False)
     matrix = np.asarray(summary["chain_pair_iptm"], dtype=float)
     chains = [chain_map[aid] for aid in sorted(chain_map)]

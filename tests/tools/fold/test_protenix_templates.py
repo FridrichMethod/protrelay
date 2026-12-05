@@ -2,6 +2,7 @@
 
 import errno
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -398,3 +399,84 @@ def test_chains_too_short_for_native_templates_need_no_geometry(monkeypatch, tmp
     native.geometry = {"A", "C"}
     adapter.predict(request)
     assert adapter.runner.predictions == 1
+
+
+NAN = math.nan
+PAE_KEYS = ("chain_pair_pae_mean", "chain_pair_pae_min")
+EMPTY_SETS = [[1.0, 2.0, NAN], [3.0, 4.0, NAN], [NAN, NAN, NAN]]
+WRITTEN = [[1.0, 2.0, None], [3.0, 4.0, None], [None, None, None]]
+
+
+def mark_undefined_chain_pair_pae(native):
+    resident = Path(protenix.__file__).parent / "resident.py"
+    load(resident, name="_protrelay_protenix_template_test").mark_undefined_chain_pair_pae(native)
+
+
+def prediction(matrix, asym=(0, 0, 1, 2), frame=(1, 1, 1, 0)):
+    """One sample in the native layout: chain 2 is a single atom without a frame."""
+    return {
+        "summary_confidence": [{key: np.array(matrix) for key in PAE_KEYS}],
+        "full_data": [{"token_asym_id": np.array(asym), "token_has_frame": np.array(frame)}],
+    }
+
+
+def test_pae_entries_over_an_empty_frame_set_become_missing():
+    native = prediction(EMPTY_SETS)
+
+    mark_undefined_chain_pair_pae(native)
+
+    (summary,) = native["summary_confidence"]
+    assert [summary[key] for key in PAE_KEYS] == [WRITTEN, WRITTEN]
+
+
+@pytest.mark.parametrize(
+    "row, column, value",
+    [(0, 0, NAN), (0, 1, math.inf), (1, 0, -1.0), (0, 2, 0.0), (2, 2, 3.0), (2, 0, math.inf)],
+)
+def test_any_other_pae_value_is_an_error(row, column, value):
+    matrix = [list(values) for values in EMPTY_SETS]
+    matrix[row][column] = value
+
+    with pytest.raises(RuntimeError, match=rf"chain_pair_pae_mean\[{row}\]\[{column}\]"):
+        mark_undefined_chain_pair_pae(prediction(matrix))
+
+
+def test_a_framed_one_token_chain_is_a_defined_pair():
+    # Upstream 2.0.0 writes NaN when the only framed pair of a block is its first element.
+    with pytest.raises(RuntimeError, match=r"\[0\]\[0\]"):
+        mark_undefined_chain_pair_pae(
+            prediction([[NAN, 1.0], [1.0, 2.0]], asym=(0, 1), frame=(1, 1))
+        )
+
+
+def test_pae_dimensions_and_the_frame_mask_are_required():
+    with pytest.raises(RuntimeError, match="3 by 3"):
+        mark_undefined_chain_pair_pae(prediction([[1.0]]))
+    native = prediction(EMPTY_SETS)
+    del native["full_data"][0]["token_has_frame"]
+    with pytest.raises(KeyError):
+        mark_undefined_chain_pair_pae(native)
+
+
+def test_a_summary_without_chain_pair_pae_is_left_alone():
+    native = {"summary_confidence": [{"ptm": 0.5}], "full_data": [{}]}
+
+    mark_undefined_chain_pair_pae(native)
+
+    assert native["summary_confidence"] == [{"ptm": 0.5}]
+
+
+def test_the_resident_marks_the_pae_entries_before_it_dumps(monkeypatch, tmp_path, root):
+    adapter, request, _ = adapter_for(monkeypatch, tmp_path, root, None)
+    dumped = []
+    forward = adapter.runner.predict
+    adapter.runner.predict = lambda data: {**forward(data), **prediction(EMPTY_SETS)}
+    adapter.runner.dumper = SimpleNamespace(
+        dump=lambda **kwargs: dumped.append(kwargs["pred_dict"]["summary_confidence"])
+    )
+
+    adapter.predict(request)
+
+    ((summary,),) = dumped
+    json.dumps(summary, allow_nan=False)
+    assert summary["chain_pair_pae_min"] == WRITTEN
