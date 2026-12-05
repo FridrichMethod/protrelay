@@ -11,6 +11,8 @@ Under `use_kernels="auto"`, a device of compute capability 8.0 or higher takes c
 - `kernel-selection.json` selects `cudnn` with `use_cueq` true and has empty `probe_errors`.
 - `native-compute.json` counts a `sequence_gradients` call and observes both `attention:cudnn_custom_call` and `triangle:cuequivariance_triton_custom_call`.
 
+XLA records cuDNN calls into command buffers (CUDA graphs). With a driver older than the CUDA toolkit of the environment this can fail on compute capability 9.0 (`cudaGraphAddMemsetNode: invalid argument`, with driver 550 and cuDNN 9.28). The cuDNN smoke then fails, and the receipt records a route without cuDNN attention. Set `XLA_FLAGS` to `--xla_gpu_enable_command_buffer=-CUDNN` in the binding's `env` to keep cuDNN calls out of command buffers.
+
 Where the native gradient fails on cuDNN attention, set `use_kernels` to false in the specification, and `attention_backend` to `"chunked"` and `use_cueq` to true in the native document. BindCraft2 then takes chunked attention with cuEquivariance triangle updates. No smoke runs and no `kernel-selection.json` or `native-compute.json` is written; `receipt.json` records both settings under `resolved_settings`.
 
 [Upstream installation and license](https://github.com/PacesaLab/BindCraft2/tree/b972681f4910fd4e343f06b70d6b86cde0b22896)
