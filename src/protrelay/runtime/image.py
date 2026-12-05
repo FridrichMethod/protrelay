@@ -120,7 +120,8 @@ def render_build_script(
     image holds; a local resolution is copied into the build when the script runs, a URL
     is passed to `protrelay install`, which fetches it inside the sandbox. `base`,
     `protrelay_wheel`, `store`, `work` and `prebuild` are absolute paths on the host that
-    runs the script; `work` must not contain ',' or ':', since it is part of a bind.
+    runs the script; `work` must not contain ',' or ':', since it is part of a bind. A
+    resolution that records `policy.requires_prebuild` is refused without `prebuild`.
     """
     if label not in provision.BACKENDS:
         raise ValueError(f"No resolution build is registered for {label!r}")
@@ -143,6 +144,11 @@ def render_build_script(
     with tempfile.TemporaryDirectory(prefix="protrelay-resolution-") as staging:
         staged = provision.stage_resolution(location, resolution_sha256, Path(staging))
         record = provision.validate_resolution(label, staged)
+    if prebuild is None and record["policy"].get("requires_prebuild"):
+        raise ValueError(
+            f"The {label} resolution {record['profile']!r} records policy.requires_prebuild; "
+            "pass a prebuild file (--prebuild)"
+        )
     local = ""
     if "://" not in location:
         directory = Path(location).absolute()

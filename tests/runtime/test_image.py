@@ -689,3 +689,29 @@ def test_build_script_command_writes_an_executable_script(tmp_path, capsys):
     assert stopped.value.code == 2
     assert "sha256" in capsys.readouterr().err
     assert not (tmp_path / "bad.sh").exists()
+
+
+def test_build_script_requires_the_prebuild_file_its_resolution_declares(tmp_path, capsys):
+    # The OpenDDE cuda12 wheels hold no CUDA 12 core or sm80 member; the cuda12.9 ones need none.
+    family = EXAMPLES / "resolutions/opendde/v2.0.0-2-gc6e3cdb"
+
+    def argv(profile: str, *extra: str) -> list[str]:
+        return [
+            "container", "build-script", "opendde", "--resolution", str(family / profile),
+            "--resolution-sha256", sha256(family / profile / "resolution.json"),
+            "--base", "/inputs/base.sif", "--base-sha256", "1" * 64,
+            "--protrelay-wheel", f"/inputs/{WHEEL_NAME}", "--store", "/store", "--work", "/work",
+            "--output", str(tmp_path / f"{profile}.sh"), *extra,
+        ]
+
+    with pytest.raises(SystemExit) as stopped:
+        main(argv("cuda12"))
+    assert stopped.value.code == 2
+    error = capsys.readouterr().err
+    assert "opendde resolution 'cuda12' records policy.requires_prebuild" in error
+    assert "--prebuild" in error
+    assert not (tmp_path / "cuda12.sh").exists()
+    main(argv("cuda12", "--prebuild", "/inputs/prebuild.sh"))
+    assert "PR_PREBUILD=/inputs/prebuild.sh\n" in (tmp_path / "cuda12.sh").read_text()
+    main(argv("cuda12.9"))
+    assert "PR_PREBUILD=''\n" in (tmp_path / "cuda12.9.sh").read_text()
