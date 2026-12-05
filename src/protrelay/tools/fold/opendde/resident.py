@@ -10,7 +10,8 @@ its jobs.
 An installation prebuilt with ``prebuild.sh`` holds OpenDDE-Kernel's CUDA core and
 ``sm80`` member, so a run compiles no CUDA code. The resident turns off the kernel's own
 core build before the isolated smoke and the model load, unless the caller set
-``OPENDDE_KERNEL_AUTO_BUILD``.
+``OPENDDE_KERNEL_AUTO_BUILD``. On the OpenDDE-Kernel route it refuses, before it builds a
+model, any core that was not built for this PyTorch (``_native_core``).
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
-from . import _kernel_policy, _opendde_driver
+from . import _kernel_policy, _native_core, _opendde_driver
 
 RNG_POLICY = "opendde-native-per-job-seed-v1"
 
@@ -76,6 +77,7 @@ class Adapter:
             import torch
 
             cc = tuple(torch.cuda.get_device_capability(0))
+            _native_core.require_packaged_objects(cc)
             os.environ["LIFERNEL_FLASHPAIRFORMER_MEMBER"] = (
                 _kernel_policy.OPENDDE_KERNEL_MEMBERS[cc]
             )

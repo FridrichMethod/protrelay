@@ -768,6 +768,11 @@ def test_resident_holds_the_native_kernel_context_only_on_its_route(
 
     vendor.InferenceRunner = Runner
     vendor.opendde_kernel_inference_context = context
+    monkeypatch.setattr(
+        resident._native_core,
+        "require_packaged_objects",
+        lambda cc: order.append(("checked", cc)),
+    )
     adapter = resident.Adapter(request)
     arguments = seen["arguments"]
     assert arguments[arguments.index("--triangle_attention") + 1] == triangle
@@ -776,8 +781,8 @@ def test_resident_holds_the_native_kernel_context_only_on_its_route(
     assert os.environ["LAYERNORM_TYPE"] == "torch"
     assert adapter.route == route
     if route == "opendde_kernel":
-        # Entered before the runner exists, and still held once the adapter is built.
-        assert order == [("context", "1"), "runner"]
+        # Checked, then entered before the runner exists, and still held once it is built.
+        assert order == [("checked", (9, 0)), ("context", "1"), "runner"]
         assert os.environ["LIFERNEL_FLASHPAIRFORMER_MEMBER"] == "sm90"
     else:
         assert order == ["runner"]
@@ -847,6 +852,7 @@ def test_resident_writes_the_opendde_kernel_dispatch_into_the_compute_receipt(
 
     vendor.InferenceRunner = Runner
     vendor.opendde_kernel_inference_context = lambda configs: contextlib.nullcontext()
+    monkeypatch.setattr(resident._native_core, "require_packaged_objects", lambda cc: None)
     Path(request["input"]).write_text(json.dumps([{"name": "sample"}]))
     metrics = resident.Adapter(request).predict(request)
     assert metrics["kernel_route"] == "opendde_kernel"

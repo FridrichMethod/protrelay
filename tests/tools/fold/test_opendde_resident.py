@@ -58,8 +58,9 @@ def adapter(tmp_path, monkeypatch):
     package = tmp_path / "stand_in_opendde"
     package.mkdir()
     (package / "__init__.py").write_text("")
-    source = files("protrelay.tools.fold.opendde") / "resident.py"
-    (package / "resident.py").write_text(source.read_text())
+    for name in ("resident.py", "_native_core.py"):
+        source = files("protrelay.tools.fold.opendde") / name
+        (package / name).write_text(source.read_text())
     (package / "_kernel_policy.py").write_text(POLICY)
     (package / "_opendde_driver.py").write_text(DRIVER)
     monkeypatch.syspath_prepend(str(tmp_path))
