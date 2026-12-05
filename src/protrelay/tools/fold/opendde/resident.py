@@ -6,6 +6,11 @@ cuEquivariance or the PyTorch reference. On the OpenDDE-Kernel route the residen
 enters the native ``opendde_kernel_inference_context`` before it constructs the
 runner and holds it for the life of the process, as the native ``main`` holds it for
 its jobs.
+
+An installation prebuilt with ``prebuild.sh`` holds OpenDDE-Kernel's CUDA core and
+``sm80`` member, so a run compiles no CUDA code. The resident turns off the kernel's own
+core build before the isolated smoke and the model load, unless the caller set
+``OPENDDE_KERNEL_AUTO_BUILD``.
 """
 
 from __future__ import annotations
@@ -22,7 +27,15 @@ from . import _kernel_policy, _opendde_driver
 RNG_POLICY = "opendde-native-per-job-seed-v1"
 
 
-prepare_kernels = _kernel_policy.prepare_resident_kernels
+def _forbid_core_compilation():
+    """Make OpenDDE-Kernel load a prebuilt core or fail, in this process and its children."""
+    os.environ.setdefault("OPENDDE_KERNEL_AUTO_BUILD", "0")
+
+
+def prepare_kernels(request):
+    """Select the kernel route before this process claims a CUDA context."""
+    _forbid_core_compilation()
+    return _kernel_policy.prepare_resident_kernels(request)
 
 
 class Adapter:
@@ -44,6 +57,7 @@ class Adapter:
         # compiles into the source tree on first use, so the resident keeps the
         # PyTorch LayerNorm.
         os.environ["LAYERNORM_TYPE"] = "torch"
+        _forbid_core_compilation()
         self.native = _opendde_driver.offline_runner(source)
         self.native.init_logging()
         self.selection = None

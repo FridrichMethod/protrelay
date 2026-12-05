@@ -14,21 +14,53 @@ uv venv --python 3.12 "$prefix"
 uv pip install --python "$prefix" -e "$source[gpu]"
 ```
 
-The default `use_kernels="auto"` runs OpenDDE-Kernel on compute capability 8.0, 9.0 and 12.0
-in `bf16`. Its `sm90` member is compiled by Triton. Its `sm80` and `sm120` members are CUDA
-extensions: they load prebuilt objects from the installed package's `lib/` directory, and they
-otherwise compile on first use, which needs an `nvcc` matching the CUDA major version of the PyTorch build, a host C++
-compiler and `ninja` in the environment. Provision those objects in the environment build, so that jobs do not compile. Keep
-`TRITON_CACHE_DIR` and `LIFERNEL_TUNE_CACHE` on job-local or per-user storage. Other devices use
-cuEquivariance.
+That environment needs Python 3.12 to 3.14 and a host NVIDIA driver that supports CUDA 13.
 
-The environment needs Python 3.12 to 3.14 and a host NVIDIA driver that supports CUDA 13. On a
-host whose driver supports CUDA 12 only, install the checkout without the `gpu` extra, with a
-CUDA 12 build of PyTorch and the `cu12` cuEquivariance packages, as the `cuda12` resolution in
-`examples/resolutions/opendde` does: `opendde-kernel` requires CUDA 13 packages, so OpenDDE-Kernel
-is absent there and cuEquivariance serves compute capability 8.0 and above. Declare
-`runtime.model_name` to choose the weights: `opendde_v2` (the default when the name is omitted)
-takes `opendde_v2.pt` (general purpose) or `opendde_v2_co.pt` (design optimized), and `opendde_v1`
+## CUDA 12
+
+On a host whose driver supports CUDA 12 only, install the `cuda12` resolution in
+`examples/resolutions/opendde` with `protrelay install opendde --resolution ... --apply`. It
+holds PyTorch built for CUDA 12.6, which carries compute capability 7.0 and above, the `cu12`
+cuEquivariance packages and OpenDDE-Kernel. `opendde-kernel` and its `bionemo-ir` dependency
+declare the `cu13` cuEquivariance operations and `cuda-python` 13, which cannot be installed
+beside a CUDA 12 build of PyTorch, so the resolution excludes those three requirements.
+OpenDDE-Kernel requires `bionemo-ir` to be importable; the single-GPU `sm80` and `sm90` routes
+load none of its CUDA code.
+
+## Kernel routes and prebuilt objects
+
+The default `use_kernels="auto"` runs OpenDDE-Kernel on compute capability 8.0, 9.0 and 12.0
+in `bf16`. Other devices of compute capability 8.0 and above use cuEquivariance. The `cu12`
+cuEquivariance operations carry no `sm_70` code, so a V100 runs the PyTorch reference in `fp32`.
+
+The `sm90` member is compiled by Triton on first use, with Triton's own `ptxas`: it needs no
+`nvcc` and no just-in-time compilation by the driver. OpenDDE-Kernel's CUDA core and its `sm80`
+and `sm120` members are CUDA extensions. The published wheel holds a core for CUDA 13 only, and
+a member without a prebuilt object in the installed package's `lib/` directory is compiled on
+first use. A CUDA 12 environment therefore runs the packaged `prebuild.sh` once, when it is
+built. The script compiles the core for 8.0 and 9.0 and the `sm80` member as device code only,
+with no PTX, checks them with `cuobjdump`, installs them into the `opendde_kernel` package and
+loads them back. It needs no GPU; it needs a CUDA 12 toolkit with `nvcc` and `cuobjdump` at
+`CUDA_HOME` (default `/usr/local/cuda`), a C++ compiler and `ninja`.
+
+```sh
+# in the environment that holds ProtRelay
+prebuild=$(python -c 'from importlib.resources import files
+print(files("protrelay.tools.fold.opendde") / "prebuild.sh")')
+# an existing installation
+PATH="$prefix/bin:$PATH" bash "$prebuild"
+# a container image
+protrelay container build-script opendde ... --prebuild "$prebuild"
+```
+
+The resident sets `OPENDDE_KERNEL_AUTO_BUILD=0` unless the caller set it, so a run never
+compiles the core. Keep `TRITON_CACHE_DIR`, `LIFERNEL_TRIATTN_GEN_DIR` and
+`LIFERNEL_TUNE_CACHE` on job-local or per-user storage.
+
+## Models and binding
+
+Declare `runtime.model_name` to choose the weights: `opendde_v2` (the default when the name is
+omitted) takes `opendde_v2.pt` (general purpose) or `opendde_v2_co.pt` (design optimized), and `opendde_v1`
 takes `opendde.pt` and runs the v1 weights under the v2 code. The `opendde_v2` weights are under
 the OpenDDE-v2 Community License.
 
