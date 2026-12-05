@@ -341,9 +341,11 @@ def _opendde_kernel(torch: Any) -> None:
     """Run the route's CUDA core and the device's native FlashPairformer member.
 
     The native runner loads the core only after the route is chosen. A build at run time
-    fails the smoke, because the environment must already hold the CUDA device code: in
-    the kernel's ``lib`` directory, or for a native member as a PyTorch extension build
-    that is up to date. The sm90 member is a Gluon kernel that Triton compiles in each
+    fails the smoke, because the environment must already hold the CUDA device code: the
+    core in the kernel's ``lib`` directory, and a native member there or as a PyTorch
+    extension build that is up to date. The sm90 member is a Gluon kernel that Triton
+    compiles in each process. The core must be the one the resident accepts, the packaged
+    core built for this PyTorch, so that ``auto`` falls back here and not in the model
     process.
     """
     cc = tuple(torch.cuda.get_device_capability(0))
@@ -357,6 +359,9 @@ def _opendde_kernel(torch: Any) -> None:
         from opendde_kernel import arch
         from opendde_kernel.ops import flashpairformer_attention as attention
 
+        # This runs in the vendor interpreter, which cannot import ProtRelay.
+        native_core = runpy.run_path(str(HERE.parents[2] / "tools/fold/opendde/_native_core.py"))
+        native_core["require_packaged_core"]()
         _opendde_kernel_core(torch)
         attention.preload_flashpairformer_attention(0)
         if attention.flashpairformer_member_name(0) != member:

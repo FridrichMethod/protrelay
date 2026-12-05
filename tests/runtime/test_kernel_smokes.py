@@ -5,6 +5,7 @@ stand-in vendor modules whose kernels compute the true result or one of the fail
 under test. No vendor package, extension build or GPU is involved.
 """
 
+import json
 import os
 import sys
 from importlib import import_module
@@ -152,6 +153,8 @@ def install_torch(monkeypatch, cc=(8, 0)):
         ),
         builds=builds,
         extensions=extensions,
+        version=SimpleNamespace(cuda="12.6"),
+        __version__="2.12.1+cu126",
     )
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(sys.modules, "torch.utils.cpp_extension", extensions)
@@ -218,6 +221,7 @@ def test_pxdesign_smoke_rejects_a_wrong_layernorm(fault, dtype, monkeypatch):
 def install_opendde_kernel(
     monkeypatch,
     torch,
+    root,
     *,
     core=None,
     ops=CORE_OPS,
@@ -225,12 +229,21 @@ def install_opendde_kernel(
     attention=None,
     build=None,
     import_errors=None,
+    built_for="12.6",
+    resolved=None,
 ):
-    """Stand-in OpenDDE-Kernel. ``core`` and ``attention`` name a failure under test.
+    """Stand-in OpenDDE-Kernel under ``root``. ``core`` and ``attention`` name a failure.
 
     ``build`` is the build directory of a member that loads through torch's JIT path.
+    ``built_for`` is the CUDA runtime that the packaged ``native_abi.json`` records, and
+    ``resolved`` a core other than the packaged one that the loader would load.
     """
     calls = []
+    package = root / "opendde_kernel"
+    packaged = package / "lib" / "lifernel_cuda.so"
+    packaged.parent.mkdir(parents=True)
+    packaged.write_bytes(b"core")
+    (package / "native_abi.json").write_text(json.dumps({"cuda_runtime": built_for}))
 
     def swiglu(packed):
         calls.append("core operator")
@@ -246,7 +259,7 @@ def install_opendde_kernel(
         calls.append("core")
         for name in ops:
             setattr(torch.ops.lifernel, name, swiglu)
-        return Path("/environment/opendde_kernel/lib/lifernel_cuda.so")
+        return packaged
 
     def forced():
         return os.environ["LIFERNEL_FLASHPAIRFORMER_MEMBER"]
@@ -286,7 +299,11 @@ def install_opendde_kernel(
             "import_errors": import_errors or {},
         }
     )
-    cuda_library = SimpleNamespace(load_cuda_library=load_cuda_library)
+    cuda_library = SimpleNamespace(
+        __file__=str(package / "ops" / "cuda_library.py"),
+        cuda_library_path=lambda: (resolved or packaged).resolve(),
+        load_cuda_library=load_cuda_library,
+    )
     ops_package = SimpleNamespace(cuda_library=cuda_library, flashpairformer_attention=flash)
     for name, module in (
         ("opendde_kernel", SimpleNamespace(arch=arch, ops=ops_package)),
@@ -300,9 +317,9 @@ def install_opendde_kernel(
 
 
 @pytest.mark.parametrize(("cc", "member"), [((8, 0), "sm80"), ((9, 0), "sm90")])
-def test_opendde_kernel_smoke_runs_the_core_and_the_member(cc, member, monkeypatch):
+def test_opendde_kernel_smoke_runs_the_core_and_the_member(cc, member, tmp_path, monkeypatch):
     torch = install_torch(monkeypatch, cc)
-    calls = install_opendde_kernel(monkeypatch, torch)
+    calls = install_opendde_kernel(monkeypatch, torch, tmp_path)
     _kernel_policy._opendde_kernel(torch)
     assert calls == ["core", "core operator", f"preload {member}", "attention"]
     assert os.environ["OPENDDE_KERNEL_AUTO_BUILD"] == "0"
@@ -323,11 +340,32 @@ def test_opendde_kernel_smoke_runs_the_core_and_the_member(cc, member, monkeypat
         ({"import_errors": {"trimul": "OSError"}}, "families failed to import"),
     ],
 )
-def test_opendde_kernel_smoke_fails_when_the_route_cannot_work(failure, message, monkeypatch):
+def test_opendde_kernel_smoke_fails_when_the_route_cannot_work(
+    failure, message, tmp_path, monkeypatch
+):
     torch = install_torch(monkeypatch)
-    install_opendde_kernel(monkeypatch, torch, **failure)
+    install_opendde_kernel(monkeypatch, torch, tmp_path, **failure)
     with pytest.raises(RuntimeError, match=message):
         _kernel_policy._opendde_kernel(torch)
+
+
+@pytest.mark.parametrize(
+    ("environment", "message"),
+    [
+        # The published CUDA 13 core beside PyTorch built for CUDA 12.6.
+        ({"built_for": "13.0"}, r"built for CUDA 13\.0.*CUDA 12\.6"),
+        ({"resolved": Path("/cache/lifernel_cuda.so")}, "would load the core /cache"),
+    ],
+)
+def test_opendde_kernel_smoke_refuses_the_core_that_the_resident_would_refuse(
+    environment, message, tmp_path, monkeypatch
+):
+    # The resident makes the same check, so auto has to fall back here instead.
+    torch = install_torch(monkeypatch)
+    calls = install_opendde_kernel(monkeypatch, torch, tmp_path, **environment)
+    with pytest.raises(RuntimeError, match=message):
+        _kernel_policy._opendde_kernel(torch)
+    assert calls == []
 
 
 def install_ninja(monkeypatch, tmp_path, answer, code):
@@ -359,7 +397,7 @@ def test_opendde_kernel_smoke_accepts_an_extension_that_is_already_built(
     torch = install_torch(monkeypatch)
     ninja_step = torch.extensions._run_ninja_build
     build = install_ninja(monkeypatch, tmp_path, "ninja: no work to do.", 0)
-    calls = install_opendde_kernel(monkeypatch, torch, build=build)
+    calls = install_opendde_kernel(monkeypatch, torch, tmp_path, build=build)
     _kernel_policy._opendde_kernel(torch)
     assert "attention" in calls
     assert torch.builds == [] and not (build / "compiled").exists()
@@ -379,7 +417,7 @@ def test_opendde_kernel_smoke_refuses_a_build_at_run_time(
     torch = install_torch(monkeypatch)
     ninja_step = torch.extensions._run_ninja_build
     build = install_ninja(monkeypatch, tmp_path, answer, code)
-    calls = install_opendde_kernel(monkeypatch, torch, build=build)
+    calls = install_opendde_kernel(monkeypatch, torch, tmp_path, build=build)
     with pytest.raises(RuntimeError, match="would compile a CUDA extension at run time") as caught:
         _kernel_policy._opendde_kernel(torch)
     assert str(build) in str(caught.value)
