@@ -359,7 +359,10 @@ ESMFold2's `fast` backend is the bit-exact fused Triton set plus approximate inf
 (MSA-encoder triangle multiplication, diffusion and atom-transformer steps, and `opt_core`
 kernels on `sm_90` when that package is installed). Those kernels check their own shape and
 device conditions and otherwise use the fused path, so the fused-kernel smoke qualifies the
-route.
+route. An `fp32` fold disables the checkpoint's hard-coded CUDA `bf16` autocast and keeps the
+upstream explicit `bf16` casts, such as those of atom attention, so the receipt records `fp32`
+while `native-compute.json` can report a mixed effective dtype. Compute capability 7.x runs
+this way.
 
 OpenDDE-Kernel serves only the devices for which it has a native FlashPairformer member;
 on other devices its own runner policy keeps PyTorch triangle kernels, which cuEquivariance
@@ -378,7 +381,9 @@ the life of the process. On other routes it sets `OPENDDE_KERNEL=0`. The residen
 `LAYERNORM_TYPE=torch`, because OpenDDE's fast LayerNorm compiles into the source tree on first
 use. `native-compute.json` reports `native_reports.opendde_kernel`: the member each
 OpenDDE-Kernel family resolved, the alternatives it rejected, and the FlashPairformer calls of
-that request.
+that request. The kernel's diffusion fusion status counts each call that it hands back to the
+upstream forward; the input embedder's atom attention, which has no sample dimension, is one
+such call in each forward of the model.
 
 The routes leave these faster paths unused:
 
