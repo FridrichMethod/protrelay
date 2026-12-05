@@ -43,6 +43,12 @@ def normalize_policy(value: object) -> Policy:
 # runner policy sends every other device to PyTorch triangle kernels, so cuEquivariance
 # serves them better.
 OPENDDE_KERNEL_MEMBERS = {(8, 0): "sm80", (9, 0): "sm90", (12, 0): "sm120"}
+# The operators OpenDDE-Kernel's inference preflight requires of its CUDA core.
+OPENDDE_KERNEL_CORE_OPS = (
+    "channel_major_layer_norm_forward",
+    "pair_transition_packed_swiglu",
+    "softmax_backward_fused",
+)
 
 Eligibility = Callable[[tuple[int, int], str, dict], "str | None"]
 
@@ -276,19 +282,76 @@ def _pxdesign(torch: Any, dtype: Any) -> None:
     _compare(torch, result, reference, 1e-4 if dtype == torch.float32 else 2e-2)
 
 
+def _refuse_extension_build(*args: Any, **kwargs: Any) -> None:
+    raise RuntimeError(
+        "OpenDDE-Kernel tried to compile a CUDA extension at run time; "
+        "the environment must carry its prebuilt device code"
+    )
+
+
+def _opendde_kernel_core(torch: Any) -> None:
+    """Load the CUDA core, require its inference operators and run one of them."""
+    from opendde_kernel.ops import cuda_library
+
+    library = cuda_library.load_cuda_library()
+    missing = [
+        name for name in OPENDDE_KERNEL_CORE_OPS if not hasattr(torch.ops.lifernel, name)
+    ]
+    if missing:
+        raise RuntimeError(f"OpenDDE-Kernel CUDA core {library} lacks {', '.join(missing)}")
+    packed = torch.randn((16, 256), device="cuda", dtype=torch.bfloat16)
+    result = torch.ops.lifernel.pair_transition_packed_swiglu(packed)
+    gate, value = packed[:, :128].float(), packed[:, 128:].float()
+    _compare(torch, result, torch.nn.functional.silu(value) * gate, 2e-2)
+
+
+def _opendde_kernel_attention(torch: Any, attention: Any) -> None:
+    """Run the member through the Pairformer's inference entry, with a mask and a pair bias."""
+    rows, heads, length, width = 4, 4, 64, 32
+    q, k, v = (
+        torch.randn((rows, heads, length, width), device="cuda", dtype=torch.bfloat16)
+        for _ in range(3)
+    )
+    bias = torch.randn((1, heads, length, length), device="cuda", dtype=torch.float32) * 3
+    # Each row attends a left-aligned run of keys, as padded Pairformer rows do.
+    ends = torch.arange(1, rows + 1, device="cuda") * (length // rows)
+    mask = torch.arange(length, device="cuda")[None, :] < ends[:, None]
+    result = attention.flashpairformer_attention_projected(q, k, v, mask, bias)
+    logits = q.float() @ k.float().transpose(-1, -2) * width**-0.5 + bias
+    logits = logits.masked_fill(~mask[:, None, None, :], float("-inf"))
+    reference = torch.softmax(logits, dim=-1) @ v.float()
+    _compare(torch, result, reference, 5e-2)
+
+
 def _opendde_kernel(torch: Any) -> None:
-    """Load the device's native FlashPairformer member, and refuse any other member."""
+    """Run the route's CUDA core and the device's native FlashPairformer member.
+
+    The native runner loads the core only after the route is chosen. A build at run time
+    fails the smoke, because the environment must carry the CUDA device code. The sm90
+    member is a Gluon kernel that Triton compiles in each process.
+    """
     cc = tuple(torch.cuda.get_device_capability(0))
     member = OPENDDE_KERNEL_MEMBERS[cc]
     # A forced member raises when it cannot load instead of falling back to Triton.
     os.environ["LIFERNEL_FLASHPAIRFORMER_MEMBER"] = member
-    from opendde_kernel import arch
-    from opendde_kernel.ops import flashpairformer_attention as attention
+    # This keeps the CUDA core from compiling; the native members compile through torch.
+    os.environ["OPENDDE_KERNEL_AUTO_BUILD"] = "0"
+    extensions = import_module("torch.utils.cpp_extension")
+    with (
+        patch.object(extensions, "load", _refuse_extension_build),
+        patch.object(extensions, "load_inline", _refuse_extension_build),
+    ):
+        from opendde_kernel import arch
+        from opendde_kernel.ops import flashpairformer_attention as attention
 
-    attention.preload_flashpairformer_attention(0)
-    if attention.flashpairformer_member_name(0) != member:
-        raise RuntimeError(f"OpenDDE-Kernel did not resolve FlashPairformer member {member}")
-    report = arch.report(0)
+        _opendde_kernel_core(torch)
+        attention.preload_flashpairformer_attention(0)
+        if attention.flashpairformer_member_name(0) != member:
+            raise RuntimeError(
+                f"OpenDDE-Kernel did not resolve FlashPairformer member {member}"
+            )
+        _opendde_kernel_attention(torch, attention)
+        report = arch.report(0)
     if report["import_errors"]:
         raise RuntimeError(f"OpenDDE-Kernel families failed to import: {report['import_errors']}")
     print(json.dumps({name: item["member"] for name, item in report["families"].items()}))
@@ -332,7 +395,7 @@ def probe(
             raise ValueError(f"No optional primitive smoke for {backend}")
 
 
-# A native member built just in time on its first load can take minutes to compile.
+# The OpenDDE-Kernel smoke compiles Triton kernels and times members, slowly on a cold cache.
 PROBE_TIMEOUT_SECONDS = {"opendde_kernel": 1800}
 
 

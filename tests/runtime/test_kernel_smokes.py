@@ -5,13 +5,22 @@ stand-in vendor modules whose kernels compute the true result or one of the fail
 under test. No vendor package, extension build or GPU is involved.
 """
 
+import os
 import sys
+from importlib import import_module
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from protrelay.runtime.native import _kernel_policy
+
+CORE_OPS = (
+    "channel_major_layer_norm_forward",
+    "pair_transition_packed_swiglu",
+    "softmax_backward_fused",
+)
 
 
 def narrow(array, dtype):
@@ -58,6 +67,12 @@ class Tensor:
     def item(self):
         return self.array.item()
 
+    def transpose(self, first, second):
+        return Tensor(np.swapaxes(self.array, first, second), self.dtype)
+
+    def masked_fill(self, mask, value):
+        return Tensor(np.where(mask.array, value, self.array))
+
     def _apply(self, operation, other, dtype="float32"):
         value = other.array if isinstance(other, Tensor) else other
         return Tensor(operation(self.array, value), dtype)
@@ -74,13 +89,31 @@ class Tensor:
     def __truediv__(self, other):
         return self._apply(np.divide, other)
 
+    def __matmul__(self, other):
+        return self._apply(np.matmul, other)
+
+    def __lt__(self, other):
+        return self._apply(np.less, other, "bool")
+
+    def __invert__(self):
+        return Tensor(~self.array, "bool")
+
+
+def softmax(values, axis=-1):
+    shifted = np.exp(values - values.max(axis=axis, keepdims=True))
+    return shifted / shifted.sum(axis=axis, keepdims=True)
+
+
+def silu(values):
+    return values / (1 + np.exp(-values))
+
 
 def layer_norm(values, weight, bias, eps):
     centered = values - values.mean(axis=-1, keepdims=True)
     return centered / np.sqrt(values.var(axis=-1, keepdims=True) + eps) * weight + bias
 
 
-def install_torch(monkeypatch):
+def install_torch(monkeypatch, cc=(8, 0)):
     rng = np.random.default_rng(0)
 
     def draw(method):
@@ -90,7 +123,13 @@ def install_torch(monkeypatch):
 
         return make
 
+    builds = []
+    extensions = SimpleNamespace(
+        load=lambda **kwargs: builds.append(kwargs["name"]),
+        load_inline=lambda **kwargs: builds.append(kwargs["name"]),
+    )
     functional = SimpleNamespace(
+        silu=lambda x: Tensor(silu(x.array)),
         layer_norm=lambda x, shape, weight, bias, eps: Tensor(
             layer_norm(x.array, weight.array, bias.array, eps)
         ),
@@ -100,14 +139,27 @@ def install_torch(monkeypatch):
         bfloat16="bfloat16",
         randn=draw(lambda shape: rng.standard_normal(shape)),
         rand=draw(lambda shape: rng.random(shape)),
+        arange=lambda *bounds, device=None: Tensor(np.arange(*bounds), "int64"),
+        softmax=lambda x, dim: Tensor(softmax(x.array, dim)),
         isfinite=lambda x: Tensor(np.isfinite(x.array), "bool"),
         nn=SimpleNamespace(functional=functional),
-        cuda=SimpleNamespace(synchronize=lambda: None),
+        ops=SimpleNamespace(lifernel=SimpleNamespace()),
+        cuda=SimpleNamespace(
+            synchronize=lambda: None, get_device_capability=lambda _: cc
+        ),
+        builds=builds,
+        extensions=extensions,
     )
     monkeypatch.setitem(sys.modules, "torch", torch)
-    # The smoke sets this in its own probe process; here it is restored.
-    monkeypatch.setenv("LAYERNORM_TYPE", "unset")
-    monkeypatch.delenv("LAYERNORM_TYPE")
+    monkeypatch.setitem(sys.modules, "torch.utils.cpp_extension", extensions)
+    # The smokes set these in their own probe process; here they are restored.
+    for name in (
+        "LAYERNORM_TYPE",
+        "LIFERNEL_FLASHPAIRFORMER_MEMBER",
+        "OPENDDE_KERNEL_AUTO_BUILD",
+    ):
+        monkeypatch.setenv(name, "unset")
+        monkeypatch.delenv(name)
     return torch
 
 
@@ -155,3 +207,129 @@ def test_pxdesign_smoke_rejects_a_wrong_layernorm(fault, dtype, monkeypatch):
     install_protenix(monkeypatch, fault)
     with pytest.raises(RuntimeError, match="differs from the PyTorch reference"):
         _kernel_policy._pxdesign(torch, dtype)
+
+
+# OpenDDE-Kernel
+
+
+def install_opendde_kernel(
+    monkeypatch,
+    torch,
+    *,
+    core=None,
+    ops=CORE_OPS,
+    member=None,
+    attention=None,
+    build=False,
+    import_errors=None,
+):
+    """Stand-in OpenDDE-Kernel. ``core`` and ``attention`` name a failure under test."""
+    calls = []
+
+    def swiglu(packed):
+        calls.append("core operator")
+        hidden = packed.shape[-1] // 2
+        gate, value = packed.array[..., :hidden], packed.array[..., hidden:]
+        if core == "writes nothing":
+            return Tensor(np.zeros(gate.shape), "bfloat16")
+        return Tensor(narrow(silu(value), "bfloat16") * gate, "bfloat16")
+
+    def load_cuda_library():
+        if core == "unloadable":
+            raise RuntimeError("failed to load OpenDDE-Kernel CUDA core")
+        calls.append("core")
+        for name in ops:
+            setattr(torch.ops.lifernel, name, swiglu)
+        return Path("/environment/opendde_kernel/lib/lifernel_cuda.so")
+
+    def forced():
+        return os.environ["LIFERNEL_FLASHPAIRFORMER_MEMBER"]
+
+    def preload(device):
+        calls.append(f"preload {forced()}")
+        if build:
+            import_module("torch.utils.cpp_extension").load(name="triattn_sm80_ext_32")
+
+    def projected(query, key, value, mask, pair_bias):
+        calls.append("attention")
+        assert query.dtype == key.dtype == value.dtype == "bfloat16"
+        rows, heads, length, width = query.shape
+        assert width == 32 and key.shape == value.shape == query.shape
+        assert mask.shape == (rows, length) and mask.dtype == "bool"
+        assert pair_bias.shape == (1, heads, length, length)
+        logits = query.array @ np.swapaxes(key.array, -1, -2) / width**0.5
+        if attention != "ignores the pair bias":
+            logits = logits + pair_bias.array
+        if attention != "ignores the mask":
+            logits = np.where(mask.array[:, None, None, :], logits, -np.inf)
+        output = softmax(logits) @ value.array
+        if attention == "writes nothing":
+            output = np.zeros_like(output)
+        if attention == "returns nonfinite values":
+            output = np.full_like(output, np.nan)
+        return Tensor(output, "bfloat16")
+
+    flash = SimpleNamespace(
+        preload_flashpairformer_attention=preload,
+        flashpairformer_member_name=lambda device: member or forced(),
+        flashpairformer_attention_projected=projected,
+    )
+    arch = SimpleNamespace(
+        report=lambda device: {
+            "families": {"flashpairformer": {"member": member or forced()}},
+            "import_errors": import_errors or {},
+        }
+    )
+    cuda_library = SimpleNamespace(load_cuda_library=load_cuda_library)
+    ops_package = SimpleNamespace(cuda_library=cuda_library, flashpairformer_attention=flash)
+    for name, module in (
+        ("opendde_kernel", SimpleNamespace(arch=arch, ops=ops_package)),
+        ("opendde_kernel.arch", arch),
+        ("opendde_kernel.ops", ops_package),
+        ("opendde_kernel.ops.cuda_library", cuda_library),
+        ("opendde_kernel.ops.flashpairformer_attention", flash),
+    ):
+        monkeypatch.setitem(sys.modules, name, module)
+    return calls
+
+
+@pytest.mark.parametrize(("cc", "member"), [((8, 0), "sm80"), ((9, 0), "sm90")])
+def test_opendde_kernel_smoke_runs_the_core_and_the_member(cc, member, monkeypatch):
+    torch = install_torch(monkeypatch, cc)
+    load = torch.extensions.load
+    calls = install_opendde_kernel(monkeypatch, torch)
+    _kernel_policy._opendde_kernel(torch)
+    assert calls == ["core", "core operator", f"preload {member}", "attention"]
+    assert os.environ["OPENDDE_KERNEL_AUTO_BUILD"] == "0"
+    assert torch.builds == [] and torch.extensions.load is load
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ({"core": "unloadable"}, "failed to load OpenDDE-Kernel CUDA core"),
+        ({"ops": CORE_OPS[:2]}, "lacks softmax_backward_fused"),
+        ({"core": "writes nothing"}, "differs from the PyTorch reference"),
+        ({"attention": "writes nothing"}, "differs from the PyTorch reference"),
+        ({"attention": "ignores the mask"}, "differs from the PyTorch reference"),
+        ({"attention": "ignores the pair bias"}, "differs from the PyTorch reference"),
+        ({"attention": "returns nonfinite values"}, "nonfinite output"),
+        ({"member": "triton"}, "did not resolve FlashPairformer member sm80"),
+        ({"import_errors": {"trimul": "OSError"}}, "families failed to import"),
+    ],
+)
+def test_opendde_kernel_smoke_fails_when_the_route_cannot_work(failure, message, monkeypatch):
+    torch = install_torch(monkeypatch)
+    install_opendde_kernel(monkeypatch, torch, **failure)
+    with pytest.raises(RuntimeError, match=message):
+        _kernel_policy._opendde_kernel(torch)
+
+
+def test_opendde_kernel_smoke_refuses_a_build_at_run_time(monkeypatch):
+    torch = install_torch(monkeypatch)
+    load = torch.extensions.load
+    calls = install_opendde_kernel(monkeypatch, torch, build=True)
+    with pytest.raises(RuntimeError, match="compile a CUDA extension at run time"):
+        _kernel_policy._opendde_kernel(torch)
+    assert torch.builds == [] and "attention" not in calls
+    assert torch.extensions.load is load
