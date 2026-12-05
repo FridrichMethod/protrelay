@@ -4,6 +4,7 @@ import pytest
 
 from protrelay.analysis.diversity import (
     _tmalign_output,
+    _write_chain,
     cluster_foldseek,
     single_linkage,
     tmalign,
@@ -97,3 +98,24 @@ def test_foldseek_validates_member_coverage(tmp_path):
             minimum_tm=0.5,
             minimum_coverage=0.8,
         )
+
+
+def test_a_missing_b_factor_stays_blank_in_the_exported_chain(tmp_path):
+    tags = (
+        "group_PDB id type_symbol label_atom_id label_alt_id label_comp_id label_asym_id "
+        "label_entity_id label_seq_id pdbx_PDB_ins_code Cartn_x Cartn_y Cartn_z occupancy "
+        "B_iso_or_equiv auth_seq_id auth_asym_id pdbx_PDB_model_num"
+    ).split()
+    atoms = [
+        f"ATOM {i} C CA . ALA A 1 {i} ? {i}.0 0 0 1.00 {b} {i} A 1"
+        for i, b in enumerate((".", "12.50"), 1)
+    ]
+    source = tmp_path / "design.cif"
+    source.write_text(
+        "\n".join(["data_x", "loop_", *(f"_atom_site.{t}" for t in tags), *atoms]) + "\n"
+    )
+
+    _write_chain(source, "A", tmp_path / "chain.pdb", ca_only=True)
+
+    records = [x for x in (tmp_path / "chain.pdb").read_text().split("\n") if x.startswith("ATOM")]
+    assert [line[60:66] for line in records] == [" " * 6, " 12.50"]

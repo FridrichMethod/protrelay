@@ -15,6 +15,7 @@ from pathlib import Path
 import gemmi
 
 from protrelay.analysis.structure import (
+    pdb_text,
     protein_residues,
     read_structure,
     residue_atoms,
@@ -47,7 +48,7 @@ def _write_chain(path, chain_id, destination, *, ca_only):
     output, model = gemmi.Structure(), gemmi.Model(1)
     model.add_chain(chain)
     output.add_model(model)
-    output.write_pdb(str(destination))
+    Path(destination).write_text(pdb_text(output), encoding="ascii", newline="")
     return mapping
 
 
