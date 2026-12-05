@@ -32,8 +32,8 @@ def main():
         import torch
 
         policy = runpy.run_path(str(HERE.parents[2] / "runtime/native/_kernel_policy.py"))
-        provided = json.loads(Path(selection).read_text())
-        if provided["device"] != policy["allocated_device"](torch):
+        record = json.loads(Path(selection).read_text())
+        if record["device"] != policy["allocated_device"](torch):
             raise ValueError("RFD4 kernel_selection belongs to a different allocated device")
     elif (
         config.get("use_kernels") == "auto" or config["dtype"] == "fp32"
@@ -42,7 +42,11 @@ def main():
         policy = runpy.run_path(
             str(HERE.parents[2] / "runtime/native/_kernel_policy.py")
         )
-        policy["decision"]("rfd4", config["dtype"], Path(selection))
+        record = policy["decision"]("rfd4", config["dtype"], Path(selection))
+    if selection:
+        # The native entry runs the selected precision, so another request would be
+        # refused only at collection, after the whole forward.
+        policy["require_selected_dtype"](record, config["dtype"])
     inputs = directory / "inputs"
     inputs.mkdir()
     driver = runpy.run_path(str(HERE / "_rfd4_driver.py"))
