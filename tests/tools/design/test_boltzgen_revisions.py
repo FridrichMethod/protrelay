@@ -274,6 +274,7 @@ def test_distinct_quoted_merge_key_and_yaml_merge_have_separate_meanings(tmp_pat
 
 
 def test_cold_and_resident_apply_the_same_precision_and_keep_sampling_overrides(tmp_path, monkeypatch):
+    from protrelay.runtime.native._kernel_policy import require_selected_dtype
     from protrelay.tools.design.boltzgen import _boltzgen_driver as driver
 
     spec = {
@@ -292,7 +293,12 @@ def test_cold_and_resident_apply_the_same_precision_and_keep_sampling_overrides(
         path.write_text(json.dumps(record))
         return record
 
-    monkeypatch.setattr(driver.runpy, "run_path", lambda path: {"decision": decide, "verify_device": lambda decision: None})
+    policy = {
+        "decision": decide,
+        "verify_device": lambda decision: None,
+        "require_selected_dtype": require_selected_dtype,
+    }
+    monkeypatch.setattr(driver.runpy, "run_path", lambda path: policy)
     for given in (None, receipt):
         args = list(inv.argv[1:])
         dtype = args[args.index("--auto-kernel-dtype") + 1]

@@ -24,6 +24,8 @@ def _select_kernels(argv, selection, requested_dtype, directory):
         if decision["requested_dtype"] != requested_dtype:
             raise ValueError("BoltzGen kernel decision differs from the requested dtype")
     policy["verify_device"](decision)
+    # Refused before the model is built: the device would otherwise run another precision.
+    policy["require_selected_dtype"](decision, requested_dtype)
     fused = decision["selected_kernel_backend"] == "fused"
     argv[argv.index("--use_kernels") + 1] = str(fused).lower()
     if decision["selected_dtype"] == "fp32":

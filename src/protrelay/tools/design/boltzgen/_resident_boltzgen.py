@@ -33,6 +33,8 @@ class Adapter:
             if request["use_kernels"] == "auto"
             else None
         )
+        if self.selection is not None:
+            _kernel_policy.require_selected_dtype(self.selection, request["settings"]["dtype"])
         self.checkpoint = Path(request["runtime"]["checkpoint"]).resolve(strict=True)
         self.model_class = Boltz
         self.load_checkpoint = Boltz.load_from_checkpoint

@@ -89,8 +89,8 @@ DECLARATION = Declaration(
             "dtype",
             "bf16",
             "unverifiable",
-            "The selection resolves fp32 on some devices and the precision that ran is not "
-            "returned; bf16 is the native default, which the adapter neither sets nor reads",
+            "A device whose selection is fp32 refuses the request; the precision that ran is "
+            "not returned; bf16 is the native default, which the adapter neither sets nor reads",
             given=(("use_kernels", "auto"),),
         ),
         Capability(
