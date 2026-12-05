@@ -1,5 +1,7 @@
 #!/bin/bash
-# Gate of a CUDA 12 PyTorch tool image, run in the image build as its --prebuild script.
+# Gate of a PyTorch tool image built from a cuda12 resolution, BoltzGen's or ESMFold2's, run in
+# the image build as its --prebuild script. A cuda12.8 image does not pass it: PyTorch built for
+# CUDA 12.8 carries no sm_70.
 #
 # It fails the build unless PyTorch and the CUDA libraries it calls for matrix products,
 # convolutions, attention and decompositions carry device code (cubins, not PTX) for every GPU
