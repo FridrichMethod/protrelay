@@ -1,4 +1,4 @@
-"""The optional-route smokes of the shared kernel policy.
+"""The optional-route smokes of the shared kernel policy, and its probe failure messages.
 
 Fixture evidence only: the smokes run against a NumPy stand-in for ``torch`` and
 stand-in vendor modules whose kernels compute the true result or one of the failures
@@ -333,3 +333,60 @@ def test_opendde_kernel_smoke_refuses_a_build_at_run_time(monkeypatch):
         _kernel_policy._opendde_kernel(torch)
     assert torch.builds == [] and "attention" not in calls
     assert torch.extensions.load is load
+
+
+# A probe that fails after this process claimed the GPU
+
+DEVICE = {"cc": [9, 0], "uuid": "GPU-u", "name": "stand-in"}
+
+
+def initialized_torch(monkeypatch, initialized):
+    """``None`` stands for a process that never imported torch."""
+    if initialized is None:
+        monkeypatch.delitem(sys.modules, "torch", raising=False)
+        return
+    cuda = SimpleNamespace(is_initialized=lambda: initialized)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+
+
+@pytest.mark.parametrize("initialized", [None, False, True])
+def test_a_failed_reference_smoke_names_a_context_this_process_holds(
+    initialized, tmp_path, monkeypatch
+):
+    initialized_torch(monkeypatch, initialized)
+    monkeypatch.setattr(_kernel_policy, "_isolated_device", lambda: DEVICE)
+    monkeypatch.setattr(_kernel_policy, "_isolated_probe", lambda *a, **k: "device busy")
+    receipt = tmp_path / "kernel-selection.json"
+    with pytest.raises(RuntimeError, match="CUDA reference smoke failed") as caught:
+        _kernel_policy.decision("boltz", "bf16", receipt)
+    message = str(caught.value)
+    assert str(receipt) in message and receipt.is_file()
+    assert ("already initialized CUDA" in message) is bool(initialized)
+    assert ("prepare_kernels" in message) is bool(initialized)
+
+
+@pytest.mark.parametrize("initialized", [None, False, True])
+def test_a_failed_device_inspection_names_a_context_this_process_holds(
+    initialized, monkeypatch
+):
+    initialized_torch(monkeypatch, initialized)
+    failed = SimpleNamespace(returncode=1, stdout="", stderr="CUDA unknown error\n")
+    monkeypatch.setattr(_kernel_policy.subprocess, "run", lambda *a, **k: failed)
+    with pytest.raises(RuntimeError, match="CUDA unknown error") as caught:
+        _kernel_policy._isolated_device()
+    assert ("already initialized CUDA" in str(caught.value)) is bool(initialized)
+
+
+def test_a_failed_optional_smoke_still_falls_back_in_a_process_that_holds_cuda(
+    tmp_path, monkeypatch
+):
+    initialized_torch(monkeypatch, True)
+    monkeypatch.setattr(_kernel_policy, "_isolated_device", lambda: DEVICE)
+    monkeypatch.setattr(
+        _kernel_policy,
+        "_isolated_probe",
+        lambda backend, *a, **k: None if backend == "reference" else "device busy",
+    )
+    result = _kernel_policy.decision("boltz", "bf16", tmp_path / "kernel-selection.json")
+    assert result["selected_route"] == "reference"
+    assert result["probe_errors"] == {"cuequivariance": "device busy"}

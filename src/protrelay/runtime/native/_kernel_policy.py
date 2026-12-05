@@ -399,6 +399,19 @@ def probe(
 PROBE_TIMEOUT_SECONDS = {"opendde_kernel": 1800}
 
 
+def _claimed_device_note() -> str:
+    """Name the likely cause of a probe failure when this process already holds the GPU."""
+    # Only a framework that is already imported is asked, so nothing here claims a device.
+    cuda = getattr(sys.modules.get("torch"), "cuda", None)
+    if not getattr(cuda, "is_initialized", lambda: False)():
+        return ""
+    return (
+        " (this process had already initialized CUDA, so on an exclusive-process GPU no"
+        " probe can open the device; a resident wrapper must export prepare_kernels so"
+        " that the probes run before the model claims it)"
+    )
+
+
 def _isolated_device() -> dict[str, Any]:
     """Let the inspecting interpreter release its CUDA context before any probe."""
     result = subprocess.run(
@@ -406,7 +419,8 @@ def _isolated_device() -> dict[str, Any]:
         capture_output=True, text=True, timeout=60,
     )
     if result.returncode:
-        raise RuntimeError(result.stderr.strip() or "CUDA device inspection failed")
+        error = result.stderr.strip() or "CUDA device inspection failed"
+        raise RuntimeError(error + _claimed_device_note())
     return json.loads(result.stdout)
 
 
@@ -497,7 +511,9 @@ def decision(
         json.dump(result, handle, indent=2, sort_keys=True)
         handle.write("\n")
     if selected is None:
-        raise RuntimeError("CUDA reference smoke failed. See " + str(receipt))
+        raise RuntimeError(
+            f"CUDA reference smoke failed. See {receipt}{_claimed_device_note()}"
+        )
     return result
 
 
