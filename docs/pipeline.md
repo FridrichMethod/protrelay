@@ -88,7 +88,8 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   chain, number and insertion code raise `StructureConversionError`.
 - An mmCIF atom without a B factor (`.`, `?` or the `nan` of some native writers)
   gets blank tempFactor columns, not gemmi's default of 20.0; any other token that is
-  not a finite number raises `StructureConversionError`.
+  not a finite number raises `StructureConversionError`. An mmCIF without a B factor
+  column gets gemmi's default of 20.00.
 - A chain ID that is not one letter or digit is replaced through a reversible
   `chain_map` (source to PDB). Usable IDs keep their value and the others take the
   first unused letter or digit in file order; with more than 62 chains no map

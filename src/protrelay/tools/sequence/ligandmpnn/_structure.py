@@ -35,7 +35,7 @@ from protrelay.contracts import file_digest
 from protrelay.pipeline.objects import DEFAULT_MAX_DECOMPRESSED_BYTES
 
 CONVERTER = "protrelay.ligandmpnn.structure-to-pdb"
-CONVERTER_VERSION = 1
+CONVERTER_VERSION = 2
 COORDINATE_DECIMALS = 3
 #: Largest coordinate difference a round trip may show (half a unit of the last PDB decimal).
 COORDINATE_TOLERANCE = 0.5 * 10**-COORDINATE_DECIMALS + 1e-9
@@ -455,12 +455,12 @@ def _mark_missing_b_factors(block: gemmi.cif.Block) -> None:
     """Spell every missing B factor "nan", which gemmi reads as NaN.
 
     gemmi reads "." and "?" as 20.0, and a token that is not a finite number as NaN. Only
-    ".", "?" and the "nan" that some native writers emit are missing; anything else that is
+    ".", "?" and the "nan" or "NaN" that some writers emit are missing; anything else that is
     not a finite number is refused.
     """
     for row in block.find(["_atom_site.B_iso_or_equiv"]):
         token = row[0]
-        if gemmi.cif.is_null(token) or token == "nan":
+        if gemmi.cif.is_null(token) or token.lower() == "nan":
             row[0] = "nan"
         elif not math.isfinite(gemmi.cif.as_number(token)):
             raise StructureConversionError(f"mmCIF B factor {token} is not a finite number")

@@ -5,7 +5,10 @@
 `protrelay.analysis.structure.read_structure` reads one model and requires unique
 author chain IDs. A B factor that an mmCIF does not give, such as that of an atom
 a design model added, is NaN instead of gemmi's default of 20.0. Write such a
-structure with `mmcif_document` (".") or `pdb_text` (blank). Select chains by their IDs. A residue ID consists of its author
+structure with `mmcif_document` (".") or `pdb_text` (blank). Reading such a PDB with
+gemmi gives 0.0, and an mmCIF without any B factor column still reads as 20.0. An mmCIF
+with a missing B factor needs unique integer `_atom_site.id` values. Select chains by
+their IDs. A residue ID consists of its author
 number and insertion code, for example `"54A"`. `coordinates` extracts one named
 atom per amino acid; `select_coordinates(chain, residue_ids, atom_names)` extracts
 a residue-major ordered selection. `backbone_coordinates` uses N, CA, C, O.

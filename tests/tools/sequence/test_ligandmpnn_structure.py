@@ -384,7 +384,7 @@ def test_input_and_output_digests_and_record_round_trip(tmp_path):
     source = (FIXTURES / "ligand_mg.cif").read_bytes()
     assert result.input_sha256 == hashlib.sha256(source).hexdigest()
     assert result.output_sha256 == hashlib.sha256(Path(result.output_path).read_bytes()).hexdigest()
-    assert result.input_format == "mmcif" and result.provenance["converter_version"] == 1
+    assert result.input_format == "mmcif" and result.provenance["converter_version"] == 2
     restored = StructureConversion.from_dict(json.loads(json.dumps(result.to_dict())))
     assert restored == result
     assert restored.to_source_selector("A101") == "A101"
@@ -856,7 +856,7 @@ def test_a_multicharacter_author_chain_is_rendered_as_chain_colon_number(tmp_pat
     assert result.to_source_selector("D3") == "::3"
 
 
-@pytest.mark.parametrize("missing", [".", "?", "nan"])
+@pytest.mark.parametrize("missing", [".", "?", "nan", "NaN"])
 def test_a_missing_b_factor_is_left_blank_and_not_filled(tmp_path, missing):
     # gemmi reads "." and "?" as 20.0; the PDB must not state a value that the source lacks.
     rows = mini_cif([("A", 1, "GLY"), ("A", 2, "ALA")]).split("\n")
