@@ -6,7 +6,15 @@ Check out the upstream source at the source.sha of the registered lock.json revi
 
 ## Fused LayerNorm extension
 
-A frozen fused LayerNorm extension is described by a `{path, size, sha256}` record. Bind the record in the runtime binding of the installation that holds it:
+The Protenix fork compiles its fused LayerNorm extension into its own package on first import, which a read-only image cannot do. Build a PXDesign tool image with the prebuild script that this adapter packages:
+
+```sh
+protrelay container build-script pxdesign ... --prebuild /path/to/protrelay/src/protrelay/tools/design/pxdesign/prebuild.sh
+```
+
+An installed distribution holds the same file at `importlib.resources.files("protrelay.tools.design.pxdesign") / "prebuild.sh"`. The script runs inside the writable sandbox with the base image's `nvcc` and with `cuobjdump` from `PATH` or from the environment's Triton, needs no GPU and refuses an existing `/opt/protrelay/pxdesign/extensions`. It compiles with the fork's own compile helper in a temporary directory, requires device code for `sm_70`, `sm_80`, `sm_86` and `sm_90` and no PTX, installs `/opt/protrelay/pxdesign/extensions/layernorm/fastfold_layer_norm_cuda.so`, which no import path reaches, writes its `{path, size, sha256}` record to `/opt/protrelay/pxdesign/extensions/pxdesign-layernorm-binding.json` and prints the digest to the build log. Devices of other compute capability majors have no code in this extension.
+
+Bind the record in the runtime binding of the installation that holds it:
 
 ```json
 {"native": {"pxdesign_layernorm_binding": "/opt/protrelay/pxdesign/extensions/pxdesign-layernorm-binding.json"}}
