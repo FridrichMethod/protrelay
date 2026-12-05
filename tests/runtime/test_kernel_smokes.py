@@ -481,3 +481,78 @@ def test_a_failed_optional_smoke_still_falls_back_in_a_process_that_holds_cuda(
     result = _kernel_policy.decision("boltz", "bf16", tmp_path / "kernel-selection.json")
     assert result["selected_route"] == "reference"
     assert result["probe_errors"] == {"cuequivariance": "device busy"}
+
+
+# A smoke that exits 0 although a CUDA kernel launch failed
+
+# An asynchronous launch error can leave cudaDeviceSynchronize successful, so only the text
+# that a library printed names it.
+LAUNCH_ERRORS = [
+    "UserWarning: CUDA error: the provided PTX was compiled with an unsupported toolchain.",
+    "ptxas fatal   : Unsupported PTX version 9.0",
+    "launch failed with cudaErrorUnsupportedPtxVersion",
+    "CUDA warning: no kernel image is available for execution on the device",
+    "E0000 CUDA_ERROR_NO_BINARY_FOR_GPU",
+    "[sm80] cudaLaunchKernel: invalid device function",
+    "cudaErrorInvalidDeviceFunction",
+    "CUDA error: a PTX JIT compilation failed",
+    "CUDA error: PTX JIT compiler library not found",
+    "CUDA error: PTX JIT compilation was disabled",
+    "CUDA_ERROR_JIT_COMPILER_NOT_FOUND",
+]
+ORDINARY_OUTPUT = [
+    "FutureWarning: `torch.cuda.amp.autocast(args...)` is deprecated.",
+    "UserWarning: GPU with CUDA capability sm_70 is not compatible with this installation",
+    "UserWarning: TORCH_JIT is set; JIT compilation of this module was skipped",
+    "ptxas info    : 'kernel' : 0 registers, PTX version 8.4",
+    "UserWarning: invalid device ordinal in CUDA_VISIBLE_DEVICES, using the visible one",
+    "Warning: no kernel cache is available; compiling Triton kernels",
+    "Error while loading libcue_ops.so: libcuda.so.1: cannot open shared object file",
+    '{"flashpairformer": "sm80"}',
+]
+
+
+def install_smoke_process(monkeypatch, tmp_path, printed, *, code=0):
+    """Replace the probe subprocess: it prints ``printed`` to stderr for an optional route."""
+    script = tmp_path / "smoke.py"
+    script.write_text(
+        "import sys\n"
+        'if sys.argv[2] != "reference":\n'
+        f"    print({printed!r}, file=sys.stderr)\n"
+        f"    sys.exit({code})\n"
+    )
+    monkeypatch.setattr(_kernel_policy, "HERE", script)
+
+
+@pytest.mark.parametrize("line", LAUNCH_ERRORS)
+def test_a_smoke_that_names_a_launch_error_fails_although_it_exits_zero(
+    line, tmp_path, monkeypatch
+):
+    install_smoke_process(monkeypatch, tmp_path, f"loading kernels\n{line}\ndone")
+    error = _kernel_policy._isolated_probe("boltz", "bf16", "GPU-u", None, "cuequivariance")
+    assert error is not None
+    assert "exited 0" in error and line in error
+    assert "loading kernels" not in error
+
+
+@pytest.mark.parametrize("line", ORDINARY_OUTPUT)
+def test_a_smoke_with_ordinary_warnings_passes(line, tmp_path, monkeypatch):
+    install_smoke_process(monkeypatch, tmp_path, line)
+    assert _kernel_policy._isolated_probe("boltz", "bf16", "GPU-u", None, "cuequivariance") is None
+
+
+def test_a_failed_smoke_still_records_its_whole_output(tmp_path, monkeypatch):
+    install_smoke_process(monkeypatch, tmp_path, "loading kernels\nRuntimeError: boom", code=1)
+    error = _kernel_policy._isolated_probe("boltz", "bf16", "GPU-u", None, "cuequivariance")
+    assert error == "loading kernels\nRuntimeError: boom\n"
+
+
+def test_auto_leaves_a_route_whose_smoke_names_a_launch_error(tmp_path, monkeypatch):
+    initialized_torch(monkeypatch, False)
+    monkeypatch.setattr(_kernel_policy, "_isolated_device", lambda: DEVICE)
+    line = "CUDA error: the provided PTX was compiled with an unsupported toolchain."
+    install_smoke_process(monkeypatch, tmp_path, line)
+    result = _kernel_policy.decision("boltz", "bf16", tmp_path / "kernel-selection.json")
+    assert result["selected_route"] == "reference"
+    assert result["route_attempts"][0]["smoke"] == "failed"
+    assert line in result["probe_errors"]["cuequivariance"]

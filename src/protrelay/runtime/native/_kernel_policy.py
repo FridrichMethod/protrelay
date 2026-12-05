@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import runpy
 import shlex
 import subprocess
@@ -416,6 +417,23 @@ def probe(
 # The OpenDDE-Kernel smoke compiles Triton kernels and times members, slowly on a cold cache.
 PROBE_TIMEOUT_SECONDS = {"opendde_kernel": 1800}
 
+# How a library names a CUDA kernel launch that cannot run: PTX that the driver does not
+# support or cannot compile, no device code for the GPU, or no device function. A launch is
+# asynchronous and some drivers report success from the following synchronize, so a smoke
+# can exit 0 after one of these.
+LAUNCH_ERRORS = re.compile(
+    r"unsupported PTX version"
+    r"|PTX was compiled with an unsupported toolchain"
+    r"|no kernel image is available"
+    r"|invalid device function"
+    r"|PTX JIT (?:compilation failed|compilation was disabled|compiler library not found)"
+    r"|cudaError(?:UnsupportedPtxVersion|NoKernelImageForDevice|InvalidDeviceFunction"
+    r"|InvalidPtx|JitCompilerNotFound|JitCompilationDisabled)"
+    r"|CUDA_ERROR_(?:UNSUPPORTED_PTX_VERSION|NO_BINARY_FOR_GPU|INVALID_PTX"
+    r"|JIT_COMPILER_NOT_FOUND|JIT_COMPILATION_DISABLED)",
+    re.IGNORECASE,
+)
+
 
 def _claimed_device_note() -> str:
     """Name the likely cause of a probe failure when this process already holds the GPU."""
@@ -445,6 +463,7 @@ def _isolated_device() -> dict[str, Any]:
 def _isolated_probe(
     backend: str, dtype: str, uuid: str, binding: Path | None = None, route: str | None = None
 ) -> str | None:
+    """Run one smoke in its own process; return None when it passed, otherwise its error."""
     command = [sys.executable, "-P", "-B", str(HERE), "probe", backend, dtype, "--device-uuid", uuid]
     if binding is not None:
         command.extend(["--pxdesign-layernorm", str(binding)])
@@ -461,9 +480,12 @@ def _isolated_probe(
         )
     except subprocess.TimeoutExpired as error:
         return str(error)
-    return (
-        None if result.returncode == 0 else result.stdout or f"Exit {result.returncode}"
-    )
+    if result.returncode != 0:
+        return result.stdout or f"Exit {result.returncode}"
+    named = [line for line in result.stdout.splitlines() if LAUNCH_ERRORS.search(line)]
+    if named:
+        return "\n".join(["The smoke exited 0, but its output names a CUDA launch error:", *named])
+    return None
 
 
 def decision(
