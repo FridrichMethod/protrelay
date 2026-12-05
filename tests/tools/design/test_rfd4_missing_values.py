@@ -258,6 +258,31 @@ def test_reference_coordinates_are_missing_without_an_indexed_condition(tmp_path
     assert record["values"][REFERENCE] == 3
 
 
+CENTROID = "_condition_ChainCentroid_1_atom"
+
+
+def test_a_chain_without_a_centroid_leaves_no_row(tmp_path):
+    # Chains A (atoms 0, 1) and B (2, 3) have one; chain C (the ion) has none.
+    rows = ["0 1.0 2.0 3.0", "1 1.0 2.0 3.0", "2 4.0 2.0 3.0", "3 4.0 2.0 3.0", "4 nan nan nan"]
+    path = structure(tmp_path / "x_generated.cif", extra=vectors(CENTROID, rows))
+
+    record = encode_missing_values(path)
+
+    assert record["values"][CENTROID] == 1
+    assert indices(path, CENTROID) == [0, 1, 2, 3]
+
+
+def test_a_centroid_of_part_of_a_chain_is_an_error(tmp_path):
+    rows = ["0 1.0 2.0 3.0", "1 nan nan nan", "2 4.0 2.0 3.0", "3 4.0 2.0 3.0", "4 nan nan nan"]
+    path = structure(tmp_path / "x_generated.cif", extra=vectors(CENTROID, rows))
+    before = path.read_bytes()
+
+    with pytest.raises(ValueError, match="part of chain A"):
+        encode_missing_values(path)
+
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize(
     "category, group, row",
     [

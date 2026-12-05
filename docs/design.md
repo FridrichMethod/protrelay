@@ -37,8 +37,8 @@ is not a CIF number. Before the chemistry inspection and the digest, the observe
 encodes them:
 
 - The B factor of an atom that is not coordinate-conditioned becomes `.`. The
-  model computes no B factor: an atom keeps the one of its input atom, and an
-  atom that the model adds, to a designed or a source residue, has none. A
+  model computes no B factor: an indexed atom keeps the one of its input atom,
+  and an atom that the model adds, to a designed or a source residue, has none. A
   coordinate-conditioned atom without a B factor fails the run.
 - The ideal coordinates of a component without them (a single ion) become `?`.
 - Missing sequence probabilities and missing rows of the sparse condition and
@@ -46,7 +46,7 @@ encodes them:
   as unspecified. Coordinate group membership says where a row may be missing:
   an absolute coordinate target outside group 0, internal coordinates outside the
   positive groups, a reference coordinate outside any condition or on an unindexed
-  guide atom.
+  guide atom. A chain centroid is missing for a whole chain or for none of it.
 
 Coordinates, occupancies and every other token keep their spelling; any other
 non-finite value fails the run. The writer's own file stays next to the structure

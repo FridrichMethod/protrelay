@@ -11,7 +11,9 @@ undefined where the vendor defines it so:
   ``InternalCoordinate`` or ``ChainCentroid`` condition category. An absolute coordinate
   target exists in coordinate group 0 only, internal coordinates in the positive groups only;
 - the reference coordinates (``coords-with-insertion``) of an atom that is not
-  coordinate-conditioned, or that belongs to an unindexed guide;
+  coordinate-conditioned, or that belongs to an unindexed guide, whose conditioned atoms
+  have none when the model maps only part of it;
+- the centroid of a chain that is not conditioned on one, for every atom of that chain;
 - the ideal coordinates of a chemical component that has none, such as a single ion.
 
 B factors become ``.`` and ideal coordinates ``?``. Missing rows are left out of the sparse
@@ -41,8 +43,10 @@ SITE = "_atom_site."
 B_FACTOR = SITE + "B_iso_or_equiv"
 GROUP = SITE + "condition_CoordinateGroup_1_atom"
 UNINDEXED = SITE + "is_unindexed_insertion"
+CHAIN = SITE + "label_asym_id"
 PROBABILITY = SITE + "condition_sequence-probability-"
 COORDINATE = "_condition_coordinate_1_atom."
+CENTROID = "_condition_ChainCentroid_1_atom."
 COMPONENT = "_chem_comp_atom."
 UNKNOWN_GROUP, ABSOLUTE_GROUP = "-1", "0"
 # When a row of a sparse category may specify nothing, from the coordinate group of its atom
@@ -51,7 +55,7 @@ MISSING_ROW = {
     COORDINATE: lambda group, unindexed: group != ABSOLUTE_GROUP,
     "_condition_InternalCoordinate_1_atom.": lambda group, unindexed: group
     in (UNKNOWN_GROUP, ABSOLUTE_GROUP),
-    "_condition_ChainCentroid_1_atom.": lambda group, unindexed: True,
+    CENTROID: lambda group, unindexed: True,
     "_annotation_coords-with-insertion_1_atom.": lambda group, unindexed: group
     == UNKNOWN_GROUP
     or unindexed,
@@ -84,8 +88,8 @@ def _write(block, category, tags, rows) -> None:
     loop.set_all_values([list(column) for column in zip(*rows, strict=True)])
 
 
-def _atoms(block) -> list[tuple[str, bool]]:
-    """The coordinate group and the unindexed flag of every atom."""
+def _atoms(block) -> list[tuple[str, bool, str]]:
+    """The coordinate group, the unindexed flag and the chain of every atom."""
     found = _read(block, SITE)
     if found is None:
         return []
@@ -95,13 +99,13 @@ def _atoms(block) -> list[tuple[str, bool]]:
     def values(tag):
         return [gemmi.cif.as_string(row[column[tag]]) if tag in column else "" for row in rows]
 
-    return [(group, flag == "True") for group, flag in zip(values(GROUP), values(UNINDEXED))]
+    return list(zip(values(GROUP), [f == "True" for f in values(UNINDEXED)], values(CHAIN)))
 
 
 def _conditioned(block, atoms) -> set[int]:
     """The atoms whose coordinates the input conditions."""
-    grouped = {i for i, (group, _) in enumerate(atoms) if group not in ("", UNKNOWN_GROUP)}
-    if any(group for group, _ in atoms) or (found := _read(block, COORDINATE)) is None:
+    grouped = {i for i, (group, *_) in enumerate(atoms) if group not in ("", UNKNOWN_GROUP)}
+    if any(group for group, *_ in atoms) or (found := _read(block, COORDINATE)) is None:
         return grouped
     tags, rows = found
     index = tags.index(COORDINATE + "idx0")
@@ -144,6 +148,13 @@ def _atom_sites(block, atoms, counts: Counter) -> None:
             _write(block, category, [category + "idx0", category + "val0"], values)
 
 
+def _whole_chains(category: str, atoms, kept: list[int], missing: list[int]) -> None:
+    """A chain either has the value of every one of its atoms or of none."""
+    partial = {atoms[row][2] for row in missing} & {atoms[row][2] for row in kept}
+    if partial:
+        raise ValueError(f"RFD4 {category} gives a value for part of chain {min(partial)}")
+
+
 def _sparse_categories(block, atoms, counts: Counter) -> None:
     """Drop the rows of sparse categories that specify nothing, where that is expected."""
     for category in list(block.get_mmcif_category_names()):
@@ -153,16 +164,21 @@ def _sparse_categories(block, atoms, counts: Counter) -> None:
         tags, rows = _read(block, category)
         names = [tag[len(category) :] for tag in tags]
         values = [i for i, name in enumerate(names) if name.startswith("val")]
-        kept = []
+        index = names.index("idx0")
+        kept, absent = [], []
         for row in rows:
+            atom = int(row[index])
             missing = [row[i] == "nan" for i in values]
             if not any(missing):
                 kept.append(row)
                 continue
             if not all(missing):
                 raise ValueError(f"RFD4 {category} specifies a row partly: {row}")
-            if not may_be_missing(*atoms[int(row[names.index("idx0")])]):
+            if not may_be_missing(*atoms[atom][:2]):
                 raise ValueError(f"RFD4 {category} lacks the value of a conditioned atom: {row}")
+            absent.append(atom)
+        if category == CENTROID:
+            _whole_chains(category, atoms, [int(row[index]) for row in kept], absent)
         if len(kept) == len(rows):
             continue
         counts[category[:-1]] += len(rows) - len(kept)
