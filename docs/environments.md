@@ -168,6 +168,13 @@ A tool image obeys these rules:
 A label without a tool image of its own, such as ColabFold, names the base image as its
 `image` in `containers`.
 
+Bundles are read-only, and the Protenix runner serves templated requests from a read-only
+data tree when the templates are embedded mmCIF JSON. Search alignments (`.a3m`, `.hhr`)
+need the mmCIF library at `runtime_root/mmcif`, and the runner refuses them where it
+neither exists nor can be created. It also fails a templated request in which a templated
+chain got no template geometry
+([Protenix installation](../src/protrelay/tools/fold/protenix/INSTALL.md)).
+
 ### Image receipts
 
 A tool image built with `protrelay container build-script` holds
@@ -280,12 +287,21 @@ Every adapter that declares `use_kernels` defaults to `auto`. Under `auto`,
 `_kernel_policy.ROUTES` lists a tool's optional routes, fastest first. The decision takes the
 first route that the allocated device's compute capability and the requested dtype admit and
 whose smoke passes in an isolated subprocess on that device. When none passes, the reference
-path serves. Automatic selection completes before the resident process initializes its GPU
-framework or seeds a model. Device inspection and operator probes use the allocated CUDA
-UUID, so one process at a time can own the context on an exclusive-process GPU. The model
-checks its device against the selected device before using the receipt. `True` takes the first admitted route without a smoke, and `False` keeps the
-reference path. `kernel-selection.json` records `selected_route`, `route_attempts` (each
-route's eligibility, the reason when it is not eligible, and its smoke result and error) and
+path serves. A smoke fails when its process exits nonzero or exceeds its time limit, and also
+when it exits 0 but its output names a CUDA launch error: PTX that the driver does not support
+or cannot compile, no kernel image for the device or an invalid device function. A launch is
+asynchronous, and some drivers report success from the following synchronize. The recorded
+error then holds the matching lines.
+
+Automatic selection completes before the resident process initializes its GPU framework or
+seeds a model; a resident adapter exports `prepare_kernels` for that. Device inspection and
+operator probes use the allocated CUDA UUID, so one process at a time can own the context on
+an exclusive-process GPU. When device inspection or the reference smoke fails in a process
+that has already initialized CUDA, the error says that no probe can open such a GPU. The
+model checks its device against the selected device before using the receipt. `True` takes
+the first admitted route without a smoke, and `False` keeps the reference path.
+`kernel-selection.json` records `selected_route`, `route_attempts` (each route's eligibility,
+the reason when it is not eligible, and its smoke result and error) and
 `selected_kernel_backend` (`fused` for any optional route, otherwise `reference`).
 
 | Tool | cc 7.x | 8.0 | 8.6, 8.9 | 9.0 | 10.0 | 12.0 |
@@ -298,15 +314,46 @@ route's eligibility, the reason when it is not eligible, and its smoke result an
 | BindCraft2 (own driver) | chunked attention, JAX triangles | cuDNN attention, cuEquivariance triangles | same as 8.0 | same as 8.0 | same as 8.0 | same as 8.0 |
 | LigandMPNN, RFD4 | reference | reference | reference | reference | reference | reference |
 
-Each cell is the route `auto` prefers; a failed smoke moves to the next route in the row's
-list (OpenDDE-Kernel to cuEquivariance, any route to reference). On compute capability 7 the
-selected dtype is `fp32`, and a request for another dtype is refused with a message that names
-the dtype the device needs. PXDesign's fast LayerNorm is eligible only when a frozen extension
-is bound (`pxdesign-layernorm-binding.json`); without one the receipt records that reason and
-the reference LayerNorm serves. BindCraft2 probes cuDNN attention and cuEquivariance triangle
-updates on compute capability 8 and above and keeps each one only when its probe passes. A
-device is served only when the environment's builds carry its architecture: CUDA 13 builds of
-PyTorch and JAX carry no `sm_70` code, so a V100 needs a CUDA 12 environment.
+Each cell is the route `auto` prefers in an environment that holds it; a failed smoke moves to
+the next route in the row's list (OpenDDE-Kernel to cuEquivariance, any route to reference).
+OpenDDE-Kernel needs the kernel and its CUDA objects: the OpenDDE `cuda12` resolution holds
+them for compute capability 8.0 and 9.0, and a CUDA 13 environment can also hold them for 12.0
+([OpenDDE installation](../src/protrelay/tools/fold/opendde/INSTALL.md)). Elsewhere
+cuEquivariance serves those columns.
+
+On compute capability 7 every tool whose `KernelFacts.fp32_on_cc7` is true selects `fp32`, and
+under `use_kernels="auto"` its adapter refuses a request for another dtype before it builds a
+model, with a message that names the dtype the device needs. A `kernel_selection` supplied to
+the RFD4 generator is enforced the same way under any `use_kernels`. BindCraft2 is the
+exception: its own driver selects `bfloat16` on every device, including compute capability 7.
+
+A device is served only when the environment's builds carry its architecture. CUDA 13 builds
+of PyTorch and JAX carry no `sm_70` code, and neither does PyTorch 2.11 built for CUDA 12.8,
+so a V100 needs a CUDA 12 environment whose builds do. The `cuda12` resolutions of BoltzGen,
+ESMFold2, OpenDDE and RFD4 lock PyTorch built for CUDA 12.6 (`sm_50` to `sm_90`), which does
+not run on compute capability 10.0 or 12.0. Those devices take the `cuda12.8` resolution of
+BoltzGen and ESMFold2 (`sm_75` to `sm_120`), the `cuda12.9` resolution of OpenDDE or the
+`cuda13` resolution of RFD4.
+
+PXDesign's fast LayerNorm is eligible only when a frozen extension is bound. The native binding
+key `pxdesign_layernorm_binding` names the extension's `{path, size, sha256}` record by
+absolute path. Under `use_kernels="auto"` the adapter verifies the record and the extension and
+copies the record to `pxdesign-layernorm-binding.json` beside `kernel-selection.json` before the
+decision; a bound record or extension that is missing or differs is an error. Without the key
+the receipt records that no frozen extension is bound and the reference LayerNorm serves. An
+image built with the adapter's `prebuild.sh` holds the record at
+`/opt/protrelay/pxdesign/extensions/pxdesign-layernorm-binding.json`. That extension carries
+device code for compute capability major versions 7, 8 and 9 only, so the 10.0 and 12.0 cells
+need an extension built for those devices. The smoke compares the extension's output for random
+operands with PyTorch's `layer_norm`, because the extension does not check its launches
+([PXDesign installation](../src/protrelay/tools/design/pxdesign/install.md)).
+
+BindCraft2 probes cuDNN attention and cuEquivariance triangle updates on compute capability 8
+and above and keeps each one only when its probe passes. Each probe runs one operator alone, so
+the native gradient is qualified separately for each GPU model
+([BindCraft2 installation](../src/protrelay/tools/design/bindcraft2/install.md)).
+cuEquivariance computes triangle updates of 100 residues or fewer in plain JAX, so that
+qualification needs a longer complex.
 
 ESMFold2's `fast` backend is the bit-exact fused Triton set plus approximate inference kernels
 (MSA-encoder triangle multiplication, diffusion and atom-transformer steps, and `opt_core`
@@ -316,10 +363,16 @@ route.
 
 OpenDDE-Kernel serves only the devices for which it has a native FlashPairformer member;
 on other devices its own runner policy keeps PyTorch triangle kernels, which cuEquivariance
-outperforms. Its smoke forces the expected member through `LIFERNEL_FLASHPAIRFORMER_MEMBER`,
-so a member that cannot load fails the smoke instead of falling back to the portable Triton
-member, and it allows 30 minutes for a first-use extension build. On this route the resident
-sets `OPENDDE_KERNEL=1` and the forced member. It enters the native
+outperforms. Its smoke requires the CUDA core that the resident accepts (the installed
+package's core, built for the CUDA runtime of this PyTorch), loads it, requires the operators
+of the kernel's inference preflight, and compares its SwiGLU and a masked, biased `bf16`
+attention through the member with PyTorch. It forces the expected member through
+`LIFERNEL_FLASHPAIRFORMER_MEMBER`, so a member that cannot load fails the smoke instead of
+falling back to the portable Triton member. It compiles no CUDA code: an `sm80` or `sm120`
+member must be an object in the package's `lib/` directory or a PyTorch extension build that
+`ninja -n` finds up to date. The `sm90` member is a Gluon kernel that Triton compiles; the
+smoke has 30 minutes for those compiles on a cold cache. On this route the resident requires
+the same core, sets `OPENDDE_KERNEL=1` and the forced member, enters the native
 `opendde_kernel_inference_context` before it constructs the runner and holds that context for
 the life of the process. On other routes it sets `OPENDDE_KERNEL=0`. The resident always sets
 `LAYERNORM_TYPE=torch`, because OpenDDE's fast LayerNorm compiles into the source tree on first
@@ -332,13 +385,13 @@ The routes leave these faster paths unused:
 | Path | Why no route takes it |
 | --- | --- |
 | RFD4 cuEquivariance attention and triangle multiplication | The fused triangle multiplication runs only under `torch.compile`, and the adapter passes `compile_lengths=null`, so the bundle's `tri_mult_backend` falls back to PyTorch with one warning. Compiling the fifteen default length buckets costs minutes per worker, and the shared policy has no RFD4 smoke, so RFD4 lists no route and its receipt records the reference path. |
-| Protenix fast LayerNorm | Protenix compiles the extension into its source tree when the prebuilt object does not load on the device, so `auto` keeps `LAYERNORM_TYPE=torch`. `use_kernels=True` sets `fast_layernorm`. |
+| Protenix fast LayerNorm | Protenix compiles the extension into its source tree when the prebuilt object does not load on the device, so `auto` keeps `LAYERNORM_TYPE=torch`. `use_kernels=True` sets `fast_layernorm`, which a container cannot compile where the source tree and the `runtime_root` that holds `TORCH_EXTENSIONS_DIR` are read-only. |
 | OpenDDE fast LayerNorm | It compiles into the source tree on first use. |
 | OpenDDE-Kernel on compute capability 8.6, 8.9 and 10.0 | Only its portable Triton member serves these devices, and its runner policy keeps PyTorch triangle kernels there, so cuEquivariance serves them. |
-| OpenDDE-Kernel in a CUDA 12 environment | `opendde-kernel` requires the `cu13` cuEquivariance operations and, through `bionemo-ir`, `cuda-python` 13, which cannot be installed beside a CUDA 12 build of PyTorch. The `cuda12` resolution in `examples/resolutions/opendde` therefore installs OpenDDE without its `gpu` extra. There the OpenDDE-Kernel smoke fails at import, the receipt records that attempt, and cuEquivariance serves compute capability 8.0, 9.0 and 12.0. `use_kernels=True` selects OpenDDE-Kernel on those devices without a smoke, which that environment cannot serve, so keep `auto` there. |
+| OpenDDE-Kernel under the OpenDDE `cuda12.9` resolution | That resolution installs OpenDDE without its `gpu` extra. There the OpenDDE-Kernel smoke fails at import, the receipt records that attempt, and cuEquivariance serves compute capability 8.0, 9.0 and 12.0. `use_kernels=True` selects OpenDDE-Kernel on those devices without a smoke, which that environment cannot serve, so keep `auto` there. |
 | TF32 and fp8 | A route selects kernels, not the matmul precision protocol. Boltz keeps the native `float32_matmul_precision("highest")`, ESMFold2's `fast` diffusion sampler stays fp32, ESMC runs in the requested dtype rather than fp8, and BioEmu2 and the stability adapters keep their native precision. |
 | ESMFold2 `opt_core` and FlashAttention | The bound environments do not install them. Without `opt_core`, `fast` on `sm_90` uses its Triton members, and the model warns once. |
-| BindCraft2 chunked attention with cuEquivariance | The driver's `--chunked-attention-with-cueq` policy is not exposed. |
+| BindCraft2 chunked attention with cuEquivariance | `auto` takes cuDNN attention whenever its smoke passes, and the driver's `--chunked-attention-with-cueq` policy is not exposed. With `use_kernels` false in the specification, `attention_backend: "chunked"` and `use_cueq: true` in the native document request the combination, without a smoke or a kernel record. |
 
 ### Source and offline policy
 

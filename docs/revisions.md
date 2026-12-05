@@ -190,7 +190,7 @@ resolution is refused.
 | `requirements_sha256`, `conda_explicit_sha256` | The sha256 of `requirements.txt` and `conda-explicit.txt`. |
 | `packages` | Normalized distribution name (lowercase, each run of `-`, `_` and `.` replaced by `-`) to version: exactly the pins of `requirements.txt`. |
 | `conda_packages` | Objects with `name`, `url` and `sha256` (a `version` member is provenance): exactly the packages of `conda-explicit.txt`, each `name` the package name of its URL. The names include `python` and `uv`, because the build runs the interpreter and `uv` of the created prefix. |
-| `policy` | An object whose `torch_backend` and `extra` are null or a token matching `[A-Za-z0-9][A-Za-z0-9._-]*`. `torch_backend` is passed to `uv pip install --torch-backend`; `extra` is the extra of the editable checkout installation and must be null without a project file. An optional `overrides` is a non-empty list of `NAME==VERSION`, each naming one locked package once at its locked version (a local version suffix may be left out). |
+| `policy` | An object whose `torch_backend` and `extra` are null or a token matching `[A-Za-z0-9][A-Za-z0-9._-]*`. `torch_backend` is passed to `uv pip install --torch-backend`; `extra` is the extra of the editable checkout installation and must be null without a project file. An optional `overrides` is a non-empty list of `NAME==VERSION`, each naming one locked package once at its locked version (a local version suffix may be left out). An optional `excluded_requirements` is a non-empty list of distribution names that the environment must not hold, none a locked package or a Git source and none twice. An optional `requires_prebuild` is `true`: the environment is complete only after a prebuild file ([installation](installation.md#prebuild-files)). |
 | `git_sources` | Optional; absent means none. A list of objects with `name`, a package name as in `requirements.txt` that names no package of `packages` and no other entry; `url`, which starts with `https://`; and `sha`, 40 lowercase hex digits. The list is ordered by `name`, and each `(url, sha)` must be one of the `transitive_sources` of the revision that `source_sha` selects ([Git sources](installation.md#build-a-locked-conda-environment)). |
 
 `provision.validate_resolution(tool, directory)` performs these checks without a source
@@ -231,24 +231,29 @@ proceeds in this order and writes nothing at the destination before step 6:
    to its host ([Git sources](installation.md#build-a-locked-conda-environment)). For a
    backend with a project file it installs the checkout editable (with the policy's extra
    when set), offline, without build isolation and constrained by the same requirements;
-   a checkout without one is not installed. It then runs `uv pip check`, which must pass.
-   A resolution with `policy.overrides` passes them to the editable install as
-   `--override`, and its `uv pip check` may report version conflicts on the overridden
-   packages, each with the locked version installed; a missing dependency, a conflict on
+   a checkout without one is not installed. A resolution with `policy.overrides` passes
+   them to the editable install as `--override`. Each name of
+   `policy.excluded_requirements` reaches the hashed and the editable install as the
+   override `NAME ; sys_platform == "never"`. It then runs `uv pip check`, which must pass
+   without overrides and exclusions. With them it may report version conflicts on the
+   overridden packages, each with the locked version installed, and excluded
+   distributions as missing dependencies; any other missing dependency, a conflict on
    another package or a report of another shape than uv's count line followed by that
    many conflicts refuses the prefix. The isolated import origin of the backend module
    must lie inside the checkout (a backend without a module skips this check and records
-   `import_origin` null), every version in `packages` must be installed, and the
-   `direct_url.json` of each Git source must record its `sha` as `vcs_info.commit_id`.
-   `installed.json`, `requirements.resolved.txt` and `binding.json` are written last.
+   `import_origin` null), every version in `packages` must be installed and no excluded
+   distribution may be, and the `direct_url.json` of each Git source must record its
+   `sha` as `vcs_info.commit_id`. `installed.json`, `requirements.resolved.txt` and
+   `binding.json` are written last. `--apply` runs no prebuild file, also for a
+   resolution with `policy.requires_prebuild`.
 
 `installation.json` holds `source` (the resolved checkout path), `resolution` (the sha256
 of `resolution.json`) and `profile` (its label), so a resume with another checkout or
 resolution is refused. `installed.json` records the interpreter, the installed
 distributions, the import origin, the checkout identity and, for a resolution with
-overrides, the accepted conflicts as `metadata_conflicts`; `requirements.resolved.txt`
-is the `uv pip freeze` of the prefix. The command prints the binding that
-`binding.json` holds:
+overrides or exclusions, the accepted conflicts as `metadata_conflicts` and the excluded
+names as `excluded_requirements`; `requirements.resolved.txt` is the `uv pip freeze` of
+the prefix. The command prints the binding that `binding.json` holds:
 
 ```json
 {

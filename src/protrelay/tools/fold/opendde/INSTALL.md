@@ -45,13 +45,19 @@ operations carry no `sm_70` code, so a V100 runs the PyTorch reference in `fp32`
 
 The `sm90` member is compiled by Triton on first use, with Triton's own `ptxas`: it needs no
 `nvcc` and no just-in-time compilation by the driver. OpenDDE-Kernel's CUDA core and its `sm80`
-and `sm120` members are CUDA extensions. The published wheel holds a core for CUDA 13 only, and
-a member without a prebuilt object in the installed package's `lib/` directory is compiled on
-first use. A `cuda12` environment therefore runs the packaged `prebuild.sh` once, when it is
-built, and its resolution records `policy.requires_prebuild`. The script compiles the core for 8.0 and 9.0 and the `sm80` member as device code only,
-with no PTX, checks them with `cuobjdump`, installs them into the `opendde_kernel` package and
-loads them back. It needs no GPU; it needs a CUDA 12 toolkit with `nvcc` and `cuobjdump` at
-`CUDA_HOME` (default `/usr/local/cuda`), a C++ compiler and `ninja`.
+and `sm120` members are CUDA extensions. The published wheel holds a core for CUDA 13 only and
+no member objects. The kernel smoke of `use_kernels="auto"` compiles no CUDA code: it requires
+the installed package's core, built for the CUDA runtime of PyTorch, and an `sm80` or `sm120`
+member serves from a prebuilt object in the package's `lib/` directory, or from a PyTorch
+extension build that ninja finds up to date; otherwise cuEquivariance serves.
+`use_kernels=True` runs no smoke, so the model compiles a missing member on first use.
+
+A `cuda12` environment therefore runs the packaged `prebuild.sh` once, when it is built, and
+its resolution records `policy.requires_prebuild`. The script compiles the core for 8.0 and 9.0
+and the `sm80` member as device code only, with no PTX, checks them with `cuobjdump`, installs
+them into the `opendde_kernel` package and loads them back. It needs no GPU; it needs a CUDA 12
+toolkit with `nvcc` and `cuobjdump` at `CUDA_HOME` (default `/usr/local/cuda`), a C++ compiler
+and `ninja`.
 
 ```sh
 # in the environment that holds ProtRelay
@@ -63,11 +69,24 @@ PATH="$prefix/bin:$PATH" bash "$prebuild"
 protrelay container build-script opendde ... --prebuild "$prebuild"
 ```
 
+A CUDA 13 environment that serves compute capability 8.0 or 12.0 builds its objects once, with
+an `nvcc` of the CUDA release of PyTorch:
+
+```sh
+"$prefix/bin/python" -m opendde_kernel.native_build --inplace --arch "12.0"
+```
+
+List every compute capability that the environment serves (separated by `;`), without `+PTX`,
+because the command also replaces the packaged core.
+
+In either environment the kernel takes a member object from `lib/` only while
+`TRIATTN_SM80_NVCC_FLAGS` is unset and `TRIATTN_SM80_DIMS` is unset or `32`.
+
 The resident sets `OPENDDE_KERNEL_AUTO_BUILD=0` unless the caller set it, so a run never
 compiles the core. The kernel's loader still returns the published CUDA 13 core as a last
-resort, so on the OpenDDE-Kernel route the resident refuses, before it builds a model, a core
-other than the installed package's and one whose `native_abi.json` records another CUDA
-runtime than PyTorch's. Keep `TRITON_CACHE_DIR`, `LIFERNEL_TRIATTN_GEN_DIR` and
+resort, so the smoke, and on the OpenDDE-Kernel route the resident before it builds a model,
+refuse a core other than the installed package's and one whose `native_abi.json` records
+another CUDA runtime than PyTorch's. Keep `TRITON_CACHE_DIR`, `LIFERNEL_TRIATTN_GEN_DIR` and
 `LIFERNEL_TUNE_CACHE` on job-local or per-user storage.
 
 ## Models and binding

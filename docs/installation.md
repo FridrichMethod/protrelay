@@ -33,8 +33,13 @@ registered in `protrelay.provision.BACKENDS`; the registered tools are those wit
 resolutions in the standard set. The wheel ships no resolution. The repository keeps
 a standard set under [examples/resolutions](../examples/resolutions/), one directory per
 tool, registered revision id and label (`<tool>/<id>/<label>/`, where the label is the
-resolution's `profile`). In the standard set the label names the CUDA major version of
-the pinned GPU wheels (`cuda12`, `cuda13`); choose the one the host's driver supports. A
+resolution's `profile`). In the standard set the label names the CUDA release of the pinned
+GPU wheels: `cuda12`, `cuda13`, or the minor release where a tool has a second CUDA 12
+resolution (`cuda12.8`, `cuda12.9`). Choose one that the host's driver supports and whose
+PyTorch or JAX build has device code for the GPU. For BoltzGen and ESMFold2, `cuda12` serves
+compute capability 9.0 and below, and `cuda12.8` serves 7.5 to 12.0 but not 7.0. OpenDDE
+divides the devices in the same way between `cuda12` and `cuda12.9`
+([OpenDDE installation](../src/protrelay/tools/fold/opendde/INSTALL.md#cuda-12)). A
 resolution from elsewhere is checked the same way.
 
 The backend states the kind of project the checkout is, and the resolution's
@@ -83,10 +88,28 @@ package at its locked version; absent means none:
 
 The editable install receives them as `uv pip install --override`; the hashed install does
 not, so the locked distributions must agree with one another. The final `uv pip check` then
-accepts only version conflicts on the overridden packages and `installed.json` lists them
-as `metadata_conflicts`, each with `package`, `requires` and `installed`; without overrides
-the check must pass
+accepts only version conflicts on the overridden packages, besides the exclusions below,
+and `installed.json` lists them as `metadata_conflicts`, each with `package`, `requires`
+and `installed`; without overrides or exclusions the check must pass
 ([freezing with overrides](../examples/resolutions/README.md#overrides)).
+
+A resolution may also leave out a distribution that a locked package declares, such as a
+wheel for another CUDA major version. Its `policy.excluded_requirements` names them:
+
+```json
+"excluded_requirements": ["cuequivariance-ops-cu13", "cuda-python"]
+```
+
+A name must be neither a locked package nor a Git source. The hashed and editable installs
+receive each as the override `NAME ; sys_platform == "never"`, so it is neither resolved nor
+installed. `uv pip check` may then report it as a missing dependency, which
+`metadata_conflicts` lists with `installed` null, and `installed.json` records the names as
+`excluded_requirements`. A prefix that holds an excluded distribution is refused.
+
+`policy.requires_prebuild` (`true`) declares that the locked packages do not make a complete
+environment: a [prebuild file](#prebuild-files) must run after the installation. `protrelay
+install` does not run it; `protrelay container build-script` refuses such a resolution
+without `--prebuild`.
 
 A destination is dedicated to one source checkout and one resolution. This operation
 invokes Conda and uv and may download large dependencies. Run it only during explicit
@@ -126,7 +149,7 @@ before anything is written at the destination; the complete rules and exit statu
 | `installation.json` | `source` (the resolved checkout path), `resolution` (the sha256 of `resolution.json`) and `profile` (its label). A later run into the same destination must match it. |
 | `resolution/` | Copies of `resolution.json`, `requirements.txt` and `conda-explicit.txt`, from which the prefix is built. A resumed run verifies them and never replaces them. |
 | `prefix/` | The Conda prefix from `resolution/conda-explicit.txt`, with the packages of `resolution/requirements.txt`, the resolution's Git sources and, for a checkout with a project file, the editable checkout installed by its own `uv`. |
-| `installed.json` | The interpreter, installed distributions, isolated import origin (null for a backend without a module) and checkout identity of the prefix; for a resolution with overrides, also the accepted `metadata_conflicts`. |
+| `installed.json` | The interpreter, installed distributions, isolated import origin (null for a backend without a module) and checkout identity of the prefix; for a resolution with overrides or exclusions, also the accepted `metadata_conflicts`, and for exclusions the `excluded_requirements`. |
 | `requirements.resolved.txt` | The `uv pip freeze` of the prefix. |
 | `binding.json` | The binding the command prints. |
 
@@ -177,7 +200,8 @@ protrelay container build-script rfd4 \
 
 The command stages and validates the resolution, selects the registered revision it was
 resolved for and writes an executable bash script. `--resolution` is a resolution
-directory or the http(s) URL of its `resolution.json`, as for `protrelay install`. The
+directory or the http(s) URL of its `resolution.json`, as for `protrelay install`. A
+resolution whose `policy.requires_prebuild` is true is refused without `--prebuild`. The
 base image, wheel, store, work directory and prebuild file are paths on the host that
 runs the script; the work directory must not contain `,` or `:`. Run the script inside
 one allocation that reaches the network. Every write goes under the work directory until
@@ -215,11 +239,27 @@ it through `--env`) and `--env` sets `XDG_CACHE_HOME`, `UV_CACHE_DIR`,
 stay out of the image. Steps 3 to 5 and 7 add `--writable`.
 
 stdout carries one JSON line, `{"path", "sha256", "size", "receipt_sha256"}`, with `path`
-relative to the store: the object record of the image for a profile's `containers`.
+relative to the store. Its `path`, `sha256` and `size` are the object record of the image for
+a profile's `containers`, which takes no other key; `receipt_sha256` is the digest of the
+receipt.
 
 Packing holds resident memory of the order of the tree being packed: `mksquashfs`
 reaches about 16.7 GB for a 10.2 GB sandbox. Request about 32 GB of memory for the
 allocation that runs a tool image build.
+
+### Prebuild files
+
+Some adapters package a prebuild file for their tool image. Pass it to `--prebuild`; an
+installed distribution holds it at `importlib.resources.files(PACKAGE) / "prebuild.sh"`, and
+the wheel holds it at the member path below. Each needs no GPU and stops the build when it
+fails.
+
+| Image | Wheel member | Effect |
+| --- | --- | --- |
+| OpenDDE, `cuda12` (required) | `protrelay/tools/fold/opendde/prebuild.sh` | Compiles OpenDDE-Kernel's CUDA core for compute capability 8.0 and 9.0 and its `sm80` member, device code only, installs them into the `opendde_kernel` package and loads them back ([OpenDDE installation](../src/protrelay/tools/fold/opendde/INSTALL.md)). |
+| PXDesign | `protrelay/tools/design/pxdesign/prebuild.sh` | Compiles the Protenix fork's fused LayerNorm extension with device code for `sm_70`, `sm_80`, `sm_86` and `sm_90`; fails on a missing architecture, on any PTX or on an installed extension that does not load with the functions the fork calls; writes the record that `native.pxdesign_layernorm_binding` names ([PXDesign installation](../src/protrelay/tools/design/pxdesign/install.md)). |
+| BindCraft2 | `protrelay/tools/design/bindcraft2/prebuild.sh` | A check: the cuEquivariance Triton kernels of a triangle update compile to device code for compute capability 8.0, 8.6, 8.9 and 9.0 ([BindCraft2 installation](../src/protrelay/tools/design/bindcraft2/install.md)). |
+| BoltzGen and ESMFold2, `cuda12` | `protrelay/tools/design/boltzgen/prebuild.sh` | A check: PyTorch, cuBLAS, cuBLASLt, the cuDNN operators and cuSOLVER carry device code for compute capability 7.0, 8.0, 8.6, 8.9 and 9.0, and the NVRTC library that PyTorch loads compiles device code for each. A `cuda12.8` image does not pass it. |
 
 ### Gates
 

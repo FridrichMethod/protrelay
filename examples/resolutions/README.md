@@ -18,8 +18,15 @@ examples/resolutions/<label>/<revision id>/<profile>/
 - `<label>` is a key of `protrelay.provision.BACKENDS`. Every label has its own directory,
   also when it shares a backend with another label.
 - `<revision id>` is the id of a registered revision of the label (its `lock.json`).
-- `<profile>` is the resolution's `profile`. In the standard set it names the CUDA major
-  version of the pinned GPU wheels: `cuda12`, `cuda13`.
+- `<profile>` is the resolution's `profile`. In the standard set it names the CUDA release
+  of the pinned GPU wheels: `cuda12` and `cuda13` name the major version. A minor release
+  names a second CUDA 12 resolution, for a tool whose `cuda12` PyTorch build has no device
+  code for compute capability 10.0 and 12.0. `cuda12.8` (BoltzGen, ESMFold2) freezes the
+  same policy as `cuda12` with `--torch-backend cu128`; `cuda12.9` (OpenDDE) freezes
+  PyTorch built for CUDA 12.9 without the project's `gpu` extra. BoltzGen has no CUDA 13
+  resolution: its project requires the CUDA 12 cuEquivariance operations, which bring a
+  CUDA 12 NVRTC that PyTorch for CUDA 13.0 preloads in place of its own, so the kernels that
+  PyTorch compiles at run time fail.
 
 The labels of one family share one `Backend`, so one resolution serves them all, and their
 directories hold identical files, byte for byte: `esmfold2-fast` and `esmfold2-full`;
@@ -50,7 +57,7 @@ python examples/resolutions/freeze.py LABEL --source DIR --profile cuda12 --pyth
     --conda-explicit conda-explicit.txt --output examples/resolutions/LABEL/REVISION_ID/cuda12 \
     [--platform x86_64-manylinux_2_28] [--torch-backend cu128] [--extra NAME] \
     [--constraint SPEC ...] [--requirement SPEC ...] [--override NAME==VERSION ...] \
-    [--uv uv]
+    [--exclude NAME ...] [--requires-prebuild] [--uv uv]
 ```
 
 | Option | Meaning |
@@ -67,6 +74,8 @@ python examples/resolutions/freeze.py LABEL --source DIR --profile cuda12 --pyth
 | `--constraint SPEC` | A constraint, written to `constraints.txt`; repeatable. |
 | `--requirement SPEC` | An additional requirement, written to `requirements.in`; repeatable. |
 | `--override NAME==VERSION` | A pin that replaces every requirement on `NAME`, written to `overrides.txt`; repeatable. See [overrides](#overrides). |
+| `--exclude NAME` | A distribution that the environment must not hold, written to `overrides.txt` with a marker that never holds; repeatable. See [exclusions](#exclusions). |
+| `--requires-prebuild` | Record `policy.requires_prebuild`: the environment needs a [prebuild file](../../docs/installation.md#prebuild-files). The compile does not change. |
 | `--uv` | The `uv` executable; default `uv`. |
 
 The script works in a scratch directory where `upstream` links to the checkout. It runs
@@ -90,14 +99,15 @@ checkout's `requirements.txt` for a label without one. From the printed requirem
 `project_file`, the digests of the other two files, `packages`, one `conda_packages` entry
 `{"name", "version", "url", "sha256"}` per line of the explicit file, the `policy`
 (`python`, `platform`, `torch_backend`, `extra`, `constraints`, `requirements` and, when
-there are any, `overrides`), `resolver_command`, `resolver_version` and, when there are any,
-`git_sources`.
+there are any, `overrides`, `excluded_requirements` and `requires_prebuild`),
+`resolver_command`, `resolver_version` and, when there are any, `git_sources`.
 
 The script refuses, before it writes anything, a label outside `BACKENDS`, a checkout with
 tracked changes or an unregistered HEAD, an output path for another label, revision or
 profile, an output directory that already holds files, an explicit file that lists a
 line or a package name twice or lacks `python` or `uv`, an `--override` that is not
-`NAME==VERSION`, and a printed package line without a hash. It writes the three files to
+`NAME==VERSION`, an `--exclude` that is not a package name, and a printed package line
+without a hash. It writes the three files to
 `OUTPUT` only after `validate_resolution` accepts them, so a refused resolution, such as one
 whose `--override` names a package the lock does not hold, leaves `OUTPUT` as it was. A
 frozen resolution is not GPU-qualified: its `gpu_validation` is `pending`.
@@ -115,9 +125,9 @@ not use one to silence a conflict in an environment nobody has run.
 locked package at its locked version (the local version suffix may be left out:
 `torch==2.9.0` names the locked `2.9.0+cu128`). `protrelay install --apply` passes the
 overrides to the editable install of the checkout and then accepts from `uv pip check` only
-version conflicts on the overridden packages; `installed.json` lists them as
-`metadata_conflicts`. A resolution without `policy.overrides` has none, and its
-`uv pip check` must pass.
+version conflicts on the overridden packages (and the missing dependencies of the
+[exclusions](#exclusions)); `installed.json` lists them as `metadata_conflicts`. A
+resolution without overrides and exclusions has none, and its `uv pip check` must pass.
 
 An override acts where requirements are read: in `uv pip compile` at the freeze, and at the
 install in the editable install of the checkout. Git sources install without their
@@ -128,3 +138,15 @@ together the packages that pin one another: with `--override torch==2.9.0` alone
 resolver locks the `torchvision` that the checkout names, whose metadata requires another
 `torch`. A tool without a project file has no editable install; its overrides record how
 the lock was resolved.
+
+## Exclusions
+
+`--exclude NAME` leaves out a distribution that a locked package declares and that the
+environment cannot or must not hold, such as a wheel for another CUDA major version. The
+compile receives the override `NAME ; sys_platform == "never"`, so the lock holds no such
+package. `policy.excluded_requirements` records the names, and `validate_resolution` refuses
+one that is a locked package or a Git source. `protrelay install --apply` passes the same
+override to the hashed and the editable install, accepts the missing dependency from
+`uv pip check` and refuses a prefix that holds an excluded distribution. As with an override,
+use one only for an environment that has been run: what the excluded distribution provided is
+absent.
