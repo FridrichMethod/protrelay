@@ -77,7 +77,7 @@ class Adapter:
             import torch
 
             cc = tuple(torch.cuda.get_device_capability(0))
-            _native_core.require_packaged_objects(cc)
+            _native_core.require_packaged_core()
             os.environ["LIFERNEL_FLASHPAIRFORMER_MEMBER"] = (
                 _kernel_policy.OPENDDE_KERNEL_MEMBERS[cc]
             )

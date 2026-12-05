@@ -1,4 +1,4 @@
-"""The OpenDDE-Kernel route serves only CUDA objects that were built for this PyTorch.
+"""The OpenDDE-Kernel route serves only a CUDA core that was built for this PyTorch.
 
 ``torch`` and ``opendde_kernel.ops.cuda_library`` are stand-ins in ``sys.modules``; the stand-in
 loader answers the path that the real one would resolve. Fixture evidence: no library is
@@ -16,10 +16,10 @@ import pytest
 
 from protrelay.tools.fold.opendde import _native_core
 
-CORE, MEMBER = "lifernel_cuda.so", "triattn_sm80_ext_32.so"
+CORE = "lifernel_cuda.so"
 
 
-def install_stand_ins(monkeypatch, root, *, torch_cuda="12.6", built_for="12.6", member=True):
+def install_stand_ins(monkeypatch, root, *, torch_cuda="12.6", built_for="12.6"):
     """An installed ``opendde_kernel`` under ``root`` beside a PyTorch of ``torch_cuda``.
 
     Returns the package directory and the loader stand-in, whose ``resolved`` is the core
@@ -30,8 +30,6 @@ def install_stand_ins(monkeypatch, root, *, torch_cuda="12.6", built_for="12.6",
     (package / "lib").mkdir()
     core = package / "lib" / CORE
     core.write_bytes(b"core")
-    if member:
-        (package / "lib" / MEMBER).write_bytes(b"member")
     if built_for is not None:
         (package / "native_abi.json").write_text(json.dumps({"cuda_runtime": built_for}))
     loader = types.ModuleType("opendde_kernel.ops.cuda_library")
@@ -56,17 +54,16 @@ def install_stand_ins(monkeypatch, root, *, torch_cuda="12.6", built_for="12.6",
     return package, loader
 
 
-@pytest.mark.parametrize("capability", [(8, 0), (9, 0)])
-def test_the_prebuilt_objects_serve(monkeypatch, tmp_path, capability):
+def test_the_prebuilt_core_serves(monkeypatch, tmp_path):
     package, _ = install_stand_ins(monkeypatch, tmp_path)
-    assert _native_core.require_packaged_objects(capability) == (package / "lib" / CORE).resolve()
+    assert _native_core.require_packaged_core() == (package / "lib" / CORE).resolve()
 
 
 def test_the_published_cuda_13_core_is_refused_in_a_cuda_12_environment(monkeypatch, tmp_path):
     # The loader returns its bundled core as a last resort, whatever it was built for.
-    install_stand_ins(monkeypatch, tmp_path, built_for="13.0", member=False)
+    install_stand_ins(monkeypatch, tmp_path, built_for="13.0")
     with pytest.raises(RuntimeError, match=r"built for CUDA 13\.0.*CUDA 12\.6.*prebuild\.sh"):
-        _native_core.require_packaged_objects((9, 0))
+        _native_core.require_packaged_core()
 
 
 def test_a_core_from_elsewhere_is_refused(monkeypatch, tmp_path):
@@ -76,7 +73,7 @@ def test_a_core_from_elsewhere_is_refused(monkeypatch, tmp_path):
     cached.write_bytes(b"an earlier build")
     loader.resolved = cached.resolve()
     with pytest.raises(RuntimeError, match="would load the core .*cache"):
-        _native_core.require_packaged_objects((9, 0))
+        _native_core.require_packaged_core()
 
 
 @pytest.mark.parametrize(
@@ -90,23 +87,12 @@ def test_an_incomplete_core_is_refused(monkeypatch, tmp_path, missing, message):
     package, _ = install_stand_ins(monkeypatch, tmp_path)
     (package / missing).unlink()
     with pytest.raises(RuntimeError, match=message):
-        _native_core.require_packaged_objects((9, 0))
+        _native_core.require_packaged_core()
 
 
-def test_a_cuda_12_environment_needs_the_packaged_sm80_member(monkeypatch, tmp_path):
-    package, _ = install_stand_ins(monkeypatch, tmp_path, member=False)
-    with pytest.raises(RuntimeError, match=f"{MEMBER} is missing"):
-        _native_core.require_packaged_objects((8, 0))
-    # The sm90 member is not a packaged object: Triton compiles it.
-    assert _native_core.require_packaged_objects((9, 0)) == (package / "lib" / CORE).resolve()
-
-
-def test_a_cuda_13_environment_keeps_the_published_wheel(monkeypatch, tmp_path):
-    # The published wheel holds a CUDA 13 core and compiles a missing member on first use.
-    package, _ = install_stand_ins(
-        monkeypatch, tmp_path, torch_cuda="13.0", built_for="13.0", member=False
-    )
-    assert _native_core.require_packaged_objects((8, 0)) == (package / "lib" / CORE).resolve()
+def test_a_cuda_13_environment_keeps_the_published_core(monkeypatch, tmp_path):
+    package, _ = install_stand_ins(monkeypatch, tmp_path, torch_cuda="13.0", built_for="13.0")
+    assert _native_core.require_packaged_core() == (package / "lib" / CORE).resolve()
 
 
 POLICY = """

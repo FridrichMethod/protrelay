@@ -64,7 +64,10 @@ protrelay container build-script opendde ... --prebuild "$prebuild"
 ```
 
 The resident sets `OPENDDE_KERNEL_AUTO_BUILD=0` unless the caller set it, so a run never
-compiles the core. Keep `TRITON_CACHE_DIR`, `LIFERNEL_TRIATTN_GEN_DIR` and
+compiles the core. The kernel's loader still returns the published CUDA 13 core as a last
+resort, so on the OpenDDE-Kernel route the resident refuses, before it builds a model, a core
+other than the installed package's and one whose `native_abi.json` records another CUDA
+runtime than PyTorch's. Keep `TRITON_CACHE_DIR`, `LIFERNEL_TRIATTN_GEN_DIR` and
 `LIFERNEL_TUNE_CACHE` on job-local or per-user storage.
 
 ## Models and binding
