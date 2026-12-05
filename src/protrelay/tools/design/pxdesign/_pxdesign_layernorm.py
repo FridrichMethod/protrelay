@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sys
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
@@ -12,6 +13,24 @@ from types import ModuleType
 MODULE = "fastfold_layer_norm_cuda"
 FIELD = "pxdesign_fast_layernorm"
 BINDING = "pxdesign-layernorm-binding.json"
+KEY = "pxdesign_layernorm_binding"  # runtime binding option naming the frozen record
+
+
+def place(record: str, directory: Path) -> None:
+    """Verify the frozen record the binding names and copy it into ``directory``.
+
+    The kernel decision reads ``BINDING`` beside its receipt. A record or extension that
+    is missing or differs raises here, so a bound extension never becomes the reference
+    path silently.
+    """
+    source = Path(record)
+    if not source.is_absolute():
+        raise ValueError(f"runtime.{KEY} must be an absolute path: {record!r}")
+    binding = json.loads(source.read_text(encoding="utf-8"))
+    validate(binding)
+    with (directory / BINDING).open("x", encoding="utf-8") as handle:
+        json.dump(binding, handle, indent=2, sort_keys=True)
+        handle.write("\n")
 
 
 def validate(binding: dict) -> Path:

@@ -9,13 +9,23 @@ from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 
-from . import _kernel_policy, _portable_fold_entry
+from . import _kernel_policy, _portable_fold_entry, _pxdesign_layernorm
 from ._paths import DATA_FILES, native_assets
 
 RNG_POLICY = "pxdesign-native-inference-seed-after-model-init-v1"
 
 
-prepare_kernels = _kernel_policy.prepare_resident_kernels
+def _decide(request):
+    """Place a bound LayerNorm record beside the receipt, then decide the kernel route."""
+    record = request["runtime"].get(_pxdesign_layernorm.KEY)
+    if record is not None:
+        _pxdesign_layernorm.place(record, Path(request["out"]).parent)
+    return _kernel_policy.resident_decision(request)
+
+
+def prepare_kernels(request):
+    """Under auto, decide before this process claims the GPU."""
+    return _decide(request) if request.get("use_kernels") == "auto" else None
 
 
 class Adapter:
@@ -37,7 +47,7 @@ class Adapter:
         policy = request["use_kernels"]
         self.selection = selection
         if policy == "auto" and selection is None:
-            self.selection = _kernel_policy.resident_decision(request)
+            self.selection = _decide(request)
             _kernel_policy.verify_device(self.selection)
         self.fast_ln = (
             self.selection["selected_kernel_backend"] == "fused"
