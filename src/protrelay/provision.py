@@ -86,6 +86,10 @@ _INCOMPATIBILITIES = re.compile(r"Found (\d+) incompatibilit(?:y|ies)")
 _INCOMPATIBLE = re.compile(
     r"The package `([^`]+)` requires `([A-Za-z0-9._-]+)([^`]*)`, but `([^`]+)` is installed"
 )
+# What `uv pip check` prints for a dependency that no installed distribution provides.
+_NOT_INSTALLED = re.compile(
+    r"The package `([^`]+)` requires `([A-Za-z0-9._-]+)([^`]*)`, but it's not installed"
+)
 
 
 def write_json(path: Path, data: Any) -> None:
@@ -253,6 +257,44 @@ def _overrides(record: dict) -> dict[str, str]:
     return locked
 
 
+def _excluded(record: dict) -> list[str]:
+    """Check the form of a resolution's ``policy.excluded_requirements``; absent means none.
+
+    Each entry is the name of a distribution that locked packages may require and that the
+    environment must not hold, such as a wheel for another CUDA major version. No locked
+    package and no Git source has it, and the list names it once. Returns the normalized
+    names in list order.
+    """
+    if "excluded_requirements" not in record["policy"]:
+        return []
+    entries = record["policy"]["excluded_requirements"]
+    prefix = "resolution.json policy excluded_requirements"
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(f"{prefix} must be a non-empty list")
+    sources = {_distribution(entry["name"]) for entry in record.get("git_sources", [])}
+    names = []
+    for entry in entries:
+        if not isinstance(entry, str) or _TOKEN.fullmatch(entry) is None:
+            raise ValueError(f"{prefix} entry {entry!r} must be a package name")
+        name = _distribution(entry)
+        if name in names:
+            raise ValueError(f"{prefix} names {name} twice")
+        if name in record["packages"]:
+            raise ValueError(f"{prefix} entry {entry!r} names the locked package {name}")
+        if name in sources:
+            raise ValueError(f"{prefix} entry {entry!r} names a Git source")
+        names.append(name)
+    return names
+
+
+def exclusion_override(name: str) -> str:
+    """The ``uv`` override line that drops every requirement on ``name``.
+
+    Its marker holds on no platform, so ``uv`` neither resolves nor installs the package.
+    """
+    return f'{_distribution(name)} ; sys_platform == "never"'
+
+
 def conda_package_name(url: str) -> str:
     """The package name of a Conda package URL, ``.../<name>-<version>-<build>.conda``."""
     filename = posixpath.basename(urllib.parse.urlsplit(url).path)
@@ -300,8 +342,9 @@ def validate_resolution(tool: str, directory: Path | str) -> dict:
     lists. Its ``source_sha`` must be a registered revision of the tool. Its optional
     ``git_sources`` must each be a ``(url, sha)`` that the revision registers under
     ``transitive_sources``. Its optional ``policy.overrides`` must each name a locked package
-    at its locked version. Raises ``ValueError`` (``revisions.UnregisteredRevision`` for an
-    unregistered sha) and ``OSError`` for a file that cannot be read.
+    at its locked version, and its optional ``policy.excluded_requirements`` distributions
+    that it does not install. Raises ``ValueError`` (``revisions.UnregisteredRevision`` for
+    an unregistered sha) and ``OSError`` for a file that cannot be read.
     """
     backend = _backend(tool)
     directory = Path(directory)
@@ -385,6 +428,7 @@ def validate_resolution(tool: str, directory: Path | str) -> dict:
         raise ValueError("requirements.txt and resolution.json packages differ")
     git_sources = _git_sources(record)
     _overrides(record)
+    _excluded(record)
     listed = sorted((p["url"], p["sha256"]) for p in record["conda_packages"])
     if sorted(validate_conda_explicit(explicit)) != listed:
         raise ValueError("conda-explicit.txt and resolution.json conda_packages differ")
@@ -545,18 +589,21 @@ print(json.dumps({'python':sys.version,'executable':sys.executable,'libc':platfo
     return record
 
 
-def _metadata_conflicts(uv: list[str], prefix: Path, overrides: dict[str, str]) -> list[dict]:
-    """Run ``uv pip check`` on the prefix and return the conflicts the overrides explain.
+def _metadata_conflicts(
+    uv: list[str], prefix: Path, overrides: dict[str, str], excluded: list[str]
+) -> list[dict]:
+    """Run ``uv pip check`` on the prefix and return the conflicts the policy explains.
 
-    Without overrides the check must pass. With overrides it may report incompatibilities.
-    The report is the lines after the one line ``Found N incompatibilities``: there must be
-    N of them, each a version requirement on an overridden package whose installed version
-    is the locked one. A missing dependency, a conflict on another package and a report of
-    another shape are refused. Each returned conflict is
-    ``{"package", "requires", "installed"}``.
+    Without overrides and excluded requirements the check must pass. With either it may
+    report incompatibilities. The report is the lines after the one line
+    ``Found N incompatibilities``: there must be N of them, each a version requirement on an
+    overridden package whose installed version is the locked one, or a missing dependency
+    that the policy excludes. Any other missing dependency, a conflict on another package and
+    a report of another shape are refused. Each returned conflict is
+    ``{"package", "requires", "installed"}``, ``installed`` null for an excluded dependency.
     """
     command = [*uv, "check", "--python", str(prefix / "bin/python")]
-    if not overrides:
+    if not overrides and not excluded:
         subprocess.run(command, check=True)
         return []
     # The report is parsed as text, and uv colors it when the environment forces color.
@@ -574,13 +621,31 @@ def _metadata_conflicts(uv: list[str], prefix: Path, overrides: dict[str, str]) 
         )
     conflicts = []
     for line in reported:
-        match = _INCOMPATIBLE.fullmatch(line)
-        if match is None or overrides.get(_distribution(match[2])) != match[4]:
-            raise ValueError(f"uv pip check reports a conflict that no override explains: {line}")
+        version = _INCOMPATIBLE.fullmatch(line)
+        missing = _NOT_INSTALLED.fullmatch(line)
+        if version and overrides.get(_distribution(version[2])) == version[4]:
+            match, installed = version, version[4]
+        elif missing and _distribution(missing[2]) in excluded:
+            match, installed = missing, None
+        else:
+            raise ValueError(
+                f"uv pip check reports a conflict the resolution policy does not explain: {line}"
+            )
         conflicts.append(
-            {"package": match[1], "requires": match[2] + match[3], "installed": match[4]}
+            {"package": match[1], "requires": match[2] + match[3], "installed": installed}
         )
     return conflicts
+
+
+def _run_with_overrides(command: list[str], name: str, lines: list[str]) -> None:
+    """Run a ``uv pip install``, passing ``lines`` as an ``--override`` file when any."""
+    if not lines:
+        subprocess.run(command, check=True)
+        return
+    with tempfile.TemporaryDirectory(prefix="protrelay-overrides-") as scratch:
+        listed = Path(scratch) / name
+        listed.write_text("".join(f"{line}\n" for line in lines), encoding="ascii")
+        subprocess.run([*command, "--override", str(listed)], check=True)
 
 
 def _install_packages(
@@ -591,12 +656,16 @@ def _install_packages(
     The hashed requirements install first, then each Git source at its pinned commit without
     its dependencies, then the checkout: editable with a project file, not at all without one.
     Every Git source's ``direct_url.json`` must record its pinned commit. The overrides of
-    ``policy.overrides`` apply to the editable install, and the final ``uv pip check`` accepts
-    only the conflicts they explain; ``installed.json`` then lists those as
-    ``metadata_conflicts``.
+    ``policy.overrides`` apply to the editable install; the exclusions of
+    ``policy.excluded_requirements`` apply to the hashed install and the editable one, and no
+    excluded distribution may be installed. The final ``uv pip check`` accepts only the
+    conflicts that these explain; ``installed.json`` then lists those as
+    ``metadata_conflicts``, and the excluded names as ``excluded_requirements``.
     """
     uv = [str(uv_binary), "pip"]
     overrides = _overrides(record)
+    excluded = _excluded(record)
+    exclusions = [exclusion_override(name) for name in excluded]
     sync = [
         *uv,
         "install",
@@ -608,7 +677,7 @@ def _install_packages(
     ]
     if record["policy"]["torch_backend"]:
         sync.extend(["--torch-backend", record["policy"]["torch_backend"]])
-    subprocess.run(sync, check=True)
+    _run_with_overrides(sync, "exclusions.txt", exclusions)
     git_sources = record.get("git_sources", [])
     for entry in git_sources:
         subprocess.run(
@@ -640,18 +709,11 @@ def _install_packages(
             "--constraint",
             str(requirements),
         ]
-        with tempfile.TemporaryDirectory(prefix="protrelay-overrides-") as scratch:
-            if overrides:
-                listed = Path(scratch) / "overrides.txt"
-                listed.write_text(
-                    "".join(f"{entry}\n" for entry in record["policy"]["overrides"]),
-                    encoding="ascii",
-                )
-                install += ["--override", str(listed)]
-            subprocess.run(install, check=True)
-    conflicts = _metadata_conflicts(uv, prefix, overrides)
+        pins = record["policy"]["overrides"] if overrides else []
+        _run_with_overrides(install, "overrides.txt", [*pins, *exclusions])
+    conflicts = _metadata_conflicts(uv, prefix, overrides, excluded)
     inspected = inspect(prefix, source, record["backend"])
-    if overrides:
+    if overrides or excluded:
         inspected["metadata_conflicts"] = conflicts
     actual = {
         re.sub(r"[-_.]+", "-", item["name"]).lower(): item["version"]
@@ -659,6 +721,13 @@ def _install_packages(
     }
     if any(actual.get(name) != version for name, version in record["packages"].items()):
         raise ValueError("Installed distribution versions differ from the resolved lock")
+    if excluded:
+        present = sorted(set(excluded) & actual.keys())
+        if present:
+            raise ValueError(
+                f"The environment installs excluded requirements: {', '.join(present)}"
+            )
+        inspected["excluded_requirements"] = sorted(excluded)
     direct_urls = {
         _distribution(item["name"]): item["direct_url"] for item in inspected["packages"]
     }

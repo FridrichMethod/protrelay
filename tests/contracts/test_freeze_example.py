@@ -362,6 +362,43 @@ def test_freeze_passes_overrides_to_the_resolver(freeze, setup):
     ]
 
 
+def test_freeze_excludes_requirements_from_the_resolver(freeze, setup):
+    output = setup.root / "cuda12"
+    options = ["--exclude", "Gamma_Ops-cu13", "--exclude", "delta"]
+    never = ' ; sys_platform == "never"\n'
+    assert freeze.main(setup.argv(output, "--override", "beta==2.0.post1", *options)) == 0
+    record = json.loads((output / "resolution.json").read_text())
+    assert record["policy"]["excluded_requirements"] == ["Gamma_Ops-cu13", "delta"]
+    assert record["policy"]["overrides"] == ["beta==2.0.post1"]
+    assert provision.validate_resolution("rfd4", output) == record
+    call = setup.calls()[0]
+    assert call["args"][-2:] == ["--override", "overrides.txt"]
+    assert call["args"].count("--override") == 1
+    assert record["resolver_command"] == ["uv", *call["args"]]
+    assert call["files"]["overrides.txt"] == (
+        f"beta==2.0.post1\ngamma-ops-cu13{never}delta{never}"
+    )
+
+    # Exclusions alone use the same override file.
+    alone = setup.root / "cuda13"
+    assert freeze.main(setup.argv(alone, "--exclude", "delta")) == 0
+    record = json.loads((alone / "resolution.json").read_text())
+    assert "overrides" not in record["policy"]
+    assert setup.calls()[1]["files"]["overrides.txt"] == f"delta{never}"
+
+    # An entry is a package name, and the lock may not hold it.
+    for index, malformed in enumerate(("delta>=1", "delta==1", "a b")):
+        refused = setup.root / f"refused{index}"
+        with pytest.raises(ValueError, match="must be a package name"):
+            freeze.main(setup.argv(refused, "--exclude", malformed))
+        assert not refused.exists()
+    assert len(setup.calls()) == 2
+    locked = setup.root / "locked"
+    with pytest.raises(ValueError, match="names the locked package beta"):
+        freeze.main(setup.argv(locked, "--exclude", "Beta"))
+    assert not locked.exists()
+
+
 @pytest.mark.parametrize(
     "line",
     [

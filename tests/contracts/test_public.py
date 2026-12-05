@@ -1928,7 +1928,7 @@ OVERRIDE_UV_STAND_IN = (
     UV_STAND_IN
     + """if "--override" in sys.argv:
     listed = pathlib.Path(sys.argv[sys.argv.index("--override") + 1])
-    (ROOT / "overrides.seen").write_text(listed.read_text())
+    (ROOT / (listed.stem + ".seen")).write_text(listed.read_text())
 if sys.argv[1:3] == ["pip", "check"] and (ROOT / "check.json").exists():
     report = json.loads((ROOT / "check.json").read_text())
     sys.stderr.write(report["text"])
@@ -2063,7 +2063,7 @@ def test_install_accepts_only_conflicts_an_override_explains(register_head, stan
         {"package": "Other.Tool", "requires": "Beta>=0.1,<2", "installed": "2.0.post1"},
     ]
 
-    unexplained = "uv pip check reports a conflict that no override explains: "
+    unexplained = "uv pip check reports a conflict the resolution policy does not explain: "
     unrecognized = "uv pip check exited with status 1 and its report is not recognized"
     other = "The package `rfd4` requires `alpha-pkg<1`, but `1.0` is installed"
     dependent = "The package `beta` requires `alpha-pkg<1`, but `1.0` is installed"
@@ -2123,7 +2123,7 @@ def test_install_compares_a_conflict_with_the_locked_local_version(
         line = conflict.format(version)
         (root / "check.json").write_text(json.dumps(check_report(line)))
         refused = tmp_path / f"other{index}"
-        with pytest.raises(ValueError, match=re.escape("no override explains: " + line)):
+        with pytest.raises(ValueError, match=re.escape("does not explain: " + line)):
             provision.install_runtime("rfd4", resolution, source.path, refused)
         assert not (refused / "installed.json").exists()
 
@@ -2144,3 +2144,135 @@ def test_install_without_overrides_requires_a_clean_check(register_head, stand_i
     assert not any("--color" in call for call in stand_ins.calls("uv"))
     assert not (root / "overrides.seen").exists()
     assert "metadata_conflicts" not in json.loads((destination / "installed.json").read_text())
+
+
+# Excluded requirements of a resolution: distributions that locked packages require but that
+# the environment must not install, such as the wheels of another CUDA major version.
+NEVER = ' ; sys_platform == "never"\n'
+
+
+def exclusion_checkout(tmp_path, register_head, stand_ins, excluded, *overrides, extra=()):
+    """A registered rfd4 checkout and its resolution with ``excluded`` requirements."""
+    source, _, root = override_checkout(tmp_path, register_head, stand_ins)
+    stand_ins.imports(source.path, "rfd4_proteina", extra=list(extra))
+    selected = {"torch_backend": None, "extra": None, "excluded_requirements": list(excluded)}
+    if overrides:
+        selected["overrides"] = list(overrides)
+    resolution = write_resolution(
+        tmp_path / "excluding",
+        source_sha=source.sha,
+        source_tree=source.tree,
+        pyproject_sha256=file_digest(source.path / "pyproject.toml"),
+        policy=selected,
+    )
+    return source, resolution, root
+
+
+def test_resolution_excluded_requirements_must_be_absent_distributions(
+    two_revision_registry, tmp_path
+):
+    two_revision_registry.document["revisions"][0]["transitive_sources"] = REGISTERED
+    two_revision_registry.path.write_text(json.dumps(two_revision_registry.document))
+    revisions._lock.cache_clear()
+
+    def resolution(name, excluded, **fields):
+        return write_resolution(
+            tmp_path / name,
+            policy={"torch_backend": None, "extra": None, "excluded_requirements": excluded},
+            **fields,
+        )
+
+    accepted = ["gamma-ops-cu13", "Delta_Tool"]
+    record = provision.validate_resolution("rfd4", resolution("accepted", accepted))
+    assert record["policy"]["excluded_requirements"] == accepted
+    prefix = "resolution.json policy excluded_requirements"
+    refused = (
+        ([], f"{prefix} must be a non-empty list", {}),
+        ("gamma", f"{prefix} must be a non-empty list", {}),
+        ([1], f"{prefix} entry 1 must be a package name", {}),
+        (["gamma>=1"], f"{prefix} entry 'gamma>=1' must be a package name", {}),
+        (["gamma ; python_version"], "must be a package name", {}),
+        (["Alpha.Pkg"], f"{prefix} entry 'Alpha.Pkg' names the locked package alpha-pkg", {}),
+        (["gamma", "Gamma"], f"{prefix} names gamma twice", {}),
+        (["Helper"], f"{prefix} entry 'Helper' names a Git source", {"git_sources": [HELPER]}),
+    )
+    for index, (excluded, message, fields) in enumerate(refused):
+        with pytest.raises(ValueError, match=re.escape(message)):
+            provision.validate_resolution("rfd4", resolution(f"r{index}", excluded, **fields))
+
+
+def test_install_excludes_requirements_from_both_installs(register_head, stand_ins, tmp_path):
+    source, resolution, root = exclusion_checkout(
+        tmp_path, register_head, stand_ins, ["Gamma_Ops", "delta"], "beta==2.0.post1"
+    )
+    destination = tmp_path / "environment"
+    provision.install_runtime("rfd4", resolution, source.path, destination)
+
+    python = str(destination / "prefix" / "bin" / "python")
+    requirements = str(destination / "resolution" / "requirements.txt")
+    install = ["uv", "pip", "install", "--python", python]
+    packages, editable, check, _ = stand_ins.calls("uv")
+    assert packages[:-1] == [
+        *install,
+        "--require-hashes",
+        "--requirements",
+        requirements,
+        "--override",
+    ]
+    assert Path(packages[-1]).name == "exclusions.txt" and not Path(packages[-1]).exists()
+    never = f"gamma-ops{NEVER}delta{NEVER}"
+    assert (root / "exclusions.seen").read_text() == never
+    assert Path(editable[-1]).name == "overrides.txt" and editable[-2] == "--override"
+    assert (root / "overrides.seen").read_text() == "beta==2.0.post1\n" + never
+    assert check == ["uv", "pip", "check", "--python", python, "--color", "never"]
+    installed = json.loads((destination / "installed.json").read_text())
+    assert installed["excluded_requirements"] == ["delta", "gamma-ops"]
+    assert installed["metadata_conflicts"] == []
+
+
+def test_install_accepts_only_missing_excluded_requirements(register_head, stand_ins, tmp_path):
+    source, resolution, root = exclusion_checkout(
+        tmp_path, register_head, stand_ins, ["gamma-ops", "delta"]
+    )
+    plain = "The package `beta` requires `Gamma.Ops>=0.13,<0.14`, but it's not installed"
+    marked = (
+        "The package `alpha_pkg` requires `delta>=13 ; sys_platform == 'linux'`, "
+        "but it's not installed"
+    )
+    (root / "check.json").write_text(json.dumps(check_report(plain, marked)))
+    destination = tmp_path / "explained"
+    provision.install_runtime("rfd4", resolution, source.path, destination)
+    installed = json.loads((destination / "installed.json").read_text())
+    assert installed["metadata_conflicts"] == [
+        {"package": "beta", "requires": "Gamma.Ops>=0.13,<0.14", "installed": None},
+        {
+            "package": "alpha_pkg",
+            "requires": "delta>=13 ; sys_platform == 'linux'",
+            "installed": None,
+        },
+    ]
+
+    unexplained = "uv pip check reports a conflict the resolution policy does not explain: "
+    cases = {
+        "another missing package": "The package `beta` requires `epsilon`, but it's not installed",
+        "a version conflict": "The package `beta` requires `delta<1`, but `13.0` is installed",
+    }
+    for case, line in cases.items():
+        (root / "check.json").write_text(json.dumps(check_report(plain, line)))
+        refused = tmp_path / case.replace(" ", "-")
+        with pytest.raises(ValueError, match=re.escape(unexplained + line)):
+            provision.install_runtime("rfd4", resolution, source.path, refused)
+        assert not (refused / "installed.json").exists()
+
+
+def test_install_refuses_an_installed_excluded_requirement(register_head, stand_ins, tmp_path):
+    present = {"name": "Gamma_Ops", "version": "0.13.0", "direct_url": None}
+    source, resolution, _ = exclusion_checkout(
+        tmp_path, register_head, stand_ins, ["gamma-ops"], extra=[present]
+    )
+    destination = tmp_path / "environment"
+    message = "The environment installs excluded requirements: gamma-ops"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        provision.install_runtime("rfd4", resolution, source.path, destination)
+    assert not (destination / "installed.json").exists()
+    assert not (destination / "binding.json").exists()
