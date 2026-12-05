@@ -312,7 +312,7 @@ class _Atom:
     y: float
     z: float
     occupancy: float
-    b_factor: float
+    b_factor: float | None  # None where the source holds no value
     charge: int
     order: int = 0  # 1-based place among the atom records of a PDB read with `ordered`, else 0
 
@@ -451,6 +451,21 @@ def _number_atoms(text: str) -> tuple[str, int]:
     return "\n".join(lines), count
 
 
+def _mark_missing_b_factors(block: gemmi.cif.Block) -> None:
+    """Spell every missing B factor "nan", which gemmi reads as NaN.
+
+    gemmi reads "." and "?" as 20.0, and a token that is not a finite number as NaN. Only
+    ".", "?" and the "nan" that some native writers emit are missing; anything else that is
+    not a finite number is refused.
+    """
+    for row in block.find(["_atom_site.B_iso_or_equiv"]):
+        token = row[0]
+        if gemmi.cif.is_null(token) or token == "nan":
+            row[0] = "nan"
+        elif not math.isfinite(gemmi.cif.as_number(token)):
+            raise StructureConversionError(f"mmCIF B factor {token} is not a finite number")
+
+
 def _read_models(text: str, *, ordered: bool = False) -> tuple[str, list[list[_Residue]]]:
     """Parse text into one residue list per model; residues of a chain stay file-ordered.
 
@@ -465,6 +480,7 @@ def _read_models(text: str, *, ordered: bool = False) -> tuple[str, list[list[_R
         for column in ("auth_asym_id", "auth_seq_id", "label_comp_id", "Cartn_x"):
             if not block.find(["_atom_site." + column]):
                 raise StructureConversionError(f"mmCIF lacks _atom_site.{column}")
+        _mark_missing_b_factors(block)
         try:
             structure = gemmi.make_structure_from_block(block)
         except (RuntimeError, ValueError) as error:
@@ -507,7 +523,7 @@ def _read_models(text: str, *, ordered: bool = False) -> tuple[str, list[list[_R
                                 atom.pos.y,
                                 atom.pos.z,
                                 atom.occ,
-                                atom.b_iso,
+                                None if math.isnan(atom.b_iso) else atom.b_iso,
                                 atom.charge,
                                 place,
                             ),
@@ -776,7 +792,7 @@ def _check_representable(residues: list[_Residue]) -> None:
                     raise StructureConversionError(f"Nonfinite coordinate in {where}")
                 if len(f"{value:.{COORDINATE_DECIMALS}f}") > 8:
                     raise StructureConversionError(f"Coordinate {value} of {where} overflows PDB")
-            if len(f"{atom.occupancy:.2f}") > 6 or len(f"{atom.b_factor:.2f}") > 6:
+            if len(f"{atom.occupancy:.2f}") > 6 or len(_b_field(atom)) > 6:
                 raise StructureConversionError(f"Occupancy or B factor of {where} overflows PDB")
             if not -9 <= atom.charge <= 9:
                 raise StructureConversionError(f"Charge of atom {atom.name} of {where} overflows")
@@ -786,6 +802,11 @@ def _chain_members(residues: list[_Residue], source_chain: str) -> tuple[list, l
     """The residues of a chain that precede its TER record, in file order, and those after it."""
     members = [r for r in residues if r.chain == source_chain]
     return [r for r in members if r.in_polymer], [r for r in members if not r.in_polymer]
+
+
+def _b_field(atom: _Atom) -> str:
+    """The tempFactor columns of a PDB record, blank where the atom has no B factor."""
+    return " " * 6 if atom.b_factor is None else f"{atom.b_factor:6.2f}"
 
 
 def _pdb_text(
@@ -808,7 +829,7 @@ def _pdb_text(
         lines.append(
             f"{record:<6}{serial:>5} {_atom_name_field(atom)} {residue.name:>3} {chain}"
             f"{residue.number:>4}{residue.icode or ' '}   "
-            f"{atom.x:8.3f}{atom.y:8.3f}{atom.z:8.3f}{atom.occupancy:6.2f}{atom.b_factor:6.2f}"
+            f"{atom.x:8.3f}{atom.y:8.3f}{atom.z:8.3f}{atom.occupancy:6.2f}{_b_field(atom)}"
             f"          {atom.element:>2}{charge}"
         )
 

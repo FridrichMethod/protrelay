@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -12,14 +13,57 @@ BACKBONE_ATOMS = ("N", "CA", "C", "O")
 
 
 def read_structure(path: Path) -> gemmi.Structure:
-    """Read one coordinate model with unique author chain IDs."""
+    """Read one coordinate model with unique author chain IDs.
+
+    A B factor that an mmCIF does not give is NaN; gemmi alone reads "." and "?" as 20.0.
+    Write such a structure with `mmcif_document` or `pdb_text`.
+    """
     structure = gemmi.read_structure(str(path))
     if len(structure) != 1:
         raise ValueError(f"Expected one model in {path}, got {len(structure)}")
     ids = [chain.name for chain in structure[0]]
     if len(set(ids)) != len(ids):
         raise ValueError(f"Duplicate author chain IDs in {path}")
+    if structure.input_format == gemmi.CoorFormat.Mmcif:
+        _keep_missing_b_factors(structure, path)
     return structure
+
+
+def _keep_missing_b_factors(structure: gemmi.Structure, path: Path) -> None:
+    """Set the B factor of the atoms whose "." or "?" gemmi read as a number to NaN."""
+    missing, given = set(), set()
+    for block in gemmi.cif.read(str(path)):
+        for row in block.find("_atom_site.", ["id", "B_iso_or_equiv"]):
+            (missing if gemmi.cif.is_null(row[1]) else given).add(row[0])
+    if not missing:
+        return
+    if missing & given or not all(token.isdigit() for token in missing):
+        raise ValueError(f"A missing B factor needs a unique integer _atom_site.id: {path}")
+    serials = {int(token) for token in missing}
+    for model in structure:
+        for chain in model:
+            for residue in chain:
+                for atom in residue:
+                    if atom.serial in serials:
+                        atom.b_iso = math.nan
+
+
+def mmcif_document(structure: gemmi.Structure) -> gemmi.cif.Document:
+    """`Structure.make_mmcif_document` with a missing (NaN) B factor written as "."."""
+    document = structure.make_mmcif_document()
+    for row in document.sole_block().find(["_atom_site.B_iso_or_equiv"]):
+        if row[0].lower() == "nan":
+            row[0] = "."
+    return document
+
+
+def pdb_text(structure: gemmi.Structure) -> str:
+    """`Structure.make_pdb_string` with a missing (NaN) B factor left blank."""
+    lines = structure.make_pdb_string().split("\n")
+    for index, line in enumerate(lines):
+        if line.startswith(("ATOM  ", "HETATM")) and line[60:66].strip().lower() == "nan":
+            lines[index] = line[:60] + " " * 6 + line[66:]
+    return "\n".join(lines)
 
 
 def residue_key(residue: gemmi.Residue) -> str:

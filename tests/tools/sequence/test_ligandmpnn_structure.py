@@ -854,3 +854,28 @@ def test_a_multicharacter_author_chain_is_rendered_as_chain_colon_number(tmp_pat
     assert result.to_source_selector("C7") == "AA:7"
     assert result.to_source_selector("B7") == "B7"
     assert result.to_source_selector("D3") == "::3"
+
+
+@pytest.mark.parametrize("missing", [".", "?", "nan"])
+def test_a_missing_b_factor_is_left_blank_and_not_filled(tmp_path, missing):
+    # gemmi reads "." and "?" as 20.0; the PDB must not state a value that the source lacks.
+    rows = mini_cif([("A", 1, "GLY"), ("A", 2, "ALA")]).split("\n")
+    rows[-3] = rows[-3].replace(" 1.00 20.00 ", f" 1.00 {missing} ")
+    source = tmp_path / "missing.cif"
+    source.write_text("\n".join(rows))
+
+    result = convert_to_pdb(source, tmp_path / "missing.pdb")
+
+    records = [
+        line for line in Path(result.output_path).read_text().split("\n") if line.startswith("ATOM")
+    ]
+    assert [line[54:66] for line in records] == ["  1.00 20.00", "  1.00      "]
+    assert [len(line) for line in records] == [len(records[0])] * 2
+
+
+def test_an_infinite_b_factor_is_refused(tmp_path):
+    source = tmp_path / "inf.cif"
+    source.write_text(mini_cif([("A", 1, "GLY")]).replace(" 1.00 20.00 ", " 1.00 inf "))
+
+    with pytest.raises(StructureConversionError, match="B factor"):
+        convert_to_pdb(source, tmp_path / "inf.pdb")

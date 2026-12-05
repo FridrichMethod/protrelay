@@ -1,3 +1,5 @@
+import math
+
 import gemmi
 import numpy as np
 import pytest
@@ -7,7 +9,10 @@ from protrelay.analysis.structure import (
     coordinates,
     fitted_pose_rmsd,
     kabsch_fit,
+    mmcif_document,
     pair_geometry,
+    pdb_text,
+    read_structure,
     rmsd,
 )
 
@@ -75,3 +80,37 @@ def test_incomplete_or_ambiguous_input():
     chain[0][0].altloc = "A"
     with pytest.raises(ValueError, match="alternate"):
         coordinates(chain)
+
+
+def _cif(path, rows):
+    tags = (
+        "group_PDB id type_symbol label_atom_id label_alt_id label_comp_id label_asym_id "
+        "label_entity_id label_seq_id pdbx_PDB_ins_code Cartn_x Cartn_y Cartn_z occupancy "
+        "B_iso_or_equiv auth_seq_id auth_asym_id pdbx_PDB_model_num"
+    ).split()
+    atoms = [
+        f"ATOM {serial} C CA . GLY A 1 {index} ? {index}.0 0 0 1.00 {b} {index} {chain} 1"
+        for index, (serial, chain, b) in enumerate(rows, 1)
+    ]
+    path.write_text("\n".join(["data_x", "loop_", *(f"_atom_site.{t}" for t in tags), *atoms]) + "\n")
+    return path
+
+
+def test_a_missing_b_factor_stays_missing_through_read_and_write(tmp_path):
+    # gemmi alone reads "." and "?" as 20.0, which no source states.
+    rows = [(7, "A", "."), (3, "A", "12.50"), (9, "B", "?"), (4, "B", "nan")]
+    structure = read_structure(_cif(tmp_path / "x.cif", rows))
+
+    values = [a.b_iso for c in structure[0] for r in c for a in r]
+    assert [math.isnan(v) for v in values] == [True, False, True, True]
+    assert values[1] == 12.5
+    block = mmcif_document(structure).sole_block()
+    assert list(block.find_values("_atom_site.B_iso_or_equiv")) == [".", "12.5", ".", "."]
+    records = [line for line in pdb_text(structure).split("\n") if line.startswith("ATOM")]
+    assert [line[60:66] for line in records] == [" " * 6, " 12.50", " " * 6, " " * 6]
+    assert {len(line) for line in records} == {80}
+
+
+def test_a_missing_b_factor_must_belong_to_one_atom(tmp_path):
+    with pytest.raises(ValueError, match="_atom_site.id"):
+        read_structure(_cif(tmp_path / "x.cif", [(1, "A", "."), (1, "A", "12.50")]))
