@@ -18,27 +18,37 @@ That environment needs Python 3.12 to 3.14 and a host NVIDIA driver that support
 
 ## CUDA 12
 
-On a host whose driver supports CUDA 12 only, install the `cuda12` resolution in
-`examples/resolutions/opendde` with `protrelay install opendde --resolution ... --apply`. It
-holds PyTorch built for CUDA 12.6, which carries compute capability 7.0 and above, the `cu12`
-cuEquivariance packages and OpenDDE-Kernel. `opendde-kernel` and its `bionemo-ir` dependency
-declare the `cu13` cuEquivariance operations and `cuda-python` 13, which cannot be installed
-beside a CUDA 12 build of PyTorch, so the resolution excludes those three requirements.
-OpenDDE-Kernel requires `bionemo-ir` to be importable; the single-GPU `sm80` and `sm90` routes
-load none of its CUDA code.
+On a host whose driver supports CUDA 12 only, install a resolution of
+`examples/resolutions/opendde` with `protrelay install opendde --resolution ... --apply`,
+chosen by the compute capability of the GPUs:
+
+| Profile | PyTorch build | Compute capability | Optional kernels |
+| --- | --- | --- | --- |
+| `cuda12` | CUDA 12.6 | 7.0 through 9.x | OpenDDE-Kernel, cuEquivariance |
+| `cuda12.9` | CUDA 12.9 | 7.5 and above, including 10.0 and 12.0 | cuEquivariance |
+
+PyTorch built for CUDA 12.6 holds no device code for compute capability 10.0 or 12.0, so
+those devices need `cuda12.9` or the CUDA 13 environment; the CUDA 12.9 build holds none for
+7.0. Both profiles hold the `cu12` cuEquivariance packages.
+
+`opendde-kernel` and its `bionemo-ir` dependency declare the `cu13` cuEquivariance operations
+and `cuda-python` 13, which cannot be installed beside a CUDA 12 build of PyTorch, so the
+`cuda12` resolution excludes those three requirements. OpenDDE-Kernel requires `bionemo-ir`
+to be importable; the single-GPU `sm80` and `sm90` routes load none of its CUDA code.
 
 ## Kernel routes and prebuilt objects
 
-The default `use_kernels="auto"` runs OpenDDE-Kernel on compute capability 8.0, 9.0 and 12.0
-in `bf16`. Other devices of compute capability 8.0 and above use cuEquivariance. The `cu12`
-cuEquivariance operations carry no `sm_70` code, so a V100 runs the PyTorch reference in `fp32`.
+The default `use_kernels="auto"` runs OpenDDE-Kernel in `bf16` where the environment holds
+it: on compute capability 8.0 and 9.0 under `cuda12`, and also on 12.0 under CUDA 13. Other
+devices of compute capability 8.0 and above use cuEquivariance. The `cu12` cuEquivariance
+operations carry no `sm_70` code, so a V100 runs the PyTorch reference in `fp32`.
 
 The `sm90` member is compiled by Triton on first use, with Triton's own `ptxas`: it needs no
 `nvcc` and no just-in-time compilation by the driver. OpenDDE-Kernel's CUDA core and its `sm80`
 and `sm120` members are CUDA extensions. The published wheel holds a core for CUDA 13 only, and
 a member without a prebuilt object in the installed package's `lib/` directory is compiled on
-first use. A CUDA 12 environment therefore runs the packaged `prebuild.sh` once, when it is
-built. The script compiles the core for 8.0 and 9.0 and the `sm80` member as device code only,
+first use. A `cuda12` environment therefore runs the packaged `prebuild.sh` once, when it is
+built, and its resolution records `policy.requires_prebuild`. The script compiles the core for 8.0 and 9.0 and the `sm80` member as device code only,
 with no PTX, checks them with `cuobjdump`, installs them into the `opendde_kernel` package and
 loads them back. It needs no GPU; it needs a CUDA 12 toolkit with `nvcc` and `cuobjdump` at
 `CUDA_HOME` (default `/usr/local/cuda`), a C++ compiler and `ninja`.
