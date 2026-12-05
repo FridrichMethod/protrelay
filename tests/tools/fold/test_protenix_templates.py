@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from protrelay.contracts import Component, Molecule
@@ -27,6 +28,7 @@ ASSETS = (
     "common/release_date_cache.json",
 )
 SEQUENCE = "ACDEFG"
+LIGAND_TOKENS = 3
 
 
 @pytest.fixture
@@ -65,6 +67,7 @@ class Denoiser:
 
 class Runner:
     def __init__(self, configs):
+        self.predictions = 0
         self.configs = configs
         self.model = SimpleNamespace(diffusion_module=Denoiser())
         self.dumper = SimpleNamespace(dump=lambda **kwargs: None)
@@ -79,9 +82,31 @@ class Runner:
         pass
 
     def predict(self, data):
+        self.predictions += 1
         denoiser = self.model.diffusion_module
         denoiser.hook(denoiser, (), {"x_noisy": SimpleNamespace(shape=(1, 6, 3))})
         return {"coordinate": None}
+
+
+def features(job, geometry):
+    """The two native features that say which chains the templates reached.
+
+    Chains are numbered in entity order. The frame mask is (templates, tokens, tokens) and, as
+    upstream builds it, pairs every two tokens that have a template backbone frame. `geometry`
+    names the chains that get one; None means every chain that supplies templates, as when the
+    native featurizer can use all of them.
+    """
+    chains = [chain for entity in job["sequences"] for chain in entity.values()]
+    lengths = [len(chain["sequence"]) if "sequence" in chain else LIGAND_TOKENS for chain in chains]
+    asym = np.repeat(np.arange(len(chains)), lengths)
+    placed = np.zeros(len(asym), np.float32)
+    for index, chain in enumerate(chains):
+        (name,) = chain["id"]
+        if name in geometry if geometry is not None else chain.get("templatesPath"):
+            placed[asym == index] = 1
+    frames = np.zeros((4, len(asym), len(asym)), np.float32)
+    frames[0] = np.outer(placed, placed)
+    return {"asym_id": asym, "template_backbone_frame_mask": frames}
 
 
 class Native:
@@ -103,6 +128,7 @@ class Native:
         self.data_configs = {"template": {"prot_template_mmcif_dir": str(library)}}
         self.libraries = []
         self.failure = None
+        self.geometry = None
 
     def update_gpu_compatible_configs(self, configs):
         return configs
@@ -121,11 +147,13 @@ class Native:
         if configs.use_template:
             os.makedirs(library, exist_ok=True)
         native = self
+        (job,) = json.loads(Path(configs.input_json_path).read_text())
+        inputs = features(job, self.geometry)
         data = {
-            "N_token": SimpleNamespace(item=lambda: len(SEQUENCE)),
+            "N_token": SimpleNamespace(item=lambda: len(inputs["asym_id"])),
             "sample_name": "templated",
             "entity_poly_type": {},
-            "input_feature_dict": {},
+            "input_feature_dict": inputs,
         }
 
         class Loader:
@@ -141,28 +169,44 @@ class Native:
         return Loader()
 
 
-def adapter_for(monkeypatch, tmp_path, root, template_suffix):
-    """Prepare a request through the public adapter and load its resident on fake modules."""
+def adapter_for(
+    monkeypatch, tmp_path, root, template_suffix, *, proteins=None, templated=("A",), ligand=None
+):
+    """Prepare a request through the public adapter and load its resident on fake modules.
+
+    The template file only has to satisfy the adapter: the fake featurizer does not parse it,
+    and `Native.geometry` states what the native one would make of it.
+    """
+    proteins = proteins or {"A": SEQUENCE}
+    components = [
+        Component(name, "protein", sequence, "enzyme" if name == "A" else name)
+        for name, sequence in proteins.items()
+    ]
+    if ligand:
+        components.append(Component("L", "ligand", ligand, "substrate"))
     spec = {
-        "molecule": Molecule((Component("A", "protein", SEQUENCE, "enzyme"),)).to_dict(),
+        "molecule": Molecule(tuple(components)).to_dict(),
         "seed": 5,
         "settings": {"use_kernels": False, "dtype": "fp32"},
         "runtime": {"runtime_root": str(root), "source_dir": str(tmp_path / "source")},
     }
     if template_suffix:
-        template = tmp_path / ("template" + template_suffix)
-        template.write_text(
-            json.dumps(
-                [
-                    {
-                        "mmcif": "data_t",
-                        "queryIndices": list(range(len(SEQUENCE))),
-                        "templateIndices": list(range(len(SEQUENCE))),
-                    }
-                ]
+        spec["templates"] = {}
+        for name in templated:
+            indices = list(range(len(proteins[name])))
+            template = tmp_path / (name + template_suffix)
+            template.write_text(
+                json.dumps(
+                    [
+                        {
+                            "mmcif": "data_stand_in",
+                            "queryIndices": indices,
+                            "templateIndices": indices,
+                        }
+                    ]
+                )
             )
-        )
-        spec["templates"] = {"A": str(template)}
+            spec["templates"][name] = str(template)
     invocation = protenix.prepare(spec, tmp_path / "work")
     resident = invocation.settings["resident"]
     module = load(resident["module"], name="_protrelay_protenix_template_test")
@@ -284,3 +328,73 @@ def test_untemplated_requests_leave_the_library_alone(monkeypatch, tmp_path, roo
 
     assert native.libraries == []
     assert adapter.runner.configs.data.template.prot_template_mmcif_dir == str(root / "mmcif")
+
+
+@pytest.mark.parametrize("suffix", [".json", ".a3m"])
+def test_templates_that_give_no_geometry_are_refused(monkeypatch, tmp_path, root, suffix):
+    # The native featurizer drops a template it cannot parse or align and predicts without it.
+    adapter, request, native = adapter_for(monkeypatch, tmp_path, root, suffix)
+    native.geometry = set()
+
+    with pytest.raises(RuntimeError, match=r"no template backbone geometry for chain\(s\) A:"):
+        adapter.predict(request)
+    assert adapter.runner.predictions == 0
+
+    # The refusal is the request's own: the loaded model serves the next one.
+    native.geometry = None
+    adapter.predict(request)
+    assert adapter.runner.predictions == 1
+
+
+def test_every_templated_chain_needs_its_own_geometry(monkeypatch, tmp_path, root):
+    adapter, request, native = adapter_for(
+        monkeypatch,
+        tmp_path,
+        root,
+        ".json",
+        proteins={"A": SEQUENCE, "B": SEQUENCE, "C": SEQUENCE},
+        templated=("B", "C"),
+        ligand="MG",
+    )
+    native.geometry = {"B"}
+
+    with pytest.raises(RuntimeError, match=r"for chain\(s\) C:"):
+        adapter.predict(request)
+
+    assert adapter.runner.predictions == 0
+
+
+def test_chains_without_templates_need_no_geometry(monkeypatch, tmp_path, root):
+    adapter, request, _native = adapter_for(
+        monkeypatch,
+        tmp_path,
+        root,
+        ".json",
+        proteins={"A": SEQUENCE, "B": SEQUENCE},
+        templated=("B",),
+        ligand="MG",
+    )
+
+    adapter.predict(request)
+
+    assert adapter.runner.predictions == 1
+
+
+def test_chains_too_short_for_native_templates_need_no_geometry(monkeypatch, tmp_path, root):
+    # Upstream templates only protein chains longer than four residues.
+    adapter, request, native = adapter_for(
+        monkeypatch,
+        tmp_path,
+        root,
+        ".json",
+        proteins={"A": SEQUENCE, "B": "ACDE", "C": "ACDEF"},
+        templated=("A", "B", "C"),
+    )
+    native.geometry = {"A"}
+
+    with pytest.raises(RuntimeError, match=r"for chain\(s\) C:"):
+        adapter.predict(request)
+
+    native.geometry = {"A", "C"}
+    adapter.predict(request)
+    assert adapter.runner.predictions == 1

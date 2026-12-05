@@ -127,7 +127,7 @@ def _template_library(configs, job: dict):
     read-only asset mount, embedded mmCIF JSON templates (which never read or write it) get
     an empty temporary directory while the features are built. Search alignments read their
     structures from it, and with an empty one the native featurizer would drop the hits it
-    cannot fetch or align and predict without them, so they are refused.
+    cannot fetch or align, so they are refused.
     """
     template = configs.data.template
     library = template.prot_template_mmcif_dir
@@ -156,6 +156,37 @@ def _template_library(configs, job: dict):
             yield
         finally:
             template.prot_template_mmcif_dir = library
+
+
+def _require_template_geometry(features: Mapping, job: dict) -> None:
+    """Refuse features in which a templated chain got no template geometry.
+
+    The native featurizer omits a template it cannot parse, align or admit by date, maps
+    indices past the template chain to nothing, and predicts as if none had been supplied.
+    Every protein chain with templates must therefore have a template backbone frame among
+    its own tokens. Upstream templates only protein chains longer than four residues.
+    """
+    asym = features["asym_id"]
+    frames = features["template_backbone_frame_mask"]  # (templates, tokens, tokens)
+    # The native asym_id numbers the chain copies from zero in entity order.
+    copies = (
+        (name, chain)
+        for entity in job["sequences"]
+        for chain in entity.values()
+        for name in chain["id"]
+    )
+    missing = []
+    for index, (name, chain) in enumerate(copies):
+        if chain.get("templatesPath") and len(chain["sequence"]) > 4:
+            own = asym == index
+            if not frames[:, own][:, :, own].any():
+                missing.append(name)
+    if missing:
+        raise RuntimeError(
+            "Protenix built no template backbone geometry for chain(s) "
+            f"{', '.join(missing)}: it drops templates it cannot use and would predict "
+            "without them; check their structures, alignment indices and release dates"
+        )
 
 
 def prepare_kernels(request):
@@ -312,6 +343,8 @@ class Adapter:
         data, atom_array, error = batch[0]
         if error:
             raise RuntimeError(f"Protenix feature generation failed: {error}")
+        if templated:
+            _require_template_geometry(data["input_feature_dict"], inputs[0])
         configs = self.native.update_inference_configs(configs, data["N_token"].item())
         self.runner.configs = configs
         self.runner.update_model_configs(configs)
