@@ -1,4 +1,4 @@
-"""Bind the frozen PXDesign fast LayerNorm record.
+"""Bind the frozen fast LayerNorm record and refuse a precision the device does not run.
 
 Fixture evidence only: the resident driver is loaded as the vendor process loads it, the
 GPU is a stand-in ``torch``, the isolated probes are replaced and no extension is imported.
@@ -233,6 +233,13 @@ def test_only_auto_places_the_record(use_kernels, driver, tmp_path, monkeypatch)
 
 
 @PATHS
+def test_compute_capability_7_refuses_a_bf16_request(start, driver, tmp_path, monkeypatch):
+    device(driver, monkeypatch, (7, 0))
+    with pytest.raises(ValueError, match="compute capability 7.0.*request dtype fp32"):
+        start(driver, request(tmp_path))
+
+
+@PATHS
 def test_compute_capability_7_serves_fp32_on_the_reference_path(
     start, driver, tmp_path, monkeypatch
 ):
@@ -242,6 +249,13 @@ def test_compute_capability_7_serves_fp32_on_the_reference_path(
     assert probed == []
     assert adapter.selection["selected_route"] == "reference"
     assert (adapter.dtype, adapter.fast_ln) == ("fp32", False)
+
+
+@pytest.mark.parametrize("dtype", ["bf16", "fp32"])
+def test_later_devices_run_the_requested_dtype(dtype, driver, tmp_path, monkeypatch):
+    device(driver, monkeypatch, (8, 0))
+    adapter = resident(driver, request(tmp_path, dtype=dtype))
+    assert adapter.dtype == dtype
 
 
 def test_the_installation_binding_key_reaches_the_resident_request(tmp_path):

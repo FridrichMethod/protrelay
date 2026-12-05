@@ -14,4 +14,6 @@ A frozen fused LayerNorm extension is described by a `{path, size, sha256}` reco
 
 Under `use_kernels` `auto` the adapter verifies the record and the extension, copies the record beside `kernel-selection.json` and lets the kernel decision probe the fused route; compute capability 7 keeps the reference LayerNorm. A bound record or extension that is missing or differs is an error. Without the key the reference LayerNorm serves. `use_kernels` `true` and `false` do not read the key; `true` imports the extension as the fork does, so it needs an installation in which the fork finds or can build it.
 
+A request states the dtype the allocated device runs: compute capability 7 runs `fp32`, and a `bf16` request under `auto` is refused there.
+
 [Upstream installation and license](https://github.com/bytedance/PXDesign/tree/f788441313c84c3074fe9596ac2433f96b15c763)

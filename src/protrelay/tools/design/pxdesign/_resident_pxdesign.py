@@ -49,6 +49,10 @@ class Adapter:
         if policy == "auto" and selection is None:
             self.selection = _decide(request)
             _kernel_policy.verify_device(self.selection)
+        if self.selection:
+            _kernel_policy.require_selected_dtype(
+                self.selection, request["settings"].get("dtype", "bf16")
+            )
         self.fast_ln = (
             self.selection["selected_kernel_backend"] == "fused"
             if self.selection
