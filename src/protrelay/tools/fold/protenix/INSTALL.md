@@ -15,6 +15,8 @@ uv pip install --python "$prefix" -e "$source"
 
 Bind native.source_dir to the pinned checkout and native.runtime_root to the host data tree with checkpoint and common subdirectories. Template features require the additional upstream release and obsolete-ID tables. The runner consumes local alignments and templates.
 
+The data tree may be read-only. Templates given as embedded mmCIF JSON carry their structures and need no mmCIF library. Search alignments (.a3m, .hhr) read structures from the upstream mmCIF library, runtime_root/mmcif, and align them with kalign, which the Python environment does not provide. Where that library does not exist and cannot be created, the runner refuses such a request. Where it can be written, upstream downloads missing structures from PDBe and omits any hit it cannot load or align, so provide the library and kalign before relying on search alignments.
+
 Use the environment's python as the binding entrypoint. Store model bytes and
 host-specific paths in the deployment. Model checkpoints and upstream Python
 dependencies are installed separately from the ProtRelay CPU wheel.

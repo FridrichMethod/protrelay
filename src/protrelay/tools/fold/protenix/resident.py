@@ -8,13 +8,15 @@ failures, so this adapter calls its component operations and propagates errors.
 from __future__ import annotations
 
 import copy
+import errno
 import importlib
 import json
 import os
 import sys
+import tempfile
 import time
 from collections.abc import Mapping
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 _diagnostics = importlib.import_module(
@@ -114,6 +116,46 @@ def _arguments(request: dict, selection: dict | None = None) -> str:
         f"--{key} {str(value).lower() if isinstance(value, bool) else value}"
         for key, value in arguments.items()
     )
+
+
+@contextmanager
+def _template_library(configs, job: dict):
+    """Let templated features be built when the runtime root cannot be written.
+
+    The native dataset calls makedirs on its mmCIF library, <runtime_root>/mmcif, for
+    every templated request. Where the library neither exists nor can be created, as in a
+    read-only asset mount, embedded mmCIF JSON templates (which never read or write it) get
+    an empty temporary directory while the features are built. Search alignments read their
+    structures from it, and with an empty one the native featurizer would drop the hits it
+    cannot fetch or align and predict without them, so they are refused.
+    """
+    template = configs.data.template
+    library = template.prot_template_mmcif_dir
+    try:
+        os.makedirs(library, exist_ok=True)
+    except OSError as error:
+        if error.errno not in {errno.EACCES, errno.EPERM, errno.EROFS}:
+            raise
+        paths = (
+            chain.get("templatesPath", "")
+            for entity in job["sequences"]
+            for chain in entity.values()
+        )
+        if any(path and not path.endswith(".json") for path in paths):
+            raise RuntimeError(
+                f"Protenix search-alignment templates need an mmCIF library at {library}, "
+                "which does not exist and cannot be created; supply embedded mmCIF JSON "
+                "templates or a runtime root that holds the library"
+            ) from error
+    else:
+        yield
+        return
+    with tempfile.TemporaryDirectory(prefix="protenix-mmcif-") as empty:
+        template.prot_template_mmcif_dir = empty
+        try:
+            yield
+        finally:
+            template.prot_template_mmcif_dir = library
 
 
 def prepare_kernels(request):
@@ -247,21 +289,24 @@ class Adapter:
         self.runner.init_dumper(
             need_atom_confidence=True, sorted_by_ranking_score=False
         )
-        loader = self.native.get_inference_dataloader(configs=configs)
-        if len(loader.dataset) != 1:
-            raise ValueError("native Protenix dataset must contain exactly one complex")
-        # Match native infer_predict: reset after constructing loader, before iterating.
-        # This seeds featurization, MSA sampling, DataLoader iterator and diffusion.
-        self.native.seed_everything(
-            seed=request["seed"], deterministic=configs.deterministic
-        )
-        seeded_rng = (
-            _diagnostics._rng_fingerprint(self.torch)
-            if self.diagnostic_initial_state is not None
-            else None
-        )
-        iterator = iter(loader)
-        batch = next(iterator)
+        templated = request["settings"].get("use_template", False)
+        # The dataset keeps the library path until its one item has been read.
+        with _template_library(configs, inputs[0]) if templated else nullcontext():
+            loader = self.native.get_inference_dataloader(configs=configs)
+            if len(loader.dataset) != 1:
+                raise ValueError("native Protenix dataset must contain exactly one complex")
+            # Match native infer_predict: reset after constructing loader, before iterating.
+            # This seeds featurization, MSA sampling, DataLoader iterator and diffusion.
+            self.native.seed_everything(
+                seed=request["seed"], deterministic=configs.deterministic
+            )
+            seeded_rng = (
+                _diagnostics._rng_fingerprint(self.torch)
+                if self.diagnostic_initial_state is not None
+                else None
+            )
+            iterator = iter(loader)
+            batch = next(iterator)
         if len(batch) != 1:
             raise ValueError("native Protenix batch must contain exactly one complex")
         data, atom_array, error = batch[0]
