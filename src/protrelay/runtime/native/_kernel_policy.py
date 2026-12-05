@@ -151,6 +151,18 @@ def _validate(torch: Any, value: Any, shape: Any) -> None:
         )
 
 
+def _compare(torch: Any, value: Any, reference: Any, tolerance: float) -> None:
+    """Require agreement with PyTorch to ``tolerance`` times its largest reference entry."""
+    _validate(torch, value, reference.shape)
+    error = (value.float() - reference).abs().max().item()
+    largest = reference.abs().max().item()
+    if not error <= tolerance * largest:
+        raise RuntimeError(
+            f"CUDA smoke output differs from the PyTorch reference by {error:.3g}; "
+            f"the largest reference entry is {largest:.3g}"
+        )
+
+
 def _observe(owner, name, dispatch, label):
     operation = getattr(owner, name)
     if callable(getattr(operation, "forward", None)):
@@ -247,8 +259,21 @@ def _pxdesign(torch: Any, dtype: Any) -> None:
         raise RuntimeError(
             "PXDesign did not load its GPU layer normalization extension"
         )
-    sample = torch.ones((4, 16, 128), device="cuda", dtype=dtype)
-    _validate(torch, layer(sample), sample.shape)
+    # Random operands: a constant input normalizes to zeros, which unwritten memory can hold.
+    layer.weight.copy_(torch.rand(128, device="cuda") + 0.5)
+    layer.bias.copy_(torch.randn(128, device="cuda"))
+    sample = torch.randn((3, 17, 128), device="cuda", dtype=dtype)
+    # The extension does not check its launches, so only the values show that it ran. The
+    # reference is computed afterwards, so no freed buffer holds the right values before.
+    result = layer(sample)
+    reference = torch.nn.functional.layer_norm(
+        sample.float(),
+        (128,),
+        layer.weight.to(dtype).float(),
+        layer.bias.to(dtype).float(),
+        layer.eps,
+    )
+    _compare(torch, result, reference, 1e-4 if dtype == torch.float32 else 2e-2)
 
 
 def _opendde_kernel(torch: Any) -> None:
