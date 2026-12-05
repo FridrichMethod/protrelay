@@ -123,10 +123,13 @@ def install_torch(monkeypatch, cc=(8, 0)):
 
         return make
 
+    # As in torch, ``load`` runs the module's ninja step, for a cached extension too.
     builds = []
     extensions = SimpleNamespace(
-        load=lambda **kwargs: builds.append(kwargs["name"]),
-        load_inline=lambda **kwargs: builds.append(kwargs["name"]),
+        _run_ninja_build=lambda directory, verbose, error_prefix: builds.append(directory)
+    )
+    extensions.load = lambda build_directory: extensions._run_ninja_build(
+        build_directory, False, error_prefix="Error building extension"
     )
     functional = SimpleNamespace(
         silu=lambda x: Tensor(silu(x.array)),
@@ -220,10 +223,13 @@ def install_opendde_kernel(
     ops=CORE_OPS,
     member=None,
     attention=None,
-    build=False,
+    build=None,
     import_errors=None,
 ):
-    """Stand-in OpenDDE-Kernel. ``core`` and ``attention`` name a failure under test."""
+    """Stand-in OpenDDE-Kernel. ``core`` and ``attention`` name a failure under test.
+
+    ``build`` is the build directory of a member that loads through torch's JIT path.
+    """
     calls = []
 
     def swiglu(packed):
@@ -247,8 +253,8 @@ def install_opendde_kernel(
 
     def preload(device):
         calls.append(f"preload {forced()}")
-        if build:
-            import_module("torch.utils.cpp_extension").load(name="triattn_sm80_ext_32")
+        if build is not None:
+            import_module("torch.utils.cpp_extension").load(build_directory=str(build))
 
     def projected(query, key, value, mask, pair_bias):
         calls.append("attention")
@@ -296,12 +302,11 @@ def install_opendde_kernel(
 @pytest.mark.parametrize(("cc", "member"), [((8, 0), "sm80"), ((9, 0), "sm90")])
 def test_opendde_kernel_smoke_runs_the_core_and_the_member(cc, member, monkeypatch):
     torch = install_torch(monkeypatch, cc)
-    load = torch.extensions.load
     calls = install_opendde_kernel(monkeypatch, torch)
     _kernel_policy._opendde_kernel(torch)
     assert calls == ["core", "core operator", f"preload {member}", "attention"]
     assert os.environ["OPENDDE_KERNEL_AUTO_BUILD"] == "0"
-    assert torch.builds == [] and torch.extensions.load is load
+    assert torch.builds == []
 
 
 @pytest.mark.parametrize(
@@ -325,14 +330,62 @@ def test_opendde_kernel_smoke_fails_when_the_route_cannot_work(failure, message,
         _kernel_policy._opendde_kernel(torch)
 
 
-def test_opendde_kernel_smoke_refuses_a_build_at_run_time(monkeypatch):
+def install_ninja(monkeypatch, tmp_path, answer, code):
+    """A build directory, and a ninja on PATH whose dry run there answers ``answer``.
+
+    Any other ninja call leaves ``compiled`` in the build directory.
+    """
+    tools, build = tmp_path / "tools", tmp_path / "triattn_sm80_ext_32"
+    tools.mkdir()
+    build.mkdir()
+    (build / "build.ninja").touch()
+    ninja = tools / "ninja"
+    ninja.write_text(
+        "#!/bin/sh\n"
+        'if [ "$*" = -n ] && [ -e build.ninja ]; then\n'
+        f"    echo '{answer}'\n"
+        f"    exit {code}\n"
+        "fi\n"
+        "touch compiled\n"
+    )
+    ninja.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    return build
+
+
+def test_opendde_kernel_smoke_accepts_an_extension_that_is_already_built(
+    tmp_path, monkeypatch
+):
     torch = install_torch(monkeypatch)
-    load = torch.extensions.load
-    calls = install_opendde_kernel(monkeypatch, torch, build=True)
-    with pytest.raises(RuntimeError, match="compile a CUDA extension at run time"):
+    ninja_step = torch.extensions._run_ninja_build
+    build = install_ninja(monkeypatch, tmp_path, "ninja: no work to do.", 0)
+    calls = install_opendde_kernel(monkeypatch, torch, build=build)
+    _kernel_policy._opendde_kernel(torch)
+    assert "attention" in calls
+    assert torch.builds == [] and not (build / "compiled").exists()
+    assert torch.extensions._run_ninja_build is ninja_step
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        ("[1/3] nvcc -c inst_d32.cu -o inst_d32.cuda.o", 0),
+        ("ninja: error: inst_d32.cu is missing", 1),
+    ],
+)
+def test_opendde_kernel_smoke_refuses_a_build_at_run_time(
+    answer, code, tmp_path, monkeypatch
+):
+    torch = install_torch(monkeypatch)
+    ninja_step = torch.extensions._run_ninja_build
+    build = install_ninja(monkeypatch, tmp_path, answer, code)
+    calls = install_opendde_kernel(monkeypatch, torch, build=build)
+    with pytest.raises(RuntimeError, match="would compile a CUDA extension at run time") as caught:
         _kernel_policy._opendde_kernel(torch)
+    assert str(build) in str(caught.value)
     assert torch.builds == [] and "attention" not in calls
-    assert torch.extensions.load is load
+    assert not (build / "compiled").exists()
+    assert torch.extensions._run_ninja_build is ninja_step
 
 
 # A probe that fails after this process claimed the GPU

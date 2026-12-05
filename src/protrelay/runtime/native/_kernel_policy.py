@@ -282,11 +282,25 @@ def _pxdesign(torch: Any, dtype: Any) -> None:
     _compare(torch, result, reference, 1e-4 if dtype == torch.float32 else 2e-2)
 
 
-def _refuse_extension_build(*args: Any, **kwargs: Any) -> None:
-    raise RuntimeError(
-        "OpenDDE-Kernel tried to compile a CUDA extension at run time; "
-        "the environment must carry its prebuilt device code"
+def _refuse_compilation(build_directory: str, verbose: bool, error_prefix: str) -> None:
+    """Replace torch's ninja step: pass an up-to-date extension and compile nothing.
+
+    ``torch.utils.cpp_extension.load`` runs that step in every new process, also for an
+    extension built earlier, so only ninja's dry run tells whether it would compile.
+    """
+    plan = subprocess.run(
+        ["ninja", "-n"],
+        cwd=build_directory,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
     )
+    if plan.returncode or "ninja: no work to do." not in plan.stdout:
+        raise RuntimeError(
+            "OpenDDE-Kernel would compile a CUDA extension at run time in "
+            f"{build_directory}; the environment must already hold its device code"
+        )
 
 
 def _opendde_kernel_core(torch: Any) -> None:
@@ -327,8 +341,10 @@ def _opendde_kernel(torch: Any) -> None:
     """Run the route's CUDA core and the device's native FlashPairformer member.
 
     The native runner loads the core only after the route is chosen. A build at run time
-    fails the smoke, because the environment must carry the CUDA device code. The sm90
-    member is a Gluon kernel that Triton compiles in each process.
+    fails the smoke, because the environment must already hold the CUDA device code: in
+    the kernel's ``lib`` directory, or for a native member as a PyTorch extension build
+    that is up to date. The sm90 member is a Gluon kernel that Triton compiles in each
+    process.
     """
     cc = tuple(torch.cuda.get_device_capability(0))
     member = OPENDDE_KERNEL_MEMBERS[cc]
@@ -337,10 +353,7 @@ def _opendde_kernel(torch: Any) -> None:
     # This keeps the CUDA core from compiling; the native members compile through torch.
     os.environ["OPENDDE_KERNEL_AUTO_BUILD"] = "0"
     extensions = import_module("torch.utils.cpp_extension")
-    with (
-        patch.object(extensions, "load", _refuse_extension_build),
-        patch.object(extensions, "load_inline", _refuse_extension_build),
-    ):
+    with patch.object(extensions, "_run_ninja_build", _refuse_compilation):
         from opendde_kernel import arch
         from opendde_kernel.ops import flashpairformer_attention as attention
 
