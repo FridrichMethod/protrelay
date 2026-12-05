@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import runpy
@@ -77,13 +78,40 @@ class _Models:
         return used_by_role
 
 
+def _apply_vendor_environment(source):
+    """Apply the XLA settings that BindCraft2 sets on import, before JAX initializes here.
+
+    ``bindcraft/__init__.py`` turns XLA preallocation off, extends XLA_FLAGS and imports no
+    JAX. The probe processes and the cold driver import the package before their backend
+    exists, while the resident initializes JAX before the driver imports it. A source
+    without the package is left to the driver, which refuses it.
+    """
+    source = Path(source).resolve()
+    if not (source / "bindcraft/__init__.py").is_file():
+        return
+    cache = "JAX_COMPILATION_CACHE_DIR"
+    configured = cache in os.environ
+    with patch.object(sys, "path", [str(source), *sys.path]):
+        importlib.import_module("bindcraft")
+    # The package also defaults a persistent compile cache, which JAX would read at import.
+    # The resident keeps only a cache that its job configured.
+    if not configured:
+        os.environ.pop(cache, None)
+
+
 def prepare_kernels(request):
+    """Select the kernels, then leave this process ready to initialize JAX."""
     argv = request["native_argv"]
+    source = request.get("runtime", {}).get("source_dir")
+    selection = None
     if "--compute-driver" in argv:
         path = Path(argv[argv.index("--compute-driver") + 1])
         compute = runpy.run_path(str(path))
-        return compute["select_policy"](Path(request["runtime"]["source_dir"]))
-    return None
+        selection = compute["select_policy"](Path(source))
+    # After the probes: they inherit the job's environment and apply the settings themselves.
+    if source is not None:
+        _apply_vendor_environment(source)
+    return selection
 
 
 class Adapter:
