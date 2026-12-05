@@ -208,7 +208,7 @@ deploys one label:
       ],
       "kernels": {},
       "gpu": true,
-      "compute_capabilities": ["8.0", "9.0"]
+      "compute_capabilities": ["7.0", "8.0", "8.6", "8.9", "9.0"]
     }
   }
 }

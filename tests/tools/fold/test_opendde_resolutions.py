@@ -8,9 +8,11 @@ from pathlib import Path
 import pytest
 
 from protrelay import provision
+from protrelay.runtime.deployment import Deployment
 from protrelay.runtime.image import served
 
-RESOLUTIONS = Path(__file__).resolve().parents[3] / "examples" / "resolutions" / "opendde"
+EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
+RESOLUTIONS = EXAMPLES / "resolutions" / "opendde"
 
 if not RESOLUTIONS.is_dir():
     pytest.skip("no examples/ beside the tests", allow_module_level=True)
@@ -36,6 +38,15 @@ def test_the_cuda12_image_needs_its_prebuild_file():
     record = standard("cuda12")
     assert "opendde-kernel" in record["packages"]
     assert record["policy"]["requires_prebuild"] is True
+
+
+def test_the_example_deployment_lists_what_the_cuda12_image_serves():
+    # The example container is the cuda12 image, whose PyTorch build has sm_70 code for a V100.
+    deployment = Deployment.load(EXAMPLES / "containers" / "profile.json")
+    listed = deployment.containers["opendde"].compute_capabilities
+    assert listed == ("7.0", "8.0", "8.6", "8.9", "9.0")
+    arch_list = ARCH_LISTS[standard("cuda12")["packages"]["torch"]]
+    assert all(served(arch_list, capability) for capability in listed)
 
 
 def test_the_standard_set_serves_every_compute_capability():
