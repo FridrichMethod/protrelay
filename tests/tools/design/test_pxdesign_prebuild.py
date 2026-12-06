@@ -33,12 +33,19 @@ FUNCTIONS = tuple(
 TORCH = """\
 from importlib.machinery import ExtensionFileLoader
 
+native_create = ExtensionFileLoader.create_module
+native_exec = ExtensionFileLoader.exec_module
+
 
 def create_module(self, spec):
+    if self.name != "fastfold_layer_norm_cuda":
+        return native_create(self, spec)
     return None
 
 
 def exec_module(self, module):
+    if self.name != "fastfold_layer_norm_cuda":
+        return native_exec(self, module)
     with open(self.path, encoding="utf-8") as handle:
         exec(compile(handle.read(), self.path, "exec"), module.__dict__)
 
