@@ -275,10 +275,17 @@ def test_native_writer_checkpoint_survives_an_unfinished_sibling(tmp_path):
             )
         )
     config = json.loads((out / "generate.json").read_bytes())
+    # The native writer uses a literal nan for an atom with no input B factor.
+    doc = gemmi.cif.read(str(paths[0]))
+    doc.sole_block().find_values("_atom_site.B_iso_or_equiv")[0] = "nan"
+    doc.write_file(str(paths[0]))
+    native_bytes = paths[0].read_bytes()
     write(out / "hydra/.hydra/config.yaml", {"batch_size": 2, "seed": 2})
     complete_example(
         config, receipt, out / "batches.json", None, names[0] + "_job0", paths[0]
     )
+    assert paths[0].read_bytes() == native_bytes
+    assert not paths[0].with_suffix(".cif.vendor").exists()
     assert rfd4.collect(inv, "a").state == "complete"
     assert rfd4.collect(inv, "b").state == "missing"
     paths[0].write_bytes(paths[0].read_bytes() + b"\n")

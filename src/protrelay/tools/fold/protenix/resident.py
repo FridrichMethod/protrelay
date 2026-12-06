@@ -11,7 +11,6 @@ import copy
 import errno
 import importlib
 import json
-import math
 import os
 import sys
 import tempfile
@@ -23,41 +22,6 @@ from pathlib import Path
 _diagnostics = importlib.import_module(
     f"{__package__}._resident_diagnostics" if __package__ else "_resident_diagnostics"
 )
-
-
-def mark_undefined_chain_pair_pae(prediction: dict) -> None:
-    """Replace the chain-pair PAE that Protenix leaves undefined with None (JSON null).
-
-    Protenix averages token PAE over the token pairs of two chains that both have a frame and
-    writes NaN for an empty set, as for a single-atom ion chain. The pairs come from the frame
-    mask that the computation used. Any other value that is not a finite non-negative number,
-    and a number for an empty set, is an error.
-    """
-    summaries = prediction.get("summary_confidence", [])
-    for summary, full in zip(summaries, prediction.get("full_data", []), strict=True):
-        keys = [k for k in ("chain_pair_pae_mean", "chain_pair_pae_min") if k in summary]
-        if not keys:
-            continue
-        asym = full["token_asym_id"].tolist()
-        frames = full["token_has_frame"].tolist()
-        framed = {chain for chain, frame in zip(asym, frames, strict=True) if frame}
-        chains = sorted(set(asym))
-        size = len(chains)
-        for key in keys:
-            rows = summary[key].tolist()
-            if len(rows) != size or any(len(row) != size for row in rows):
-                raise RuntimeError(f"Protenix {key} is not {size} by {size}")
-            for i, row in enumerate(rows):
-                for j, value in enumerate(row):
-                    defined = chains[i] in framed and chains[j] in framed
-                    if defined and math.isfinite(value) and value >= 0:
-                        continue
-                    if not defined and math.isnan(value):
-                        row[j] = None
-                        continue
-                    kind = "framed" if defined else "frameless"
-                    raise RuntimeError(f"Protenix {key}[{i}][{j}] is {value} for {kind} chains")
-            summary[key] = rows
 
 
 def _signature(request: dict) -> str:
@@ -461,7 +425,6 @@ class Adapter:
         prediction["coordinate"] = self.native.fix_cterminal_carboxyl_oxygens(
             prediction["coordinate"], atom_array
         )
-        mark_undefined_chain_pair_pae(prediction)
         self.runner.dumper.dump(
             dataset_name="",
             pdb_id=data["sample_name"],

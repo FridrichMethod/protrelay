@@ -31,8 +31,8 @@ def _missing(value: Any) -> bool:
 def _chain_pair_pae(summary: dict, frame, asym: np.ndarray, ids: list[int]) -> None:
     """Read the chain-pair PAE of chains without a frame as None, and nothing else as None.
 
-    The resident writes null there; a summary that the native runner wrote holds NaN. A
-    framed pair holds a non-negative number.
+    Native summaries use NaN for these entries. Summaries with JSON null are also accepted.
+    A framed pair holds a finite non-negative number.
     """
     keys = [key for key in _CHAIN_PAIR_PAE if key in summary]
     if frame is None:

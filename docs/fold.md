@@ -82,14 +82,14 @@ analysis and campaign code.
 
 Protenix averages `chain_pair_pae_mean` and `chain_pair_pae_min` over the token
 pairs of two chains that both have a token frame. A chain without a frame, such
-as a single-atom ion, leaves its row and column undefined, so the adapter writes
-JSON `null` there. Any other non-finite or negative value, and a number for such
-a pair, fails the draw. This includes a chain pair whose only framed token pair is the
-first one of its block: Protenix 2.0.0 writes NaN there although the value exists. The
-reader returns `None` for these entries and refuses a
-missing value anywhere else in the summary; the global `iptm` and `ptm` read as
-unavailable. Convert the matrices with care: `numpy` turns `None` back into NaN
-under a float dtype.
+as a single-atom ion, leaves its row and column undefined. The native dumper
+writes `NaN` there. The confidence reader checks the frame mask and returns
+`None` for those entries, including when a stored summary uses JSON `null`.
+It rejects a value for a frameless pair and requires a finite non-negative
+value for a framed pair. This includes a pair whose only framed token pair
+is the first one of its block, for which Protenix 2.0.0 can produce NaN.
+Missing global `iptm` and `ptm` scores read as unavailable. Converting the
+matrices to a NumPy float dtype represents `None` as NaN.
 
 ## Reading confidence of a collected draw
 
@@ -194,5 +194,5 @@ uses. A sidecar token without a native asym ID is accepted. These checks apply t
 `esmfold2.collect` and to `read_confidence` alike, because both decode the draw
 with the same reader.
 
-A native JSON document must be finite. A draw whose summary scores are NaN is a
+A native ESMFold2 JSON document must be finite. A draw whose summary scores are NaN is a
 failed draw in `collect` and is refused by `read_confidence`.
