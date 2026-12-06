@@ -5,7 +5,7 @@ from dataclasses import replace
 from protrelay import revisions
 
 from .. import _request
-from ..protenix.input import native_job
+from .._protenix_input import native_job
 from . import _opendde_driver as driver
 from ._declaration import DECLARATION
 from ._opendde_driver import ADAPTER_API

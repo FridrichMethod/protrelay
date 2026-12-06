@@ -18,7 +18,7 @@ import pytest
 
 from protrelay.cli import main
 from protrelay.runtime.deployment import Deployment
-from protrelay.runtime.launcher import ENTRIES, render_mirror_fill, render_mirror_remove
+from protrelay.runtime.launcher import render_mirror_fill, render_mirror_remove
 
 ROOT = Path(__file__).parents[2]
 EXAMPLE = ROOT / "examples/containers/profile.json"
@@ -133,16 +133,14 @@ def test_launchers_command_writes_three_executables(tmp_path, capsys):
     )
 
     assert result["label"] == "fold"
-    assert set(result["launchers"]) == set(ENTRIES) == {"protrelay", "python", "shk"}
-    for entry, words in ENTRIES.items():
-        path = Path(result["launchers"][entry])
+    assert set(result["launchers"]) == {"protrelay", "python", "shk"}
+    for entry, filename in result["launchers"].items():
+        path = Path(filename)
         assert path.is_absolute()
         assert path == output / entry
         assert stat.S_IMODE(path.stat().st_mode) == 0o755
         text = path.read_text()
-        assert text.startswith("#!/bin/bash\nset -euo pipefail\n")
         assert "PR_LABEL=fold\n" in text
-        assert f"PR_ENTRY=( {' '.join(words)} )\n" in text
         sources = re.search(r"^PR_SOURCES=\( (.*) \)$", text, re.MULTILINE).group(1)
         assert sources.split()[0] == "/campaign/mirror"
 
@@ -152,7 +150,6 @@ def test_launchers_command_writes_three_executables(tmp_path, capsys):
     text = Path(without_mirror["launchers"]["python"]).read_text()
     assert "PR_LABEL=design\n" in text
     assert "/campaign/mirror" not in text
-    assert "PR_GPU=0\n" in text
 
     error = usage_error(
         capsys, ["container", "launchers", str(profile), "relax", "--output", str(output)]

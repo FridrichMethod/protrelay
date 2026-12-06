@@ -234,7 +234,8 @@ def test_rfd4_relocated_contract_has_the_same_replay_unit(tmp_path):
     assert original.settings["replay_id"] != other_dtype.settings["replay_id"]
 
 
-def test_native_writer_checkpoint_survives_an_unfinished_sibling(tmp_path):
+@pytest.mark.parametrize(("field", "value"), [("occupancy", "nan"), ("B_iso_or_equiv", "inf")])
+def test_native_writer_checkpoint_survives_an_unfinished_sibling(tmp_path, field, value):
     from protrelay.tools.design.rfd4._rfd4_shard_observer import complete_example
 
     native = structure(tmp_path / "in.cif")
@@ -290,6 +291,13 @@ def test_native_writer_checkpoint_survives_an_unfinished_sibling(tmp_path):
     assert rfd4.collect(inv, "b").state == "missing"
     paths[0].write_bytes(paths[0].read_bytes() + b"\n")
     assert rfd4.collect(inv, "a").state == "failed"
+    # A completed writer can still have emitted an invalid atom field.
+    doc = gemmi.cif.read(str(paths[1]))
+    doc.sole_block().find_values("_atom_site." + field)[0] = value
+    doc.write_file(str(paths[1]))
+    complete_example(config, receipt, out / "batches.json", None, names[1] + "_job0", paths[1])
+    invalid = rfd4.collect(inv, "b")
+    assert invalid.state == "failed" and field in invalid.metadata["reason"]
 
 
 @pytest.mark.parametrize("changed", ["checkpoint", "folding_checkpoint", "moldir"])

@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from .._confidence import NativeConfidence, _atoms, _json, _token
-from ..protenix.confidence import decode_confidence
+from .._protenix_confidence import decode_confidence
 
 
 def read_opendde_confidence(
@@ -75,9 +75,8 @@ def read_opendde_native_confidence(
     Pinned OpenDDE model/sample_confidence.py writes token_pair_pae from its PAE
     head, separately from token_pair_pde, with explicit atom_to_token_idx and
     token_asym_id, and builds summary chain_pair_iptm on sorted unique asym IDs:
-    the Protenix full-data layout. Such data is read and validated by
-    read_protenix_confidence and reported as protenix-full-native-v1, the schema
-    that names this layout; the metrics model field keeps the OpenDDE backend.
+    the Protenix full-data layout. The shared decoder validates that layout and
+    reports protenix-full-native-v1. The metrics model field identifies OpenDDE.
     A broken atom/token/asym map raises instead of falling back. Full data
     lacking any of the three fields keeps the pLDDT-only reader. token_pair_pde
     is never read as PAE.

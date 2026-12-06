@@ -922,3 +922,15 @@ def test_other_missing_or_invented_values_are_refused(tmp_path, change):
 def test_missing_pae_needs_the_frame_mask(tmp_path):
     with pytest.raises(ValueError, match="token_has_frame"):
         read_pae(tmp_path, lambda summary: None, frame=False)
+
+
+@pytest.mark.parametrize("matrix", [[[1.0]], [[1.0, -1.0], [2.0, 1.0]]])
+def test_chain_pair_pae_without_frame_mask_checks_shape_and_values(tmp_path, matrix):
+    with pytest.raises(ValueError, match="PAE|chain_pair_pae"):
+        read_pae(tmp_path, lambda s: s.update(chain_pair_pae_mean=matrix), frame=False)
+
+
+def test_complete_chain_pair_pae_without_frame_mask(tmp_path):
+    matrix = [[1.0, 2.0], [3.0, 4.0]]
+    reading = read_pae(tmp_path, lambda s: s.update(chain_pair_pae_mean=matrix), frame=False)
+    assert reading.summary["chain_pair_pae_mean"] == matrix

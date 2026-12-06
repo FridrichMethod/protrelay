@@ -1,6 +1,7 @@
 """Prepare, replay and read an ordered native RFD4-Proteina generation unit."""
 
 import json
+import math
 import re
 import shutil
 from pathlib import Path
@@ -334,6 +335,14 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
         sequences = chains(path)
         block = gemmi.cif.read(str(path)).sole_block()
         atoms = block.get_mmcif_category("_atom_site.")
+        for field in ("occupancy", "B_iso_or_equiv"):
+            for value in block.find_values("_atom_site." + field):
+                if gemmi.cif.is_null(value) or (
+                    field == "B_iso_or_equiv" and value.lower() == "nan"
+                ):
+                    continue
+                if not math.isfinite(gemmi.cif.as_number(value)):
+                    raise ValueError(f"Nonfinite native RFD4 {field}")
         sources = atoms["annotation_src-component_1_atom"]
         chain = row["binder_chain"]
         if chain is None:
