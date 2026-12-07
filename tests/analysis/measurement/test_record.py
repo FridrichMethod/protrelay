@@ -1,35 +1,16 @@
 """The Measurement record: availability states, validation and legacy construction."""
 
-import base64
 import dataclasses
 import decimal
 import fractions
 import json
 import math
-import pickle
 
 import numpy as np
 import pytest
 
 from protrelay.analysis.measurement import measurement_document
 from protrelay.contracts import Measurement, identity
-
-# Two records, pickled by the six-field dataclass (protocols 2 and 4): "ipsae_min" = 0.25 and
-# "pae" = None, both with evaluator "eval-v1".
-SIX_FIELD_PICKLES = {
-    2: (
-        "gAJdcQAoY3Byb3RyZWxheS5jb250cmFjdHMKTWVhc3VyZW1lbnQKcQEpgXECfXEDKFgEAAAAbmFtZXEEWAkAAABpcHNhZV9t"
-        "aW5xBVgFAAAAdmFsdWVxBkc/0AAAAAAAAFgFAAAAdW5pdHNxB1gNAAAAZGltZW5zaW9ubGVzc3EIWAkAAABldmFsdWF0b3Jx"
-        "CVgHAAAAZXZhbC12MXEKWAoAAABwYXJhbWV0ZXJzcQt9cQxYBgAAAGN1dG9mZnENR0AkAAAAAAAAc1gGAAAAaW5wdXRzcQ5Y"
-        "AwAAAGE9YnEPhXEQdWJoASmBcRF9cRIoaARYAwAAAHBhZXETaAZOaAdYCAAAAGFuZ3N0cm9tcRRoCWgKaAt9cRVoDil1YmUu"
-    ),
-    4: (
-        "gASV5QAAAAAAAABdlCiME3Byb3RyZWxheS5jb250cmFjdHOUjAtNZWFzdXJlbWVudJSTlCmBlH2UKIwEbmFtZZSMCWlwc2Fl"
-        "X21pbpSMBXZhbHVllEc/0AAAAAAAAIwFdW5pdHOUjA1kaW1lbnNpb25sZXNzlIwJZXZhbHVhdG9ylIwHZXZhbC12MZSMCnBh"
-        "cmFtZXRlcnOUfZSMBmN1dG9mZpRHQCQAAAAAAABzjAZpbnB1dHOUjANhPWKUhZR1YmgDKYGUfZQoaAaMA3BhZZRoCE5oCYwI"
-        "YW5nc3Ryb22UaAtoDGgNfZRoECl1YmUu"
-    ),
-}
 
 
 def make(value=1.5, **change):
@@ -149,39 +130,6 @@ def test_numpy_booleans_nan_and_infinity_are_not_values(bad):
 def test_every_coercion_failure_of_the_value_is_a_value_error_naming_the_field(bad):
     with pytest.raises(ValueError, match="ipsae_forward.*finite number"):
         make(bad)
-
-
-@pytest.mark.parametrize("protocol", [2, 4])
-def test_a_six_field_pickle_reads_as_a_valid_record(protocol):
-    measured, missing = pickle.loads(base64.b64decode(SIX_FIELD_PICKLES[protocol]))
-    assert isinstance(measured, Measurement)
-    expected = Measurement(
-        "ipsae_min", 0.25, "dimensionless", "eval-v1", {"cutoff": 10.0}, ("a=b",)
-    )
-    assert measured == expected
-    assert (measured.availability, measured.reason) == ("measured", "")
-    assert (missing.value, missing.availability, missing.reason) == (None, "unavailable", "")
-    assert missing == Measurement("pae", None, "angstrom", "eval-v1", {}, ())
-    # The read record is as usable as a new one: it replaces, pickles and projects.
-    assert dataclasses.replace(measured, value=0.5).value == 0.5
-    assert pickle.loads(pickle.dumps(measured)) == measured
-    assert (
-        measurement_document([measured, missing])["measurements"][1]["availability"]
-        == "unavailable"
-    )
-
-
-def test_a_pickle_state_that_is_not_a_valid_record_is_refused():
-    row = make(1.0)
-    for change in ({"value": math.nan}, {"value": True}, {"availability": "bogus"}):
-        state = {**row.__dict__, **change}
-        blank = object.__new__(Measurement)
-        with pytest.raises(ValueError):
-            blank.__setstate__(state)
-    legacy = {k: v for k, v in row.__dict__.items() if k not in ("availability", "reason")}
-    blank = object.__new__(Measurement)
-    blank.__setstate__({**legacy, "value": np.float32(0.5)})
-    assert (blank.value, blank.availability) == (0.5, "measured")
 
 
 def test_replacing_the_value_of_a_measured_record_with_none_is_refused():

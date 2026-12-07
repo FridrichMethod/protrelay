@@ -144,8 +144,8 @@ class Measurement:
     ``availability`` separates a value that was ``measured`` from one that is
     ``not_applicable`` to the configuration and one that is ``unavailable`` for want of an
     input. Only a measured record has a value, and zero and negative values are values.
-    Left empty, it is ``measured`` for a value and ``unavailable`` for ``None``, which is how
-    a record of six fields reads. ``reason`` names why a value is absent.
+    Left empty, it is ``measured`` for a value and ``unavailable`` for ``None``. ``reason``
+    names why a value is absent.
     """
 
     name: str
@@ -158,15 +158,6 @@ class Measurement:
     reason: str = ""
 
     def __post_init__(self):
-        self._normalize()
-
-    def __setstate__(self, state):
-        # A record pickled with the six original fields has no availability or reason; the
-        # class defaults stand in for them and _normalize derives the availability.
-        self.__dict__.update(state)
-        self._normalize()
-
-    def _normalize(self):
         value = self.value
         # Integral and Real include the numpy integer and floating scalars. They are stored
         # as int and float, so a record compares and serializes like one built from Python

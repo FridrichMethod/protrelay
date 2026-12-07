@@ -193,9 +193,7 @@ Python number it stands for give equal records, equal documents and equal identi
 `bool` (including `np.bool_`), NaN and infinity are refused, and so is an integer beyond the
 float range. The availability must agree with the value, so
 `dataclasses.replace(record, value=None)` of a measured record raises; change the value and
-the `availability` together. A record pickled with the six original fields (no `availability`
-or `reason`) unpickles as `measured` for a value and `unavailable` for `None`, with an empty
-reason; a pickled state that is not a valid record is refused. `dataclasses.asdict` of a
+the `availability` together. `dataclasses.asdict` of a
 record has eight members (`name`, `value`, `units`, `evaluator`, `parameters`, `inputs`,
 `availability`, `reason`). A record whose digest or identity is persisted uses the wire
 document form of `measurement_document`, which carries the same eight members and the
