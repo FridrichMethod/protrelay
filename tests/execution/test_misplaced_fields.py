@@ -14,7 +14,7 @@ from protrelay import tools
 from protrelay.contracts import file_digest
 from protrelay.execution import preflight
 from protrelay.execution.alignment import align
-from protrelay.execution.worker import _prepare
+from protrelay.execution.worker import prepare_member
 
 MOLECULE = {
     "components": [{"instance_id": "A", "role": "sample", "kind": "protein", "value": "AGT"}]
@@ -51,7 +51,7 @@ def prepare(request, workdir):
     """Prepare the canonical member the way the validated worker does."""
     member = request["members"][0]["spec"]
     staged = {i["role"]: str(Path(i["path"]).resolve()) for i in request["inputs"]}
-    return _prepare(
+    return prepare_member(
         tools.adapter(request["tool"]),
         member,
         staged,

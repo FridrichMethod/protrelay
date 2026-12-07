@@ -12,7 +12,7 @@ import pytest
 
 from protrelay.contracts import file_digest
 from protrelay.execution import preflight, task_identity
-from protrelay.execution.worker import _prepare
+from protrelay.execution.worker import prepare_member
 from protrelay.tools import adapter
 from tests.input_evidence import input_evidence
 
@@ -49,7 +49,7 @@ def prepare(shard, workdir):
     """Prepare the canonical member the way the worker does, from the staged inputs."""
     member = shard["members"][0]["spec"]
     staged = {i["role"]: str(Path(i["path"]).resolve()) for i in shard["inputs"]}
-    return _prepare(
+    return prepare_member(
         adapter("boltz"), member, staged, {}, workdir, shard["protocol"], validated_tool="boltz"
     )
 

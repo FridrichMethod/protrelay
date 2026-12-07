@@ -9,7 +9,7 @@ import pytest
 from protrelay import tools
 from protrelay.execution import preflight, settings_report
 from protrelay.execution.protocol import canonical_model
-from protrelay.execution.worker import _prepare
+from protrelay.execution.worker import prepare_member
 
 MOLECULE = {
     "components": [{"instance_id": "A", "role": "sample", "kind": "protein", "value": "AGT"}]
@@ -67,7 +67,7 @@ def fast_shard(model, tool="esmfold2-fast"):
 def test_an_esmfold2_fast_alias_passes_preflight_and_the_worker_alike(model, tmp_path):
     request = fast_shard(model)
     assert errors(preflight(request)) == []
-    invocation = _prepare(
+    invocation = prepare_member(
         tools.adapter("esmfold2-fast"),
         request["members"][0]["spec"],
         {},
@@ -83,7 +83,7 @@ def test_the_other_variant_is_refused_by_preflight_and_the_worker_alike(tmp_path
     request = fast_shard(FULL)
     assert "model_conflict" in codes(preflight(request))
     with pytest.raises(ValueError, match="model"):
-        _prepare(
+        prepare_member(
             tools.adapter("esmfold2-fast"),
             request["members"][0]["spec"],
             {},
@@ -141,7 +141,7 @@ def test_a_protocol_model_that_is_no_name_is_a_located_diagnostic_not_a_crash(
     found = errors(preflight(shard("esmfold2-fast", spec, protocol)))
     assert [d.subject for d in found if d.code == "protocol_model"] == ["members[0].spec model"]
     with pytest.raises(ValueError, match="model"):
-        _prepare(
+        prepare_member(
             tools.adapter("esmfold2-fast"),
             spec,
             {},

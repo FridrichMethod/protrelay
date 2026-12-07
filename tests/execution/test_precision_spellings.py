@@ -12,7 +12,7 @@ import pytest
 from protrelay import tools
 from protrelay.contracts.settings import accepted, capability, normalize_dtype, same_value
 from protrelay.execution import alignment, preflight, settings_report
-from protrelay.execution.worker import _prepare
+from protrelay.execution.worker import prepare_member
 
 MOLECULE = {
     "components": [{"instance_id": "A", "role": "sample", "kind": "protein", "value": "AGT"}]
@@ -113,7 +113,7 @@ def test_the_adapters_prepare_accepts_exactly_what_align_accepts(label, spelling
     # The worker's preparation step gives the same answer.
     protocol = protocol_for(spelling)
     try:
-        _prepare(
+        prepare_member(
             tools.adapter(label),
             spec,
             {},
@@ -175,7 +175,7 @@ def test_rfd4_worker_accepts_declared_dtype_spellings(spelling, tmp_path):
     literal = spelling in declared_values("rfd4")
     protocol = protocol_for(spelling)
     try:
-        _prepare(
+        prepare_member(
             tools.adapter("rfd4"),
             spec,
             {"cif": str(cif)},

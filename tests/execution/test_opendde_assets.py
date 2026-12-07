@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from protrelay.execution.worker import _prepare
+from protrelay.execution.worker import prepare_member
 from protrelay.runtime import run_resident
 from protrelay.tools import adapter
 from protrelay.tools.fold.opendde import _opendde_driver
@@ -134,7 +134,9 @@ class Site:
     def prepare(self, spec=None, binding="bound"):
         spec = SPEC if spec is None else spec
         used = self.binding if binding == "bound" else binding
-        return self.retarget(_prepare(adapter("opendde"), spec, {}, used, self.work, PROTOCOL))
+        return self.retarget(
+            prepare_member(adapter("opendde"), spec, {}, used, self.work, PROTOCOL)
+        )
 
     def retarget(self, inv):
         resident = inv.settings["resident"]
@@ -182,7 +184,9 @@ def test_resident_session_runs_members_with_one_representation(site):
     other = site.tmp / "second"
     other.mkdir()
     first = site.prepare()
-    second = _prepare(adapter("opendde"), SPEC | {"seed": 2}, {}, site.binding, other, PROTOCOL)
+    second = prepare_member(
+        adapter("opendde"), SPEC | {"seed": 2}, {}, site.binding, other, PROTOCOL
+    )
     runs = site.run([first, site.retarget(second)])
     assert [run.returncode for run in runs] == [0, 0]
     assert runs[1].provenance["resident"]["model_initialized"] is False

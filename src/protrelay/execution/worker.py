@@ -164,9 +164,10 @@ def _resolve(value, inputs):
     return value
 
 
-def _prepare(
+def prepare_member(
     module, spec, inputs, binding, workdir, protocol, *, validated_tool=None, inspected=False
 ):
+    """Prepare one member specification in ``workdir`` and check it against the protocol."""
     if validated_tool is None:
         from protrelay.tools import TOOLS
 
@@ -202,9 +203,10 @@ def _failure(tool, member, exc):
     )
 
 
-def _collected(
+def collect_member(
     module, inv, member, run, tool, protocol, *, partial=False, policy=None, container=None
 ):
+    """Read the native outputs of one member into its result; a collection error fails it."""
     try:
         result = module.collect(inv, member)
         check_observation(tool, result, run, protocol)
@@ -379,7 +381,7 @@ def _run(shard):
         )
         if missing and "unit_spec" in shard:
             try:
-                inv = _prepare(
+                inv = prepare_member(
                     module,
                     shard["unit_spec"],
                     inputs,
@@ -394,7 +396,7 @@ def _run(shard):
                 run = launch(binding, inv, timeout=timeout)
                 for member in missing:
                     publish(
-                        _collected(
+                        collect_member(
                             module,
                             inv,
                             member,
@@ -418,7 +420,7 @@ def _run(shard):
                     try:
                         workdir = native / member
                         workdir.mkdir()
-                        inv = _prepare(
+                        inv = prepare_member(
                             module,
                             entry["spec"],
                             inputs,
@@ -439,7 +441,7 @@ def _run(shard):
                         member, inv = prepared[index]
                         if member not in rows:
                             publish(
-                                _collected(
+                                collect_member(
                                     module,
                                     inv,
                                     member,
@@ -495,7 +497,7 @@ def partial_return(directory: Path) -> dict:
                 "settings": {k: v for k, v in inv.settings.items() if k != "resident"},
             }
             run = Run(None, "", "", evidence)
-            result = _collected(
+            result = collect_member(
                 adapter(shard["tool"]),
                 inv,
                 member,

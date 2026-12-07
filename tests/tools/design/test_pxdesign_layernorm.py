@@ -307,7 +307,7 @@ def test_the_installation_binding_key_reaches_the_resident_request(tmp_path):
         "binder_length": 4,
         "native": [{"name": "t", "sequences": []}],
     }
-    invocation = worker._prepare(pxdesign, spec, {}, binding, tmp_path / "work", {})
+    invocation = worker.prepare_member(pxdesign, spec, {}, binding, tmp_path / "work", {})
     native = invocation.settings["resident"]["request"]["runtime"]
     assert native[KEY] == record
     assert json.loads(Path(invocation.argv[1]).read_text())["runtime"][KEY] == record

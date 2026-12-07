@@ -12,7 +12,7 @@ import pytest
 from protrelay import tools
 from protrelay.contracts.settings import capability
 from protrelay.execution import alignment, preflight, settings_report
-from protrelay.execution.worker import _prepare
+from protrelay.execution.worker import prepare_member
 
 MOLECULE = {
     "components": [{"instance_id": "A", "role": "sample", "kind": "protein", "value": "AGT"}]
@@ -75,7 +75,7 @@ def test_boltz_precision_answers_match_what_prepare_and_preflight_do(precision_s
     refused = preflight(precision_shard("boltz", spec, {"dtype": "fp16"}))
     assert "value_unsupported" in codes(refused)
     with pytest.raises(ValueError, match="dtype"):
-        _prepare(
+        prepare_member(
             tools.adapter("boltz"),
             spec | {"settings": {"dtype": "fp16"}},
             {},

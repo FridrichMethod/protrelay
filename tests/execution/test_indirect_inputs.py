@@ -12,7 +12,7 @@ import pytest
 
 from protrelay.contracts import file_digest
 from protrelay.execution import Coordinator, preflight, task_identity
-from protrelay.execution.worker import _prepare
+from protrelay.execution.worker import prepare_member
 from protrelay.tools import adapter
 from tests.input_evidence import input_evidence
 
@@ -58,7 +58,7 @@ def errors(found):
 def prepare(shard, workdir, binding=None):
     """Prepare the first canonical member the way the worker does, from the staged inputs."""
     staged = {i["role"]: str(Path(i["path"]).resolve()) for i in shard["inputs"]}
-    return _prepare(
+    return prepare_member(
         adapter(shard["tool"]),
         shard["members"][0]["spec"],
         staged,

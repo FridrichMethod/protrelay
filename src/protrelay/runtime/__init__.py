@@ -2,7 +2,7 @@
 
 from .bindings import Binding, Mount, load_binding
 from .deployment import check_container
-from .launch import Run, command, launch, run_resident
+from .launch import Run, command, launch, provenance, run_process, run_resident, tail
 
 __all__ = [
     "Binding",
@@ -12,5 +12,8 @@ __all__ = [
     "command",
     "launch",
     "load_binding",
+    "provenance",
+    "run_process",
     "run_resident",
+    "tail",
 ]

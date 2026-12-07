@@ -159,6 +159,79 @@ An observed value that conflicts with the protocol is a different state from an
 unavailable observation and from a consistent one. A producer that returns nothing for a
 setting yields `producer_cannot_observe`, not consistency.
 
+## Custom worker
+
+`protrelay worker` prepares, runs and collects each member with five public functions. A
+project that runs members its own way, with another journal or admission rule, assembles
+its worker from the same functions:
+
+```python
+from protrelay.execution import collect_member, prepare_member
+from protrelay.runtime import launch
+from protrelay.tools import adapter
+
+module = adapter(tool)
+inv = prepare_member(module, spec, inputs, binding, workdir, protocol, validated_tool=tool)
+run = launch(binding, inv, timeout=3600)
+result = collect_member(module, inv, member_id, run, tool, protocol)
+```
+
+`protrelay.execution.prepare_member(module, spec, inputs, binding, workdir, protocol, *,
+validated_tool=None, inspected=False)` returns the `NativeInvocation` of one member.
+`module` is the adapter (`protrelay.tools.adapter(label)`), `spec` the member
+specification, `inputs` maps each input role to the local path of its file, which the
+caller has verified against its digest, `binding` is the binding mapping, `workdir` an
+existing directory for the native documents and `protocol` the shard protocol. The
+function inspects the files the specification reads, replaces each `{"$artifact": role}`
+with its path, merges the bound native options and asset records into `spec["runtime"]`,
+calls the adapter's `prepare` and checks the prepared request against the protocol and the
+binding ([alignment](#alignment-of-protocol-binding-and-prepared-request)).
+`validated_tool` is the adapter label; without it the label is looked up from the module.
+`inspected=True` skips the file inspection for a caller that has inspected the whole
+shard, as the worker does. A failed inspection, a runtime option that contradicts the
+binding and a misaligned request raise `ValueError`.
+
+`protrelay.execution.collect_member(module, inv, member, run, tool, protocol, *,
+partial=False, policy=None, container=None)` returns the `ToolResult` of `member` from its
+prepared `inv` and the `Run` that executed it. The function calls the adapter's `collect`,
+checks each reported native observation against `protocol` and verifies the result
+artifacts. A nonzero `run.returncode` makes the result `failed` unless the adapter
+rejected the member or, with `partial=True`, completed it (an ordered unit, a recovered
+partial return). A `ValueError`, `TypeError`, `KeyError`, `RuntimeError` or `OSError`
+during collection gives a `failed` result whose metadata holds `error` and `kind`. The
+result metadata always carries `returncode` and `execution`, the run provenance, with
+`policy` and `container` added when they are given (the worker passes the source policy
+record and the observed container identity).
+
+`protrelay.runtime.run_process(argv, cwd, env, timeout, stdout, stderr, progress=(),
+on_progress=None)` runs `argv` in `cwd` with exactly the environment `env` and returns its
+exit status (128 plus the signal number for a process ended by a signal). A packaged
+supervisor holds the native process group and kills it when the calling process
+disappears. `stdout` and `stderr` are `pathlib.Path` objects that the call creates and
+that must not exist; one path for both merges the streams. `timeout` is a finite positive
+number of seconds; anything else raises `ValueError`. Without `progress` the process gets
+`timeout` seconds in all. `progress` is an ordered sequence of `pathlib.Path`: each time
+the next one appears as a file, `on_progress(index)` is called and the deadline restarts,
+which gives each resident member its own deadline. When the deadline passes, the call
+kills the process group and raises `subprocess.TimeoutExpired`. `launch` and
+`run_resident` look up `run_process` in the module `protrelay.runtime.launch` when they
+run. The package attribute of that name is the function `launch`, so a test reaches the
+module with `importlib.import_module("protrelay.runtime.launch")` and patches
+`run_process` there; patching `protrelay.runtime.run_process` has no effect.
+
+`protrelay.runtime.provenance(binding, inv, argv)` returns the execution record of a
+`Run`: the binding kind, identity, entrypoint, resolved entrypoint, source, asset records,
+image digest and requested GPU, the executable (`argv[0]`) and `argv`, the invocation
+settings without the resident request, and `requested_dtype` from
+`settings["requested"]`. `binding` is a `Binding` (`Binding.parse(mapping)` builds one).
+`run_resident` adds the observed asset digests and source revision, a non-resident member
+of a binding with `version_argv` adds the version probe result, and a resident member adds
+`resident_module` and, when the member returned one, its `resident` record.
+
+`protrelay.runtime.tail(path)` returns the last 64 KiB of the log file at the
+`pathlib.Path` `path` as text, with undecodable bytes replaced, and an empty string for an
+absent file. A `Run` holds this tail of the member's standard output and standard error.
+
 ## Coordinator
 
 Register the worker payload without an attempt, binding or admission subset.

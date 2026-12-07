@@ -448,7 +448,7 @@ def test_lineage_is_json_compatible(tmp_path, producers):
 
 
 def test_a_validated_worker_preparation_converts_a_staged_cif(tmp_path, producers):
-    from protrelay.execution.worker import _prepare
+    from protrelay.execution.worker import prepare_member
 
     result = producers.rfd4()
     selected = select_artifact(result, role="backbone")
@@ -464,7 +464,7 @@ def test_a_validated_worker_preparation_converts_a_staged_cif(tmp_path, producer
         "native": {"source_dir": str(tmp_path / "source")},
         "assets": {"checkpoint": weights},
     }
-    invocation = _prepare(
+    invocation = prepare_member(
         tools.adapter("ligandmpnn"),
         spec,
         {"backbone": str(selected.path)},

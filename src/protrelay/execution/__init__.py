@@ -5,7 +5,7 @@ from .backends import BackendCapabilities, ExecutionBackend, capabilities
 from .coordinator import Assignment, Coordinator, Observation, Resource
 from .preflight import preflight
 from .protocol import model_asset_fingerprint
-from .worker import partial_return, run_worker, task_identity
+from .worker import collect_member, partial_return, prepare_member, run_worker, task_identity
 
 __all__ = [
     "Assignment",
@@ -16,9 +16,11 @@ __all__ = [
     "Observation",
     "Resource",
     "capabilities",
+    "collect_member",
     "model_asset_fingerprint",
     "partial_return",
     "preflight",
+    "prepare_member",
     "run_worker",
     "settings_report",
     "task_identity",

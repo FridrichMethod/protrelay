@@ -78,10 +78,13 @@ def _check_timeout(timeout):
         raise ValueError("A finite positive native timeout is required")
 
 
-def _run_process(
+def run_process(
     argv, cwd, env, timeout, stdout, stderr, progress=(), on_progress=None
 ):
-    """Reap the process group on timeout. A resident completion renews the member deadline."""
+    """Return the exit status of ``argv`` run under the process-group supervisor.
+
+    Reap the process group on timeout. A resident completion renews the member deadline.
+    """
     _check_timeout(timeout)
     with ExitStack() as logs:
         out = logs.enter_context(stdout.open("xb"))
@@ -137,7 +140,8 @@ def _run_process(
             raise
 
 
-def _tail(path: Path) -> str:
+def tail(path: Path) -> str:
+    """The last 64 KiB of ``path`` as text, or an empty string when the file is absent."""
     if not path.exists():
         return ""
     with path.open("rb") as stream:
@@ -145,7 +149,8 @@ def _tail(path: Path) -> str:
         return stream.read().decode(errors="replace")
 
 
-def _provenance(binding: Binding, inv: NativeInvocation, argv):
+def provenance(binding: Binding, inv: NativeInvocation, argv) -> dict[str, Any]:
+    """The execution record of ``inv`` launched as ``argv`` in ``binding``."""
     return {
         "binding_kind": binding.kind,
         "binding_identity": identity(asdict(binding)),
@@ -164,7 +169,7 @@ def _provenance(binding: Binding, inv: NativeInvocation, argv):
     }
 
 
-def _version(binding, inv, timeout, provenance):
+def _version(binding, inv, timeout, facts):
     if binding.version_argv:
         probe = replace(inv, argv=binding.version_argv, expected={})
         argv = command(binding, probe)
@@ -172,15 +177,15 @@ def _version(binding, inv, timeout, provenance):
         with tempfile.TemporaryDirectory(dir=inv.cwd) as temp:
             out, err = Path(temp) / "out", Path(temp) / "err"
             try:
-                code = _run_process(
+                code = run_process(
                     argv, inv.cwd, environment(binding), min(10, timeout), out, err
                 )
             except subprocess.TimeoutExpired:
-                provenance["version_probe"] = "timeout"
+                facts["version_probe"] = "timeout"
                 return
-            provenance["version_probe_returncode"] = code
+            facts["version_probe_returncode"] = code
             if code == 0:
-                provenance["version_output"] = (_tail(out) or _tail(err)).strip()
+                facts["version_output"] = (tail(out) or tail(err)).strip()
 
 
 def _launch(binding, invocation, timeout):
@@ -192,10 +197,10 @@ def _launch(binding, invocation, timeout):
             out = err = Path(invocation.settings["log_path"])
             if not out.is_absolute():
                 raise ValueError("An explicit native log path must be absolute")
-        code = _run_process(argv, cwd, environment(binding), timeout, out, err)
-        provenance = _provenance(binding, invocation, argv)
-        _version(binding, invocation, timeout, provenance)
-        return Run(code, _tail(out), "" if err == out else _tail(err), provenance)
+        code = run_process(argv, cwd, environment(binding), timeout, out, err)
+        facts = provenance(binding, invocation, argv)
+        _version(binding, invocation, timeout, facts)
+        return Run(code, tail(out), "" if err == out else tail(err), facts)
 
 
 def launch(
@@ -267,19 +272,19 @@ def _group(binding, invocations, timeout, on_result):
         def completed(index):
             row = rows[index]
             record = json.loads(Path(row["result"]).read_text())
-            provenance = _provenance(binding, invocations[index], argv)
-            provenance.update(resident_module=row["module"], resident=record)
+            facts = provenance(binding, invocations[index], argv)
+            facts.update(resident_module=row["module"], resident=record)
             result = Run(
                 0 if record["ok"] else 1,
-                _tail(Path(row["stdout"])),
-                _tail(Path(row["stderr"])),
-                provenance,
+                tail(Path(row["stdout"])),
+                tail(Path(row["stderr"])),
+                facts,
             )
             results.append(result)
             on_result(index, result)
 
         try:
-            status = _run_process(
+            status = run_process(
                 argv,
                 first.cwd,
                 env,
@@ -294,14 +299,14 @@ def _group(binding, invocations, timeout, on_result):
         if len(results) < len(rows) and (not results or not results[-1].returncode):
             index = len(results)
             row = rows[index]
-            stderr = _tail(Path(row["stderr"])) or _tail(directory / "err")
-            provenance = _provenance(binding, invocations[index], argv)
-            provenance["resident_module"] = row["module"]
+            stderr = tail(Path(row["stderr"])) or tail(directory / "err")
+            facts = provenance(binding, invocations[index], argv)
+            facts["resident_module"] = row["module"]
             result = Run(
                 status or 1,
-                _tail(Path(row["stdout"])),
+                tail(Path(row["stdout"])),
                 stderr or "Native process exited without a member record",
-                provenance,
+                facts,
             )
             results.append(result)
             on_result(index, result)

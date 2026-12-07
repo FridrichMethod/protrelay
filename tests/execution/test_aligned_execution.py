@@ -11,7 +11,7 @@ import pytest
 from protrelay import tools
 from protrelay.contracts import NativeInvocation, ToolResult, file_digest
 from protrelay.execution import run_worker
-from protrelay.execution.worker import _prepare, write_json
+from protrelay.execution.worker import prepare_member, write_json
 from protrelay.runtime import Run
 
 MOLECULE = {"components": [{"instance_id": "A", "kind": "protein", "value": "A", "role": "e"}]}
@@ -20,7 +20,7 @@ OTHER = "protenix_base_default_v1.0.0"
 
 def prepare(label, spec, protocol, binding, workdir, *, inputs=None):
     workdir.mkdir(parents=True, exist_ok=True)
-    return _prepare(
+    return prepare_member(
         tools.adapter(label),
         spec,
         inputs or {},
@@ -146,7 +146,7 @@ def test_worker_compares_the_protocol_with_the_requested_settings(tmp_path):
         module = SimpleNamespace(
             prepare=lambda spec, cwd: NativeInvocation("protenix", (), str(cwd), settings=settings)
         )
-        _prepare(module, {}, {}, {}, tmp_path, {"dtype": "fp32"}, validated_tool="protenix")
+        prepare_member(module, {}, {}, {}, tmp_path, {"dtype": "fp32"}, validated_tool="protenix")
 
     check({"requested": {"dtype": "fp32"}})
     with pytest.raises(ValueError, match="carries 'bf16'"):
