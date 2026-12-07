@@ -228,7 +228,7 @@ def _load_document(path, parse, finite, shape, replaced=()):
     try:
         text = data.decode("utf-8")
         if rule == "boltzgen_yaml":
-            from protrelay.tools.design.boltzgen._yaml import load_yaml
+            from protrelay.contracts.strict_yaml import load_yaml
 
             content = load_yaml(text)
         elif rule != "json":

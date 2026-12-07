@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
+from protrelay.contracts.strict_yaml import load_yaml
 
 from ..._assets import verify_bound_assets
 from .._products import (
@@ -18,7 +19,6 @@ from .._products import (
 )
 from ._boltzgen_protocol import validate_receipt
 from ._declaration import DECLARATION
-from ._yaml import load_yaml as load_yaml
 from .backbone import prepare_boltzgen_backbone
 from .controls import ADAPTER_API as ADAPTER_API
 from .controls import registered_revision, validate_output
