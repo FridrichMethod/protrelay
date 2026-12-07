@@ -10,11 +10,9 @@ copy), in which case `source_sha256` and `sha256` differ and are reported togeth
 
 from __future__ import annotations
 
-import bz2
 import gzip
 import hashlib
 import io
-import lzma
 import os
 import re
 import shutil
@@ -57,24 +55,6 @@ _SEQUENCE_TEXT = {".fa", ".a3m"}
 def _decoder(compression: str) -> Callable[[BinaryIO], BinaryIO]:
     if compression == "gz":
         return lambda stream: gzip.GzipFile(fileobj=stream, mode="rb")
-    if compression == "bz2":
-        return lambda stream: bz2.BZ2File(stream, "rb")
-    if compression == "xz":
-        return lambda stream: lzma.LZMAFile(stream, "rb")
-    if compression == "zst":
-        try:
-            from compression import zstd  # Python 3.14 and later
-
-            return lambda stream: zstd.ZstdFile(stream, "rb")
-        except ImportError:
-            pass
-        try:
-            import zstandard
-
-            return lambda stream: zstandard.ZstdDecompressor().stream_reader(stream)
-        except ImportError:
-            pass
-        raise ValueError("No zstd decoder is available; decompress the object elsewhere")
     raise ValueError(f"Unsupported compression {compression!r}")
 
 
@@ -88,7 +68,7 @@ class _Decoded:
     def read(self, size: int = -1) -> bytes:
         try:
             return self._stream.read(size)
-        except Exception as exc:  # decoders raise EOFError, OSError, LZMAError, zlib.error, ...
+        except Exception as exc:  # gzip raises EOFError, OSError, zlib.error
             if isinstance(exc, OSError) and exc.errno is not None:
                 raise  # an input error of the file system, not a corrupt stream
             raise ValueError(f"{self._what}: {exc}") from exc
@@ -105,13 +85,8 @@ def _decoded(raw: BinaryIO, compression: str, sha256: str) -> _Decoded:
     return _Decoded(_decoder(compression)(raw), compression, sha256)
 
 
-_MAGIC = (
-    (b"\x1f\x8b", "gz"),
-    (b"BZh", "bz2"),
-    (b"\xfd7zXZ\x00", "xz"),
-    (b"\x28\xb5\x2f\xfd", "zst"),
-)
-_COMPRESSION_SUFFIX = {"gz": ".gz", "bz2": ".bz2", "xz": ".xz", "zst": ".zst"}
+_MAGIC = ((b"\x1f\x8b", "gz"),)
+_COMPRESSION_SUFFIX = {"gz": ".gz"}
 
 
 def _compression(head: bytes) -> str | None:
@@ -296,7 +271,7 @@ def object_view(
     suffix (`.cif.gz`) and its bytes, unless `decompress` is set; that produces the
     decompressed bytes, a different digest (`converted` True) and the suffix of the
     inner format. `expected_view_sha256` pins the decompressed digest when the caller
-    knows it. gzip, bzip2 and xz are always readable; zstd needs a decoder. The view
+    knows it. gzip is the one compression that is read. The view
     is read only and lives in `directory` (created and removed with the view when
     omitted). A truncated or corrupt compressed object raises a ``ValueError`` that names
     its digest, also while the inner format is being sniffed.

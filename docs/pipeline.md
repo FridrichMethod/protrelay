@@ -180,10 +180,10 @@ directory=None)` materializes a content-addressed checkpoint object
 The object is verified before and after copying. The suffix comes from `format`
 (`cif`, `pdb`, `json`, `npz`, `fa`, `a3m`, or a literal such as `.cif`), else from
 the content, else from known roles (`a3m_*`, `sequences*`); an undecidable object
-raises `ValueError`. gzip, bzip2 and xz objects keep their bytes and a
+raises `ValueError`. gzip objects keep their bytes and a
 compression suffix (`.cif.gz`), or with `decompress=True` become a decompressed
 view with a bounded size, a new `sha256` and `converted` set; `source_sha256`
-always names the stored object. zstd needs a decoder in the environment.
+always names the stored object.
 `formats` (the suffixes a declaration accepts) keeps sniffed content that agrees with
 them, gives content that cannot be sniffed the first one and rejects content that
 contradicts them; `reuse=True` accepts an existing view of the right digest in
@@ -571,7 +571,7 @@ A view is a verified copy named `<sha256><suffix>` with the same role and the sa
 digest as the stored object, so identities, lineage and digest checks agree on the
 direct path, from a checkpoint and from a Kit return. The suffix comes from the
 artifact's declared `formats`, else from its content, else from its role; content that
-contradicts the declaration raises. gzip, bzip2 and xz objects keep their bytes and a
+contradicts the declaration raises. gzip objects keep their bytes and a
 compression suffix (`.cif.gz`). Roles that share one object share one view, and roles that
 share one compressed object share one decompressed view when it is converted. Views
 share a file in a given `views` or `directory`; without one, each view has its own
@@ -580,7 +580,7 @@ temporary directory.
 A view is created exclusively and read only, from bytes hashed as they are copied. An existing
 entry at the view name that is not a regular file (a symbolic link, dangling or not, or a directory)
 raises `FileExistsError`, also when `reuse` is set, and nothing is written or changed through it.
-A truncated or corrupt gzip, bzip2, xz or zstd object raises a `ValueError` that names the digest of
+A truncated or corrupt gzip object raises a `ValueError` that names the digest of
 the stored object, whether the object is to be decompressed or only inspected for its inner
 format. A decompressed view is built from the compressed bytes that were verified: the stream is
 hashed as the decoder consumes it, and a different stream raises `ValueError`.

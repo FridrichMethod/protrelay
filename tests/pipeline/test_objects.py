@@ -1,8 +1,6 @@
-import bz2
 import gzip
 import hashlib
 import io
-import lzma
 import os
 import tarfile
 from pathlib import Path
@@ -70,11 +68,8 @@ def test_numpy_zip_and_declared_format_and_role(tmp_path):
         object_view(odd, format=".a/b")
 
 
-@pytest.mark.parametrize(
-    ("compress", "ending"),
-    [(gzip.compress, ".gz"), (bz2.compress, ".bz2"), (lzma.compress, ".xz")],
-)
-def test_compressed_object_keeps_its_bytes_or_is_decompressed(tmp_path, compress, ending):
+def test_compressed_object_keeps_its_bytes_or_is_decompressed(tmp_path):
+    compress, ending = gzip.compress, ".gz"
     artifact = stored(tmp_path, compress(CIF))
     with object_view(artifact) as view:
         assert view.suffix == ".cif" + ending and view.compression == ending[1:]
@@ -282,8 +277,8 @@ def _damaged(compress, how):
 
 
 @pytest.mark.parametrize("how", ["truncated", "corrupt"])
-@pytest.mark.parametrize("compress", [gzip.compress, bz2.compress, lzma.compress])
-def test_a_damaged_compressed_object_is_a_value_error_naming_its_digest(tmp_path, compress, how):
+def test_a_damaged_compressed_object_is_a_value_error_naming_its_digest(tmp_path, how):
+    compress = gzip.compress
     artifact = stored(tmp_path, _damaged(compress, how))
     folder = tmp_path / "views"
     # Sniffing the inner format reads the stream, with or without decompression.
@@ -304,41 +299,6 @@ def test_a_damaged_compressed_object_is_a_value_error_naming_its_digest(tmp_path
     (folder / (artifact.sha256 + ".cif")).write_bytes(b"foreign")
     with pytest.raises(ValueError, match=artifact.sha256):
         object_view(artifact, directory=folder, decompress=True, format=".cif", reuse=True)
-
-
-def test_a_damaged_zstd_object_is_a_value_error_and_a_disk_error_is_not(tmp_path, monkeypatch):
-    class Broken(Exception):  # stands for zstandard.ZstdError
-        pass
-
-    class Reader:
-        def __init__(self, stream, error):
-            self.error = error
-
-        def read(self, size=-1):
-            raise self.error
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            pass
-
-    data = b"\x28\xb5\x2f\xfd" + b"not zstd"
-    artifact = stored(tmp_path, data)
-    for error, expected in ((Broken("bad frame"), ValueError), (OSError(5, "I/O error"), OSError)):
-        decompressor = type(
-            "D", (), {"stream_reader": lambda self, stream, error=error: Reader(stream, error)}
-        )
-        monkeypatch.setitem(
-            __import__("sys").modules,
-            "zstandard",
-            type("M", (), {"ZstdDecompressor": decompressor})(),
-        )
-        monkeypatch.setitem(__import__("sys").modules, "compression", None)
-        with pytest.raises(expected) as raised:
-            object_view(artifact, format=".cif", decompress=True)
-        if expected is ValueError:
-            assert artifact.sha256 in str(raised.value) and "zst" in str(raised.value)
 
 
 def swap_during(monkeypatch, path, during, after):

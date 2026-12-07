@@ -1,7 +1,5 @@
-import bz2
 import gzip
 import json
-import lzma
 import shutil
 from dataclasses import asdict
 from hashlib import sha256
@@ -143,13 +141,8 @@ def test_a_staged_member_without_a_suffix_gets_a_view(tmp_path):
     assert read_staged_parents(tmp_path / "bundle")["p"] == staged["p"]
 
 
-@pytest.mark.parametrize(
-    ("compress", "ending", "name"),
-    [(gzip.compress, ".gz", "gz"), (bz2.compress, ".bz2", "bz2"), (lzma.compress, ".xz", "xz")],
-)
-def test_compressed_structures_keep_their_digest_or_are_converted_on_request(
-    tmp_path, compress, ending, name
-):
+def test_compressed_structures_keep_their_digest_or_are_converted_on_request(tmp_path):
+    compress, ending, name = gzip.compress, ".gz", "gz"
     result = make(tmp_path, "site-tool", {"model": compress(CIF), "other": PDB})
     _, (stored,) = read_checkpoint(checkpoint(tmp_path, result))
     kept = view_result(stored, tmp_path / "kept")

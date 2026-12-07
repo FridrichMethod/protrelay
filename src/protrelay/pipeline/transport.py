@@ -25,7 +25,7 @@ from protrelay.contracts.roles import role_matches
 from .objects import ObjectView, _compression, object_view
 
 _CHECKSUMS = "SHA256SUMS"
-_COMPRESSED = {".gz": "gz", ".bz2": "bz2", ".xz": "xz", ".zst": "zst"}
+_COMPRESSED = {".gz": "gz"}
 
 
 @dataclass(frozen=True)
