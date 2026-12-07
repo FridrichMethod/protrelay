@@ -186,7 +186,7 @@ A tool image built with `protrelay container build-script` holds
 
 | Key | Content |
 | --- | --- |
-| `label`, `directory` | The label and its directory under `/opt/protrelay`. |
+| `label`, `directory` | The label, and its directory under `/opt/protrelay`: the last component of `--root`. |
 | `revision` | `id` and `sha` of the registered revision the checkout is at. |
 | `resolution` | `profile`, `sha256` of `resolution.json` and the `location` it was read from. |
 | `base_image_sha256` | The sha256 of the base image file. |
@@ -200,8 +200,9 @@ needs no visible device. The compute capabilities an image serves are derived fr
 `protrelay.runtime.image.served(arch_list, "X.Y")`: true when the list holds `sm_XZ` (or
 the family form `sm_XZf`) with `Z <= Y`, or the architecture-specific `sm_XYa`. So
 `["sm_70", "sm_80"]` serves 7.0, 7.5, 8.0, 8.6 and 8.9 but not 9.0, and `sm_100` serves
-nothing below 10.0. `validate_receipt` refuses a receipt with a missing or unknown key, a
-malformed digest or another `schema_version`.
+nothing below 10.0. `protrelay container receipt` refuses a `--base-sha256` that is not 64
+lowercase hex digits, a checkout at a revision the label does not register and an
+architecture list entry that is not `sm_<N>` or `compute_<N>` (optionally suffixed `a` or `f`).
 
 ### Kernel seeds
 

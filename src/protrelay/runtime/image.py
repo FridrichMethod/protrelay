@@ -8,7 +8,7 @@ expands a base image into a sandbox under a work directory, installs the tool th
 the gates, writes the receipt and packs the sandbox into a SIF that it copies to a store.
 
 `write_receipt` runs inside the sandbox from the build environment and records what the
-installation holds; `validate_receipt` checks a receipt strictly.
+installation holds.
 """
 
 from __future__ import annotations
@@ -18,14 +18,14 @@ import re
 import shlex
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from importlib.metadata import version
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from protrelay import provision, revisions
-from protrelay.runtime.deployment import _SHA256, _host_path, _script, _sha256
+from protrelay.runtime.deployment import _host_path, _script, _sha256
 from protrelay.tools import TOOLS
 
 # label -> directory name under /opt/protrelay; labels of one family share it.
@@ -36,24 +36,7 @@ TOOL_DIRECTORIES = {
     "saprotdg": "absolute-stability",
 }
 RECEIPT_SCHEMA_VERSION = 1
-RECEIPT_KEYS = frozenset(
-    {
-        "schema_version",
-        "label",
-        "directory",
-        "revision",
-        "resolution",
-        "base_image_sha256",
-        "python",
-        "accelerator",
-        "protrelay",
-        "packages",
-    }
-)
 ARCH_QUERY = "import torch; print(torch._C._cuda_getArchFlags())"
-_GIT_SHA = re.compile(r"[0-9a-f]{40}")
-_ID = re.compile(r"[A-Za-z0-9._+-]+")
-_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 _SM = re.compile(r"sm_(\d+)(\d)([af]?)")
 _ARCH = re.compile(r"(?:sm|compute)_\d+[af]?")
 _CAPABILITY = re.compile(r"(\d+)\.(\d)")
@@ -183,14 +166,23 @@ def _package(name: str) -> str:
 
 
 def write_receipt(
-    label: str, root: Path, *, base_sha256: str, resolution_location: str, output: Path
+    label: str,
+    root: Path,
+    *,
+    revision_ids: Mapping[str, str],
+    base_sha256: str,
+    resolution_location: str,
+    output: Path,
 ) -> dict:
     """Write and return the receipt of the installation of `label` under `root`.
 
-    `root` is `/opt/protrelay/<directory>` inside the sandbox. The receipt is read from
-    `env/installation.json`, `env/binding.json` and `env/installed.json`; for an
-    environment with torch, the architecture list comes from the prefix python.
+    `root` is `/opt/protrelay/<directory>` inside the sandbox; its last component is the
+    receipt's `directory`. `revision_ids` maps each registered source sha of the label to
+    its revision id. The receipt is read from `env/installation.json`, `env/binding.json`
+    and `env/installed.json`; for an environment with torch, the architecture list comes
+    from the prefix python.
     """
+    _sha256(base_sha256, "base_sha256")
     root = Path(root)
     env = root / "env"
     installation = _read(env / "installation.json")
@@ -203,11 +195,13 @@ def write_receipt(
             "sha256": source["resolution"]["sha256"],
             "location": resolution_location,
         }
-        revision = revisions.lock(label).select(source["revision"])
+        sha = source["revision"]
         python = installed["python"].split()[0]
         packages = {_package(item["name"]): item["version"] for item in installed["packages"]}
     except (KeyError, TypeError, AttributeError, IndexError) as error:
         raise ValueError(f"The installation under {root} is incomplete: {error!r}") from None
+    if not isinstance(sha, str) or sha not in revision_ids:
+        raise ValueError(f"{label} source revision {sha!r} is not registered")
     if (installation.get("resolution"), installation.get("profile")) != (
         resolution["sha256"],
         resolution["profile"],
@@ -226,86 +220,26 @@ def write_receipt(
                 f"The prefix python cannot report the torch architecture list "
                 f"(exit status {error.returncode})"
             ) from None
-        accelerator = {
-            "framework": "torch",
-            "version": packages["torch"],
-            "arch_list": printed.split(),
-        }
+        arch_list = printed.split()
+        for arch in arch_list:
+            if not _ARCH.fullmatch(arch):
+                raise ValueError(f"The torch architecture list names {arch!r}")
+        accelerator = {"framework": "torch", "version": packages["torch"], "arch_list": arch_list}
     elif "jax" in packages:
         accelerator = {"framework": "jax", "version": packages["jax"]}
-    record = validate_receipt(
-        {
-            "schema_version": RECEIPT_SCHEMA_VERSION,
-            "label": label,
-            "directory": tool_directory(label),
-            "revision": {"id": revision.id, "sha": revision.sha},
-            "resolution": resolution,
-            "base_image_sha256": base_sha256,
-            "python": python,
-            "accelerator": accelerator,
-            "protrelay": {"version": version("protrelay")},
-            "packages": packages,
-        }
-    )
+    record = {
+        "schema_version": RECEIPT_SCHEMA_VERSION,
+        "label": label,
+        "directory": root.name,
+        "revision": {"id": revision_ids[sha], "sha": sha},
+        "resolution": resolution,
+        "base_image_sha256": base_sha256,
+        "python": python,
+        "accelerator": accelerator,
+        "protrelay": {"version": version("protrelay")},
+        "packages": packages,
+    }
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
-    provision.write_json(output, record)
-    return record
-
-
-def _object(record: Any, keys: set[str], what: str) -> dict:
-    if not isinstance(record, dict) or set(record) != keys:
-        raise ValueError(f"receipt {what} must be an object with exactly {sorted(keys)}")
-    return record
-
-
-def _text(value: Any, what: str, pattern: re.Pattern | None = None) -> None:
-    if not isinstance(value, str) or not value or (pattern and not pattern.fullmatch(value)):
-        raise ValueError(f"receipt {what} is not valid: {value!r}")
-
-
-def validate_receipt(record: dict) -> dict:
-    """Return `record` when it is a valid receipt; raise ValueError otherwise."""
-    _object(record, set(RECEIPT_KEYS), "")
-    if type(record["schema_version"]) is not int or (
-        record["schema_version"] != RECEIPT_SCHEMA_VERSION
-    ):
-        raise ValueError(f"receipt schema_version must be the integer {RECEIPT_SCHEMA_VERSION}")
-    _text(record["label"], "label")
-    if record["directory"] != tool_directory(record["label"]):
-        raise ValueError(
-            f"receipt directory must be {tool_directory(record['label'])!r} for "
-            f"{record['label']!r}"
-        )
-    revision = _object(record["revision"], {"id", "sha"}, "revision")
-    _text(revision["id"], "revision id", _ID)
-    _text(revision["sha"], "revision sha", _GIT_SHA)
-    resolution = _object(record["resolution"], {"profile", "sha256", "location"}, "resolution")
-    _text(resolution["profile"], "resolution profile", _LABEL)
-    _text(resolution["sha256"], "resolution sha256", _SHA256)
-    _text(resolution["location"], "resolution location")
-    _text(record["base_image_sha256"], "base_image_sha256", _SHA256)
-    _text(record["python"], "python")
-    accelerator = record["accelerator"]
-    if accelerator is not None:
-        framework = accelerator.get("framework") if isinstance(accelerator, dict) else None
-        if framework == "torch":
-            _object(accelerator, {"framework", "version", "arch_list"}, "accelerator")
-            arch_list = accelerator["arch_list"]
-            if not isinstance(arch_list, list):
-                raise ValueError("receipt accelerator arch_list must be a list")
-            for arch in arch_list:
-                _text(arch, "accelerator arch_list entry", _ARCH)
-        elif framework == "jax":
-            _object(accelerator, {"framework", "version"}, "accelerator")
-        else:
-            raise ValueError("receipt accelerator must be null or a torch or jax object")
-        _text(accelerator["version"], "accelerator version")
-    protrelay = _object(record["protrelay"], {"version"}, "protrelay")
-    _text(protrelay["version"], "protrelay version")
-    packages = record["packages"]
-    if not isinstance(packages, dict) or not all(
-        isinstance(name, str) and isinstance(value, str) for name, value in packages.items()
-    ):
-        raise ValueError("receipt packages must map package names to version strings")
+    output.write_text(json.dumps(record, indent=2) + "\n")
     return record

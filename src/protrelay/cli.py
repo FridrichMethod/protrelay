@@ -230,11 +230,14 @@ def _container(args) -> dict:
         _write_executable(output, text)
         return {"label": args.label, "script": str(output)}
     if args.action == "receipt":
+        from . import revisions
         from .runtime.image import write_receipt
 
+        lock = revisions.lock(args.label)
         return write_receipt(
             args.label,
             args.root,
+            revision_ids={} if lock is None else {r.sha: r.id for r in lock.revisions},
             base_sha256=args.base_sha256,
             resolution_location=args.resolution_location,
             output=args.output,

@@ -19,19 +19,14 @@ import pytest
 
 from protrelay import revisions
 from protrelay.cli import main
-from protrelay.runtime.image import (
-    render_build_script,
-    served,
-    tool_directory,
-    validate_receipt,
-    write_receipt,
-)
+from protrelay.runtime.image import render_build_script, served, tool_directory, write_receipt
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 DOCKERFILE = EXAMPLES / "containers/base/Dockerfile"
 RESOLUTION = EXAMPLES / "resolutions/rfd4/v0.0.3-26-gdb115af/cuda12"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 REVISION = revisions.lock("rfd4").by_id("v0.0.3-26-gdb115af")
+REVISION_IDS = {r.sha: r.id for r in revisions.lock("rfd4").revisions}
 TOOL = "/opt/protrelay/rfd4"
 PYTHON = f"{TOOL}/env/prefix/bin/python"
 WHEEL_NAME = "protrelay-0.2.0-py3-none-any.whl"
@@ -595,14 +590,25 @@ def _installation(root: Path, packages: dict[str, str], arch: str = "sm_70 sm_80
     return digest
 
 
+def _write(root: Path, output: Path, **changes) -> dict:
+    """Write the rfd4 receipt of the installation under `root` with stand-in inputs."""
+    arguments = {
+        "revision_ids": REVISION_IDS,
+        "base_sha256": "b" * 64,
+        "resolution_location": "x",
+        "output": output,
+        **changes,
+    }
+    return write_receipt("rfd4", root, **arguments)
+
+
 def test_receipt_records_resolution_revision_and_architectures(tmp_path, capsys):
     root = tmp_path / "opt/protrelay/rfd4"
     digest = _installation(root, {"torch": "2.11.0+cu128", "PyYAML": "6.0.2", "numpy": "2.1.0"})
     base = "a" * 64
     location = "https://example.org/resolutions/rfd4/cuda12/resolution.json"
     output = tmp_path / "receipt.json"
-    record = write_receipt("rfd4", root, base_sha256=base, resolution_location=location,
-                           output=output)
+    record = _write(root, output, base_sha256=base, resolution_location=location)
     assert record == {
         "schema_version": 1,
         "label": "rfd4",
@@ -616,8 +622,7 @@ def test_receipt_records_resolution_revision_and_architectures(tmp_path, capsys)
         "protrelay": {"version": version("protrelay")},
         "packages": {"torch": "2.11.0+cu128", "pyyaml": "6.0.2", "numpy": "2.1.0"},
     }
-    assert json.loads(output.read_text()) == record
-    assert validate_receipt(record) == record
+    assert output.read_text() == json.dumps(record, indent=2) + "\n"
 
     # The command writes the same receipt and prints it.
     cli_output = tmp_path / "cli/receipt.json"
@@ -630,13 +635,11 @@ def test_receipt_records_resolution_revision_and_architectures(tmp_path, capsys)
 def test_receipt_records_jax_or_no_accelerator(tmp_path):
     jax_root = tmp_path / "jax"
     _installation(jax_root, {"jax": "0.6.2", "numpy": "2.1.0"})
-    record = write_receipt("rfd4", jax_root, base_sha256="b" * 64, resolution_location="x",
-                           output=tmp_path / "jax.json")
+    record = _write(jax_root, tmp_path / "jax.json")
     assert record["accelerator"] == {"framework": "jax", "version": "0.6.2"}
     plain = tmp_path / "plain"
     _installation(plain, {"numpy": "2.1.0"})
-    record = write_receipt("rfd4", plain, base_sha256="b" * 64, resolution_location="x",
-                           output=tmp_path / "plain.json")
+    record = _write(plain, tmp_path / "plain.json")
     assert record["accelerator"] is None
 
 
@@ -646,52 +649,46 @@ def test_receipt_refuses_an_installation_of_another_resolution(tmp_path):
     marker = root / "env/installation.json"
     marker.write_text(json.dumps({**json.loads(marker.read_text()), "resolution": "c" * 64}))
     with pytest.raises(ValueError, match="resolution"):
-        write_receipt("rfd4", root, base_sha256="b" * 64, resolution_location="x",
-                      output=tmp_path / "r.json")
+        _write(root, tmp_path / "r.json")
     assert not (tmp_path / "r.json").exists()
 
 
-def _receipt() -> dict:
-    return {
-        "schema_version": 1,
-        "label": "esmfold2-fast",
-        "directory": "esmfold2",
-        "revision": {"id": "v1", "sha": "1" * 40},
-        "resolution": {"profile": "cuda12", "sha256": "2" * 64, "location": "/r"},
-        "base_image_sha256": "3" * 64,
-        "python": "3.12.7",
-        "accelerator": {"framework": "torch", "version": "2.11.0", "arch_list": ["sm_80"]},
-        "protrelay": {"version": "0.2.0"},
-        "packages": {"torch": "2.11.0"},
-    }
+def test_receipt_directory_is_the_last_component_of_the_root(tmp_path):
+    root = tmp_path / "opt/protrelay/absolute-stability"
+    _installation(root, {"numpy": "2.1.0"})
+    assert _write(root, tmp_path / "r.json")["directory"] == "absolute-stability"
 
 
-def test_receipt_is_strict():
-    good = _receipt()
-    assert validate_receipt(good) == good
-    assert validate_receipt({**good, "accelerator": None})["accelerator"] is None
-    assert validate_receipt({**good, "accelerator": {"framework": "jax", "version": "0.6"}})
-    refused = [
-        {**good, "extra": 1},
-        {key: value for key, value in good.items() if key != "packages"},
-        {**good, "schema_version": 2},
-        {**good, "schema_version": True},
-        {**good, "base_image_sha256": "XYZ"},
-        {**good, "base_image_sha256": "3" * 63},
-        {**good, "resolution": {**good["resolution"], "sha256": "z" * 64}},
-        {**good, "resolution": {**good["resolution"], "extra": 1}},
-        {**good, "revision": {"id": "v1", "sha": "1" * 39}},
-        {**good, "directory": "esmfold2-fast"},
-        {**good, "label": "nope"},
-        {**good, "accelerator": {"framework": "torch", "version": "2.11.0"}},
-        {**good, "accelerator": {"framework": "jax", "version": "0.6", "arch_list": []}},
-        {**good, "accelerator": {"framework": "tf", "version": "2"}},
-        {**good, "packages": {"torch": 2}},
-        {**good, "protrelay": {}},
-    ]
-    for record in refused:
-        with pytest.raises(ValueError):
-            validate_receipt(record)
+def test_receipt_refuses_a_bad_base_digest_revision_or_architecture(tmp_path):
+    root = tmp_path / "rfd4"
+    _installation(root, {"torch": "2.11.0"}, arch="sm_80 nonsense")
+    output = tmp_path / "r.json"
+    for digest in ("B" * 64, "b" * 63, None):
+        with pytest.raises(ValueError, match="base_sha256 must be 64 lowercase hex digits"):
+            _write(root, output, base_sha256=digest)
+    other = {sha: rid for sha, rid in REVISION_IDS.items() if sha != REVISION.sha}
+    with pytest.raises(ValueError, match=f"rfd4 source revision '{REVISION.sha}' is not"):
+        _write(root, output, revision_ids=other)
+    with pytest.raises(ValueError, match="architecture list names 'nonsense'"):
+        _write(root, output)
+    assert not output.exists()
+
+
+def test_receipt_command_refuses_a_label_that_registers_no_revision(tmp_path, capsys):
+    root = tmp_path / "opt/protrelay/colabfold"
+    _installation(root, {"numpy": "2.1.0"})
+    output = tmp_path / "receipt.json"
+    argv = [
+        "container", "receipt", "colabfold", "--root", str(root), "--base-sha256", "b" * 64,
+        "--resolution-location", "x", "--output", str(output),
+    ]  # fmt: skip
+    with pytest.raises(SystemExit) as stopped:
+        main(argv)
+    assert stopped.value.code == 2
+    assert f"colabfold source revision '{REVISION.sha}' is not registered" in (
+        capsys.readouterr().err
+    )
+    assert not output.exists()
 
 
 def test_build_script_command_writes_an_executable_script(tmp_path, capsys):
