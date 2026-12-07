@@ -553,7 +553,7 @@ def test_source_state_ignores_inherited_git_environment(checkout, tmp_path, monk
 
 def test_a_binding_without_capabilities_declares_nothing():
     assert policy.declared_capabilities({"source": {"checkout": "/x"}}) == policy.Capabilities()
-    assert not policy.declared_capabilities({}).declared
+    assert policy.declared_capabilities({}) == policy.Capabilities()
 
 
 @pytest.mark.parametrize(

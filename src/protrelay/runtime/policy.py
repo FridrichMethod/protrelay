@@ -127,10 +127,6 @@ class Capabilities:
     caches: tuple[str, ...] = ()
     network: tuple[str, ...] = ()
 
-    @property
-    def declared(self) -> bool:
-        return self != Capabilities()
-
 
 def declared_capabilities(binding: dict) -> Capabilities:
     """Validate and return the capabilities a binding document declares (none by default)."""
