@@ -40,12 +40,6 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     source_dir = Path(source).absolute().parent if isinstance(source, (str, Path)) else Path.cwd()
     settings = dict(document(source))
     DECLARATION.slot("native").validate_document(settings)
-    if (
-        spec.get("required_ccds")
-        or spec.get("motif_atoms")
-        or spec.get("atom_constraints")
-    ):
-        raise ValueError("BC2 supports protein constraints and residue templates")
     if settings.get("max_trajectories") != 1:
         raise ValueError("Each member must have exactly one bounded native trajectory")
     def scaffold_path(location, value):
@@ -97,8 +91,6 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         str(receipt),
     ]
     endpoint = spec.get("endpoint", "generation")
-    if endpoint not in ("generation", "ranked"):
-        raise ValueError("Unsupported BC2 endpoint")
     if endpoint == "generation":
         args.append("--generation-only")
     if spec.get("use_kernels", "auto") == "auto":

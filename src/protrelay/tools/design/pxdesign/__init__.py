@@ -3,7 +3,6 @@
 from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult
-from protrelay.tools._precision import DTYPES
 
 from ..._assets import verify_bound_assets
 from .._products import (
@@ -30,17 +29,11 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     native, seed = document(spec["native"]), seed_for(spec)
     if not isinstance(native, (dict, list)) or not native:
         raise ValueError("PXDesign requires a native design specification")
-    if spec.get("motif_mapping") or spec.get("motif_atoms"):
-        raise ValueError("PXDesign supports hotspot conditioning")
     settings = {
         "dtype": spec.get("dtype", "bf16"),
         "num_steps": spec.get("num_steps", 400),
     }
-    if (
-        settings["dtype"] not in DTYPES
-        or type(settings["num_steps"]) is not int
-        or settings["num_steps"] < 1
-    ):
+    if type(settings["num_steps"]) is not int or settings["num_steps"] < 1:
         raise ValueError("Invalid PXDesign sampling settings")
     runtime = spec["runtime"]
     verify_bound_assets(

@@ -4,6 +4,7 @@ from protrelay.contracts.roles import (
     Capability,
     Declaration,
     FileSlot,
+    Misplaced,
     ModelField,
     OutputRole,
     SettingField,
@@ -98,6 +99,11 @@ DECLARATION = Declaration(
             "unsupported",
             "Only use_kernels='auto' selects the compute driver; True changes nothing",
         ),
+    ),
+    # Ligand and motif conditioning that no BindCraft2 input takes.
+    misplaced=tuple(
+        Misplaced(field, reason="BindCraft2 supports protein constraints and residue templates")
+        for field in ("required_ccds", "motif_atoms", "atom_constraints")
     ),
     outputs=(
         OutputRole("receipt", "document", "receipt", formats=(".json",)),

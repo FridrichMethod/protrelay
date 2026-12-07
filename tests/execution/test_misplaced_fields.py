@@ -313,3 +313,28 @@ def test_esmfold2_fast_msa_refused_and_full_stages_a3m(tmp_path):
     assert any("nonempty 'msa'" in d.message for d in preflight(request) if d.severity == "error")
     with pytest.raises(ValueError, match="nonempty 'msa'"):
         tools.adapter("esmfold2-full").prepare(spec, tmp_path / "no-msa")
+
+
+# -- Conditioning a design adapter has no input for ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("label", "stated", "reason"),
+    [
+        ("bindcraft2", "required_ccds", "protein constraints and residue templates"),
+        ("bindcraft2", "motif_atoms", "protein constraints and residue templates"),
+        ("bindcraft2", "atom_constraints", "protein constraints and residue templates"),
+        ("pxdesign", "motif_mapping", "hotspot conditioning"),
+        ("pxdesign", "motif_atoms", "hotspot conditioning"),
+    ],
+)
+@pytest.mark.parametrize("value", [["GNP"], []])
+def test_conditioning_a_design_adapter_does_not_take_is_refused(
+    label, stated, reason, value, tmp_path
+):
+    (error,) = found(align(label, {stated: value}, {})).values()
+    assert (error.severity, error.subject) == ("error", stated)
+    assert f"no field of {label} takes it" in error.message and reason in error.message
+    with pytest.raises(ValueError, match=f"'{stated}'.*{reason}"):
+        tools.adapter(label).prepare({stated: value}, tmp_path / "work")
+    assert not (tmp_path / "work").exists()

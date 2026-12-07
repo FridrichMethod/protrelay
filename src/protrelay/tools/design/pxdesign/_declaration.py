@@ -3,6 +3,7 @@
 from protrelay.contracts.roles import (
     Declaration,
     FileSlot,
+    Misplaced,
     ModelField,
     OutputRole,
     RoleAlias,
@@ -68,5 +69,10 @@ DECLARATION = Declaration(
         ),
         # The receipt of the placeholder preparation, not a structure.
         OutputRole("placeholder", "document", "receipt", formats=(".json",)),
+    ),
+    # Motif conditioning that no PXDesign input takes.
+    misplaced=tuple(
+        Misplaced(field, reason="PXDesign supports hotspot conditioning")
+        for field in ("motif_mapping", "motif_atoms")
     ),
 )
