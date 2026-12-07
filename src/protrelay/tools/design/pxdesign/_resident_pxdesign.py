@@ -76,9 +76,7 @@ class Adapter:
             self.selection = _decide(request)
             _kernel_policy.verify_device(self.selection)
         if self.selection:
-            _kernel_policy.require_selected_dtype(
-                self.selection, request["settings"].get("dtype", "bf16")
-            )
+            _kernel_policy.require_selected_dtype(self.selection, request["settings"]["dtype"])
         self.fast_ln = (
             self.selection["selected_kernel_backend"] == "fused"
             if self.selection
@@ -86,9 +84,7 @@ class Adapter:
         )
         self.deepspeed = policy in (True, "true")
         self.dtype = (
-            self.selection["selected_dtype"]
-            if self.selection
-            else request["settings"].get("dtype", "bf16")
+            self.selection["selected_dtype"] if self.selection else request["settings"]["dtype"]
         )
         os.environ["PROTENIX_DATA_ROOT_DIR"] = str(self.data)
         os.environ["LAYERNORM_TYPE"] = "fast_layernorm" if self.fast_ln else "torch"
@@ -140,7 +136,7 @@ class Adapter:
             "--N_sample",
             "1",
             "--N_step",
-            str(request["settings"].get("num_steps", 400)),
+            str(request["settings"]["num_steps"]),
             "--seeds",
             str(request["seed"]),
             "--dtype",

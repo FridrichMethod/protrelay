@@ -592,7 +592,7 @@ def prepare_resident_kernels(request: dict[str, Any]) -> dict[str, Any] | None:
 
 def resident_decision(request: dict[str, Any]) -> dict[str, Any]:
     """Resolve once per new resident CUDA process."""
-    dtype = request["settings"].get("dtype", "bf16")
+    dtype = request["settings"]["dtype"]
     model = request.get("model")
     context = {"model_name": model.get("name")} if isinstance(model, dict) else {}
     return decision(
@@ -624,7 +624,7 @@ def forced_route(request: dict[str, Any]) -> str:
     route, _ = select_route(
         "true",
         cc,
-        request["settings"].get("dtype", "bf16"),
+        request["settings"]["dtype"],
         routes(request["backend"]),
         lambda name: None,
         context,
