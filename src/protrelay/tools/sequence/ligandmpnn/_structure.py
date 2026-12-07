@@ -17,7 +17,6 @@ import gzip
 import hashlib
 import io
 import itertools
-import json
 import math
 import os
 import re
@@ -126,10 +125,6 @@ class StructureConversion:
         return {(r.auth_chain, r.auth_number, r.auth_icode): r for r in self.numbering}
 
     @cached_property
-    def _by_pdb(self) -> dict[tuple[str, int, str], ResidueRecord]:
-        return {(r.pdb_chain, r.pdb_number, r.pdb_icode): r for r in self.numbering}
-
-    @cached_property
     def _by_label(self) -> dict[tuple[str, int], ResidueRecord]:
         return {
             (r.label_asym_id, r.label_seq_id): r
@@ -194,27 +189,6 @@ class StructureConversion:
         """
         record = self._resolve(selector, scheme)
         return f"{record.pdb_chain}{record.pdb_number}{record.pdb_icode}"
-
-    def to_pdb_selectors(self, selectors: Iterable[str], *, scheme: str = "auth") -> list[str]:
-        return [self.to_pdb_selector(item, scheme=scheme) for item in selectors]
-
-    def to_source_selector(self, selector: str) -> str:
-        """Translate a PDB selector back to the source author numbering.
-
-        A single-character source chain gives `A12B`; any other chain gives `AA:12B`.
-        """
-        match = _NUMBERED.fullmatch(selector[1:]) if selector else None
-        if match is None:
-            raise StructureConversionError(f"Invalid PDB residue selector {selector!r}")
-        key = (selector[0], int(match[1]), match[2])
-        try:
-            record = self._by_pdb[key]
-        except KeyError:
-            raise StructureConversionError(f"No residue {selector!r} in the PDB file") from None
-        number = f"{record.auth_number}{record.auth_icode}"
-        if len(record.auth_chain) == 1 and record.auth_chain != ":":
-            return record.auth_chain + number
-        return f"{record.auth_chain}:{number}"
 
     def _resolve(self, selector: str, scheme: str) -> ResidueRecord:
         if scheme == "label":
@@ -1108,8 +1082,3 @@ def convert_to_pdb(
         atoms_dropped_by_altloc=dropped,
         provenance=provenance,
     )
-
-
-def conversion_json(conversion: StructureConversion) -> str:
-    """Canonical JSON text of a conversion record."""
-    return json.dumps(conversion.to_dict(), sort_keys=True, separators=(",", ":"), allow_nan=False)

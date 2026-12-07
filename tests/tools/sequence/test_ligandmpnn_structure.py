@@ -78,8 +78,6 @@ def test_multicharacter_chains_use_an_explicit_reversible_map(tmp_path):
     assert result.to_pdb_selector("AA:2") == "B2"
     assert result.to_pdb_selector("AA2") == "B2"
     assert result.to_pdb_selector("A2") == "A2"
-    assert result.to_source_selector("B2") == "AA:2"
-    assert result.to_source_selector("A2") == "A2"
     assert_same_atoms("multichar_chains.cif", result)
     text = Path(result.output_path).read_text()
     assert "REMARK 999 CHAIN AA -> B" in text and result.converted
@@ -92,15 +90,8 @@ def test_negative_numbers_and_insertion_codes_are_distinct_residues(tmp_path):
         ("A", 1, "B"),
         ("A", 2, ""),
     ]
-    assert result.to_pdb_selectors(["A-2", "A0", "A1", "A1A", "A1B"]) == [
-        "A-2",
-        "A0",
-        "A1",
-        "A1A",
-        "A1B",
-    ]
-    assert result.to_source_selector("A1B") == "A1B"
-    assert result.to_source_selector("A-1") == "A-1"
+    for selector in ("A-2", "A0", "A1", "A1A", "A1B"):
+        assert result.to_pdb_selector(selector) == selector
     lines = Path(result.output_path).read_text().splitlines()
     assert any(line[22:27] == "  -2 " for line in lines) and any(
         line[22:27] == "   1B" for line in lines
@@ -388,7 +379,6 @@ def test_input_and_output_digests_and_record_round_trip(tmp_path):
     assert result.input_format == "mmcif" and result.provenance["converter_version"] == 2
     restored = StructureConversion.from_dict(json.loads(json.dumps(result.to_dict())))
     assert restored == result
-    assert restored.to_source_selector("A101") == "A101"
     with pytest.raises(StructureConversionError, match="schema"):
         StructureConversion.from_dict({**result.to_dict(), "schema_version": 2})
 
@@ -574,11 +564,8 @@ def test_ambiguous_selectors_require_the_explicit_form(tmp_path):
         result.to_pdb_selector("A12")
     assert result.to_pdb_selector("A:12") == "A12"
     assert result.to_pdb_selector("A1:2") == "B2"
-    assert result.to_source_selector("B2") == "A1:2"
     with pytest.raises(StructureConversionError, match="no known source chain"):
         result.to_pdb_selector("Z4")
-    with pytest.raises(StructureConversionError, match="Invalid PDB residue selector"):
-        result.to_source_selector("B")
 
 
 def test_mmcif_without_author_identifiers_is_rejected(tmp_path):
@@ -842,21 +829,6 @@ def test_a_chain_id_that_is_not_printable_ascii_is_refused(tmp_path, chain):
     with pytest.raises(StructureConversionError, match="is not printable ASCII"):
         convert_to_pdb(plain, destination)
     assert not destination.exists()
-
-
-def test_a_multicharacter_author_chain_is_rendered_as_chain_colon_number(tmp_path):
-    source = write(
-        tmp_path,
-        cif_rows(
-            ("AA", 7, "ALA", "CA", "1.00", "C"),
-            ("B", 7, "GLY", "CA", "1.00", "C"),
-            (":", 3, "SER", "CA", "1.00", "C"),
-        ),
-    )
-    result = convert_to_pdb(source, tmp_path / "out.pdb", chain_map={"AA": "C", ":": "D"})
-    assert result.to_source_selector("C7") == "AA:7"
-    assert result.to_source_selector("B7") == "B7"
-    assert result.to_source_selector("D3") == "::3"
 
 
 @pytest.mark.parametrize("missing", [".", "?", "nan", "NaN"])

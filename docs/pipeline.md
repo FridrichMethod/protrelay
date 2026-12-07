@@ -131,9 +131,8 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   protein residues, which is the chain order of every LigandMPNN FASTA record.
   `to_pdb_selector` translates `fixed_residues` and `redesigned_residues` entries
   written against the source (`A12`, `B-3`, `A12B`, or `chain:number` for
-  multi-character chains; `scheme="label"` takes `asym:seq_id`), `pdb_chains`
-  translates `chains_to_design`, and `to_source_selector` reverses a PDB
-  selector. `to_dict` and `from_dict` round-trip the record as JSON.
+  multi-character chains; `scheme="label"` takes `asym:seq_id`) and `pdb_chains`
+  translates `chains_to_design`. `to_dict` and `from_dict` round-trip the record as JSON.
 - `read_numbering(source, *, model=1, altloc="first")` reads a structure (PDB or mmCIF)
   into the numbering table and the `(chain, sequence)` pairs a LigandMPNN FASTA record
   holds, with the chain IDs unchanged and nothing written. `altloc` is a conversion
