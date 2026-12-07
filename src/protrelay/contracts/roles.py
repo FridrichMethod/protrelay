@@ -194,15 +194,14 @@ class FileSlot:
     adapter takes only an object and ``"container"`` when it takes an object or an array.
     ``names`` lists the fields of a document (paths from its root, with the wildcards of a field
     path) whose value the tool joins into a path of its own installation, such as a preset or a
-    checkpoint: the value is a name, a list of names or a mapping whose keys are names, and a name
-    that holds a path separator would make the tool read the file it spells, which no input binds.
+    checkpoint: the value is a name, a list of names or a mapping whose keys are names. A name
+    that holds a path separator would make the tool read the file it spells, which no input binds,
+    and the bare name ``..`` is the parent of a directory that the tool joins it as (a code that
+    the tool joins as ``mirror/<code>/<code>.cif``): both are refused at every field of ``names``.
     ``nullable`` marks an optional file field at which the tool reads a null or an empty string as
     no file: the slot then selects nothing there. ``mappings`` lists the fields of a document that
     the tool takes as a mapping whenever they are present (a null is no mapping): a value of
-    another type makes the tool fail when it builds its settings. ``directories``
-    lists the fields of ``names`` that the tool also joins as a directory of the path, so that the
-    bare name ``..`` is the parent of that directory and reads outside it (a code that the tool
-    joins as ``mirror/<code>/<code>.cif`` is one; a stem such as ``<name>.json`` is not).
+    another type makes the tool fail when it builds its settings.
     ``artifact_locator`` marks a file field inside a document at which the tool also accepts a
     ``{role, path, sha256}`` mapping in place of the path: its path must name a declared input
     and its digest must be that input's digest.
@@ -221,7 +220,6 @@ class FileSlot:
     names: tuple[str, ...] = ()
     nullable: bool = False
     mappings: tuple[str, ...] = ()
-    directories: tuple[str, ...] = ()
     artifact_locator: bool = False
 
     def __post_init__(self):
@@ -242,8 +240,6 @@ class FileSlot:
             raise ValueError(f"Only a document states fields of its own: {self.field!r}")
         for name in (*self.names, *self.mappings):
             _segments(name)
-        if any(name not in self.names for name in self.directories):
-            raise ValueError(f"A directory field is one of the names of {self.field!r}")
         if self.nullable and not self.optional:
             raise ValueError(f"Only an optional slot reads a null as no file: {self.field!r}")
 
@@ -323,8 +319,10 @@ class FileSlot:
                 raise ValueError(
                     f"{where(path)} names {name!r}, a path: give the bare name of a file the tool ships"
                 )
-        for path in self.parents(content):
-            raise ValueError(f"{where(path)} names '..', the parent directory: give a bare name")
+            if name == "..":
+                raise ValueError(
+                    f"{where(path)} names '..', the parent directory: give a bare name"
+                )
 
     def named(self, content: Any) -> list[tuple[tuple, str]]:
         """Return ``(path, name)`` for every name that the document ``content`` states.
@@ -332,16 +330,8 @@ class FileSlot:
         A field of ``names`` holds a string (one name), a list (each string element is a name) or
         a mapping (each key is a name, as the tool iterates it). Any other value names nothing.
         """
-        return self._named_at(content, self.names)
-
-    def parents(self, content: Any) -> list[tuple]:
-        """Return the path of each name of a ``directories`` field that is the bare ``..``."""
-        return [path for path, name in self._named_at(content, self.directories) if name == ".."]
-
-    @staticmethod
-    def _named_at(content: Any, fields: tuple[str, ...]) -> list[tuple[tuple, str]]:
         found: list[tuple[tuple, str]] = []
-        for field in fields:
+        for field in self.names:
             leaves: list[tuple[tuple, Any]] = []
             _find(content, _segments(field), (), leaves)
             for path, value in leaves:

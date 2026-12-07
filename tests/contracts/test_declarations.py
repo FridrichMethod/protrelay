@@ -198,14 +198,12 @@ def test_only_a_document_slot_is_parsed():
 
 
 # The document fields whose value the tool joins into a path of its own installation: a name, never
-# a path (``FileSlot.names``), and those of them that the tool also joins as a directory, where the
-# bare ``..`` is the parent of that directory (``FileSlot.directories``).
+# a path and never the bare ``..`` (``FileSlot.names``).
 CCD_CODES = ("params.required_ccds", "source_inventory.atoms[].residue_name")
 NAMES = {
     "bindcraft2": {"native": ("core", "target", "modality", "mpnn_model")},
     "rfd4": {"contract": CCD_CODES},
 }
-DIRECTORIES = {"rfd4": {"contract": CCD_CODES}}
 
 
 @pytest.mark.parametrize("package", packages())
@@ -217,37 +215,23 @@ def test_each_declaration_states_which_document_fields_are_names(package):
         if s.names
     }
     assert observed == NAMES.get(package, {})
-    directories = {
-        s.field.removeprefix("members[]."): s.directories
-        for s in tools.declaration(label).inputs
-        if s.directories
-    }
-    assert directories == DIRECTORIES.get(package, {})
 
 
-def test_a_document_slot_states_which_names_are_directories():
+def test_every_name_field_refuses_the_bare_parent_directory():
     from protrelay.contracts.roles import FileSlot
 
-    slot = FileSlot(
-        "doc",
-        "document",
-        parse="json",
-        names=("stem", "group[].code"),
-        directories=("group[].code",),
-    )
-    content = {"stem": "..", "group": [{"code": "ATP"}, {"code": ".."}, {"code": "."}]}
-    assert slot.parents(content) == [("group", 1, "code")]
-    assert slot.parents({"group": [{"code": ["..", "x", ".."]}]}) == [
-        ("group", 0, "code", 0),
-        ("group", 0, "code", 2),
-    ]
-    assert slot.parents({"group": [{"code": {"..": 1}}]}) == [("group", 0, "code", "..")]
-    assert slot.parents({"stem": ".."}) == [] and slot.parents(["..", "x"]) == []
-    assert FileSlot("doc", "document", parse="json", names=("stem",)).parents(content) == []
-    with pytest.raises(ValueError, match="directory field"):
-        FileSlot("doc", "document", parse="json", names=("stem",), directories=("other",))
-    with pytest.raises(ValueError, match="directory field"):
-        FileSlot("doc", "document", parse="json", directories=("stem",))
+    slot = FileSlot("doc", "document", parse="json", names=("stem", "group[].code"))
+    for content, where in (
+        ({"stem": "..", "group": [{"code": "ATP"}]}, "doc.stem "),
+        ({"group": [{"code": "ATP"}, {"code": ".."}]}, "doc.group[1].code "),
+        ({"group": [{"code": ["x", ".."]}]}, "doc.group[0].code[1] "),
+        ({"group": [{"code": {"..": 1}}]}, "doc.group[0].code... "),
+    ):
+        with pytest.raises(ValueError, match="parent directory") as refused:
+            slot.validate_document(content)
+        assert str(refused.value).startswith(where + "names '..'")
+    slot.validate_document({"stem": ".", "group": [{"code": "..."}, {"code": ["..x", "x.."]}]})
+    slot.validate_document({"other": "..", "group": None})
 
 
 def test_a_document_slot_states_names_by_field_path():

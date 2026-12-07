@@ -459,10 +459,12 @@ def test_an_inline_document_takes_no_mapping_at_a_read_field(bindcraft):
 # read_preset (settings.py) builds ``presets / tier / f"{name}.json"`` for each name of ``core``,
 # ``target`` and ``modality``, and the model loader builds ``f"{model_name}.npz"`` under its
 # weights directory for ``mpnn_model``. A name that holds a path separator spells another file,
-# which is read as a settings layer (or a checkpoint) outside every input of the shard.
+# which is read as a settings layer (or a checkpoint) outside every input of the shard. The bare
+# name ``..`` is refused at every names field, here too, where the vendor joins it into a stem.
 NAME_FIELDS = ("core", "target", "modality", "mpnn_model")
 PATH_NAMES = {
     "absolute": "/elsewhere/layer",
+    "bare_parent": "..",
     "parent": "../layer",
     "nested": "tier/layer",
     "backslash": "tier\\layer",
