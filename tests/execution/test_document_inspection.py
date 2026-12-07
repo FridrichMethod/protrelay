@@ -14,7 +14,8 @@ import pytest
 from protrelay.contracts import file_digest, wire
 from protrelay.execution import Coordinator, preflight, task_identity
 from protrelay.execution import protocol as protocol_module
-from protrelay.execution.protocol import bind_shard, check_bound_spec, input_evidence
+from protrelay.execution.protocol import bind_shard, check_bound_spec
+from tests.input_evidence import input_evidence
 
 ATOM = "ATOM      1  CA  GLY A   1       1.000   2.000   3.000  1.00 10.00           C\nEND\n"
 

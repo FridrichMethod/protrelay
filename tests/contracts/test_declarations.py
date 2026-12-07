@@ -463,7 +463,7 @@ SLOT_CASES = [
 @pytest.mark.parametrize(("label", "field"), SLOT_CASES)
 def test_every_declared_slot_requires_a_reference_and_follows_its_digest(label, field):
     from protrelay.execution import task_identity
-    from protrelay.execution.protocol import input_evidence
+    from tests.input_evidence import input_evidence
 
     declaration = tools.declaration(label)
     slot = declaration.slot(field)

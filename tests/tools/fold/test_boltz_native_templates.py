@@ -12,9 +12,9 @@ import pytest
 
 from protrelay.contracts import file_digest
 from protrelay.execution import preflight, task_identity
-from protrelay.execution.protocol import input_evidence
 from protrelay.execution.worker import _prepare
 from protrelay.tools import adapter
+from tests.input_evidence import input_evidence
 
 SEQUENCES = [{"protein": {"id": "A", "sequence": "AGT", "msa": "empty"}}]
 MOLECULE = {

@@ -25,11 +25,12 @@ from protrelay import runtime, tools
 from protrelay.contracts import Artifact, NativeInvocation
 from protrelay.execution import Coordinator, preflight, run_worker, settings_report, task_identity
 from protrelay.execution.alignment import ERROR, align, check_observation
-from protrelay.execution.protocol import bind_shard, input_evidence, model_asset_fingerprint
+from protrelay.execution.protocol import bind_shard, model_asset_fingerprint
 from protrelay.execution.worker import write_json
 from protrelay.pipeline import declared_roles, read_checkpoint, read_worker_results
 from protrelay.runtime import Run
 from protrelay.runtime.policy import check_policy
+from tests.input_evidence import input_evidence
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "handoff"
 PROTOCOL = {"dtype": "fp32"}

@@ -649,24 +649,6 @@ def recorded_policy(result=None):
     return {"state": "recorded", "report": report}
 
 
-def input_evidence(shard, result=None):
-    """Return the inspected slots and the source policy recorded at execution."""
-    from .worker import members_of
-
-    members_of(shard)
-    _, evidence = bind_shard(shard)
-    return {
-        "content_verification": VERIFIED,
-        "slots": evidence,
-        "paths_named_inside_bound_documents_not_covered": [
-            {"scope": row["scope"], "field": row["field"], "reason": row["reason"]}
-            for row in evidence
-            if row.get("inspection") == "declared_only"
-        ],
-        "policy": recorded_policy(result),
-    }
-
-
 @functools.cache
 def _model_aliases():
     """``{spelling: canonical}`` over every model name the adapter declarations group."""

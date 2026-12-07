@@ -3,7 +3,7 @@ import hashlib
 import pytest
 
 from protrelay.execution import Coordinator, task_identity
-from protrelay.execution.protocol import input_evidence
+from tests.input_evidence import input_evidence
 
 
 def sha(data: bytes) -> str:

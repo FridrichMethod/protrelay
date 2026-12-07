@@ -12,9 +12,9 @@ import pytest
 
 from protrelay.contracts import file_digest
 from protrelay.execution import Coordinator, preflight, task_identity
-from protrelay.execution.protocol import input_evidence
 from protrelay.execution.worker import _prepare
 from protrelay.tools import adapter
+from tests.input_evidence import input_evidence
 
 ATOM = "ATOM      1  CA  {} A   1       1.000   2.000   3.000  1.00 10.00           C\nEND\n"
 BINDING = {

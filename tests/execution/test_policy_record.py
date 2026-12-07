@@ -14,9 +14,9 @@ import pytest
 from protrelay import runtime, tools
 from protrelay.contracts import ToolResult
 from protrelay.execution import run_worker, settings_report
-from protrelay.execution.protocol import input_evidence
 from protrelay.execution.worker import write_json
 from protrelay.runtime import Run
+from tests.input_evidence import input_evidence
 
 
 def git(root, *args):
