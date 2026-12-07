@@ -1,10 +1,7 @@
-"""Tool capability facts and the source and offline policy a binding declares.
+"""The source and offline policy a binding declares, checked against a tool's guards.
 
-Two kinds of fact meet here.
-
-A *tool* states what it can do: ``precision_facts`` and ``kernel_facts`` read the adapter's
-declaration (settings, capability rules, observed fields) and the driver-side tables of
-``protrelay.runtime.native.capability``.
+A *tool* states in its declaration (``Declaration.guards``) which source and download guards
+its native modules enforce themselves.
 
 A *binding* states what its installation guarantees, in ``source["capabilities"]``:
 
@@ -26,94 +23,16 @@ from __future__ import annotations
 
 import os
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-from protrelay.contracts.roles import Capability, GuardFacts, ObservedField
-
-from .native.capability import KernelFacts
-from .native.capability import kernel_facts as _driver_kernel_facts
+from protrelay.contracts.roles import GuardFacts
 
 CLEAN = ("tracked", "all")
 IMPORTS = ("checkout",)
 ASSETS = ("consumed",)
 NETWORK = ("msa",)
 KEYS = frozenset({"clean", "imports", "assets", "offline", "caches", "network"})
-
-
-@dataclass(frozen=True)
-class PrecisionFacts:
-    """What a tool claims about numeric precision.
-
-    ``declared`` is false for a tool that applies no precision. ``values`` and ``default``
-    are the accepted ``dtype`` spellings and the one ``prepare`` applies, ``observed`` the
-    receipt fields that report the executed dtype (empty when no receipt does) and ``rules``
-    the capability rules for ``dtype``.
-    """
-
-    tool: str
-    declared: bool
-    values: tuple[Any, ...] = ()
-    default: Any = None
-    observed: tuple[ObservedField, ...] = ()
-    rules: tuple[Capability, ...] = ()
-    _declaration: Any = field(default=None, repr=False, compare=False)
-
-    def result(self, dtype: Any, **given: Any) -> tuple[str, str]:
-        """``(result, reason)`` for a requested dtype and the other requested settings."""
-        if not self.declared:
-            return "unsupported", f"{self.tool} applies no precision"
-        from protrelay.contracts.settings import capability
-
-        return capability(self._declaration, "dtype", dtype, given)
-
-
-@dataclass(frozen=True)
-class KernelPolicyFacts:
-    """What a tool claims about optional kernels.
-
-    ``values`` and ``default`` describe the ``use_kernels`` setting (empty when undeclared),
-    ``rules`` its capability rules and ``driver`` the driver-side facts.
-    """
-
-    tool: str
-    values: tuple[Any, ...]
-    default: Any
-    rules: tuple[Capability, ...]
-    driver: KernelFacts
-
-
-def precision_facts(label: str) -> PrecisionFacts:
-    from protrelay.tools import declaration
-
-    decl = declaration(label)
-    try:
-        setting = decl.setting("dtype")
-    except KeyError:
-        return PrecisionFacts(label, False)
-    return PrecisionFacts(
-        label,
-        True,
-        setting.values,
-        setting.default,
-        tuple(o for o in decl.observed if o.setting == "dtype"),
-        tuple(c for c in decl.capabilities if c.setting == "dtype"),
-        decl,
-    )
-
-
-def kernel_policy_facts(label: str) -> KernelPolicyFacts:
-    from protrelay.tools import declaration
-
-    decl = declaration(label)
-    try:
-        setting = decl.setting("use_kernels")
-        values, default = setting.values, setting.default
-    except KeyError:
-        values, default = (), None
-    rules = tuple(c for c in decl.capabilities if c.setting == "use_kernels")
-    return KernelPolicyFacts(label, values, default, rules, _driver_kernel_facts(label))
 
 
 @dataclass(frozen=True)

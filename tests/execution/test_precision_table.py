@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 
 from protrelay import tools
+from protrelay.contracts.settings import capability
 from protrelay.execution import alignment, preflight, settings_report
 from protrelay.execution.worker import _prepare
-from protrelay.runtime import policy
 
 MOLECULE = {
     "components": [{"instance_id": "A", "role": "sample", "kind": "protein", "value": "AGT"}]
@@ -29,7 +29,16 @@ def codes(found):
 
 
 def declared_dtype_tools():
-    return sorted(label for label in tools.TOOLS if policy.precision_facts(label).declared)
+    return sorted(
+        label
+        for label in tools.TOOLS
+        if any(s.name == "dtype" for s in tools.declaration(label).settings)
+    )
+
+
+def precision(label, dtype, **given):
+    """The capability answer for a requested dtype and the other requested settings."""
+    return capability(tools.declaration(label), "dtype", dtype, given)
 
 
 # -- The public precision answer ------------------------------------------------------------
@@ -37,30 +46,30 @@ def declared_dtype_tools():
 
 @pytest.mark.parametrize("label", declared_dtype_tools())
 @pytest.mark.parametrize("dtype", BAD_DTYPES)
-def test_precision_facts_refuse_a_dtype_the_declaration_does_not_accept(label, dtype):
-    result, reason = policy.precision_facts(label).result(dtype)
+def test_the_precision_answer_refuses_a_dtype_the_declaration_does_not_accept(label, dtype):
+    result, reason = precision(label, dtype)
     assert result == "unsupported"
     assert repr(dtype) in reason
 
 
 @pytest.mark.parametrize("label", declared_dtype_tools())
-def test_precision_facts_accept_every_declared_value_and_only_those_spellings(label):
-    facts = policy.precision_facts(label)
-    assert facts.values
-    for value in facts.values:
-        assert facts.result(value)[0] != "unsupported"
+def test_the_precision_answer_accepts_every_declared_value_and_only_those_spellings(label):
+    values = tools.declaration(label).setting("dtype").values
+    assert values
+    for value in values:
+        assert precision(label, value)[0] != "unsupported"
     # The adapters check literal membership, so a spelling the declaration does not list is
     # no value of it (tests/execution/test_precision_spellings.py covers every spelling).
     for spelling in ("bf16-mixed", "torch.bfloat16", "32-true", "float32"):
-        if spelling not in facts.values:
-            assert facts.result(spelling)[0] == "unsupported"
+        if spelling not in values:
+            assert precision(label, spelling)[0] == "unsupported"
 
 
 def test_boltz_precision_answers_match_what_prepare_and_preflight_do(precision_shard):
-    facts = policy.precision_facts("boltz")
-    assert facts.result("bf16")[0] == "supported" and facts.result("fp32")[0] == "supported"
-    assert facts.result("fp16")[0] == "unsupported"
-    assert facts.result("float64")[0] == "unsupported"
+    assert precision("boltz", "bf16")[0] == "supported"
+    assert precision("boltz", "fp32")[0] == "supported"
+    assert precision("boltz", "fp16")[0] == "unsupported"
+    assert precision("boltz", "float64")[0] == "unsupported"
     # The same value is an error in preflight and in the worker's preparation.
     spec = {"molecule": MOLECULE, "seed": 1}
     refused = preflight(precision_shard("boltz", spec, {"dtype": "fp16"}))
@@ -80,15 +89,14 @@ def test_boltz_precision_answers_match_what_prepare_and_preflight_do(precision_s
 def test_the_settings_report_states_the_same_capability_as_the_precision_answer():
     for dtype in ("bf16", "fp32", "fp16"):
         row = settings_report("boltz", {"dtype": dtype})["settings"]["dtype"]
-        result, reason = policy.precision_facts("boltz").result(dtype)
+        result, reason = precision("boltz", dtype)
         assert row["capability"] == {"result": result, "reason": reason}
 
 
 def test_capability_rules_still_apply_to_an_accepted_value():
-    facts = policy.precision_facts("boltzgen")
-    assert facts.result("fp32", use_kernels="auto")[0] == "supported"
-    assert facts.result("bf16", use_kernels="auto")[0] == "unverifiable"
-    assert facts.result("fp16", use_kernels="auto")[0] == "unsupported"
+    assert precision("boltzgen", "fp32", use_kernels="auto")[0] == "supported"
+    assert precision("boltzgen", "bf16", use_kernels="auto")[0] == "unverifiable"
+    assert precision("boltzgen", "fp16", use_kernels="auto")[0] == "unsupported"
 
 
 # -- A specification value outside the declared table ------------------------------------------

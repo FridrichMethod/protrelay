@@ -1,4 +1,4 @@
-"""Tool capability facts, and the source and offline policy a binding declares.
+"""Tool kernel, precision and guard facts, and the source and offline policy a binding declares.
 
 Fixture evidence only: kernel selection is run against a fake ``torch``; git runs on
 repositories created by the test; no vendor process starts.
@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 
 from protrelay import tools
+from protrelay.contracts.settings import capability
 from protrelay.runtime import policy
-from protrelay.runtime.native import capability
 
 TOOLS_DIR = Path(tools.__file__).resolve().parent
 LABELS = {}
@@ -85,7 +85,26 @@ def fake_torch(cc):
     )
 
 
-SHARED = sorted(p for p, f in capability.KERNELS.items() if f.policy == "shared")
+# How each adapter package takes part in kernel selection: ``policy`` is "shared" when the
+# tool asks the shared decision (``_kernel_policy``), "own" when it selects its own kernels
+# and "none" when it has no optional kernel path; ``optional`` is the fused family the
+# shared probe runs (None when the optional path is not applicable); ``fp32_on_cc7`` is
+# true when the shared decision selects fp32 on compute capability 7.
+KERNELS = {
+    "rfd4": ("shared", None, True),
+    "bindcraft2": ("own", None, False),
+    "boltzgen": ("shared", "cuequivariance", True),
+    "pxdesign": ("shared", "layernorm", True),
+    "ligandmpnn": ("shared", None, False),
+    "colabfold": ("none", None, False),
+    "esmfold2": ("shared", "esm", True),
+    "boltz": ("shared", "cuequivariance", True),
+    "protenix": ("shared", "cuequivariance", True),
+    "opendde": ("shared", "cuequivariance", True),
+    "bioemu2": ("none", None, False),
+    "absolute_stability": ("none", None, False),
+}
+SHARED = sorted(p for p, (kernel_policy, _, _) in KERNELS.items() if kernel_policy == "shared")
 
 
 @pytest.mark.parametrize("package", SHARED)
@@ -93,15 +112,13 @@ SHARED = sorted(p for p, f in capability.KERNELS.items() if f.policy == "shared"
 def test_kernel_facts_equal_the_shared_decision(package, cc, tmp_path, monkeypatch):
     from protrelay.runtime.native import _kernel_policy
 
-    facts = capability.KERNELS[package]
+    fp32_on_cc7 = KERNELS[package][2]
     monkeypatch.setitem(sys.modules, "torch", fake_torch(cc))
     monkeypatch.setattr(_kernel_policy, "_isolated_device", lambda: _kernel_policy.allocated_device(fake_torch(cc)))
     monkeypatch.setattr(_kernel_policy, "_isolated_probe", lambda *a, **k: None)
     decision = _kernel_policy.decision(LABELS[package], "bf16", tmp_path / "receipt.json")
-    assert decision["optional_path_applicable"] is (
-        facts.policy == "shared" and package not in {"ligandmpnn", "rfd4"}
-    )
-    assert decision["selected_dtype"] == ("fp32" if cc[0] == 7 and facts.fp32_on_cc7 else "bf16")
+    assert decision["optional_path_applicable"] is (package not in {"ligandmpnn", "rfd4"})
+    assert decision["selected_dtype"] == ("fp32" if cc[0] == 7 and fp32_on_cc7 else "bf16")
 
 
 FAMILY_OF_PROBE = {"_cueq": "cuequivariance", "_esm": "esm", "_pxdesign": "layernorm"}
@@ -134,7 +151,7 @@ def probed_family(label, monkeypatch, tmp_path):
 @pytest.mark.parametrize("package", SHARED)
 def test_optional_family_is_the_one_the_shared_probe_runs(package, monkeypatch, tmp_path):
     found = probed_family(LABELS[package], monkeypatch, tmp_path)
-    assert found == capability.KERNELS[package].optional, package
+    assert found == KERNELS[package][1], package
 
 
 def decide(backend, cc, dtype, tmp_path, monkeypatch, failing=(), context=None):
@@ -273,50 +290,59 @@ def test_a_tool_asks_the_shared_policy_exactly_when_its_facts_say_so(package):
     uses = any(
         re.search(r"(?<![A-Za-z0-9])_kernel_policy", text) for text in sources(package).values()
     )
-    assert bool(uses) is (capability.KERNELS[package].policy == "shared")
+    assert bool(uses) is (KERNELS[package][0] == "shared")
 
 
 def test_driver_and_declaration_agree_on_which_tools_take_use_kernels():
     for label in tools.TOOLS:
-        facts = policy.kernel_policy_facts(label)
-        declared = bool(facts.values)
-        assert declared is (facts.driver.policy in ("shared", "own") or label == "ligandmpnn")
+        names = {s.name for s in tools.declaration(label).settings}
+        assert ("use_kernels" in names) is (KERNELS[tools.package_name(label)][0] != "none")
 
 
 def test_unsupported_kernel_value_is_a_declared_rule():
-    facts = policy.kernel_policy_facts("bindcraft2")
-    assert [(r.value, r.result) for r in facts.rules] == [(True, "unsupported")]
-    assert facts.driver.policy == "own"
+    declaration = tools.declaration("bindcraft2")
+    rules = [r for r in declaration.capabilities if r.setting == "use_kernels"]
+    assert [(r.value, r.result) for r in rules] == [(True, "unsupported")]
+    assert KERNELS["bindcraft2"][0] == "own"
 
 
 # Precision facts
 
+NO_PRECISION = {"bindcraft2", "ligandmpnn", "colabfold", "esm3dg", "saprotdg"}
 
-def test_precision_facts_come_from_the_declaration():
+
+def test_dtype_is_declared_exactly_where_a_tool_applies_precision():
     for label in tools.TOOLS:
-        facts = policy.precision_facts(label)
-        assert facts.declared is (
-            label not in {"bindcraft2", "ligandmpnn", "colabfold", "esm3dg", "saprotdg"}
-        )
-        if facts.declared:
-            assert facts.default in facts.values
-            assert facts.result(facts.default)[0] in {"supported", "unverifiable"}
-        else:
-            assert facts.result("bf16")[0] == "unsupported"
+        declaration = tools.declaration(label)
+        declared = any(s.name == "dtype" for s in declaration.settings)
+        assert declared is (label not in NO_PRECISION)
+        if declared:
+            dtype = declaration.setting("dtype")
+            assert dtype.default in dtype.values
+            result = capability(declaration, "dtype", dtype.default, {})[0]
+            assert result in {"supported", "unverifiable"}
 
 
 def test_observed_precision_is_declared_only_where_a_receipt_reports_it():
-    observed = {label for label in tools.TOOLS if policy.precision_facts(label).observed}
+    observed = {
+        label
+        for label in tools.TOOLS
+        if any(o.setting == "dtype" for o in tools.declaration(label).observed)
+    }
     assert observed == {"rfd4", "protenix", "opendde", "bioemu2"}
 
 
 def test_boltzgen_precision_rules_follow_the_kernel_selection():
-    facts = policy.precision_facts("boltzgen")
-    assert facts.result("fp32", use_kernels="auto")[0] == "supported"
-    assert facts.result("bf16", use_kernels="auto")[0] == "unverifiable"
-    assert facts.result("fp32", use_kernels=False)[0] == "unsupported"
-    assert facts.result("bf16", use_kernels=True)[0] == "unverifiable"
-    assert facts.result("bf16")[0] == "unverifiable"
+    declaration = tools.declaration("boltzgen")
+
+    def result(dtype, **given):
+        return capability(declaration, "dtype", dtype, given)[0]
+
+    assert result("fp32", use_kernels="auto") == "supported"
+    assert result("bf16", use_kernels="auto") == "unverifiable"
+    assert result("fp32", use_kernels=False) == "unsupported"
+    assert result("bf16", use_kernels=True) == "unverifiable"
+    assert result("bf16") == "unverifiable"
 
 
 # Guard facts against the native sources
@@ -387,8 +413,7 @@ def test_the_source_markers_tell_the_download_modes_apart():
 
 
 def test_every_kernel_row_names_an_adapter_package():
-    assert set(capability.KERNELS) == set(LABELS)
-    assert capability.kernel_facts("saprotdg") is capability.KERNELS["absolute_stability"]
+    assert set(KERNELS) == set(LABELS)
 
 
 def test_the_labels_of_one_package_share_its_guards():

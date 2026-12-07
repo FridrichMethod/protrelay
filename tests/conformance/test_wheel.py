@@ -24,7 +24,6 @@ RUNTIME_FILES = (
     "_kernel_policy.py",
     "_portable_fold_entry.py",
     "_native_compute.py",
-    "capability.py",
 )
 SOURCE = Path(__file__).resolve().parents[2] / "src" / "protrelay"
 BOLTZGEN_DRIVERS = ("_boltzgen_driver.py", "_boltzgen_hard.py", "_boltzgen_protocol.py")

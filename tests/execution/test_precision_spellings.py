@@ -10,10 +10,9 @@ the adapter's own preparation or the worker's preparation step.
 import pytest
 
 from protrelay import tools
-from protrelay.contracts.settings import accepted, normalize_dtype, same_value
+from protrelay.contracts.settings import accepted, capability, normalize_dtype, same_value
 from protrelay.execution import alignment, preflight, settings_report
 from protrelay.execution.worker import _prepare
-from protrelay.runtime import policy
 
 MOLECULE = {
     "components": [{"instance_id": "A", "role": "sample", "kind": "protein", "value": "AGT"}]
@@ -34,7 +33,11 @@ SPELLINGS = (
 # The protocol states a precision as bf16 or fp32; an adapter that spells its specification
 # value otherwise (BioEmu2 trainer precision) is matched through the normalizer.
 PROTOCOL_VOCABULARY = ("bf16", "fp32")
-TOOLS_WITH_DTYPE = sorted(label for label in tools.TOOLS if policy.precision_facts(label).declared)
+TOOLS_WITH_DTYPE = sorted(
+    label
+    for label in tools.TOOLS
+    if any(s.name == "dtype" for s in tools.declaration(label).settings)
+)
 # Fold backends accept the same minimal molecule specification.
 VALIDATING = ["boltz", "esmfold2-fast", "esmfold2-full", "protenix", "opendde"]
 
@@ -203,7 +206,7 @@ def test_direct_rfd4_prepare_refuses_a_noncanonical_dtype(tmp_path):
 @pytest.mark.parametrize("spelling", SPELLINGS)
 def test_the_precision_answer_and_the_settings_report_agree_with_the_adapter(label, spelling):
     literal = spelling in declared_values(label)
-    result, reason = policy.precision_facts(label).result(spelling)
+    result, reason = capability(tools.declaration(label), "dtype", spelling, {})
     row = settings_report(label, {"dtype": spelling})["settings"]["dtype"]["capability"]
     refused = reason.startswith("The adapter accepts dtype in")
     if literal or protocol_equivalent(label, spelling):

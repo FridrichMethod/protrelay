@@ -11,7 +11,6 @@ import pytest
 from protrelay import revisions, tools
 from protrelay.contracts import NativeInvocation, ToolResult, identity
 from protrelay.execution.protocol import check_source_revision
-from protrelay.runtime.native import capability
 
 LABELS = sorted(tools.TOOLS)
 RESULT_STATES = {"complete", "missing", "failed", "rejected"}
@@ -73,7 +72,6 @@ def test_a_new_adapter_package_is_admitted_only_when_every_table_names_it():
         )
         assert (directory / "_declaration.py").is_file(), package
         assert (directory / "lock.json").is_file(), package
-        assert package in capability.KERNELS
 
 
 @pytest.mark.parametrize("label", LABELS)
@@ -189,10 +187,7 @@ def test_load_time_compatibility_follows_its_declaration(label):
 @pytest.mark.parametrize("label", LABELS)
 def test_declared_capability_facts_are_consistent(label):
     declaration = tools.declaration(label)
-    kernels = capability.kernel_facts(label)
     names = {s.name for s in declaration.settings}
-    if kernels.policy == "none":
-        assert "use_kernels" not in names or label == "ligandmpnn"
     for rule in declaration.capabilities:
         assert rule.setting in names
 

@@ -81,8 +81,8 @@ def capability(declaration: Declaration, name: str, value, context: dict):
     A value outside the declared ``values`` is ``unsupported``. ``context`` maps setting names
     to the values the request takes. The most specific rule whose conditions hold applies. A
     rule that depends on a setting the context does not know makes the result ``unverifiable``.
-    This is the one answer that ``precision_facts``, preflight, the worker and
-    ``settings_report`` give for a requested value.
+    This is the one answer that preflight, the worker and ``settings_report`` give for a
+    requested value.
     """
     setting = declaration.setting(name)
     if not accepted_request(setting, value):

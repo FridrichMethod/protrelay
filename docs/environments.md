@@ -261,27 +261,33 @@ record is visible, so a later failure cannot withdraw an earlier result.
 
 A tool states its precision through its declaration (`protrelay.tools.declaration`): the
 `dtype` setting, the receipt field that reports the executed dtype (`ObservedField`) and the
-capability rules. `protrelay.runtime.policy.precision_facts(label)` returns them and answers
-`result(dtype, **given)` with `supported`, `unsupported` or `unverifiable` and a reason. A dtype
-outside the declared `values` (`fp16` for Boltz) is `unsupported`; so is a spelling of a declared
-value that the adapter does not list (`bf16-mixed` for Boltz, `float32` for RFD4), because the
-declared values are the tuples of `protrelay.tools._precision`, which the adapters' own
-validators check by literal membership. The canonical `bf16` and `fp32` are also accepted
-for a tool whose trainer spells them `bf16-mixed` and `32-true` (BioEmu2). Preflight, the
-worker's alignment and `settings_report` give the same answer through
-`protrelay.execution.alignment.capability`. Code that runs in a vendor environment cannot
-import that table, so its own whitelists must list the same values.
-`kernel_policy_facts(label)` adds the `use_kernels` setting and the driver-side facts of
-`runtime/native/capability.py`:
+capability rules. `protrelay.contracts.settings.capability(declaration, "dtype", value, given)`
+answers with `supported`, `unsupported` or `unverifiable` and a reason. A dtype outside the
+declared `values` (`fp16` for Boltz) is `unsupported`; so is a spelling of a declared value that
+the adapter does not list (`bf16-mixed` for Boltz, `float32` for RFD4), because the declared
+values are the tuples of `protrelay.tools._precision`, which the adapters' own validators check
+by literal membership. The canonical `bf16` and `fp32` are also accepted for a tool whose
+trainer spells them `bf16-mixed` and `32-true` (BioEmu2). Preflight, the worker's alignment and
+`settings_report` give the same answer through that function. Code that runs in a vendor
+environment cannot import that table, so its own whitelists must list the same values.
 
-| Fact | Meaning |
-| --- | --- |
-| `KernelFacts.policy` | `shared`: the tool asks `_kernel_policy` (Boltz, BoltzGen, Protenix, OpenDDE, ESMFold2, PXDesign, LigandMPNN, RFD4). `own`: BindCraft2 selects its own. `none`: no optional kernel path. |
-| `KernelFacts.optional` | The fused family the shared policy probes: `cuequivariance`, `esm` or `layernorm`. None for LigandMPNN and RFD4, whose optional path is not applicable. OpenDDE also probes its OpenDDE-Kernel route (below). |
-| `KernelFacts.fp32_on_cc7` | The selected dtype is `fp32` on devices of compute capability 7. |
+A tool that declares `use_kernels` either asks the shared decision of `_kernel_policy`
+(*shared*) or selects its own kernels (*own*); a tool without that setting has no optional
+kernel path (*none*):
 
-A test runs the shared decision against a stand-in `torch` for every shared tool and requires
-these rows to equal its receipt.
+| Tool | Kernel selection | Fused family the shared policy probes | `fp32` on compute capability 7 |
+| --- | --- | --- | --- |
+| Boltz, BoltzGen, Protenix, OpenDDE | shared | `cuequivariance` (OpenDDE also probes its OpenDDE-Kernel route, below) | yes |
+| ESMFold2 | shared | `esm` | yes |
+| PXDesign | shared | `layernorm` | yes |
+| RFD4 | shared | none: the optional path is not applicable | yes |
+| LigandMPNN | shared | none: the optional path is not applicable | no |
+| BindCraft2 | own | not probed | no |
+| ColabFold, BioEmu2, ESM3dG, SaProtdG | none | not probed | no |
+
+`tests/runtime/test_policy.py` holds these rows. It runs the shared decision against a
+stand-in `torch` for every shared tool and requires the rows to equal its receipt, and it
+requires each adapter's sources to ask the shared policy exactly when its row says so.
 
 ### Kernel routes by compute capability
 
@@ -323,9 +329,10 @@ them for compute capability 8.0 and 9.0, and a CUDA 13 environment can also hold
 ([OpenDDE installation](../src/protrelay/tools/fold/opendde/INSTALL.md)). Elsewhere
 cuEquivariance serves those columns.
 
-On compute capability 7 every tool whose `KernelFacts.fp32_on_cc7` is true selects `fp32`, and
-under `use_kernels="auto"` its adapter refuses a request for another dtype before it builds a
-model, with a message that names the dtype the device needs. A `kernel_selection` supplied to
+On compute capability 7 every tool whose shared policy selects `fp32` on compute capability 7
+(the table above) selects `fp32`, and under `use_kernels="auto"` its adapter refuses a request
+for another dtype before it builds a model, with a message that names the dtype the device
+needs. A `kernel_selection` supplied to
 the RFD4 generator is enforced the same way under any `use_kernels`. BindCraft2 is the
 exception: its own driver selects `bfloat16` on every device, including compute capability 7.
 
