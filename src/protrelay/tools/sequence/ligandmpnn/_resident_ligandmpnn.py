@@ -121,7 +121,9 @@ def _sha256(path: Path) -> str | None:
 def _require_registered(source: Path, digest: str, lock_path: Path) -> tuple[str, str]:
     """Return (id, sha) of the registered revision whose guarded files the checkout reproduces."""
     drivers = _registered_drivers(lock_path)
-    listing = ", ".join(f"{name}={sha} (run.py {files['run.py']})" for name, sha, _, files in drivers)
+    listing = ", ".join(
+        f"{name}={sha} (run.py {files['run.py']})" for name, sha, _, files in drivers
+    )
     matching = [driver for driver in drivers if driver[3]["run.py"] == digest]
     if not matching:
         raise ValueError(
@@ -201,9 +203,7 @@ class Adapter:
         self.model_type = request["model_type"]
         self.use_side_chain_context = request["use_side_chain_context"]
         with patch.object(torch, "load", wraps=torch.load) as loads:
-            self.loaded = self.driver["load_models"](
-                self._arguments(), torch.device("cuda")
-            )
+            self.loaded = self.driver["load_models"](self._arguments(), torch.device("cuda"))
         consumed = [str(Path(call.args[0]).resolve()) for call in loads.call_args_list]
         if consumed != [self.checkpoint]:
             raise ValueError(f"Unexpected LigandMPNN checkpoint load(s): {consumed}")
@@ -234,14 +234,10 @@ class Adapter:
             args.chains_to_design = request["chains_to_design"]
             args.redesigned_residues = request["redesigned_residues"]
             args.omit_AA = request["omit_AA"]
-            args.ligand_mpnn_use_side_chain_context = int(
-                request["use_side_chain_context"]
-            )
+            args.ligand_mpnn_use_side_chain_context = int(request["use_side_chain_context"])
             args.fixed_residues = request["fixed_residues"]
             args.out_folder = (
-                str(out)
-                if len(request["draw_plan"]) == 1
-                else str(out / f"draw-{index}")
+                str(out) if len(request["draw_plan"]) == 1 else str(out / f"draw-{index}")
             )
             args.seed = request["seed"] + group["seed_offset"]
             args.batch_size = group["count"]
