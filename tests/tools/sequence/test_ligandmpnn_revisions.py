@@ -222,8 +222,9 @@ def test_a_guard_the_resident_cannot_verify_is_refused(tmp_path, staged, guarded
 
 def _vendor_checkout():
     root = os.environ.get("PROTRELAY_TEST_VENDOR_ROOT")
-    base = Path(root) if root else Path.home() / "data/research/rasraser/vendor"
-    return base / "ligandmpnn"
+    if not root:
+        pytest.skip("Set PROTRELAY_TEST_VENDOR_ROOT to a directory of vendor checkouts")
+    return Path(root) / "ligandmpnn"
 
 
 def test_registered_driver_of_a_real_checkout_is_accepted_and_patched(monkeypatch):

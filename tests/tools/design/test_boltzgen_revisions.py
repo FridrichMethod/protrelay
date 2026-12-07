@@ -186,8 +186,9 @@ def test_revision_without_a_package_guard_is_refused(boltzgen_lock):
 
 def _vendor_checkout():
     root = os.environ.get("PROTRELAY_TEST_VENDOR_ROOT")
-    base = Path(root) if root else Path.home() / "data/research/rasraser/vendor"
-    return base / "boltzgen"
+    if not root:
+        pytest.skip("Set PROTRELAY_TEST_VENDOR_ROOT to a directory of vendor checkouts")
+    return Path(root) / "boltzgen"
 
 
 def test_registered_guards_match_the_pinned_git_blobs():

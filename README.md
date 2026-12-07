@@ -64,7 +64,10 @@ settings in the project running the workflow.
 
 With uv installed, `make check` builds the wheel, installs it in an isolated
 environment, and runs the CPU suite. The real Apptainer smoke test also needs
-a local Python SIF specified by `PROTRELAY_TEST_SIF`.
+a local Python SIF specified by `PROTRELAY_TEST_SIF`. The checks against real
+BoltzGen and LigandMPNN checkouts need `PROTRELAY_TEST_VENDOR_ROOT`, a
+directory holding `boltzgen` and `ligandmpnn` checkouts at their registered
+revisions.
 
 ProtRelay's own code is distributed under the [MIT license](LICENSE).
 Upstream software, model weights, and data have their own licensing and access
