@@ -9,9 +9,7 @@ import gemmi
 import numpy as np
 
 from protrelay.contracts import file_digest
-from .._products import derived_file, placeholder_atoms
-
-import json
+from .._products import placeholder_atoms, write_placeholder
 
 
 def _protein_chains(structure: gemmi.Structure) -> dict[str, list[gemmi.Residue]]:
@@ -162,46 +160,26 @@ def prepare_boltzgen_backbone(  # ruff: ignore[complex-structure]
             entity.full_sequence = [
                 "ALA" if name == "UNK" else name for name in entity.full_sequence
             ]
-    out.mkdir(parents=True, exist_ok=True)
-    prepared, receipt = out / "backbone-placeholder.cif", out / "placeholder.json"
-    derived_file(prepared, structure.make_mmcif_document().as_string().encode())
-    record = {
-        "schema_version": 1,
-        "native_format": "boltzgen-atom14-UNK",
-        "native_structure": {
-            "sha256": file_digest(source),
-            "size": source.stat().st_size,
-        },
-        "native_metadata": {
-            "sha256": file_digest(native_metadata),
-            "size": native_metadata.stat().st_size,
-        },
-        "prepared_structure": {
-            "sha256": file_digest(prepared),
-            "size": prepared.stat().st_size,
-        },
-        "replacement": {
+    written = write_placeholder(
+        structure,
+        source,
+        out,
+        native_format="boltzgen-atom14-UNK",
+        replacement={
             "source_resname": "UNK",
             "placeholder_resname": "ALA",
             "retained_atoms": ["N", "CA", "C", "O", "CB"],
         },
-        "residues": converted,
-        "protected_motif_positions": sorted(protected),
-        "binder_sequence_status": "placeholder_not_designed_requires_ligandmpnn",
-        "sequence_is_placeholder": True,
-        "raw_bytes_preserved": True,
-        "atoms_removed": 0,
-        "coordinates_modified": False,
-        "output_artifact_roles": {
-            "native_structure": "native_structure",
-            "prepared_structure": "placeholder_structure",
-            "native_metadata": "boltzgen_native_metadata",
+        residues=converted,
+        extra={
+            "native_metadata": {
+                "sha256": file_digest(native_metadata),
+                "size": native_metadata.stat().st_size,
+            },
+            "protected_motif_positions": sorted(protected),
+            "atoms_removed": 0,
+            "coordinates_modified": False,
         },
-    }
-    derived_file(receipt, json.dumps(record, sort_keys=True, allow_nan=False).encode())
-    return {
-        "structure": prepared,
-        "receipt": receipt,
-        "metadata": record,
-        "native_metadata": native_metadata,
-    }
+        roles={"native_metadata": "boltzgen_native_metadata"},
+    )
+    return {**written, "native_metadata": native_metadata}

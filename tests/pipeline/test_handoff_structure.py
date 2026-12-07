@@ -301,6 +301,39 @@ def test_placeholder_receipts_are_read_per_producer_and_verified(tmp_path, produ
         read_placeholder_receipt(broken)
 
 
+def test_both_placeholder_receipts_share_one_layout_and_boltzgen_adds_its_own_keys(producers):
+    boltzgen, pxdesign = (
+        json.loads(select_artifact(result, role="placeholder").path.read_text())
+        for result in (producers.boltzgen(replaced=True), producers.pxdesign())
+    )
+    shared = {
+        "schema_version",
+        "native_format",
+        "native_structure",
+        "prepared_structure",
+        "output_artifact_roles",
+        "replacement",
+        "residues",
+        "binder_sequence_status",
+        "sequence_is_placeholder",
+        "raw_bytes_preserved",
+    }
+    own = {"native_metadata", "protected_motif_positions", "atoms_removed", "coordinates_modified"}
+    assert set(pxdesign) == shared
+    assert set(boltzgen) == shared | own
+    roles = {"native_structure": "native_structure", "prepared_structure": "placeholder_structure"}
+    assert pxdesign["output_artifact_roles"] == roles
+    assert boltzgen["output_artifact_roles"] == roles | {
+        "native_metadata": "boltzgen_native_metadata"
+    }
+    for document in (boltzgen, pxdesign):
+        assert document["binder_sequence_status"] == "placeholder_not_designed_requires_ligandmpnn"
+        assert document["sequence_is_placeholder"] is True
+        assert document["raw_bytes_preserved"] is True
+        assert set(document["native_structure"]) == {"sha256", "size"}
+        assert set(document["prepared_structure"]) == {"sha256", "size"}
+
+
 def test_a_placeholder_without_its_receipt_has_no_lineage(tmp_path, producers):
     result = producers.pxdesign()
     placeholder = select_artifact(result, role="backbone")

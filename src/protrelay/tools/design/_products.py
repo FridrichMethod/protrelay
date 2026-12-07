@@ -8,7 +8,7 @@ from pathlib import Path
 
 import gemmi
 
-from protrelay.contracts import Artifact, ToolResult
+from protrelay.contracts import Artifact, ToolResult, file_digest
 
 
 def workspace(path):
@@ -132,3 +132,35 @@ def derived_file(path, data):
             if path.read_bytes() != data:
                 raise ValueError(f"Conflicting design derivative at {path}") from None
     return path
+
+
+def write_placeholder(
+    structure, source, out, *, native_format, replacement, residues, extra=None, roles=None
+):
+    """Write the placeholder structure and the receipt that binds it to the native file.
+
+    ``extra`` adds the receipt keys only one producer writes and ``roles`` its entries of
+    ``output_artifact_roles``.
+    """
+    out.mkdir(parents=True, exist_ok=True)
+    prepared, receipt = out / "backbone-placeholder.cif", out / "placeholder.json"
+    derived_file(prepared, structure.make_mmcif_document().as_string().encode())
+    record = {
+        "schema_version": 1,
+        "native_format": native_format,
+        "native_structure": {"sha256": file_digest(source), "size": source.stat().st_size},
+        "prepared_structure": {"sha256": file_digest(prepared), "size": prepared.stat().st_size},
+        "output_artifact_roles": {
+            "native_structure": "native_structure",
+            "prepared_structure": "placeholder_structure",
+            **(roles or {}),
+        },
+        "replacement": replacement,
+        "residues": residues,
+        "binder_sequence_status": "placeholder_not_designed_requires_ligandmpnn",
+        "sequence_is_placeholder": True,
+        "raw_bytes_preserved": True,
+        **(extra or {}),
+    }
+    derived_file(receipt, json.dumps(record, sort_keys=True, allow_nan=False).encode())
+    return {"structure": prepared, "receipt": receipt}
