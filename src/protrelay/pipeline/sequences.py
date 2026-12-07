@@ -17,15 +17,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import Any
 
 from protrelay.contracts import Molecule, ToolResult
 from protrelay.contracts.sequences import DrawView, SequenceView
-
-# The adapter package loads gemmi; it is imported where a view is built, so that importing
-# `protrelay.pipeline` does not load it.
-if TYPE_CHECKING:
-    from protrelay.tools.sequence.ligandmpnn import HandoffRecord
 
 
 def sequence_view(
@@ -33,7 +28,7 @@ def sequence_view(
     *,
     chain_order: Iterable[str] | None = None,
     designed_chains: Iterable[str] | None = None,
-    record: HandoffRecord | None = None,
+    record: Any = None,
     seed: int | None = None,
 ) -> SequenceView:
     """The verified, immutable view of the designed sequences of `result`.
@@ -41,10 +36,10 @@ def sequence_view(
     The adapter of the result's tool reads them: its `designed_sequences` function takes
     these arguments, and a tool whose adapter exports none is refused. For a LigandMPNN
     result the prepared backbone supplies chain order, designed chains and residue
-    placement, and the conversion record of a converted input also identifies source
-    chains. Explicit `chain_order`, `designed_chains` and `seed` must agree with the
-    prepared values. FASTA artifacts are verified and read against the same rules used at
-    collection.
+    placement, and the conversion record of a converted input (a `ligandmpnn.HandoffRecord`,
+    passed as `record`) also identifies source chains. Explicit `chain_order`,
+    `designed_chains` and `seed` must agree with the prepared values. FASTA artifacts are
+    verified and read against the same rules used at collection.
     """
     from protrelay.tools import adapter
 

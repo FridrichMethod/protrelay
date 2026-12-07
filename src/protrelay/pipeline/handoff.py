@@ -22,15 +22,12 @@ import json
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from protrelay.contracts import Artifact, ToolResult, file_digest
 from protrelay.contracts.roles import OUTPUT_MODES
 
 from .selection import Selected, select_artifact
-
-if TYPE_CHECKING:
-    from protrelay.tools.sequence.ligandmpnn import HandoffRecord
 
 #: The modes a structure can carry; `unknown` marks a structure whose producer is not declared.
 MODES = (*OUTPUT_MODES, "unknown")
@@ -288,12 +285,14 @@ class StructureLineage:
 
 def structure_lineage(
     result: ToolResult,
-    record: HandoffRecord,
+    record: Any,
     *,
     verify: bool = True,
     pdb: Artifact | Path | str | None = None,
 ) -> StructureLineage:
     """Join a design result with the conversion record of a LigandMPNN call.
+
+    `record` is the `ligandmpnn.HandoffRecord` that `ligandmpnn.read_conversion` returns.
 
     The record's source must be an artifact of `result` (same role and digest) and its stated
     mode must equal what the result's declaration and metadata say; a record that names a
@@ -326,7 +325,7 @@ def structure_lineage(
 
 
 def _lineage(
-    result: ToolResult, record: HandoffRecord, verify: bool, pdb: Artifact | Path | str | None
+    result: ToolResult, record: Any, verify: bool, pdb: Artifact | Path | str | None
 ) -> StructureLineage:
     source = record.source
     texts = (source["sha256"], source["mode"], source["declared_mode"], record.output["sha256"])
