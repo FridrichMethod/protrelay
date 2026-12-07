@@ -3,6 +3,7 @@
 Fixture evidence only: stand-in modules play the vendor and the tool driver.
 """
 
+import hashlib
 import json
 import random
 import subprocess
@@ -371,3 +372,49 @@ def test_bindcraft_prepares_one_decision_and_rechecks_the_device(tmp_path):
     uuid.write_text("other")
     with pytest.raises(RuntimeError, match="device differs"):
         adapter.compute["select_policy"](tmp_path)
+
+
+class Reached(Exception):
+    """The driver got past its asset check."""
+
+
+@pytest.mark.parametrize("compute_driver", [True, False], ids=["auto", "forced"])
+def test_bindcraft_predict_verifies_its_assets_through_the_shared_check(
+    tmp_path, monkeypatch, compute_driver
+):
+    from protrelay.runtime.native._loader import load
+    from protrelay.tools.design import bindcraft2
+
+    module = load(
+        Path(bindcraft2.__file__).with_name("_resident_bindcraft2.py"), name="_bc2_asset_check_test"
+    )
+    compute = tmp_path / "compute.py"
+    compute.write_text(
+        "def allocated_device(): return {'uuid': 'allocated'}\n"
+        "def select_policy(source): return {'device': allocated_device()}\n"
+    )
+    weights = tmp_path / "weights.npz"
+    weights.write_bytes(b"weights")
+    record = {
+        "path": str(weights),
+        "sha256": hashlib.sha256(b"weights").hexdigest(),
+        "size": weights.stat().st_size,
+    }
+    (tmp_path / "assets.json").write_text(json.dumps({"mpnn_checkpoint": record}))
+    (tmp_path / "settings.json").write_text(json.dumps({"campaign_seed": 7}))
+    argv = ["--source", str(tmp_path), "--source-sha", "revision",
+            "--settings", str(tmp_path / "settings.json"),
+            "--assets", str(tmp_path / "assets.json"),
+            "--af-params", str(tmp_path), "--mpnn-checkpoint", str(weights),
+            "--receipt", str(tmp_path / "receipt.json"), "--seed", "7"]  # fmt: skip
+    if compute_driver:
+        argv += ["--compute-driver", str(compute)]
+    request = {"native_argv": argv, "runtime": {"source_dir": str(tmp_path)}}
+
+    def reached(args, settings):
+        raise Reached
+
+    monkeypatch.setattr(module.driver, "_source", lambda source, expected: None)
+    monkeypatch.setattr(module.driver, "_verify_selected_paths", reached)
+    with pytest.raises(Reached):
+        module.Adapter(request).predict(request)

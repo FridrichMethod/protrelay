@@ -120,10 +120,11 @@ class Adapter:
     def __init__(self, request, *, selection=None):
         self.models = _Models()
         self.compute = None
+        self.compute_path = None
         argv = request["native_argv"]
         if "--compute-driver" in argv:
-            path = Path(argv[argv.index("--compute-driver") + 1])
-            self.compute = runpy.run_path(str(path))
+            self.compute_path = argv[argv.index("--compute-driver") + 1]
+            self.compute = runpy.run_path(str(Path(self.compute_path)))
             decision = selection or prepare_kernels(request)
 
             def checked_selection(source):
@@ -191,11 +192,16 @@ class Adapter:
             stack.enter_context(patch.object(sys, "path", sys.path.copy()))
             stack.enter_context(patch.object(driver, "_launch", launch))
             if self.compute is not None:
+                # The driver loads its own shared modules through the same name.
                 stack.enter_context(
                     patch.object(
                         driver,
                         "runpy",
-                        SimpleNamespace(run_path=lambda path: self.compute),
+                        SimpleNamespace(
+                            run_path=lambda path: (
+                                self.compute if path == self.compute_path else runpy.run_path(path)
+                            )
+                        ),
                     )
                 )
             driver.main(request["native_argv"])
