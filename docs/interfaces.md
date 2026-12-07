@@ -104,7 +104,7 @@ after `key=` in the list element that starts with it.
 | PXDesign | fixed `pxdesign_v0.1.0` | `dtype`, `num_steps`, `use_kernels`, `seed` | none |
 | LigandMPNN | `model_type`, default `ligand_mpnn` | `seed`, `use_kernels`, `use_side_chain_context`, `omit_AA` | none |
 | BioEmu2 | `model_identity.name` and `.source_sha` | `dtype` (`profile.precision`), `seed`, `seeds`, `mode`, `num_steps`, `batch_size`, `samples_per_seed` | `dtype` (`metadata.resolved_profile.precision`) |
-| ESM3dG, SaProtdG | `variant` | `seed`, `ensemble` | `seed`, `ensemble` |
+| ESM3dG, SaProtdG | `variant` | `seed`, `ensemble` | `ensemble` |
 | ColabFold | none | `mode` | none |
 
 BindCraft2, ColabFold, LigandMPNN and the stability adapters apply no precision, so they

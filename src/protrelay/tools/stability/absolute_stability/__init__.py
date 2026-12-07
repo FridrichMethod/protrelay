@@ -112,7 +112,8 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     settings = dict(
         structure_sha256=file_digest(structure),
         bound_assets=observed_assets,
-        model=model,
+        requested={"seed": seed, "ensemble": ensemble},
+        model={"name": model},
         ensemble=ensemble,
         scoring=scoring,
         resident={
@@ -141,8 +142,8 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
         record = json.loads(path.read_bytes())
         settings = invocation.settings
         if (
-            record["model"] != settings["model"]
-            or record["variant"] != settings["ensemble"]
+            record["model"] != settings["model"]["name"]
+            or record["variant"] != settings["requested"]["ensemble"]
             or record["units"] != "kcal/mol"
             or record["n_ensemble"] != 3
             or record["consumed"]["structure"]["sha256"] != settings["structure_sha256"]

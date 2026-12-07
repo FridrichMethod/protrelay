@@ -22,6 +22,9 @@ def test_score_output(tmp_path, backend, model):
         ),
         tmp_path / "w",
     )
+    # The envelope states the defaults prepare applied and the model of the variant.
+    assert inv.settings["requested"] == {"seed": 0, "ensemble": "augmented"}
+    assert inv.settings["model"] == {"name": model}
     score = Path(inv.expected["score"])
     assert stability.collect(inv, "s").state == "missing"
     score.parent.mkdir(parents=True, exist_ok=True)
@@ -40,6 +43,9 @@ def test_score_output(tmp_path, backend, model):
     result = stability.collect(inv, "s")
     assert result.state == "complete"
     assert result.metadata["dg"] == 2
+    for changed in ({"variant": "plain"}, {"model": "esm3" if model == "saprot" else "saprot"}):
+        score.write_text(json.dumps({**record, **changed}))
+        assert stability.collect(inv, "s").state == "failed"
     for predictions in ([1, 2], [1, 2, float("nan")]):
         score.write_text(json.dumps({**record, "checkpoint_predictions": predictions}))
         assert stability.collect(inv, "s").state == "failed"
@@ -98,6 +104,7 @@ def test_cold_and_resident_use_same_bound_cache_structure_and_complex_selection(
     _stability_driver.main()
     assert seeds == [37, 37]
     resident = stability.prepare(spec, tmp_path / "resident")
+    assert resident.settings["requested"] == {"seed": 37, "ensemble": "plain"}
     request = resident.settings["resident"]["request"]
     assert request["seed"] == 37
     adapter = _resident_stability.Adapter(request)

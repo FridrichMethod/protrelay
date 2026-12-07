@@ -530,7 +530,7 @@ EXPECTED = {
         "model": (
             (
                 "name",
-                ("model", "resident.request.model"),
+                ("model.name", "resident.request.model"),
                 ("variant",),
                 None,
                 None,
@@ -548,7 +548,7 @@ EXPECTED = {
                 "",
             ),
         ),
-        "observed": (("seed", "resident", "seed"), ("ensemble", "metadata", "variant")),
+        "observed": (("ensemble", "metadata", "variant"),),
     },
 }
 

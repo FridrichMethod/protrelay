@@ -216,8 +216,8 @@ def write_score(invocation):
     settings = invocation.settings
     values = [1.0, 2.0, 3.0]
     record = {
-        "model": settings["model"],
-        "variant": settings["ensemble"],
+        "model": settings["model"]["name"],
+        "variant": settings["requested"]["ensemble"],
         "chain": settings["scoring"]["chain"],
         "dg": statistics.mean(values),
         "dg_std": statistics.stdev(values),

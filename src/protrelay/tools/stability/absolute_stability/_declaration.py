@@ -10,7 +10,7 @@ DECLARATION = Declaration(
     # The execution label selects the backend; the lock registers its two models.
     model=(
         ModelField(
-            applied=("model", "resident.request.model"),
+            applied=("model.name", "resident.request.model"),
             spec=("variant",),
             equivalents=tuple((name, label, upstream) for label, (name, upstream) in MODELS.items()),
         ),
@@ -25,7 +25,7 @@ DECLARATION = Declaration(
             applied=("ensemble", "resident.request.ensemble"),
         ),
     ),
-    observed=(ObservedField("seed", "resident", "seed"), ObservedField("ensemble", "metadata", "variant")),
+    observed=(ObservedField("ensemble", "metadata", "variant"),),
     misplaced=(Misplaced("model", "variant"),),
     outputs=(OutputRole("score", "score", "raw_native", formats=(".json",)),),
 )
