@@ -157,12 +157,13 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     preset = spec.get("recycle_strategy", "medium/front_loaded")
     if not re.fullmatch(r"[\w-]+/[\w-]+", preset):
         raise ValueError("Invalid native recycle preset")
+    dtype, kernels = spec.get("dtype", "bf16"), spec.get("use_kernels", "auto")
     workdir = workspace(workdir)
     members = [_member(row, i, workdir) for i, row in enumerate(rows)]
     unit = {
         "seed": seed,
-        "requested_dtype": spec.get("dtype", "bf16"),
-        "use_kernels": spec.get("use_kernels", "auto"),
+        "requested_dtype": dtype,
+        "use_kernels": kernels,
         "model": spec.get("model_identity", runtime.get("model_name")),
         "source_revision": runtime.get("source_sha"),
         "batch_size": width,
@@ -231,8 +232,8 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "native_argv": argv,
         "ccd_mirror": runtime.get("ccd_mirror") or runtime.get("ccd_mirror_path"),
         "kernel_selection": str(selection) if selection else None,
-        "use_kernels": spec.get("use_kernels", "auto"),
-        "dtype": spec.get("dtype", "bf16"),
+        "use_kernels": kernels,
+        "dtype": dtype,
     }
     request = write_json(workdir / "generate.json", config)
     return NativeInvocation(
@@ -245,6 +246,14 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
             "schedule": schedule,
             "replay": unit,
             "replay_id": identity(unit),
+            "requested": {
+                "dtype": dtype,
+                "seed": seed,
+                "batch_size": width,
+                "recycle_strategy": preset,
+                "use_kernels": kernels,
+            },
+            "model": {"name": unit["model"], "source_sha": unit["source_revision"]},
         },
     )
 
@@ -287,12 +296,12 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
         row = next((m for m in members if m["member_id"] == member_id), None)
         if row is None:
             raise ValueError("Member is outside registered RFD4 unit")
-        replay = invocation.settings["replay"]
+        requested = invocation.settings["requested"]
         observed = document(invocation.expected["batch_observation"])
         position = _position(
             observed,
             [m["example"] for m in members],
-            replay["batch_size"],
+            requested["batch_size"],
             row["example"],
         )
         stem = row["example"] + "_job0"
@@ -317,12 +326,10 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
         conf = workdir / "hydra/.hydra/config.yaml"
         native_config = yaml.safe_load(conf.read_text())
         if (
-            native_config["seed"] != replay["seed"]
-            or native_config["batch_size"] != replay["batch_size"]
+            native_config["seed"] != requested["seed"]
+            or native_config["batch_size"] != requested["batch_size"]
         ):
-            raise ValueError(
-                "Resolved native seed or width differs from the replay unit"
-            )
+            raise ValueError("Resolved native seed or width differs from the requested settings")
         if schedule := invocation.settings["schedule"]:
             generated = native_config["generation"]
             if (
@@ -392,7 +399,7 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
             "binder_chain": chain,
             "chain_sequences": sequences,
             "replay_id": invocation.settings["replay_id"],
-            "seed": replay["seed"],
+            "seed": requested["seed"],
             "requested_seed": row["requested_seed"],
             **audit,
             **position,

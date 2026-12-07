@@ -444,6 +444,29 @@ def test_rfd4_replay_identifies_requested_kernel_policy(tmp_path):
     assert default.settings["replay_id"] == automatic.settings["replay_id"]
 
 
+def test_rfd4_prepare_records_the_requested_settings_and_model(tmp_path):
+    spec = {
+        "member_id": "m",
+        "seed": 8,
+        "annotated_cif": str(structure(tmp_path / "input.cif")),
+        "model_snapshot": str(tmp_path),
+    }
+    default = rfd4.prepare(spec, tmp_path / "default")
+    assert default.settings["requested"] == {
+        "dtype": "bf16",
+        "seed": 8,
+        "batch_size": 1,
+        "recycle_strategy": "medium/front_loaded",
+        "use_kernels": "auto",
+    }
+    assert default.settings["model"] == {"name": None, "source_sha": None}
+    chosen = {"dtype": "fp32", "batch_size": 2, "recycle_strategy": "a/b", "use_kernels": False}
+    model = {"model_identity": "rfd4-model", "runtime": {"source_sha": "a" * 40}}
+    explicit = rfd4.prepare({**spec, **chosen, **model}, tmp_path / "explicit")
+    assert explicit.settings["requested"] == {**chosen, "seed": 8}
+    assert explicit.settings["model"] == {"name": "rfd4-model", "source_sha": "a" * 40}
+
+
 @pytest.mark.parametrize("changed", ("checkpoint", "config"))
 def test_rfd4_selected_bundle_uses_the_registered_model_files(tmp_path, changed):
     bundle = tmp_path / "bundle"
