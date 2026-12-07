@@ -30,7 +30,10 @@ record padded width and actual token counts. Resume with the same seed, width,
 condition bytes and order. After each native writer finishes, the observer atomically publishes a digest-bound completion record and any required chemistry inspection. An interrupted unit can admit those complete members and replay missing ones. A single-member unit can
 use the same keys directly at the top level. The other three adapters expose
 model-side resident drivers to the runtime. Compatible requests share native
-model instances but retain individual seeds, inputs and writers.
+model instances but retain individual seeds, inputs and writers. BoltzGen requests
+are compatible only when they also state the same `step_scale`, `noise_scale`,
+`sampling_steps` and `recycling_steps`, which reach the native process on its
+command line.
 
 The RFD4 `backbone` artifact contains the native writer's CIF bytes. RFD4 can
 write the literal token `nan` for an unspecified condition or a B factor it did

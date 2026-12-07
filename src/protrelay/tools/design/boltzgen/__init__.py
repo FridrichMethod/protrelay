@@ -25,6 +25,10 @@ from .controls import registered_revision, validate_output
 
 HERE = Path(__file__).resolve().parent
 
+# Declared sampling settings that reach the native process only through its command line.
+_SCALES = ("step_scale", "noise_scale")
+_STEPS = ("sampling_steps", "recycling_steps")
+
 
 def _design_document(source):
     base = Path.cwd()
@@ -76,6 +80,13 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     output.mkdir()
     proof = workdir / "protocol.json"
     kernels = spec.get("use_kernels", "auto")
+    requested = {
+        "dtype": spec.get("dtype", "bf16"),
+        "use_kernels": kernels,
+        "seed": seed,
+        **{key: spec[key] for key in _SCALES if key in spec},
+        **{key: int(spec[key]) for key in _STEPS if key in spec},
+    }
     args = [
         "--seed",
         str(seed),
@@ -108,7 +119,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "true" if kernels is True else "false",
     ]
     if kernels == "auto":
-        args.extend(["--auto-kernel-dtype", spec.get("dtype", "bf16")])
+        args.extend(["--auto-kernel-dtype", requested["dtype"]])
     controls = spec.get("controls")
     if controls is not None:
         controls = {
@@ -132,22 +143,11 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
             "--controls-report",
             str(workdir / "controls"),
         ]
-    for key in ("step_scale", "noise_scale"):
-        if key in spec:
-            args.extend(["--" + key, str(spec[key])])
-    if "sampling_steps" in spec or "recycling_steps" in spec:
-        args.extend(
-            [
-                "--config",
-                "design",
-                *[
-                    f"{k}={int(spec[k])}"
-                    for k in ("sampling_steps", "recycling_steps")
-                    if k in spec
-                ],
-                "data.num_workers=0",
-            ]
-        )
+    for key in _SCALES:
+        if key in requested:
+            args.extend(["--" + key, str(requested[key])])
+    if steps := [f"{key}={requested[key]}" for key in _STEPS if key in requested]:
+        args.extend(["--config", "design", *steps, "data.num_workers=0"])
     request = {
         "backend": "boltzgen",
         "task_id": spec["member_id"],
@@ -155,9 +155,16 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "out": str(output),
         "runtime": rt,
         "seed": seed,
-        "settings": {"dtype": spec.get("dtype", "bf16")},
+        "settings": {"dtype": requested["dtype"]},
         "use_kernels": kernels,
         "native_argv": args,
+    }
+    # Members that differ in a sampling setting share no resident.
+    compatibility = {
+        "model": rt["checkpoint"],
+        "use_kernels": kernels,
+        "dtype": requested["dtype"],
+        **{key: requested.get(key) for key in (*_SCALES, *_STEPS)},
     }
     return NativeInvocation(
         "boltzgen",
@@ -172,16 +179,9 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
             "binder_length": spec.get("binder_length"),
             "target_sequences": spec.get("target_sequences", {}),
             "motif_mapping": spec.get("motif_mapping", {}),
-            "resident": resident(
-                HERE,
-                "boltzgen",
-                request,
-                {
-                    "model": rt["checkpoint"],
-                    "use_kernels": kernels,
-                    "dtype": request["settings"]["dtype"],
-                },
-            ),
+            "requested": requested,
+            "model": {"source_sha": rt.get("source_sha")},
+            "resident": resident(HERE, "boltzgen", request, compatibility),
         },
     )
 
@@ -229,7 +229,7 @@ def collect(invocation, member_id):
             "boltzgen",
             "complete",
             tuple(files),
-            {"seed": settings["seed"], "sequence_is_placeholder": bool(prepared)},
+            {"seed": settings["requested"]["seed"], "sequence_is_placeholder": bool(prepared)},
         )
     except (OSError, KeyError, RuntimeError, TypeError, ValueError) as error:
         return failure("boltzgen", member_id, error)

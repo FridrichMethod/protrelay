@@ -131,6 +131,39 @@ def test_boltzgen_design_only_and_missing_evidence(tmp_path):
     assert boltzgen.collect(prepared, "m").state == "failed"
 
 
+def test_boltzgen_prepare_records_typed_settings_and_groups_by_its_sampling(tmp_path):
+    from protrelay import revisions
+
+    rt = {k: str(tmp_path / k) for k in ("checkpoint", "folding_checkpoint", "moldir", "cache")}
+    spec = {
+        "seed": 7,
+        "member_id": "m",
+        "runtime": rt,
+        "native": {"entities": [{"protein": {"id": "X", "sequence": "1"}}]},
+    }
+    default = boltzgen.prepare(spec, tmp_path / "default")
+    assert default.settings["requested"] == {"dtype": "bf16", "use_kernels": "auto", "seed": 7}
+    assert default.settings["model"] == {"source_sha": None}
+    sha = revisions.lock("boltzgen").revisions[0].sha
+    sampling = {"step_scale": 1.5, "noise_scale": 2.0, "sampling_steps": 12, "recycling_steps": 2}
+    stated = boltzgen.prepare(
+        {**spec, **sampling, "sampling_steps": 12.0, "runtime": {**rt, "source_sha": sha}},
+        tmp_path / "stated",
+    )
+    requested = stated.settings["requested"]
+    assert requested == {"dtype": "bf16", "use_kernels": "auto", "seed": 7, **sampling}
+    assert type(requested["sampling_steps"]) is int
+    assert stated.settings["model"] == {"source_sha": sha}
+    # The sampling settings reach the native process only on its command line, so members
+    # that differ in them get different resident groups.
+    compatibility = stated.settings["resident"]["compatibility"]
+    assert {k: compatibility[k] for k in sampling} == sampling
+    assert default.settings["resident"]["compatibility"] == {
+        **compatibility,
+        **dict.fromkeys(sampling),
+    }
+
+
 def test_pxdesign_native_placeholder(tmp_path):
     spec = {
         "seed": 21,
