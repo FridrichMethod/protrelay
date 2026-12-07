@@ -12,15 +12,15 @@ def test_supplied_backbone_and_two_native_draws(tmp_path):
         "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00 20.00           C\n"
         "ATOM      2  CA  PRO A   2       2.000   0.000   0.000  1.00 20.00           C\nEND\n"
     )
-    spec = dict(
-        backbone=str(pdb),
-        source_dir=str(tmp_path),
-        checkpoint=str(tmp_path / "checkpoint"),
-        chains_to_design=["A"],
-        fixed_residues=["A1"],
-        seed=12,
-        batch_size=2,
-    )
+    spec = {
+        "backbone": str(pdb),
+        "source_dir": str(tmp_path),
+        "checkpoint": str(tmp_path / "checkpoint"),
+        "chains_to_design": ["A"],
+        "fixed_residues": ["A1"],
+        "seed": 12,
+        "batch_size": 2,
+    }
     invocation = ligandmpnn.prepare(spec, tmp_path / "run")
     assert "--fixed_residues" in invocation.argv and "A1" in invocation.argv
     assert invocation.argv[invocation.argv.index("--omit_AA") + 1] == ""
@@ -46,13 +46,13 @@ def test_supplied_backbone_and_two_native_draws(tmp_path):
 
 def test_conditioning_changes_native_model_group(tmp_path, pdb_spec):
     backbone = Path(pdb_spec["backbone"])
-    spec = dict(
-        backbone=str(backbone),
-        seed=11,
-        chains_to_design=["A"],
-        source_dir=str(tmp_path),
-        checkpoint=str(tmp_path / "checkpoint"),
-    )
+    spec = {
+        "backbone": str(backbone),
+        "seed": 11,
+        "chains_to_design": ["A"],
+        "source_dir": str(tmp_path),
+        "checkpoint": str(tmp_path / "checkpoint"),
+    }
 
     def key(context):
         return ligandmpnn.prepare({**spec, "use_side_chain_context": context}, tmp_path).settings[
