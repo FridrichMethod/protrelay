@@ -19,20 +19,12 @@ from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
+from protrelay.contracts import file_digest
 from protrelay.runtime.deployment import _sha256, gpu_model_token
 
 SCHEMA_VERSION = 1
 MANIFEST = "seed.json"
 _EXCLUDED = "tmp"
-_CHUNK = 1 << 20
-
-
-def _digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while chunk := handle.read(_CHUNK):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _include(item: str) -> PurePosixPath:
@@ -123,7 +115,7 @@ def export_seed(
         raise ValueError(f"the cache selection may not contain {MANIFEST}")
 
     files = {
-        name: {"size": info.st_size, "sha256": _digest(real)}
+        name: {"size": info.st_size, "sha256": file_digest(real)}
         for name, (real, info) in sorted(selected.items())
         if stat.S_ISREG(info.st_mode)
     }
@@ -167,7 +159,7 @@ def export_seed(
 
     return {
         "path": output.name,
-        "sha256": _digest(output),
+        "sha256": file_digest(output),
         "size": output.stat().st_size,
         "gpu_model": gpu_model,
     }
