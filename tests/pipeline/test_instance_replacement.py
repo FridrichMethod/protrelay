@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from protrelay.contracts import Component, Molecule
-from protrelay.pipeline.sequences import DrawView, apply_draw, sequence_view
+from protrelay.contracts.sequences import DrawView
+from protrelay.pipeline.sequences import apply_draw, sequence_view
 from protrelay.tools.sequence import ligandmpnn
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "handoff"

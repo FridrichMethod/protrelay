@@ -12,7 +12,8 @@ import pytest
 from protrelay import pipeline
 
 DOCS = Path(__file__).resolve().parents[2] / "docs"
-MODULES = ("protrelay.pipeline.handoff", "protrelay.pipeline.sequences")
+RECORDS = "protrelay.contracts.sequences"
+MODULES = ("protrelay.pipeline.handoff", "protrelay.pipeline.sequences", RECORDS)
 EXPECTED = {
     "backbone_input",
     "origin_of",
@@ -68,9 +69,16 @@ def test_the_interface_guide_names_the_sequence_view_objects():
     text = section("interfaces.md", "Sequence view and instance replacement")
     assert "`protrelay.pipeline` exports `sequence_view` and `apply_draw`" in text
     sequences = importlib.import_module("protrelay.pipeline.sequences")
-    for name in ("sequence_view", "apply_draw", "SequenceView", "GroupView", "DrawView"):
-        assert name in text
-        assert getattr(pipeline, name) is getattr(sequences, name)
+    assert sequences.__all__ == ["apply_draw", "sequence_view"]
+    defined = {
+        sequences: ("sequence_view", "apply_draw"),
+        importlib.import_module(RECORDS): ("SequenceView", "GroupView", "DrawView"),
+    }
+    for module, names in defined.items():
+        assert f"`{module.__name__}`" in text
+        for name in names:
+            assert name in text
+            assert getattr(pipeline, name) is getattr(module, name)
 
 
 ADAPTER = "protrelay.tools.sequence.ligandmpnn"

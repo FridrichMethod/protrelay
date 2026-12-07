@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 
 from protrelay.contracts import Artifact
+from protrelay.contracts.sequences import DrawView, SequenceView
 from protrelay.pipeline import declared_roles
-from protrelay.pipeline.sequences import DrawView, SequenceView, sequence_view
+from protrelay.pipeline.sequences import sequence_view
 from protrelay.tools.sequence import ligandmpnn
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "handoff"

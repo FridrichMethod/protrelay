@@ -1,5 +1,7 @@
 """Join adapter outputs, retain lineage, and transfer campaign-selected artifacts."""
 
+from protrelay.contracts.sequences import DrawView, GroupView, SequenceView
+
 from .handoff import (
     LineageStep,
     PlaceholderTrace,
@@ -25,13 +27,7 @@ from .selection import (
     select_artifact,
     select_artifacts,
 )
-from .sequences import (
-    DrawView,
-    GroupView,
-    SequenceView,
-    apply_draw,
-    sequence_view,
-)
+from .sequences import apply_draw, sequence_view
 from .transfer import (
     ParentOutcome,
     export_backbones,

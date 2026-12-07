@@ -207,8 +207,9 @@ The handoff functions and their result types are exported from `protrelay.pipeli
 `backbone_input`, `origin_of`, `require_modes`, `read_placeholder_receipt`,
 `structure_lineage`, `PlaceholderTrace`, `StructureLineage`, `LineageStep`,
 `sequence_view`, `apply_draw`, `SequenceView`, `GroupView` and `DrawView`. The modules
-`protrelay.pipeline.handoff` and `protrelay.pipeline.sequences` define them and stay
-importable.
+`protrelay.pipeline.handoff` and `protrelay.pipeline.sequences` define the functions and the
+handoff types and stay importable; `protrelay.contracts.sequences` defines the three sequence
+view records.
 
 ### Structure input of LigandMPNN
 

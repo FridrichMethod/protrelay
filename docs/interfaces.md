@@ -215,7 +215,10 @@ folded = select_artifact(fold, kind="structure", mode="folded", draw=1)
 `protrelay.pipeline` exports `sequence_view` and `apply_draw` (defined in
 `protrelay.pipeline.sequences`), which turn the FASTA artifacts of a LigandMPNN result into
 designed sequences on molecular instances. Both functions are read-time: they store nothing
-into a result and keep every identity.
+into a result and keep every identity. The records they return and take, `SequenceView`,
+`GroupView` and `DrawView`, are defined in `protrelay.contracts.sequences` next to
+`STANDARD_RESIDUES`, the twenty one-letter codes a draw may hold, and are exported from
+`protrelay.pipeline` as well.
 
 | Function | Meaning |
 | --- | --- |

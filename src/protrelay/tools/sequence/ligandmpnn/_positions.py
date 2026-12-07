@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from protrelay.tools.sequence import STANDARD_RESIDUES
+from protrelay.contracts.sequences import STANDARD_RESIDUES
 
 from ._fasta import GroupSequences, read_groups
 from ._structure import _ONE_LETTER, VENDOR_ALTLOC, ResidueRecord, _read_numbering_with_digest
