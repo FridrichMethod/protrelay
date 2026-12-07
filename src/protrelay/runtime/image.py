@@ -17,36 +17,19 @@ import json
 import re
 import shlex
 import subprocess
-import tempfile
 from collections.abc import Mapping, Sequence
 from importlib.metadata import version
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from protrelay import provision, revisions
 from protrelay.runtime.deployment import _host_path, _script, _sha256
-from protrelay.tools import TOOLS
 
-# label -> directory name under /opt/protrelay; labels of one family share it.
-TOOL_DIRECTORIES = {
-    "esmfold2-fast": "esmfold2",
-    "esmfold2-full": "esmfold2",
-    "esm3dg": "absolute-stability",
-    "saprotdg": "absolute-stability",
-}
 RECEIPT_SCHEMA_VERSION = 1
 ARCH_QUERY = "import torch; print(torch._C._cuda_getArchFlags())"
 _SM = re.compile(r"sm_(\d+)(\d)([af]?)")
 _ARCH = re.compile(r"(?:sm|compute)_\d+[af]?")
 _CAPABILITY = re.compile(r"(\d+)\.(\d)")
-
-
-def tool_directory(label: str) -> str:
-    """Return the directory of `label` under `/opt/protrelay`."""
-    if label not in TOOLS:
-        raise ValueError(f"Unknown label {label!r}")
-    return TOOL_DIRECTORIES.get(label, label)
 
 
 def served(arch_list: Sequence[str], capability: str) -> bool:
@@ -73,6 +56,12 @@ def served(arch_list: Sequence[str], capability: str) -> bool:
 def render_build_script(
     label: str,
     *,
+    directory: str,
+    revision_id: str,
+    source_url: str,
+    source_sha: str,
+    profile: str,
+    module: str | None,
     resolution: str,
     resolution_sha256: str,
     base: str,
@@ -86,16 +75,15 @@ def render_build_script(
 ) -> str:
     """Return the bash script that builds the tool image of `label`.
 
-    The resolution is staged and validated now, which names the registered revision the
-    image holds; a local resolution is copied into the build when the script runs, a URL
-    is passed to `protrelay install`, which fetches it inside the sandbox. `base`,
-    `protrelay_wheel`, `store`, `work` and `prebuild` are each a `str` holding an absolute
-    POSIX path on the host that runs the script; `work` must not contain ',' or ':', since
-    it is part of a bind. A resolution that records `policy.requires_prebuild` is refused
-    without `prebuild`.
+    The caller states the tool's facts: the image `directory` under `/opt/protrelay`, the
+    registered revision the resolution names (`revision_id`, `source_url`, `source_sha`), the
+    resolution's `profile` and the `module` whose import the build checks (None for none);
+    `protrelay container build-script` stages and validates the resolution to find them. A
+    local resolution is copied into the build when the script runs; a URL is passed to
+    `protrelay install`, which fetches it inside the sandbox. `base`, `protrelay_wheel`,
+    `store`, `work` and `prebuild` are each a `str` holding an absolute POSIX path on the
+    host that runs the script; `work` must not contain ',' or ':', since it is part of a bind.
     """
-    if label not in provision.BACKENDS:
-        raise ValueError(f"No resolution build is registered for {label!r}")
     _sha256(resolution_sha256, "resolution_sha256")
     _sha256(base_sha256, "base_sha256")
     paths = {
@@ -112,31 +100,19 @@ def render_build_script(
     if not PurePosixPath(paths["protrelay_wheel"]).name.endswith(".whl"):
         raise ValueError(f"protrelay_wheel must name a .whl file: {protrelay_wheel!r}")
     location = str(resolution)
-    with tempfile.TemporaryDirectory(prefix="protrelay-resolution-") as staging:
-        staged = provision.stage_resolution(location, resolution_sha256, Path(staging))
-        record = provision.validate_resolution(label, staged)
-    if prebuild is None and record["policy"].get("requires_prebuild"):
-        raise ValueError(
-            f"The {label} resolution {record['profile']!r} records policy.requires_prebuild; "
-            "pass a prebuild file (--prebuild)"
-        )
     local = ""
     if "://" not in location:
-        directory = Path(location).absolute()
-        if not directory.is_dir() and directory.name == "resolution.json":
-            directory = directory.parent
-        local = location = str(directory)
-    revision = revisions.lock(label).select(record["source_sha"])
-    if not revision.source_url:
-        raise ValueError(f"Revision {revision.id} of {label} states no source.url")
-    module = provision.BACKENDS[label].module
+        path = Path(location).absolute()
+        if not path.is_dir() and path.name == "resolution.json":
+            path = path.parent
+        local = location = str(path)
     assignments = {
         "PR_LABEL": label,
-        "PR_DIR": tool_directory(label),
-        "PR_REVISION_ID": revision.id,
-        "PR_SOURCE_URL": revision.source_url,
-        "PR_SOURCE_SHA": revision.sha,
-        "PR_PROFILE": record["profile"],
+        "PR_DIR": directory,
+        "PR_REVISION_ID": revision_id,
+        "PR_SOURCE_URL": source_url,
+        "PR_SOURCE_SHA": source_sha,
+        "PR_PROFILE": profile,
         "PR_MODULE": module or "",
         "PR_RESOLUTION": location,
         "PR_RESOLUTION_DIR": local,

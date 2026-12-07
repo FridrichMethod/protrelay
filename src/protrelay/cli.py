@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
@@ -209,11 +210,34 @@ def _container(args) -> dict:
             result[name] = str(path)
         return {**result, "objects": len(objects), "bytes": sum(obj.size for obj in objects)}
     if args.action == "build-script":
+        from . import revisions
+        from .provision import BACKENDS, stage_resolution, validate_resolution
         from .runtime.deployment import _write_executable
         from .runtime.image import render_build_script
+        from .tools import package_name
 
+        label = args.label
+        if label not in BACKENDS:
+            raise ValueError(f"No resolution build is registered for {label!r}")
+        with tempfile.TemporaryDirectory(prefix="protrelay-resolution-") as staging:
+            staged = stage_resolution(args.resolution, args.resolution_sha256, Path(staging))
+            record = validate_resolution(label, staged)
+        if args.prebuild is None and record["policy"].get("requires_prebuild"):
+            raise ValueError(
+                f"The {label} resolution {record['profile']!r} records policy.requires_prebuild; "
+                "pass a prebuild file (--prebuild)"
+            )
+        revision = revisions.lock(label).select(record["source_sha"])
+        if not revision.source_url:
+            raise ValueError(f"Revision {revision.id} of {label} states no source.url")
         text = render_build_script(
-            args.label,
+            label,
+            directory=package_name(label).replace("_", "-"),
+            revision_id=revision.id,
+            source_url=revision.source_url,
+            source_sha=revision.sha,
+            profile=record["profile"],
+            module=BACKENDS[label].module,
             resolution=args.resolution,
             resolution_sha256=args.resolution_sha256,
             base=str(args.base.absolute()),

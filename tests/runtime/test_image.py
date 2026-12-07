@@ -19,7 +19,7 @@ import pytest
 
 from protrelay import revisions
 from protrelay.cli import main
-from protrelay.runtime.image import render_build_script, served, tool_directory, write_receipt
+from protrelay.runtime.image import render_build_script, served, write_receipt
 
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
 DOCKERFILE = EXAMPLES / "containers/base/Dockerfile"
@@ -27,6 +27,15 @@ RESOLUTION = EXAMPLES / "resolutions/rfd4/v0.0.3-26-gdb115af/cuda12"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 REVISION = revisions.lock("rfd4").by_id("v0.0.3-26-gdb115af")
 REVISION_IDS = {r.sha: r.id for r in revisions.lock("rfd4").revisions}
+# The tool facts that `protrelay container build-script` looks up for the rfd4 resolution.
+FACTS = {
+    "directory": "rfd4",
+    "revision_id": REVISION.id,
+    "source_url": REVISION.source_url,
+    "source_sha": REVISION.sha,
+    "profile": "cuda12",
+    "module": "rfd4_proteina",
+}
 TOOL = "/opt/protrelay/rfd4"
 PYTHON = f"{TOOL}/env/prefix/bin/python"
 WHEEL_NAME = "protrelay-0.2.0-py3-none-any.whl"
@@ -122,6 +131,7 @@ class Build:
         self.script.write_text(
             render_build_script(
                 "rfd4",
+                **FACTS,
                 resolution=str(RESOLUTION),
                 resolution_sha256=sha256(RESOLUTION / "resolution.json"),
                 base=str(self.base),
@@ -284,14 +294,6 @@ def test_base_dockerfile_sets_no_python_or_conda_environment():
 )
 def test_served(arch, capability, expected):
     assert served(arch, capability) is expected
-
-
-def test_tool_directory_groups_labels_of_one_family():
-    assert tool_directory("esmfold2-full") == "esmfold2" and tool_directory("opendde") == "opendde"
-    assert tool_directory("esmfold2-fast") == "esmfold2"
-    assert tool_directory("esm3dg") == tool_directory("saprotdg") == "absolute-stability"
-    with pytest.raises(ValueError, match="nope"):
-        tool_directory("nope")
 
 
 # The steps of the build, each a predicate over one recorded call, in the order they run.
@@ -500,6 +502,7 @@ def test_build_script_refuses_a_wrong_base_digest(tmp_path):
 
 def _render(**changes) -> str:
     arguments = {
+        **FACTS,
         "resolution": str(RESOLUTION),
         "resolution_sha256": sha256(RESOLUTION / "resolution.json"),
         "base": "/inputs/base.sif",
@@ -717,6 +720,56 @@ def test_build_script_command_writes_an_executable_script(tmp_path, capsys):
     assert stopped.value.code == 2
     assert "sha256" in capsys.readouterr().err
     assert not (tmp_path / "bad.sh").exists()
+
+
+def _command(label: str, resolution: Path, output: Path, *extra: str) -> list[str]:
+    return [
+        "container", "build-script", label, "--resolution", str(resolution),
+        "--resolution-sha256", sha256(resolution / "resolution.json"),
+        "--base", "/inputs/base.sif", "--base-sha256", "1" * 64,
+        "--protrelay-wheel", f"/inputs/{WHEEL_NAME}", "--store", "/store", "--work", "/work",
+        "--output", str(output), *extra,
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "label,resolution,directory,module",
+    [
+        ("esmfold2-fast", "esmfold2-fast/v3.5.0/cuda12", "esmfold2", "esm"),
+        ("esmfold2-full", "esmfold2-full/v3.5.0/cuda12", "esmfold2", "esm"),
+        ("esm3dg", "esm3dg/gace72f0/cuda12", "absolute-stability", "model_utils"),
+        ("saprotdg", "saprotdg/gace72f0/cuda12", "absolute-stability", "model_utils"),
+        # A backend without an importable module renders an empty, quoted value.
+        ("ligandmpnn", "ligandmpnn/g26ec57a/cuda12", "ligandmpnn", "''"),
+    ],
+)
+def test_build_script_command_states_the_tool_facts(tmp_path, label, resolution, directory, module):
+    # The labels of one family share the directory of their adapter package.
+    folder = EXAMPLES / "resolutions" / resolution
+    record = json.loads((folder / "resolution.json").read_text())
+    revision = revisions.lock(label).select(record["source_sha"])
+    output = tmp_path / "build.sh"
+    main(_command(label, folder, output, "--prebuild", "/inputs/prebuild.sh"))
+    text = output.read_text()
+    for line in (
+        f"PR_LABEL={label}",
+        f"PR_DIR={directory}",
+        f"PR_REVISION_ID={revision.id}",
+        f"PR_SOURCE_URL={revision.source_url}",
+        f"PR_SOURCE_SHA={revision.sha}",
+        f"PR_PROFILE={record['profile']}",
+        f"PR_MODULE={module}",
+    ):
+        assert f"\n{line}\n" in text, line
+
+
+def test_build_script_command_refuses_a_label_without_a_resolution_build(tmp_path, capsys):
+    output = tmp_path / "build.sh"
+    with pytest.raises(SystemExit) as stopped:
+        main(_command("colabfold", RESOLUTION, output))
+    assert stopped.value.code == 2
+    assert "No resolution build is registered for 'colabfold'" in capsys.readouterr().err
+    assert not output.exists()
 
 
 def test_build_script_requires_the_prebuild_file_its_resolution_declares(tmp_path, capsys):

@@ -167,11 +167,11 @@ recipe.
 ## Build a tool image
 
 A tool image is an Apptainer image that holds one tool at `/opt/protrelay/<dir>`, the
-layout of [container images](environments.md#container-images). `<dir>` is the label,
-except that the labels of one family share a directory: `esmfold2-fast` and
-`esmfold2-full` use `esmfold2`, and `esm3dg` and `saprotdg` use `absolute-stability`. A
-tool image is built for a label that installs with `--apply`, from a base image and a
-frozen resolution.
+layout of [container images](environments.md#container-images). `<dir>` is the name of the
+label's adapter package with `_` written `-`, so the labels of one family share a directory:
+`esmfold2-fast` and `esmfold2-full` use `esmfold2`, and `esm3dg` and `saprotdg` use
+`absolute-stability`. A tool image is built for a label that installs with `--apply`, from a
+base image and a frozen resolution.
 
 ### Base image
 
