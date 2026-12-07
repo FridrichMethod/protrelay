@@ -187,26 +187,15 @@ def verify_binding(binding, *, model_name=None, lock_path=None):
     return source
 
 
-def native_arguments(
-    inputs,
-    out,
-    binding,
-    seed,
-    *,
-    model_name=None,
-    samples=5,
-    guided=True,
-    kernel="torch",
-    settings=None,
-):
-    """Pass the declared samples per seed to native diffusion with ranking disabled.
+def native_arguments(inputs, out, binding, seed, settings, *, model_name=None, kernel="torch"):
+    """Pass the prepared settings to native diffusion with ranking disabled.
 
-    Guidance options other than ``guidance.enable`` keep the native defaults of the selected
-    revision, including ``sample_diffusion.guidance.rigid.contact`` (auto).
+    ``settings`` is the ``settings`` mapping of the prepared request. Guidance options other
+    than ``guidance.enable`` keep the native defaults of the selected revision, including
+    ``sample_diffusion.guidance.rigid.contact`` (auto).
     """
     if model_name is None:
         model_name = selected_model(registered_revision(binding["source_sha"]))
-    settings = settings or {}
     assets = binding["assets"]
     return [
         "runner.inference",
@@ -223,23 +212,23 @@ def native_arguments(
         "--data.ccd_components_rdkit_mol_file",
         assets["ccd_components_rdkit_mol_file"]["path"],
         "--model.N_cycle",
-        str(settings.get("num_cycles", 10)),
+        str(settings["num_cycles"]),
         "--sample_diffusion.N_step",
-        str(settings.get("num_steps", 200)),
+        str(settings["num_steps"]),
         "--sample_diffusion.N_sample",
-        str(samples),
+        str(settings["samples_per_seed"]),
         "--seeds",
         str(seed),
         "--use_msa",
-        str(settings.get("use_msa", False)).lower(),
+        str(settings["use_msa"]).lower(),
         "--use_template",
         "false",
         "--use_rna_msa",
         "false",
         "--sample_diffusion.guidance.enable",
-        str(guided).lower(),
+        str(settings["guided"]).lower(),
         "--dtype",
-        settings.get("dtype", "bf16"),
+        settings["dtype"],
         "--device",
         "cuda",
         "--enable_tf32",

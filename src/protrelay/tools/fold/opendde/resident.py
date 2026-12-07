@@ -86,11 +86,9 @@ class Adapter:
             request["out"],
             self.binding,
             request["seed"],
+            request["settings"],
             model_name=model_name,
-            samples=request["settings"]["samples_per_seed"],
-            guided=request["guided"],
             kernel="torch" if self.route == "reference" else "cuequivariance",
-            settings=request["settings"],
         )
         configs = self.native.build_inference_config(
             arg_str=shlex.join(args[1:]), fill_required_with_null=True
@@ -136,7 +134,7 @@ class Adapter:
         configs.dump_dir = request["out"]
         configs.seeds = [request["seed"]]
         configs.sample_diffusion.N_sample = request["settings"]["samples_per_seed"]
-        configs.sample_diffusion.guidance["enable"] = request["guided"]
+        configs.sample_diffusion.guidance["enable"] = request["settings"]["guided"]
         self.runner.dumper.base_dir = request["out"]
         self.runner.error_dir = str(Path(request["out"]) / "ERR")
         return configs

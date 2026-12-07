@@ -25,15 +25,9 @@ def _signature(request: dict) -> str:
     identity = {
         key: request.get(key) for key in ("backend", "model", "runtime", "use_kernels")
     }
-    defaults = {
-        "num_cycles": 10,
-        "num_steps": 200,
-        "dtype": "bf16",
-        "use_msa": True,
-        "use_template": False,
-    }
     identity["settings"] = {
-        key: request["settings"].get(key, value) for key, value in defaults.items()
+        key: request["settings"][key]
+        for key in ("num_cycles", "num_steps", "dtype", "use_msa", "use_template")
     }
     return json.dumps(identity, sort_keys=True)
 
@@ -50,21 +44,18 @@ def _merge(destination: dict, source: Mapping) -> None:
 def _arguments(request: dict, selection: dict | None = None) -> str:
     """Match the existing protenix_body CLI flags without its shell wrapper."""
     settings = request["settings"]
-    model_name = request.get("model", {}).get("name", "protenix-v2")
-    for key, default in (("num_cycles", 10), ("num_steps", 200)):
-        if (
-            type(settings.get(key, default)) is not int
-            or settings.get(key, default) < 1
-        ):
+    model_name = request["model"]["name"]
+    for key in ("num_cycles", "num_steps"):
+        if type(settings[key]) is not int or settings[key] < 1:
             raise ValueError(f"{key} must be a positive integer")
     if type(request["seed"]) is not int or request["seed"] < 0:
         raise ValueError("seed must be a nonnegative integer")
-    if settings.get("dtype", "bf16") not in {"bf16", "fp32"}:
+    if settings["dtype"] not in {"bf16", "fp32"}:
         raise ValueError("Protenix dtype must be bf16 or fp32")
-    samples = settings.get("samples_per_seed", 1)
+    samples = settings["samples_per_seed"]
     if type(samples) is not int or samples < 1:
         raise ValueError("samples_per_seed must be a positive integer")
-    policy = request.get("use_kernels")
+    policy = request["use_kernels"]
     fused = (
         selection["selected_kernel_backend"] == "fused"
         if selection
@@ -81,14 +72,12 @@ def _arguments(request: dict, selection: dict | None = None) -> str:
         "seeds": request["seed"],
         "use_seeds_in_json": False,
         "sample_diffusion.N_sample": samples,
-        "sample_diffusion.N_step": settings.get("num_steps", 200),
-        "model.N_cycle": settings.get("num_cycles", 10),
-        "dtype": selection["selected_dtype"]
-        if selection
-        else settings.get("dtype", "bf16"),
+        "sample_diffusion.N_step": settings["num_steps"],
+        "model.N_cycle": settings["num_cycles"],
+        "dtype": selection["selected_dtype"] if selection else settings["dtype"],
         "num_workers": 0,
-        "use_msa": settings.get("use_msa", True),
-        "use_template": settings.get("use_template", False),
+        "use_msa": settings["use_msa"],
+        "use_template": settings["use_template"],
         "use_rna_msa": False,
         "need_atom_confidence": True,
         "sorted_by_ranking_score": False,
@@ -189,7 +178,7 @@ class Adapter:
         """Initialize vendor modules and model once inside the backend environment."""
         self.signature = _signature(request)
         self.selection = None
-        if request.get("use_kernels") == "auto":
+        if request["use_kernels"] == "auto":
             policy_module = importlib.import_module(f"{__package__}._kernel_policy")
             self.selection = selection or policy_module.resident_decision(request)
             policy_module.require_selected_dtype(self.selection, request["settings"]["dtype"])
@@ -197,16 +186,12 @@ class Adapter:
         source = Path(request["runtime"]["source_dir"]).resolve()
         os.environ["PROTENIX_ROOT_DIR"] = str(root)
         os.environ["LAYERNORM_TYPE"] = (
-            "fast_layernorm"
-            if request.get("use_kernels") in (True, "true")
-            else "torch"
+            "fast_layernorm" if request["use_kernels"] in (True, "true") else "torch"
         )
         os.environ["TORCH_EXTENSIONS_DIR"] = str(root / ".cache" / "torch_extensions")
         sys.path.insert(0, str(source))
-        self.model_name = request.get("model", {}).get("name", "protenix-v2")
-        self._check_assets(
-            root, self.model_name, request["settings"].get("use_template", False)
-        )
+        self.model_name = request["model"]["name"]
+        self._check_assets(root, self.model_name, request["settings"]["use_template"])
         self.native = importlib.import_module("runner.inference")
         self.torch = importlib.import_module("torch")
         if not self.torch.cuda.is_available() or self.torch.cuda.device_count() != 1:
@@ -281,15 +266,13 @@ class Adapter:
         configs.input_json_path = str(Path(request["input"]).resolve())
         configs.dump_dir = str(Path(request["out"]).resolve())
         configs.seeds = [request["seed"]]
-        configs.sample_diffusion.N_sample = request["settings"].get(
-            "samples_per_seed", 1
-        )
+        configs.sample_diffusion.N_sample = request["settings"]["samples_per_seed"]
         self.runner.configs = configs
         self.runner.init_basics()
         self.runner.init_dumper(
             need_atom_confidence=True, sorted_by_ranking_score=False
         )
-        templated = request["settings"].get("use_template", False)
+        templated = request["settings"]["use_template"]
         # The dataset keeps the library path until its one item has been read.
         with _template_library(configs, inputs[0]) if templated else nullcontext():
             loader = self.native.get_inference_dataloader(configs=configs)

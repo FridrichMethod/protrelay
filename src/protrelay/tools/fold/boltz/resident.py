@@ -33,9 +33,9 @@ def _identity(request: dict) -> str:
     }
     identity["settings"] = {
         "dtype": settings["dtype"],
-        "num_cycles": int(settings.get("num_cycles", 3)),
-        "num_steps": int(settings.get("num_steps", 200)),
-        "use_potentials": settings.get("use_potentials", True),
+        "num_cycles": int(settings["num_cycles"]),
+        "num_steps": int(settings["num_steps"]),
+        "use_potentials": settings["use_potentials"],
     }
     return json.dumps(
         identity,
@@ -55,16 +55,14 @@ class Adapter:
     def __init__(self, request: dict, *, selection=None) -> None:
         """Load the frozen confidence checkpoint once, with native CLI defaults."""
         self.identity = _identity(request)
-        requested = request.get("use_kernels")
+        requested = request["use_kernels"]
         self.selection = None
         if requested == "auto":
             policy = importlib.import_module(f"{__package__}._kernel_policy")
             self.selection = selection or policy.resident_decision(request)
             policy.require_selected_dtype(self.selection, request["settings"]["dtype"])
         self.dtype = (
-            self.selection["selected_dtype"]
-            if self.selection
-            else request["settings"].get("dtype", "bf16")
+            self.selection["selected_dtype"] if self.selection else request["settings"]["dtype"]
         )
         self.use_kernels = (
             self.selection["selected_kernel_backend"] == "fused"
@@ -98,14 +96,14 @@ class Adapter:
         diffusion = self.native.Boltz2DiffusionParams()
         diffusion.step_scale = 1.5
         steering = self.native.BoltzSteeringParams()
-        steering.fk_steering = settings.get("use_potentials", True)
-        steering.physical_guidance_update = settings.get("use_potentials", True)
+        steering.fk_steering = settings["use_potentials"]
+        steering.physical_guidance_update = settings["use_potentials"]
         self.model = self.native.Boltz2.load_from_checkpoint(
             self.checkpoint,
             strict=True,
             predict_args={
-                "recycling_steps": int(settings.get("num_cycles", 3)),
-                "sampling_steps": int(settings.get("num_steps", 200)),
+                "recycling_steps": int(settings["num_cycles"]),
+                "sampling_steps": int(settings["num_steps"]),
                 "diffusion_samples": 1,
                 "max_parallel_samples": None,
                 "write_confidence_summary": True,
@@ -201,7 +199,7 @@ class Adapter:
         if self.selection:
             policy = importlib.import_module(f"{__package__}._kernel_policy")
             policy.bind_resident_selection(self.selection, Path(request["out"]))
-        samples = request["settings"].get("samples_per_seed", 1)
+        samples = request["settings"]["samples_per_seed"]
         limit = request["settings"].get("max_parallel_samples")
         self.model.predict_args.update(
             diffusion_samples=samples, max_parallel_samples=limit

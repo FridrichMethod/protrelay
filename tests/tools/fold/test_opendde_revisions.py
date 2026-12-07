@@ -312,14 +312,25 @@ def test_revision_is_selected_by_sha_not_by_position(tmp_path, source):
 
 # -- the model name -------------------------------------------------------------------------------
 
+# The settings mapping of a prepared OpenDDE request.
+SETTINGS = {
+    "dtype": "bf16",
+    "num_cycles": 10,
+    "num_steps": 200,
+    "samples_per_seed": 1,
+    "guided": False,
+    "use_msa": False,
+    "use_kernels": "auto",
+}
+
 
 def test_native_arguments_take_the_model_name_from_the_caller():
     binding = {"assets": {role: {"path": f"/assets/{role}"} for role in ROLES}}
     for name in ("opendde_v1", "opendde_next"):
-        args = driver.native_arguments("/in.json", "/out", binding, 3, model_name=name)
+        args = driver.native_arguments("/in.json", "/out", binding, 3, SETTINGS, model_name=name)
         assert args[args.index("--model_name") + 1] == name
     assert "opendde_v1" not in driver.native_arguments(
-        "/in.json", "/out", binding, 3, model_name="opendde_next"
+        "/in.json", "/out", binding, 3, SETTINGS, model_name="opendde_next"
     )
 
 
@@ -330,15 +341,15 @@ def test_native_arguments_name_the_model_of_the_bound_revision():
         "assets": {role: {"path": f"/assets/{role}"} for role in ROLES},
     }
     # The packaged revision lists opendde_v2 first, so a launch that names no model runs it.
-    args = driver.native_arguments("/in.json", "/out", binding, 3, samples=1, guided=False)
+    args = driver.native_arguments("/in.json", "/out", binding, 3, SETTINGS)
     assert args[args.index("--model_name") + 1] == "opendde_v2"
     args = driver.native_arguments(
-        "/in.json", "/out", binding, 3, model_name="opendde_v1", samples=1, guided=False
+        "/in.json", "/out", binding, 3, SETTINGS, model_name="opendde_v1"
     )
     assert args[args.index("--model_name") + 1] == "opendde_v1"
     # Without a registered revision there is nothing to derive the name from.
     with pytest.raises(ValueError, match="not registered"):
-        driver.native_arguments("/in.json", "/out", {**binding, "source_sha": SHA_A}, 3)
+        driver.native_arguments("/in.json", "/out", {**binding, "source_sha": SHA_A}, 3, SETTINGS)
 
 
 def test_default_model_is_the_first_registered_model():
@@ -592,8 +603,41 @@ def test_a_checkpoint_must_be_registered_for_the_launched_model(
 
 def test_native_arguments_leave_rigid_contact_to_the_native_default():
     binding = {"source_sha": V2_SHA, "assets": {r: {"path": f"/a/{r}"} for r in ROLES}}
-    args = driver.native_arguments("/in.json", "/out", binding, 3, model_name="opendde_v1")
+    args = driver.native_arguments(
+        "/in.json", "/out", binding, 3, SETTINGS, model_name="opendde_v1"
+    )
     assert not any("rigid" in item for item in args)
+
+
+def test_native_arguments_pass_the_prepared_settings_and_supply_none_of_their_own(tmp_path):
+    binding = {"source_sha": V2_SHA, "assets": {r: {"path": f"/a/{r}"} for r in ROLES}}
+    spec = {"settings": {"dtype": "fp32", "num_cycles": 4, "num_steps": 30, "samples_per_seed": 2}}
+    settings = request_model(spec, tmp_path / "prepared")["request"]["settings"]
+    args = driver.native_arguments("/in.json", "/out", binding, 3, settings)
+    flags = {flag: args[args.index(flag) + 1] for flag in args if flag.startswith("--")}
+    assert {
+        name: flags[flag]
+        for name, flag in (
+            ("dtype", "--dtype"),
+            ("num_cycles", "--model.N_cycle"),
+            ("num_steps", "--sample_diffusion.N_step"),
+            ("samples_per_seed", "--sample_diffusion.N_sample"),
+            ("guided", "--sample_diffusion.guidance.enable"),
+            ("use_msa", "--use_msa"),
+        )
+    } == {
+        "dtype": "fp32",
+        "num_cycles": "4",
+        "num_steps": "30",
+        "samples_per_seed": "2",
+        "guided": "false",
+        "use_msa": "false",
+    }
+    for name in ("dtype", "num_cycles", "num_steps", "samples_per_seed", "guided", "use_msa"):
+        with pytest.raises(KeyError, match=name):
+            driver.native_arguments(
+                "/in.json", "/out", binding, 3, {k: v for k, v in settings.items() if k != name}
+            )
 
 
 def test_prepare_rejects_masked_positions_and_the_reserved_name(tmp_path):
@@ -707,8 +751,11 @@ def test_resident_runs_native_guidance_defaults_and_rebinds_each_request(
     Path(request["input"]).write_text(json.dumps(job))
     for index in range(2):
         again = {**request, "out": str(tmp_path / f"out{index}"), "seed": 7 + index}
-        again["settings"] = {**request["settings"], "samples_per_seed": index + 1}
-        again["guided"] = bool(index)
+        again["settings"] = {
+            **request["settings"],
+            "samples_per_seed": index + 1,
+            "guided": bool(index),
+        }
         metrics = adapter.predict(again)
         _, dump_dir, seeds, base_dir, error_dir = adapter.runner.jobs[-1]
         assert (dump_dir, seeds, base_dir) == (again["out"], [7 + index], again["out"])

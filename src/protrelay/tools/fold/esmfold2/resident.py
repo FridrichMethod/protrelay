@@ -25,9 +25,9 @@ def _compatibility(request: dict[str, Any]) -> str:
             "model": request["model"],
             "dtype": settings["dtype"],
             "runtime": request["runtime"],
-            "use_kernels": request.get("use_kernels", "auto"),
-            "num_cycles": settings.get("num_cycles", 3),
-            "num_steps": settings.get("num_steps", 50),
+            "use_kernels": request["use_kernels"],
+            "num_cycles": settings["num_cycles"],
+            "num_steps": settings["num_steps"],
         },
         sort_keys=True,
     )
@@ -57,7 +57,7 @@ class Adapter:
         """Validate the first request before importing or loading native models."""
         _input(request)
         self.compatibility = _compatibility(request)
-        requested = request.get("use_kernels")
+        requested = request["use_kernels"]
         self.selection = None
         policy = import_module(f"{__package__}._kernel_policy")
         if requested == "auto":
@@ -70,9 +70,7 @@ class Adapter:
         else:
             self.route = "reference"
         self.precision = (
-            self.selection["selected_dtype"]
-            if self.selection
-            else request["settings"].get("dtype", "bf16")
+            self.selection["selected_dtype"] if self.selection else request["settings"]["dtype"]
         )
         self.torch = import_module("torch")
         self.native = import_module("esm.models.esmfold2")
@@ -135,6 +133,7 @@ class Adapter:
         if self.selection:
             policy = import_module(f"{__package__}._kernel_policy")
             policy.bind_resident_selection(self.selection, Path(request["out"]))
+        settings = request["settings"]
         timings: dict[str, Any] = {}
         with self._timed(timings, "input_validation_msa_read_seconds"):
             payload, msa_settings = _input(request)
@@ -182,11 +181,9 @@ class Adapter:
                     TimedBuilder,
                     self.model,
                     model_input,
-                    num_loops=request["settings"].get("num_cycles", 3),
-                    num_sampling_steps=request["settings"].get("num_steps", 50),
-                    num_diffusion_samples=request["settings"].get(
-                        "samples_per_seed", 1
-                    ),
+                    num_loops=settings["num_cycles"],
+                    num_sampling_steps=settings["num_steps"],
+                    num_diffusion_samples=settings["samples_per_seed"],
                     seed=request["seed"],
                     complex_id=payload.get("id", "prediction"),
                     **msa_settings,
@@ -198,10 +195,10 @@ class Adapter:
                     payload,
                     Path(request["out"]),
                     consumed=_driver.consumption_receipt(payload, sequences),
-                    samples_per_seed=request["settings"].get("samples_per_seed", 1),
+                    samples_per_seed=settings["samples_per_seed"],
                     seed=request["seed"],
-                    num_loops=request["settings"].get("num_cycles", 3),
-                    num_sampling_steps=request["settings"].get("num_steps", 50),
+                    num_loops=settings["num_cycles"],
+                    num_sampling_steps=settings["num_steps"],
                 )
         finally:
             for handle in handles:

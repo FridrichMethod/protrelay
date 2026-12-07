@@ -146,6 +146,38 @@ def test_prepare_writes_the_requested_settings_and_the_model(adapter, tmp_path):
     assert inv.settings["model"] == model == request["model"]
 
 
+# The resident function that keys a loaded model, and the load-time settings it reads.
+RESIDENT_KEYS = {
+    boltz: ("_identity", ("dtype", "num_cycles", "num_steps", "use_potentials")),
+    esmfold2: ("_compatibility", ("dtype", "num_cycles", "num_steps")),
+    protenix: ("_signature", ("dtype", "num_cycles", "num_steps", "use_msa", "use_template")),
+}
+
+
+@pytest.mark.parametrize("adapter", [boltz, esmfold2, protenix])
+def test_a_resident_keys_its_model_on_the_prepared_settings_alone(adapter, tmp_path):
+    from importlib import import_module
+
+    name, keyed = RESIDENT_KEYS[adapter]
+    key = getattr(import_module(f"{adapter.__name__}.resident"), name)
+    inv = adapter.prepare({"molecule": molecule()}, tmp_path)
+    request = {"runtime": {}, **inv.settings["resident"]["request"]}
+    for setting in keyed:
+        value = request["settings"][setting]
+        other = (
+            not value
+            if type(value) is bool
+            else value + 1
+            if type(value) is int
+            else {"bf16": "fp32", "fp32": "bf16"}[value]
+        )
+        assert key({**request, "settings": {**request["settings"], setting: other}}) != key(request)
+        # The declaration holds the default; the resident supplies none of its own.
+        absent = {k: v for k, v in request["settings"].items() if k != setting}
+        with pytest.raises(KeyError, match=setting):
+            key({**request, "settings": absent})
+
+
 @pytest.mark.parametrize("adapter", [opendde, protenix])
 def test_duplicate_instances_survive_readback(adapter, tmp_path):
     spec = {"molecule": molecule(), "seed": 1}
