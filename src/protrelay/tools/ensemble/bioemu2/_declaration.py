@@ -25,8 +25,8 @@ DECLARATION = Declaration(
         FileSlot("chemistry_contract", "document", (".json",), parse="json"),
         FileSlot("reference_structure", "structure"),
     ),
-    # The model identity is the specification mapping or, without one, the asset identity
-    # file the runtime names.
+    # The model identity is the specification mapping or, without one, the source_sha and
+    # model_name of the runtime with the sha256 and size of each of its asset records.
     model=(
         ModelField(spec=("model_identity.name",)),
         ModelField("revision", spec=("model_identity.source_sha",)),
