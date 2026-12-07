@@ -165,20 +165,14 @@ class Adapter:
             if self.selection is not None:
                 from ._native_compute import NativeCompute
 
-                trace = stack.enter_context(
-                    NativeCompute(out.parent / "native-compute.json")
-                )
+                trace = stack.enter_context(NativeCompute(out.parent / "native-compute.json"))
                 layers = import_module("protenix.openfold_local.model.primitives")
                 if hasattr(layers, "FusedLayerNorm"):
                     trace.watch(layers.FusedLayerNorm, "forward", "layer_norm:fused")
                 trace.watch_forward(self.runner_type, "predict")
+            stack.enter_context(patch.object(self.native, "InferenceRunner", self._runner_for))
             stack.enter_context(
-                patch.object(self.native, "InferenceRunner", self._runner_for)
-            )
-            stack.enter_context(
-                patch.object(
-                    self.native, "download_inference_cache", self._verify_cache
-                )
+                patch.object(self.native, "download_inference_cache", self._verify_cache)
             )
             cli.main(args=args, prog_name="pxdesign", standalone_mode=False)
         if self.runner is None:

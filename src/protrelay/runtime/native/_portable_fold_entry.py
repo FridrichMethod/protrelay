@@ -40,9 +40,7 @@ def observe(owner, method, selection, args):
 
 def _rfd4_reference(native, args):
     """Keep a GPU math SDPA fallback available after native model construction."""
-    args.extend(
-        ["precision=32-true", "nn.attention_type=torch", "nn.tri_mult_backend=torch"]
-    )
+    args.extend(["precision=32-true", "nn.attention_type=torch", "nn.tri_mult_backend=torch"])
     original = native.load_ckpt_n_configure_inference
 
     def load(*args, **kwargs):
