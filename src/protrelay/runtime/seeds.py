@@ -13,19 +13,17 @@ import hashlib
 import io
 import json
 import os
-import re
 import stat
 import tarfile
 from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
-from protrelay.runtime.deployment import gpu_model_token
+from protrelay.runtime.deployment import _sha256, gpu_model_token
 
 SCHEMA_VERSION = 1
 MANIFEST = "seed.json"
 _EXCLUDED = "tmp"
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 _CHUNK = 1 << 20
 
 
@@ -106,8 +104,7 @@ def export_seed(
     """Write a kernel seed archive of `include` (paths relative to `cache`) to `output`."""
     if not isinstance(label, str) or not label:
         raise ValueError("label must be a non-empty string")
-    if not isinstance(image_sha256, str) or not _SHA256.fullmatch(image_sha256):
-        raise ValueError("image_sha256 must be 64 lowercase hexadecimal characters")
+    _sha256(image_sha256, "image_sha256")
     if not isinstance(gpu_model, str) or not gpu_model or gpu_model_token(gpu_model) != gpu_model:
         raise ValueError(f"gpu_model is not a GPU model token: {gpu_model!r}")
     if isinstance(include, str):

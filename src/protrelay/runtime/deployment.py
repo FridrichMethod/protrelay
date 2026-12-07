@@ -79,6 +79,12 @@ def _site_expression(value: Any, where: str) -> str:
     return expression
 
 
+def _sha256(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not _SHA256.fullmatch(value):
+        raise ValueError(f"{where} must be 64 lowercase hex digits")
+    return value
+
+
 @dataclass(frozen=True)
 class StoredObject:
     path: str
@@ -92,8 +98,7 @@ class StoredObject:
         path, sha256, size = value["path"], value["sha256"], value["size"]
         if not isinstance(path, str) or not _OBJECT_PATH.fullmatch(path):
             raise ValueError(f"{where}.path is not a relative object path: {path!r}")
-        if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
-            raise ValueError(f"{where}.sha256 must be 64 lowercase hex digits")
+        _sha256(sha256, f"{where}.sha256")
         if type(size) is not int or size <= 0:
             raise ValueError(f"{where}.size must be a positive integer")
         return cls(path, sha256, size)

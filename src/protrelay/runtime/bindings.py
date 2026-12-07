@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -13,7 +12,7 @@ from typing import Any
 
 from protrelay.contracts import file_digest
 
-from .deployment import Deployment
+from .deployment import _SHA256, Deployment
 
 
 @lru_cache(maxsize=1024)
@@ -142,7 +141,7 @@ class Binding:
                 record.get("path") != self.assets[role]
                 or record.get("sha256") != digests[role]
                 or not isinstance(digests[role], str)
-                or not re.fullmatch(r"[0-9a-f]{64}", digests[role])
+                or not _SHA256.fullmatch(digests[role])
                 or type(record.get("size")) is not int
                 or record["size"] < 0
             ):

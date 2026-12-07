@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from protrelay import provision, revisions
+from protrelay.runtime.deployment import _SHA256, _sha256
 from protrelay.tools import TOOLS
 
 # label -> directory name under /opt/protrelay; labels of one family share it.
@@ -50,7 +51,6 @@ RECEIPT_KEYS = frozenset(
     }
 )
 ARCH_QUERY = "import torch; print(torch._C._cuda_getArchFlags())"
-_SHA256 = re.compile(r"[0-9a-f]{64}")
 _GIT_SHA = re.compile(r"[0-9a-f]{40}")
 _ID = re.compile(r"[A-Za-z0-9._+-]+")
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
@@ -94,12 +94,6 @@ def _absolute(name: str, value: str) -> str:
     return str(path)
 
 
-def _digest(name: str, value: str) -> str:
-    if not isinstance(value, str) or _SHA256.fullmatch(value) is None:
-        raise ValueError(f"{name} must be 64 lowercase hex digits")
-    return value
-
-
 def render_build_script(
     label: str,
     *,
@@ -125,8 +119,8 @@ def render_build_script(
     """
     if label not in provision.BACKENDS:
         raise ValueError(f"No resolution build is registered for {label!r}")
-    _digest("resolution_sha256", resolution_sha256)
-    _digest("base_sha256", base_sha256)
+    _sha256(resolution_sha256, "resolution_sha256")
+    _sha256(base_sha256, "base_sha256")
     paths = {
         "base": base,
         "protrelay_wheel": protrelay_wheel,

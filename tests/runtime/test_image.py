@@ -503,6 +503,28 @@ def test_build_script_refuses_a_wrong_base_digest(tmp_path):
     assert not (build.work / "sandbox").exists()
 
 
+def _render(**changes) -> str:
+    arguments = {
+        "resolution": str(RESOLUTION),
+        "resolution_sha256": sha256(RESOLUTION / "resolution.json"),
+        "base": "/inputs/base.sif",
+        "base_sha256": "1" * 64,
+        "protrelay_wheel": f"/inputs/{WHEEL_NAME}",
+        "store": "/store",
+        "work": "/work",
+        **changes,
+    }
+    return render_build_script("rfd4", **arguments)
+
+
+@pytest.mark.parametrize("name", ["resolution_sha256", "base_sha256"])
+def test_build_script_refuses_a_malformed_digest(name):
+    assert _render().startswith("#!/bin/bash\nset -euo pipefail\nPR_LABEL=rfd4\n")
+    for value in ("1" * 63, "A" * 64, None):
+        with pytest.raises(ValueError, match=f"{name} must be 64 lowercase hex digits"):
+            _render(**{name: value})
+
+
 @pytest.mark.parametrize("variable", ["PYTHONPATH", "PYTHONHOME", "CONDA_PREFIX"])
 def test_gate_refuses_a_python_variable_in_the_image_environment(tmp_path, variable):
     build = Build(tmp_path)
