@@ -209,6 +209,7 @@ def launch(
 
 
 def _key(inv):
+    """The resident group of a member: its compatibility states every load-time value."""
     spec = inv.settings["resident"]
     return identity(
         [
@@ -217,27 +218,6 @@ def _key(inv):
             spec["engine"],
             spec["compatibility"],
             spec["request"].get("runtime"),
-            spec["request"].get("use_kernels"),
-            spec["request"].get("model"),
-            {
-                k: v
-                for k, v in spec["request"].get("settings", {}).items()
-                if k
-                in {
-                    "dtype",
-                    "precision",
-                    "num_cycles",
-                    "num_steps",
-                    "num_loops",
-                    "num_sampling_steps",
-                    "use_msa",
-                    "use_template",
-                    "use_potentials",
-                    "recycling_steps",
-                    "noise_scale",
-                    "step_scale",
-                }
-            },
         ]
     )
 

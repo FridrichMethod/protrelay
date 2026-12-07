@@ -70,7 +70,10 @@ includes and scaffold paths consumed by BindCraft2 filters. The worker verifies 
 Native documents may contain vendor-relative references. Stage their verified
 dependencies at the locations that the document and adapter resolve.
 
-Members are prepared separately and compatible resident requests run together.
+Members are prepared separately and compatible resident requests run together:
+consecutive members share one interpreter when their tool, resident module, engine,
+resident `compatibility` and request `runtime` agree. Each adapter puts every value its
+model load depends on into `compatibility`; a value applied per prediction stays out.
 A member whose working path or expected outputs are not writable in an Apptainer
 binding's container view fails alone, before launch, with the reason in its record;
 the remaining members run ([runtime bindings](environments.md)).
