@@ -11,7 +11,6 @@ from typing import NamedTuple
 
 from protrelay import revisions
 from protrelay.contracts import file_digest, identity
-from protrelay.contracts.settings import normalize_dtype as _dtype
 
 
 def _declares(roles, role):
@@ -837,38 +836,3 @@ def bound_native(tool, binding):
             if source_key in source:
                 native.setdefault(key, source[source_key])
     return native
-
-
-def check_invocation(inv, protocol, binding):
-    request = inv.settings.get("resident", {}).get("request", {})
-    effective = {
-        **inv.settings.get("replay", {}),
-        **request,
-        **inv.settings,
-        **request.get("settings", {}),
-        **inv.settings.get("settings", {}),
-    }
-    declared = {**protocol.get("settings", {}), **protocol}
-    for key in (*protocol.get("settings", {}), "dtype", "seed"):
-        if key in declared and key in effective:
-            expected, observed = declared[key], effective[key]
-            if key == "dtype":
-                expected, observed = _dtype(expected), _dtype(observed)
-            if expected != observed:
-                raise ValueError(f"Prepared native {key} differs from protocol")
-    model = protocol.get("model")
-    if isinstance(model, str) and not binding.get("source", {}).get("model_name"):
-        native = request.get("model", {})
-        if native.get("name") and not _same_model("name", model, native["name"]):
-            raise ValueError("Prepared native model differs from protocol")
-
-
-def check_observed(result, run, protocol):
-    resident = run.provenance.get("resident", {})
-    checks = [result.metadata, resident] if isinstance(resident, dict) else [result.metadata]
-    if "dtype" not in protocol:
-        return
-    for record in checks:
-        for key in ("actual_dtype", "effective_dtype", "precision"):
-            if record.get(key) is not None and _dtype(record[key]) != _dtype(protocol["dtype"]):
-                raise ValueError(f"Observed {key} differs from protocol")

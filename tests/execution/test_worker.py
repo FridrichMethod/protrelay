@@ -124,12 +124,13 @@ def test_protocol_native_precision_mismatch_cannot_launch(tmp_path, monkeypatch)
 
     spec = cpu_shard(tmp_path) | {
         "attempt": "precision",
+        "tool": "esmfold2-fast",
         "binding": {},
         "protocol": {"dtype": "fp32"},
     }
     module = SimpleNamespace(
         prepare=lambda spec, cwd: NativeInvocation(
-            "colabfold", (), str(cwd), settings={"settings": {"dtype": "bf16"}}
+            "esmfold2", (), str(cwd), settings={"requested": {"dtype": "bf16"}}
         )
     )
     monkeypatch.setattr(tools, "adapter", lambda _: module)
@@ -141,7 +142,9 @@ def test_protocol_native_precision_mismatch_cannot_launch(tmp_path, monkeypatch)
     p = tmp_path / "shard.json"
     write_json(p, spec)
     (record,) = run_worker(p)["results"]
-    assert record["state"] == "failed" and "native dtype" in record["metadata"]["error"]
+    error = record["metadata"]["error"]
+    assert record["state"] == "failed"
+    assert "states dtype='fp32' but the prepared request carries 'bf16'" in error
 
 
 def test_scientific_path_must_be_declared_by_digest(tmp_path):

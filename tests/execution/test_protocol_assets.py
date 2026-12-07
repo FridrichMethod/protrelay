@@ -135,27 +135,6 @@ def test_a_dict_protocol_model_must_match_the_bound_source():
         check_binding(binding, {"model": "other"})
 
 
-@pytest.mark.parametrize("key", ["actual_dtype", "effective_dtype", "precision"])
-def test_every_observed_dtype_key_is_checked_against_the_protocol(key):
-    from protrelay.contracts import ToolResult
-    from protrelay.execution.protocol import check_observed
-
-    class Run:
-        def __init__(self, provenance):
-            self.provenance = provenance
-
-    protocol = {"dtype": "fp32"}
-    conflicting = ToolResult("m", "boltz", "complete", (), {key: "bf16"})
-    with pytest.raises(ValueError, match=f"Observed {key} differs"):
-        check_observed(conflicting, Run({}), protocol)
-    with pytest.raises(ValueError, match=f"Observed {key} differs"):
-        check_observed(
-            ToolResult("m", "boltz", "complete", (), {}), Run({"resident": {key: "bf16"}}), protocol
-        )
-    agreeing = ToolResult("m", "boltz", "complete", (), {key: "float32"})
-    check_observed(agreeing, Run({"resident": {key: "torch.float32"}}), protocol)
-
-
 def test_deployed_assets_are_verified_even_after_an_equal_size_replacement(tmp_path):
     data, entry = asset()
     path = tmp_path / "checkpoint"

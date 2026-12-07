@@ -249,6 +249,33 @@ def test_rfd4_precision_mismatch_is_caught_by_the_validated_check(tmp_path):
     alignment.check_observation("rfd4", result, Run(0, "", "", {}), {"dtype": "bf16"})
 
 
+def _nest(path, value):
+    for key in reversed(path.split(".")):
+        value = {key: value}
+    return value
+
+
+@pytest.mark.parametrize(
+    "tool, source, path",
+    [
+        ("protenix", "resident", "metrics.effective_dtype"),
+        ("opendde", "resident", "metrics.dtype"),
+        ("bioemu2", "metadata", "resolved_profile.precision"),
+    ],
+)
+def test_every_declared_dtype_observation_is_checked_against_the_protocol(tool, source, path):
+    from protrelay.execution import alignment
+
+    def observed(value):
+        record = _nest(path, value)
+        metadata, provenance = (record, {}) if source == "metadata" else ({}, {"resident": record})
+        return ToolResult("m", tool, "complete", metadata=metadata), Run(0, "", "", provenance)
+
+    with pytest.raises(ValueError, match=f"Observed dtype 'bf16' at {source}:{path}"):
+        alignment.check_observation(tool, *observed("bf16"), {"dtype": "fp32"})
+    alignment.check_observation(tool, *observed("torch.float32"), {"dtype": "fp32"})
+
+
 def recovered_row(tmp_path, monkeypatch, *, observed):
     """Recover a prepared BioEmu2 member whose collector reports one nested precision."""
     from protrelay.execution import partial_return

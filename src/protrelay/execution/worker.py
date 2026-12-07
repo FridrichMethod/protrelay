@@ -20,8 +20,6 @@ from .protocol import (
     bound_native,
     check_binding,
     check_bound_spec,
-    check_invocation,
-    check_observed,
     check_source_revision,
     shard_identity,
 )
@@ -207,7 +205,6 @@ def _prepare(
         raise ValueError("Adapter runtime option conflicts with the bound native installation")
     prepared = spec | {"runtime": native | supplied}
     inv = module.prepare(prepared, workdir)
-    check_invocation(inv, protocol, binding)
     check_aligned(validated_tool, prepared, protocol, binding, inv)
     return inv
 
@@ -223,7 +220,6 @@ def _collected(
 ):
     try:
         result = module.collect(inv, member)
-        check_observed(result, run, protocol)
         check_observation(tool, result, run, protocol)
         if result.member_id != member or result.tool != inv.tool:
             raise ValueError("Adapter returned another tool or member")
