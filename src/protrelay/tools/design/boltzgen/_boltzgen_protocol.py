@@ -9,16 +9,15 @@ from pathlib import Path
 DESIGN_STEPS = ("design",)
 
 
-def validate_receipt(path: Path, expected_steps, expected_assets) -> dict:
+def validate_receipt(path: Path, expected_assets) -> dict:
     """Require observed complete execution and the configured local asset closure."""
     record = json.loads(path.read_text(encoding="utf-8"))
     if (
-        list(expected_steps) != list(DESIGN_STEPS)
-        or record.get("schema_version") != 2
+        record.get("schema_version") != 2
         or record.get("status") != "complete"
         or record.get("protocol") != "boltzgen-design-only-v1"
-        or record.get("configured_steps") != list(expected_steps)
-        or record.get("completed_steps") != list(expected_steps)
+        or record.get("configured_steps") != list(DESIGN_STEPS)
+        or record.get("completed_steps") != list(DESIGN_STEPS)
         or record.get("inverse_folding_enabled") is not False
         or record.get("asset_resolution_scope") != "native-configuration"
         or record.get("downloads_allowed") is not False

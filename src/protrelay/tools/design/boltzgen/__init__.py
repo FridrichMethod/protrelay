@@ -192,7 +192,7 @@ def collect(invocation, member_id):
         if member_id != settings["member_id"]:
             raise ValueError("Unowned BoltzGen member")
         proof = Path(invocation.expected["protocol"])
-        validate_receipt(proof, ["design"], settings["assets"])
+        validate_receipt(proof, settings["assets"])
         native = unique_backbone(Path(invocation.expected["native"]))
         files = [
             Artifact.from_path("protocol", proof),
