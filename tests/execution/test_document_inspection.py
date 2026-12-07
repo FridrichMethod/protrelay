@@ -597,6 +597,13 @@ def test_a_native_target_mapping_requires_a_declared_file(bindcraft):
     assert all(
         "must be a file path string or a {role, path, sha256} mapping" in t for t in found.values()
     ), found
+    # Only a slot that declares an artifact locator takes the mapping.
+    scaffold = write(
+        {"targets": [{"target_path": str(target)}], "binder_scaffold": entry}, "s.json"
+    )
+    found = outcomes(shard(scaffold), root)
+    agree(found, accepted=False)
+    assert all("binder_scaffold must be a file path string" in t for t in found.values()), found
 
 
 @pytest.mark.parametrize("value", [None, 3, ["a.pdb", "b.pdb"], {"x": "a.pdb"}])

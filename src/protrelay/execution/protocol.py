@@ -352,7 +352,6 @@ def _named_files(
     strict=False,
     follow=True,
     relative=False,
-    tool=None,
 ):
     """Bind the file fields the native parser actually reads, including included YAML."""
     found = {}
@@ -399,10 +398,7 @@ def _named_files(
                         strict=strict,
                         element=slot.is_element(path),
                     )
-            elif _is_artifact(value) and (
-                (tool == "rfd4" and slot.field == "*.input")
-                or (tool == "bindcraft2" and slot.field == "targets[].target_path")
-            ):
+            elif _is_artifact(value) and slot.artifact_locator:
                 absolute(path, value["path"])
                 named = owner(path, value["path"])
                 if declared.digest(named) != value["sha256"]:
@@ -500,7 +496,6 @@ def _document_files(tool, slot, base, scope, role, path, digest, declared, *, st
         str(path),
         strict=strict,
         relative=slot.parse == "boltzgen_yaml",
-        tool=tool,
     )
     return named, ""
 

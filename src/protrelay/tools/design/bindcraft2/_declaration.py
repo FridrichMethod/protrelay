@@ -54,6 +54,7 @@ DECLARATION = Declaration(
             "structure",
             (".pdb", ".cif"),
             optional=True,
+            artifact_locator=True,
         ),
         FileSlot(
             "native.binder_scaffold", "structure", (".pdb", ".cif"), optional=True, nullable=True

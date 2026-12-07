@@ -46,6 +46,7 @@ def _row(prefix):
             "structure",
             (".cif",),
             optional=True,
+            artifact_locator=True,
         ),
     )
 

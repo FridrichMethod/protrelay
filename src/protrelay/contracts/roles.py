@@ -206,6 +206,9 @@ class FileSlot:
     lists the fields of ``names`` that the tool also joins as a directory of the path, so that the
     bare name ``..`` is the parent of that directory and reads outside it (a code that the tool
     joins as ``mirror/<code>/<code>.cif`` is one; a stem such as ``<name>.json`` is not).
+    ``artifact_locator`` marks a file field inside a document at which the tool also accepts a
+    ``{role, path, sha256}`` mapping in place of the path: its path must name a declared input
+    and its digest must be that input's digest.
     """
 
     field: str
@@ -224,6 +227,7 @@ class FileSlot:
     mappings: tuple[str, ...] = ()
     replaced: tuple[str, ...] = ()
     directories: tuple[str, ...] = ()
+    artifact_locator: bool = False
 
     def __post_init__(self):
         _segments(self.field)
