@@ -21,7 +21,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 _SECTIONS = ("site_runtime", "controller", "containers")
-_VAR = r"\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}"
+# $NAME or ${NAME}; exactly one of the two groups holds the name.
+_VAR = r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))"
 _SITE_EXPRESSION = re.compile(rf"(?:/|{_VAR})(?:[A-Za-z0-9_./-]|{_VAR})*")
 _OBJECT_PATH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*(?:/[A-Za-z0-9][A-Za-z0-9._+-]*)*")
 _SHA256 = re.compile(r"[0-9a-f]{64}")

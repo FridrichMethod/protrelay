@@ -19,6 +19,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from protrelay.runtime.deployment import (
+    _VAR,
     Deployment,
     StoredObject,
     _host_path,
@@ -31,8 +32,6 @@ ENTRIES = {
     "python": ("/ctl/venv/bin/python",),
     "shk": ("/ctl/venv/bin/shk",),
 }
-
-_VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 
 
 def _site_expression(expression: str) -> str:
@@ -50,7 +49,7 @@ def _site_expression(expression: str) -> str:
             names.append(name)
         return "${" + name + "}"
 
-    word = _VARIABLE.sub(braced, expression)
+    word = re.sub(_VAR, braced, expression)
     for name in reversed(names):
         word = "${" + name + ":+" + word + "}"
     return f'"{word}"'
