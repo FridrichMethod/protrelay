@@ -358,8 +358,13 @@ native sequences of the LigandMPNN FASTA.
 format or schema version (the version is the integer 1, not a bool or a float), and compares
 the digests of the files it is given with those the receipt names. It returns a
 `PlaceholderTrace`. Every document that is not a receipt, however malformed or deeply nested,
-raises `ValueError`; `read_conversion`, `HandoffRecord.from_dict`,
-`StructureConversion.from_dict` and `structure_lineage` do the same for a conversion record.
+raises `ValueError`. `read_conversion` and `HandoffRecord.from_dict` raise `ValueError` for a
+conversion record that is unreadable or deeply nested, of another kind or schema version,
+lacks a field, holds a `source`, `output`, `policies` or `flags` that is not a mapping or a
+list of text, or whose numbering table does not match its recorded digest. They do not judge
+the content of the fields: a record read from an invocation, an artifact or a result is read
+under the digest stated there. `structure_lineage` raises `ValueError` for a record whose
+fields it cannot read.
 
 `structure_lineage(result, record, *, verify=True, pdb=None)` joins a design `ToolResult`
 with a conversion record.
