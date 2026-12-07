@@ -10,9 +10,6 @@ class Adapter:
     def __init__(self, request):
         spec = json.loads(Path(request["input"]).read_text())
         self.runtime = Runtime(spec)
-        self.initialization_timings = {
-            "checkpoint": spec["model_identity"]["assets"]["checkpoint"]
-        }
 
     def predict(self, request):
         output = Path(request["out"])

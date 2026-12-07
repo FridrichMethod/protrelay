@@ -14,10 +14,6 @@ class Adapter:
         bind_cache(runtime["cache"])
         bound_paths(request["model"], request["ensemble"], runtime)
         self.ensemble = Ensemble(request["model"], request["ensemble"], runtime["weights"])
-        self.initialization_timings = {
-            "ensemble_checkpoints": self.ensemble.checkpoint_receipts,
-            "torch_loads": self.ensemble.initial_loads,
-        }
 
     def predict(self, request):
         structure = Path(request["input"]).resolve(strict=True)

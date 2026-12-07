@@ -69,8 +69,6 @@ def test_cold_and_resident_use_same_bound_cache_structure_and_complex_selection(
                 foldseek="/bin/true")
     loads, predictions = [], []
     class Ensemble:
-        checkpoint_receipts = initial_loads = []
-
         def __init__(self, name, variant, weights):
             self.model = name
             loads.append((name, variant, weights, os.environ["HF_HOME"], os.environ["HF_HUB_OFFLINE"],
