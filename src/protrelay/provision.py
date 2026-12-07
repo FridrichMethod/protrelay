@@ -327,11 +327,6 @@ def _backend(tool: str) -> Backend:
     return BACKENDS[tool]
 
 
-def _family(name: str) -> Backend:
-    """The backend that a resolution's ``backend`` name records."""
-    return next(backend for backend in BACKENDS.values() if backend.name == name)
-
-
 def _require(record: dict, key: str, check, what: str) -> Any:
     value = record.get(key)
     if key not in record or not check(value):
@@ -563,13 +558,12 @@ def _place_resolution(staged: Path, target: Path) -> None:
         partial.replace(copy_path)
 
 
-def inspect(prefix: Path, source: Path, backend: str) -> dict:
+def inspect(prefix: Path, source: Path, backend: Backend) -> dict:
     """Record installed distributions and actual -I import origins without loading models.
 
     A backend without a module skips the import-origin check and records ``import_origin``
     null.
     """
-    family = _family(backend)
     code = """import importlib.metadata as m,importlib.util,json,platform,sys
 module=sys.argv[1] if len(sys.argv)>1 else None
 spec=None if module is None else importlib.util.find_spec(module)
@@ -577,10 +571,10 @@ packages=sorted([{'name':d.metadata['Name'],'version':d.version,'direct_url':d.r
 print(json.dumps({'python':sys.version,'executable':sys.executable,'libc':platform.libc_ver(),'packages':packages,'import_origin':None if spec is None else {'origin':spec.origin,'locations':list(spec.submodule_search_locations or [])}}))
 """
     command = [str(prefix / "bin/python"), "-I", "-c", code]
-    if family.module is not None:
-        command.append(family.module)
+    if backend.module is not None:
+        command.append(backend.module)
     record = json.loads(subprocess.check_output(command, text=True))
-    if family.module is None:
+    if backend.module is None:
         record["import_origin"] = None
     origin = record["import_origin"]
     paths = (
@@ -592,13 +586,13 @@ print(json.dumps({'python':sys.version,'executable':sys.executable,'libc':platfo
             if p and p not in {"namespace", "built-in"}
         ]
     )
-    if family.module is not None and (
+    if backend.module is not None and (
         not paths
         or any(not Path(path).resolve().is_relative_to(source.resolve()) for path in paths)
     ):
         raise ValueError("Actual isolated import origin does not match canonical source")
     record.update(
-        source_identity(source, family.project),
+        source_identity(source, backend.project),
         source_dir=str(source.resolve()),
         gpu_validation="pending",
     )
@@ -665,7 +659,13 @@ def _run_with_overrides(command: list[str], name: str, lines: list[str]) -> None
 
 
 def _install_packages(
-    record: dict, requirements: Path, source: Path, prefix: Path, uv_binary: Path, receipts: Path
+    record: dict,
+    requirements: Path,
+    source: Path,
+    prefix: Path,
+    uv_binary: Path,
+    receipts: Path,
+    backend: Backend,
 ) -> Path:
     """Install and check the same locked wheels and source in either form of prefix.
 
@@ -709,7 +709,7 @@ def _install_packages(
             ],
             check=True,
         )
-    if _family(record["backend"]).project is not None:
+    if backend.project is not None:
         editable = str(source.resolve())
         if record["policy"]["extra"]:
             editable += "[" + record["policy"]["extra"] + "]"
@@ -728,7 +728,7 @@ def _install_packages(
         pins = record["policy"]["overrides"] if overrides else []
         _run_with_overrides(install, "overrides.txt", [*pins, *exclusions])
     conflicts = _metadata_conflicts(uv, prefix, overrides, excluded)
-    inspected = inspect(prefix, source, record["backend"])
+    inspected = inspect(prefix, source, backend)
     if overrides or excluded:
         inspected["metadata_conflicts"] = conflicts
     actual = {_distribution(item["name"]): item["version"] for item in inspected["packages"]}
@@ -864,7 +864,13 @@ def install_runtime(
                     check=True,
                 )
             _install_packages(
-                record, copies / "requirements.txt", source, prefix, prefix / "bin/uv", destination
+                record,
+                copies / "requirements.txt",
+                source,
+                prefix,
+                prefix / "bin/uv",
+                destination,
+                backend,
             )
             binding = {
                 "kind": "conda",
