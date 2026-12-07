@@ -28,7 +28,6 @@ def _row(prefix):
             optional=True,
             inline=True,
             parse="json",
-            finite=True,
         ),
         FileSlot(
             prefix + "contract",
@@ -37,7 +36,6 @@ def _row(prefix):
             optional=True,
             inline=True,
             parse="json",
-            finite=True,
             names=CCD_CODES,
             directories=CCD_CODES,
         ),

@@ -23,7 +23,6 @@ DECLARATION = Declaration(
             (".json",),
             inline=True,
             parse="json",
-            finite=True,
             shape="container",
         ),
         FileSlot(

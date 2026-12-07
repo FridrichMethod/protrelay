@@ -185,14 +185,13 @@ class FileSlot:
     absent, and ``inline`` whether the adapter also accepts the document itself in place
     of a file reference. ``parse`` names how the adapter reads a ``document`` file whatever its
     suffix, and only a document slot names it: ``"json"``, or ``"yaml"`` for YAML with unique
-    explicit keys (``contracts.strict_yaml``). ``lists`` marks a field at
+    explicit keys (``contracts.strict_yaml``); a JSON document that holds a non-finite number
+    (``NaN``, ``Infinity``, ``1e999``) is refused. ``lists`` marks a field at
     which the adapter accepts one file or a list of files: each element is then a located file.
     ``include`` marks a file kind that may itself be a specification naming one more file (see
     ``Include``). A document is decoded as UTF-8 text, as the adapters read it: a byte-order
     mark or another encoding is no document of the rule. Its ``shape`` is ``"mapping"`` when the
-    adapter takes only an object, ``"container"`` when it takes an object or an array, and
-    ``finite`` marks a JSON document that the adapter writes out again with ``allow_nan=False``,
-    so that a non-finite number (``NaN``, ``Infinity``, ``1e999``) is refused when it reads.
+    adapter takes only an object and ``"container"`` when it takes an object or an array.
     ``names`` lists the fields of a document (paths from its root, with the wildcards of a field
     path) whose value the tool joins into a path of its own installation, such as a preset or a
     checkpoint: the value is a name, a list of names or a mapping whose keys are names, and a name
@@ -200,9 +199,7 @@ class FileSlot:
     ``nullable`` marks an optional file field at which the tool reads a null or an empty string as
     no file: the slot then selects nothing there. ``mappings`` lists the fields of a document that
     the tool takes as a mapping whenever they are present (a null is no mapping): a value of
-    another type makes the tool fail when it builds its settings. ``replaced`` lists the top-level
-    keys of a ``finite`` document that the tool sets itself before it writes the document out, so
-    that the finite-number rule does not apply to what the document holds there. ``directories``
+    another type makes the tool fail when it builds its settings. ``directories``
     lists the fields of ``names`` that the tool also joins as a directory of the path, so that the
     bare name ``..`` is the parent of that directory and reads outside it (a code that the tool
     joins as ``mirror/<code>/<code>.cif`` is one; a stem such as ``<name>.json`` is not).
@@ -220,12 +217,10 @@ class FileSlot:
     parse: Literal["json", "yaml"] | None = None
     lists: bool = False
     include: Include | None = None
-    finite: bool = False
     shape: Literal["mapping", "container"] = "mapping"
     names: tuple[str, ...] = ()
     nullable: bool = False
     mappings: tuple[str, ...] = ()
-    replaced: tuple[str, ...] = ()
     directories: tuple[str, ...] = ()
     artifact_locator: bool = False
 
@@ -243,19 +238,12 @@ class FileSlot:
             raise ValueError(f"A document slot is parsed, not included: {self.field!r}")
         if self.shape not in ("mapping", "container"):
             raise ValueError(f"Unknown document shape {self.shape!r}")
-        if self.finite and self.parse != "json":
-            raise ValueError(f"Only a json document has a finite-number rule: {self.field!r}")
         if (self.names or self.mappings) and self.kind != "document":
             raise ValueError(f"Only a document states fields of its own: {self.field!r}")
         for name in (*self.names, *self.mappings):
             _segments(name)
         if any(name not in self.names for name in self.directories):
             raise ValueError(f"A directory field is one of the names of {self.field!r}")
-        if self.replaced and not self.finite:
-            raise ValueError(f"Only a finite document replaces fields of its own: {self.field!r}")
-        for name in self.replaced:
-            if len(_segments(name)) != 1 or _is_wildcard(name):
-                raise ValueError(f"A replaced field is a plain top-level key: {name!r}")
         if self.nullable and not self.optional:
             raise ValueError(f"Only an optional slot reads a null as no file: {self.field!r}")
 

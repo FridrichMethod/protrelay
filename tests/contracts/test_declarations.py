@@ -164,31 +164,24 @@ def test_every_document_slot_names_how_its_adapter_parses_it(package):
     assert observed == PARSE.get(package, {})
 
 
-# The documents an adapter writes out again as JSON with allow_nan=False (``finite``) and the
-# roots it takes beyond the default mapping (``shape``).
-READ_RULES = {
-    "bindcraft2": {"native": (True, "mapping")},
-    "pxdesign": {"native": (True, "container")},
-    "rfd4": {"source_spec": (True, "mapping"), "contract": (True, "mapping")},
-}
+# The document roots an adapter takes beyond the default mapping (``shape``).
+SHAPES = {"pxdesign": {"native": "container"}}
 
 
 @pytest.mark.parametrize("package", packages())
-def test_each_declaration_states_how_its_documents_are_read(package):
+def test_each_declaration_states_which_document_roots_it_takes(package):
     (label,) = [k for k, v in tools.TOOLS.items() if v.endswith("." + package)][:1]
     observed = {
-        s.field.removeprefix("members[]."): (s.finite, s.shape)
+        s.field.removeprefix("members[]."): s.shape
         for s in tools.declaration(label).inputs
-        if s.kind == "document" and (s.finite, s.shape) != (False, "mapping")
+        if s.kind == "document" and s.shape != "mapping"
     }
-    assert observed == READ_RULES.get(package, {})
+    assert observed == SHAPES.get(package, {})
 
 
-def test_a_read_rule_belongs_to_a_json_document():
+def test_a_document_shape_is_a_mapping_or_a_container():
     from protrelay.contracts.roles import FileSlot
 
-    with pytest.raises(ValueError, match="finite-number"):
-        FileSlot("a", "document", parse="yaml", finite=True)
     with pytest.raises(ValueError, match="shape"):
         FileSlot("a", "document", parse="json", shape="scalar")
 
@@ -293,8 +286,6 @@ NULLABLE = {
     ),
 }
 MAPPINGS = {"bindcraft2": {"native": ("filters.*", "filters.*.params")}}
-# The top-level keys of a finite document that the adapter sets itself before it writes it out.
-REPLACED = {"bindcraft2": {"native": ("campaign_seed", "project_folder")}}
 
 
 @pytest.mark.parametrize("package", packages())
@@ -304,8 +295,6 @@ def test_each_declaration_states_which_values_are_no_file_and_which_fields_are_m
     assert tuple(s.field for s in slots if s.nullable) == NULLABLE.get(package, ())
     observed = {s.field: s.mappings for s in slots if s.mappings}
     assert observed == MAPPINGS.get(package, {})
-    replaced = {s.field: s.replaced for s in slots if s.replaced}
-    assert replaced == REPLACED.get(package, {})
 
 
 def test_a_nullable_slot_selects_no_null_and_no_empty_string():
@@ -322,20 +311,6 @@ def test_a_nullable_slot_selects_no_null_and_no_empty_string():
         FileSlot("a", "structure", nullable=True)
     plain = FileSlot("a.f[].p", "structure", (), optional=True)
     assert [v for _, v in plain.locate(spec)] == [None, "", "x.pdb", 0]
-
-
-def test_a_replaced_field_is_a_top_level_key_of_a_finite_document():
-    from protrelay.contracts.roles import FileSlot
-
-    slot = FileSlot("doc", "document", parse="json", finite=True, replaced=("seed",))
-    assert slot.replaced == ("seed",)
-    for bad in ("a.b", "a.*", "a[]", "a b"):
-        with pytest.raises(ValueError, match="top-level key|Invalid"):
-            FileSlot("doc", "document", parse="json", finite=True, replaced=(bad,))
-    with pytest.raises(ValueError, match="finite document"):
-        FileSlot("doc", "document", parse="json", replaced=("seed",))
-    with pytest.raises(ValueError, match="fields of its own"):
-        FileSlot("doc", "structure", replaced=("seed",))
 
 
 def test_a_document_slot_states_the_fields_that_must_be_mappings():
