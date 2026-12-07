@@ -21,7 +21,10 @@ def spec(tmp_path, backbone, **extra):
         "backbone": str(backbone),
         "seed": 12,
         "chains_to_design": ["A"],
-        "runtime": {"source_dir": str(tmp_path / "source"), "assets": {"checkpoint": "weights"}},
+        "runtime": {
+            "source_dir": str(tmp_path / "source"),
+            "assets": {"checkpoint": {"path": "weights"}},
+        },
         **extra,
     }
 

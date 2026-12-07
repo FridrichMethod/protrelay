@@ -7,7 +7,7 @@ import pytest
 
 from protrelay.tools.fold.opendde.confidence import read_opendde_native_confidence
 from protrelay import tools
-from protrelay.contracts import Component, Molecule
+from protrelay.contracts import Component, Molecule, file_digest
 from protrelay.tools.fold import boltz, esmfold2, opendde, protenix
 
 
@@ -561,7 +561,8 @@ def test_esmfold2_checks_selected_snapshot_bytes_at_prepare_and_native_load(tmp_
     selected = fold_weights if role == "fold" else esmc_weights
     registered.write_bytes(selected.read_bytes())
     label = variant + "/model.safetensors" if role == "fold" else "esmc/shard.safetensors"
-    runtime = {"model_snapshot": str(fold), "esmc_snapshot": str(esmc), "assets": {label: str(registered)}}
+    record = {"path": str(registered), "sha256": file_digest(registered), "size": 4}
+    runtime = {"model_snapshot": str(fold), "esmc_snapshot": str(esmc), "assets": {label: record}}
     spec = {"variant": variant, "molecule": molecule(), "runtime": runtime}
     invocation = esmfold2.prepare(spec, tmp_path / "request")
     resident = invocation.settings["resident"]
@@ -580,7 +581,7 @@ def test_esmfold2_combined_checkpoint_uses_only_its_embedded_esmc(tmp_path):
     (tmp_path / "config.json").write_text(json.dumps({"esmc_config": {}, "msa_encoder": {"enabled": True}}))
     runtime = {"model_snapshot": str(tmp_path)}
     assert snapshot_config(runtime, "full")["esmc_config"] == {}
-    runtime["assets"] = {"esmc/config.json": str(tmp_path / "config.json")}
+    runtime["assets"] = {"esmc/config.json": {"path": str(tmp_path / "config.json")}}
     with pytest.raises(ValueError, match="Bundled ESMC"):
         snapshot_config(runtime, "full")
 
@@ -588,7 +589,7 @@ def test_esmfold2_combined_checkpoint_uses_only_its_embedded_esmc(tmp_path):
 def test_esmfold2_portable_prepare_ignores_other_tools_assets_but_load_requires_a_snapshot(tmp_path):
     from protrelay.runtime.native._loader import load
 
-    spec = {"molecule": molecule(), "runtime": {"assets": {"checkpoint": "other.tool"}}}
+    spec = {"molecule": molecule(), "runtime": {"assets": {"checkpoint": {"path": "/other/tool"}}}}
     invocation = esmfold2.prepare(spec, tmp_path / "prepare")
     resident = invocation.settings["resident"]
     native = load(resident["module"], name="_protrelay_esmfold2_test")
@@ -600,7 +601,7 @@ def test_esmfold2_portable_prepare_ignores_other_tools_assets_but_load_requires_
 @pytest.mark.parametrize("role", ["fast/model.safetensors", "full/config.json", "esmc/shard.bin"])
 def test_claimed_esmfold2_snapshot_requires_an_explicit_valid_directory(tmp_path, role):
     for value in ({}, {"model_snapshot": None}, {"model_snapshot": 17}, {"model_snapshot": ""}):
-        runtime = {"assets": {role: "registered"}, **value}
+        runtime = {"assets": {role: {"path": "/registered"}}, **value}
         with pytest.raises(ValueError, match=r"runtime\.model_snapshot"):
             esmfold2.prepare({"molecule": molecule(), "runtime": runtime}, tmp_path / "prepare")
 

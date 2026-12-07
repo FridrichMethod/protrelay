@@ -680,9 +680,10 @@ def test_an_offline_msa_binding_sets_the_cache_only_option():
 
 def test_offline_caches_must_be_provided_by_the_binding():
     spec = {"source": {"capabilities": {"offline": True, "caches": ["ccd", "mols"]}}}
+    ccd = {"path": "/c", "sha256": "0" * 64, "size": 0}
     with pytest.raises(ValueError, match=r"\['mols'\]"):
-        check_policy("boltz", spec | {"assets": {"ccd": "/c"}})
-    provided = spec | {"assets": {"ccd": "/c"}, "native": {"mols": 1}}
+        check_policy("boltz", spec | {"assets": {"ccd": ccd}})
+    provided = spec | {"assets": {"ccd": ccd}, "native": {"mols": 1}}
     assert check_policy("protenix", provided)["offline"] == "declared"
 
 

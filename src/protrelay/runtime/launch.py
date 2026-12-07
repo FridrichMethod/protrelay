@@ -230,13 +230,11 @@ def _group(binding, invocations, timeout, on_result):
         for i, inv in enumerate(invocations):
             spec = inv.settings["resident"]
             request = dict(spec["request"])
-            supplied = binding.runtime_assets(request.get("runtime", {}))
-            if any(
-                key in supplied and value != supplied[key]
-                for key, value in binding.native.items()
-            ):
+            supplied = request.get("runtime", {})
+            installed = {**binding.native, "assets": binding.assets}
+            if any(key in supplied and value != supplied[key] for key, value in installed.items()):
                 raise ValueError("Resident request conflicts with installation binding")
-            request["runtime"] = {**supplied, **binding.native}
+            request["runtime"] = {**supplied, **installed}
             if type(request.get("seed")) is not int or request["seed"] < 0:
                 raise ValueError("Resident member requires a nonnegative seed")
             log_path = inv.settings.get("log_path")

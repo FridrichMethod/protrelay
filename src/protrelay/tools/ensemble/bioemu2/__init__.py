@@ -138,7 +138,14 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         raise ValueError("Atom map and reference structure identities do not match")
     model = spec.get("model_identity")
     if model is None:
-        model = json.loads(Path(runtime["asset_identity"]).read_text())
+        model = {
+            "source_sha": runtime["source_sha"],
+            "name": runtime["model_name"],
+            "assets": {
+                role: {"sha256": record["sha256"], "size": record["size"]}
+                for role, record in runtime["assets"].items()
+            },
+        }
     registered_model(model)
     request = {
         "system": system,

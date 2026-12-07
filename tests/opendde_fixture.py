@@ -34,18 +34,10 @@ def opendde_fixture_bindings(tmp_path_factory):
                     "sha256": file_digest(path),
                 }
             artifact.update({key: assets["checkpoint"][key] for key in ("size", "sha256")})
-            paths = {role: entry["path"] for role, entry in assets.items()}
             sites[filename] = {
-                "assets": paths,
-                "native": {
-                    "model_name": artifact["model"],
-                    "assets": paths,
-                    "asset_inventory": assets,
-                },
-                "source": {
-                    "model_name": artifact["model"],
-                    "asset_digests": {role: item["sha256"] for role, item in assets.items()},
-                },
+                "assets": assets,
+                "native": {"model_name": artifact["model"]},
+                "source": {"model_name": artifact["model"]},
             }
         registered = revisions.parse_lock(json.dumps(document), "opendde")
         with patch.object(

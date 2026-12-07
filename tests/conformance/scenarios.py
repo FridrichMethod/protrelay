@@ -422,7 +422,7 @@ def bindcraft2_spec(root: Path, endpoint: str | None = None) -> dict:
             "source_sha": "revision",
             "af_params_dir": "/af",
             "mpnn_checkpoint": "/weights/mpnn.npz",
-            "asset_inventory": {"af": {"path": "/af/example.npz", "sha256": "a" * 64, "size": 5}},
+            "assets": {"af": {"path": "/af/example.npz", "sha256": "a" * 64, "size": 5}},
         },
     }
     if endpoint:
@@ -503,10 +503,11 @@ def boltzgen(root: Path, adapter) -> None:
     module = adapter("boltzgen")
     assets = {}
     for role in ("checkpoint", "folding_checkpoint", "moldir"):
-        assets[role] = str(write(root / "boltzgen-assets" / role, role.encode()))
+        path = write(root / "boltzgen-assets" / role, role.encode())
+        assets[role] = {"path": str(path), "sha256": sha256(role.encode()), "size": len(role)}
     runtime = {
         "assets": assets,
-        **{role: path for role, path in assets.items()},
+        **{role: record["path"] for role, record in assets.items()},
         "cache": str(root / "boltzgen-cache"),
     }
     controls = {
@@ -539,8 +540,8 @@ def boltzgen(root: Path, adapter) -> None:
         "inverse_folding_enabled": False,
         "asset_resolution_scope": "native-configuration",
         "downloads_allowed": False,
-        "design_checkpoint": assets["checkpoint"],
-        "resolved_assets": [assets["checkpoint"], assets["folding_checkpoint"], assets["moldir"]],
+        "design_checkpoint": runtime["checkpoint"],
+        "resolved_assets": [runtime[role] for role in assets],
     }
     for label, prepared in (("plain", inv_plain), ("controls", inv)):
         native = Path(prepared.expected["native"]) / "intermediate_designs" / "d.cif"

@@ -25,7 +25,10 @@ def prepare(tmp_path, selected, tool, workdir="lm", **extra):
     spec = {
         **backbone_input(selected, tool=tool),
         "seed": 1,
-        "runtime": {"source_dir": str(tmp_path / "source"), "assets": {"checkpoint": "weights"}},
+        "runtime": {
+            "source_dir": str(tmp_path / "source"),
+            "assets": {"checkpoint": {"path": "weights"}},
+        },
         **extra,
     }
     return ligandmpnn.prepare(spec, tmp_path / workdir)
@@ -191,7 +194,7 @@ def test_the_consumer_decides_which_structure_a_step_accepts(tmp_path, producers
         "seed": 1,
         "chains_to_design": ["A"],
         "structure": {"chain_map": {"TT": "T"}},
-        "runtime": {"source_dir": str(tmp_path), "assets": {"checkpoint": "weights"}},
+        "runtime": {"source_dir": str(tmp_path), "assets": {"checkpoint": {"path": "weights"}}},
     }
     with pytest.raises(ValueError, match="accepts \\['raw_native'\\]"):
         ligandmpnn.prepare(spec, tmp_path / "refused")
@@ -209,7 +212,7 @@ def test_a_placeholder_labeled_native_is_found_by_the_lineage(tmp_path, producer
             "seed": 1,
             "chains_to_design": ["A"],
             "structure": {"chain_map": {"TT": "T"}},
-            "runtime": {"source_dir": str(tmp_path), "assets": {"checkpoint": "weights"}},
+            "runtime": {"source_dir": str(tmp_path), "assets": {"checkpoint": {"path": "weights"}}},
         },
         tmp_path / "lm",
     )
@@ -226,7 +229,10 @@ def test_a_placeholder_labeled_native_is_found_by_the_lineage(tmp_path, producer
                 "seed": 1,
                 "chains_to_design": ["A"],
                 "structure": {"chain_map": {"TT": "T"}},
-                "runtime": {"source_dir": str(tmp_path), "assets": {"checkpoint": "weights"}},
+                "runtime": {
+                    "source_dir": str(tmp_path),
+                    "assets": {"checkpoint": {"path": "weights"}},
+                },
             },
             tmp_path / "wrong",
         )
@@ -404,7 +410,10 @@ def test_a_folded_structure_is_flagged_predicted_and_has_no_raw_native_digest(tm
         backbone_input(selected, tool="boltz", modes=["raw_native"])
     spec = {**backbone_input(selected, tool="boltz"), "backbone_modes": ["raw_native"]}
     spec.update(seed=1, chains_to_design=["A"])
-    spec["runtime"] = {"source_dir": str(tmp_path / "source"), "assets": {"checkpoint": "w"}}
+    spec["runtime"] = {
+        "source_dir": str(tmp_path / "source"),
+        "assets": {"checkpoint": {"path": "w"}},
+    }
     with pytest.raises(ValueError, match="folded"):
         ligandmpnn.prepare(spec, tmp_path / "refused")
 
@@ -450,9 +459,10 @@ def test_a_validated_worker_preparation_converts_a_staged_cif(tmp_path, producer
         "fixed_residues": ["B-1"],
         "seed": 5,
     }
+    weights = {"path": str(tmp_path / "weights"), "sha256": "0" * 64, "size": 0}
     binding = {
         "native": {"source_dir": str(tmp_path / "source")},
-        "assets": {"checkpoint": str(tmp_path / "weights")},
+        "assets": {"checkpoint": weights},
     }
     invocation = _prepare(
         tools.adapter("ligandmpnn"),

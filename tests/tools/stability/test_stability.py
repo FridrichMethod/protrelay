@@ -7,6 +7,10 @@ from protrelay.contracts import file_digest
 from protrelay.tools.stability import absolute_stability as stability
 
 
+def asset_record(path):
+    return {"path": str(path), "sha256": file_digest(path), "size": path.stat().st_size}
+
+
 @pytest.mark.parametrize("backend,model", [("esm3dg", "esm3"), ("saprotdg", "saprot")])
 def test_score_output(tmp_path, backend, model):
     structure = tmp_path / "protein.pdb"
@@ -128,7 +132,7 @@ def test_registered_ensemble_must_match_preparation_native_loader_and_readback(t
             path.parent.mkdir(exist_ok=True)
             path.write_text(f"{model}-{variant}-{i}")
             if variant == "augmented":
-                assets[f"ensemble/{i}"] = str(path)
+                assets[f"ensemble/{i}"] = asset_record(path)
                 receipts.append({"sha256": file_digest(path)})
     structure = tmp_path / "input.pdb"
     structure.write_text("END\n")
@@ -138,7 +142,8 @@ def test_registered_ensemble_must_match_preparation_native_loader_and_readback(t
         binary = tmp_path / "foldseek"
         binary.write_bytes(b"foldseek")
         binary.chmod(0o755)
-        runtime["foldseek"] = assets["foldseek"] = str(binary)
+        runtime["foldseek"] = str(binary)
+        assets["foldseek"] = asset_record(binary)
     with pytest.raises(ValueError, match="differs from the bound asset"):
         stability.prepare({**spec, "ensemble": "plain"}, tmp_path / "mismatch")
     with pytest.raises(ValueError, match="differs from the bound asset"):
@@ -175,9 +180,8 @@ def test_stability_registered_base_uses_the_selected_offline_cache(tmp_path, mod
     native.write_text("correct")
     copy = tmp_path / "registered-config"
     copy.write_bytes(native.read_bytes())
-    runtime = {"weights": str(tmp_path), "cache": str(tmp_path), "assets": {
-        "base_revision": str(ref), "base/config.json": {"path": str(copy)},
-    }}
+    assets = {"base_revision": asset_record(ref), "base/config.json": asset_record(copy)}
+    runtime = {"weights": str(tmp_path), "cache": str(tmp_path), "assets": assets}
     assert bound_paths(model, "plain", runtime)["base/config.json"] == native
     copy.write_text("changed")
     with pytest.raises(ValueError, match="base/config.json"):

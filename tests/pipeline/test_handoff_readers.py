@@ -27,7 +27,7 @@ def record_document(tmp_path, producers):
             "seed": 1,
             "chains_to_design": ["A"],
             "structure": {"chain_map": {"TT": "T"}},
-            "runtime": {"source_dir": str(tmp_path / "s"), "assets": {"checkpoint": "w"}},
+            "runtime": {"source_dir": str(tmp_path / "s"), "assets": {"checkpoint": {"path": "w"}}},
         },
         tmp_path / "lm",
     )

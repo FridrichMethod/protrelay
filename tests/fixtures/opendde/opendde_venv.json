@@ -3,9 +3,21 @@
   "bindings": {
     "opendde": {
       "assets": {
-        "ccd_components_file": "/fixture-root/site/opendde/assets/components.cif",
-        "ccd_components_rdkit_mol_file": "/fixture-root/site/opendde/assets/components.cif.rdkit_mol.pkl",
-        "checkpoint": "/fixture-root/site/opendde/assets/opendde.pt"
+        "ccd_components_file": {
+          "path": "/fixture-root/site/opendde/assets/components.cif",
+          "sha256": "fb5cdbc02925894ff8260110c79f9f8a10d7d49bdfdb55f8bf5e0882af983a91",
+          "size": 24
+        },
+        "ccd_components_rdkit_mol_file": {
+          "path": "/fixture-root/site/opendde/assets/components.cif.rdkit_mol.pkl",
+          "sha256": "d65e378a2701a074097fe51df192b148d6966e62ce6807bc8d02f3c1bae29122",
+          "size": 29
+        },
+        "checkpoint": {
+          "path": "/fixture-root/site/opendde/assets/opendde.pt",
+          "sha256": "36d92138d2d569145c47b593e40833859f4fadfe58aafad485ef9df505e45c29",
+          "size": 31
+        }
       },
       "entrypoint": "python",
       "env": {
@@ -18,41 +30,6 @@
       "gpu": true,
       "kind": "venv",
       "native": {
-        "asset_identity": "/fixture-root/site/opendde/original-model-assets.json",
-        "asset_inventory": {
-          "ccd_components_file": {
-            "path": "/fixture-root/site/opendde/assets/components.cif",
-            "sha256": "fb5cdbc02925894ff8260110c79f9f8a10d7d49bdfdb55f8bf5e0882af983a91",
-            "size": 24
-          },
-          "ccd_components_rdkit_mol_file": {
-            "path": "/fixture-root/site/opendde/assets/components.cif.rdkit_mol.pkl",
-            "sha256": "d65e378a2701a074097fe51df192b148d6966e62ce6807bc8d02f3c1bae29122",
-            "size": 29
-          },
-          "checkpoint": {
-            "path": "/fixture-root/site/opendde/assets/opendde.pt",
-            "sha256": "36d92138d2d569145c47b593e40833859f4fadfe58aafad485ef9df505e45c29",
-            "size": 31
-          }
-        },
-        "assets": {
-          "ccd_components_file": {
-            "path": "/fixture-root/site/opendde/assets/components.cif",
-            "sha256": "fb5cdbc02925894ff8260110c79f9f8a10d7d49bdfdb55f8bf5e0882af983a91",
-            "size": 24
-          },
-          "ccd_components_rdkit_mol_file": {
-            "path": "/fixture-root/site/opendde/assets/components.cif.rdkit_mol.pkl",
-            "sha256": "d65e378a2701a074097fe51df192b148d6966e62ce6807bc8d02f3c1bae29122",
-            "size": 29
-          },
-          "checkpoint": {
-            "path": "/fixture-root/site/opendde/assets/opendde.pt",
-            "sha256": "36d92138d2d569145c47b593e40833859f4fadfe58aafad485ef9df505e45c29",
-            "size": 31
-          }
-        },
         "ccd_components_file": "/fixture-root/site/opendde/assets/components.cif",
         "ccd_components_rdkit_mol_file": "/fixture-root/site/opendde/assets/components.cif.rdkit_mol.pkl",
         "checkpoint_path": "/fixture-root/site/opendde/assets/opendde.pt",
@@ -65,11 +42,6 @@
       },
       "prefix": "/fixture-root/site/opendde/source/.venv",
       "source": {
-        "asset_digests": {
-          "ccd_components_file": "fb5cdbc02925894ff8260110c79f9f8a10d7d49bdfdb55f8bf5e0882af983a91",
-          "ccd_components_rdkit_mol_file": "d65e378a2701a074097fe51df192b148d6966e62ce6807bc8d02f3c1bae29122",
-          "checkpoint": "36d92138d2d569145c47b593e40833859f4fadfe58aafad485ef9df505e45c29"
-        },
         "checkout": "/fixture-root/site/opendde/source",
         "model_name": "opendde_v1",
         "revision": "c6e3cdb41795fed8948e68999991c8779a642131"

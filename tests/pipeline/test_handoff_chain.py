@@ -45,7 +45,7 @@ class Direct:
         self.opendde_binding = opendde_binding
         self.runtime = {
             "source_dir": str(root / "src"),
-            "assets": {"checkpoint": str(root / "ligandmpnn.pt")},
+            "assets": {"checkpoint": {"path": str(root / "ligandmpnn.pt")}},
         }
 
     def sequence(self, selected, tool="rfd4", modes=("raw_native",), **extra):
@@ -67,7 +67,8 @@ class Direct:
         adapter = tools.adapter(label)
         spec = {"molecule": molecule, "name": "fold", "seed": 0, "settings": FOLD_SETTINGS}
         if label == "opendde" and self.opendde_binding:
-            spec["runtime"] = self.opendde_binding["native"]
+            binding = self.opendde_binding
+            spec["runtime"] = {**binding["native"], "assets": binding["assets"]}
         elif label == "esmfold2-full":
             spec["runtime"] = self.support.esmfold2_full_runtime(self.root / "snapshots")
         invocation = adapter.prepare(spec, self.root / "fold")
@@ -100,11 +101,11 @@ class Worker:
         self.binding = {
             "native": {
                 "source_dir": str(root / "src"),
-                "assets": {"checkpoint": str(root / "ligandmpnn.pt")},
                 "weights": str(root),
                 "cache": str(root),
                 "foldseek": "/bin/true",
-            }
+            },
+            "assets": {"checkpoint": self.support.record(root / "ligandmpnn.pt")},
         }
 
         def launch(binding, invocations, **kwargs):
@@ -117,7 +118,8 @@ class Worker:
     def shard(self, name, tool, spec, inputs=(), roles=None):
         binding = self.opendde_binding if tool == "opendde" else self.binding
         if tool == "esmfold2-full":
-            binding = {"native": self.support.esmfold2_full_runtime(self.root / "snapshots")}
+            native = self.support.esmfold2_full_runtime(self.root / "snapshots")
+            binding = {"native": native, "assets": native.pop("assets")}
         protocol = {"dtype": "fp32"} if tool in self.support.FOLDS else {}
         if tool == "opendde":
             protocol["model_assets"] = model_asset_fingerprint(binding)

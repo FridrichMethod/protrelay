@@ -82,9 +82,8 @@ class Adapter:
         self.cache = Path(runtime["cache"]).expanduser().resolve()
         # The existing boltz_body CLI consumes this exact cache filename.
         self.checkpoint = (self.cache / "boltz2_conf.ckpt").resolve()
-        declared = runtime.get("checkpoint") or runtime.get("assets", {}).get(
-            "checkpoint"
-        )
+        bound = runtime.get("assets", {}).get("checkpoint", {})
+        declared = runtime.get("checkpoint") or bound.get("path")
         if declared and Path(declared).expanduser().resolve() != self.checkpoint:
             raise ValueError(
                 "Declared Boltz checkpoint differs from native cache checkpoint"

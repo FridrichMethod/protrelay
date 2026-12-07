@@ -29,7 +29,7 @@ def handed(tmp_path, result, role="backbone", tool=None, **extra):
             **backbone_input(selected, tool=tool or result.tool),
             "seed": 1,
             "chains_to_design": ["A"],
-            "runtime": {"source_dir": str(tmp_path / "s"), "assets": {"checkpoint": "w"}},
+            "runtime": {"source_dir": str(tmp_path / "s"), "assets": {"checkpoint": {"path": "w"}}},
             **extra,
         },
         tmp_path / "lm",

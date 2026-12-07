@@ -22,7 +22,10 @@ def prepare(tmp_path, name, workdir="run", **extra):
         "backbone": str(FIXTURES / name),
         "seed": 12,
         "chains_to_design": ["A"],
-        "runtime": {"source_dir": str(tmp_path / "source"), "assets": {"checkpoint": "weights"}},
+        "runtime": {
+            "source_dir": str(tmp_path / "source"),
+            "assets": {"checkpoint": {"path": "weights"}},
+        },
         **extra,
     }
     return ligandmpnn.prepare(spec, tmp_path / workdir)
@@ -117,7 +120,7 @@ def own_spec(tmp_path, path, **extra):
         "backbone": str(path),
         "seed": 12,
         "chains_to_design": ["1"],
-        "runtime": {"source_dir": str(tmp_path), "assets": {"checkpoint": "weights"}},
+        "runtime": {"source_dir": str(tmp_path), "assets": {"checkpoint": {"path": "weights"}}},
         **extra,
     }
 

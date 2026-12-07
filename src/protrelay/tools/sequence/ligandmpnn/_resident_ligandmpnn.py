@@ -192,13 +192,16 @@ class Adapter:
     """Keep the checkpoint loaded while the native runner handles each backbone."""
 
     def __init__(self, request: dict, *, selection=None) -> None:
+        rt = request["runtime"]
+        self.checkpoint = str(Path(rt["checkpoint"]).resolve(strict=True))
+        bound = rt.get("assets", {}).get("checkpoint")
+        if bound and str(Path(bound["path"]).resolve()) != self.checkpoint:
+            raise ValueError(f"LigandMPNN checkpoint {self.checkpoint} is not the bound record")
         self.selection = selection or prepare_kernels(request)
         import torch
 
-        rt = request["runtime"]
         self.driver = _load_driver(Path(rt["source_dir"]).resolve(strict=True))
         self.parser = self.driver["argument_parser"]()
-        self.checkpoint = str(Path(rt["assets"]["checkpoint"]).resolve(strict=True))
         self.policy = importlib.import_module(f"{__package__}._kernel_policy")
         self.model_type = request["model_type"]
         self.use_side_chain_context = request["use_side_chain_context"]

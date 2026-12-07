@@ -185,24 +185,8 @@ def _prepare(
         check_bound_spec(validated_tool, spec, inputs)
     spec = _resolve(spec, inputs)
     native = bound_native(validated_tool, binding)
-    if binding.get("assets") and isinstance(native.get("assets"), dict):
-        # Verify once, before any member is prepared, that record-form assets match the
-        # registered inventory. The launcher presents the records; the request keeps locators.
-        from protrelay.runtime import Binding
-
-        try:
-            installation = Binding.parse(binding)
-        except TypeError:
-            # A structurally partial binding (no kind or entrypoint) is not an installation;
-            # the launcher stays its authority. A complete binding that is invalid (a relative
-            # locator, say) is refused here.
-            installation = None
-        if installation is not None:
-            installation.asset_records()
     if binding.get("assets"):
         native["assets"] = binding["assets"]
-    if receipt := binding.get("source", {}).get("asset_receipt"):
-        native["asset_identity"] = receipt
     supplied = spec.get("runtime", {})
     if any(supplied[k] != native[k] for k in native.keys() & supplied.keys()):
         raise ValueError("Adapter runtime option conflicts with the bound native installation")

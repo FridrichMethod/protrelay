@@ -96,7 +96,7 @@ omitted) takes `opendde_v2.pt` (general purpose) or `opendde_v2_co.pt` (design o
 takes `opendde.pt` and runs the v1 weights under the v2 code. The `opendde_v2` weights are under
 the OpenDDE-v2 Community License.
 
-Bind the editable checkout via source_dir and source_sha. The native assets mapping identifies checkpoint, ccd_components_file and ccd_components_rdkit_mol_file. Each entry records an absolute path, byte size and SHA256. The driver also accepts an asset_identity JSON receipt and separate absolute path strings per asset. It verifies each identity before importing runner.inference. Bind a git executable and readable checkout metadata inside containers.
+Bind the editable checkout via source_dir and source_sha. The binding's assets map checkpoint, ccd_components_file and ccd_components_rdkit_mol_file each to a record of absolute path, byte size and SHA256. The driver verifies each record before importing runner.inference. Bind a git executable and readable checkout metadata inside containers.
 
 Use the environment's python as the binding entrypoint. Store model bytes and
 host-specific paths in the deployment. Model checkpoints and upstream Python

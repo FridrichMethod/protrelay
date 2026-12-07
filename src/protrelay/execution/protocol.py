@@ -12,6 +12,7 @@ from typing import NamedTuple
 from protrelay import revisions
 from protrelay.contracts import file_digest, identity
 from protrelay.contracts.roles import INCLUDED_SUFFIXES
+from protrelay.runtime.bindings import check_records
 
 
 def _declares(roles, role):
@@ -597,69 +598,20 @@ def canonical_model(name, groups=()):
 
 
 def _model_inventory(binding, *, deployed=False):
-    source = binding.get("source", {})
-    paths = binding.get("assets", {})
-    pinned = source.get("asset_digests")
-    manifest = binding.get("native", {}).get("asset_inventory")
-    inventory = None
-    if receipt := source.get("asset_receipt"):
-        data = Path(receipt).read_bytes()
-        if hashlib.sha256(data).hexdigest() != source.get("asset_receipt_sha256"):
-            raise ValueError("Changed model asset receipt")
-        record = json.loads(data)
-        model = record.get("identity", record)
-        for field, declared in (("source_sha", "revision"), ("name", "model_name")):
-            if declared in source and model.get(field) != source[declared]:
-                raise ValueError(f"Model asset receipt conflicts with source {declared}")
-        inventory = model.get("assets")
-        if not isinstance(inventory, dict):
-            raise ValueError("Missing model asset inventory in receipt")
-    elif not pinned:
-        raise ValueError("Model assets require registered role digests or a pinned receipt")
-    if not paths or any(
-        table is not None and (not isinstance(table, dict) or table.keys() != paths.keys())
-        for table in (pinned, inventory, manifest)
-    ):
-        raise ValueError("Registered and bound model asset roles differ")
-
-    normalized = {}
-    for role, locator in paths.items():
-        path = Path(locator)
-        observed_size = None
-        if deployed or (inventory is None and manifest is None):
-            if not path.is_file():
-                raise FileNotFoundError(path)
-            observed_size = path.stat().st_size
-        digest = pinned[role] if pinned is not None else None
-        size = observed_size
-        for table in (inventory, manifest):
-            if table is None:
-                continue
-            member = table[role]
-            if not isinstance(member, dict):
-                raise ValueError(f"Invalid inventory entry for {role}")
-            if table is manifest and member.get("path") != locator:
-                raise ValueError(f"Model asset path differs for {role}")
-            if size is not None and size != member.get("size"):
-                raise ValueError(f"Model asset size conflicts for {role}")
-            if digest is not None and digest != member.get("sha256"):
-                raise ValueError(f"Model asset digest conflicts for {role}")
-            size, digest = member.get("size"), member.get("sha256")
-        if (
-            type(size) is not int
-            or size < 0
-            or not isinstance(digest, str)
-            or not re.fullmatch("[a-f0-9]{64}", digest)
-        ):
-            raise ValueError(f"Invalid or conflicting registered size or digest for {role}")
-        if deployed and file_digest(path) != digest:
+    """``{role: {size, sha256}}`` of the binding's asset records; ``deployed`` reads the files."""
+    records = check_records(binding.get("assets", {}))
+    if not records:
+        raise ValueError("Model assets require bound asset records")
+    for role, record in records.items():
+        if deployed and Path(record["path"]).stat().st_size != record["size"]:
+            raise ValueError(f"Model asset size conflicts for {role}")
+        if deployed and file_digest(Path(record["path"])) != record["sha256"]:
             raise ValueError(f"Model asset digest conflicts for {role}")
-        normalized[role] = {"size": size, "sha256": digest}
-    return normalized
+    return {role: {"size": r["size"], "sha256": r["sha256"]} for role, r in records.items()}
 
 
 def model_asset_fingerprint(binding: dict) -> str:
-    """Hash the canonical role, size and SHA256 inventory across host bindings."""
+    """Hash the canonical role, size and SHA256 inventory of a binding's asset records."""
     return identity(_model_inventory(binding))
 
 
@@ -703,21 +655,22 @@ def check_binding(binding, protocol, *, tool=None, deployed=False):
         inventory = _model_inventory(binding, deployed=deployed)
         if "model_assets" in protocol and identity(inventory) != protocol["model_assets"]:
             raise ValueError("Bound model assets conflict with protocol")
-        declared = dict(protocol.get("asset_digests", {}))
+        declared = protocol.get("asset_digests", {})
+        if not isinstance(declared, dict):
+            raise ValueError("Protocol asset_digests must map roles to digests")
+        declared = dict(declared)
         if "weight_sha256" in protocol:
             role = protocol.get("weight_role", "checkpoint")
+            if not isinstance(role, str):
+                raise ValueError("Protocol weight_role must be a role name")
             if role in declared and declared[role] != protocol["weight_sha256"]:
                 raise ValueError("Declared checkpoint identities conflict")
             declared[role] = protocol["weight_sha256"]
         for role, digest in declared.items():
             if role not in inventory or digest != inventory[role]["sha256"]:
                 raise ValueError(f"Bound {role} digest conflicts with protocol")
-    for key, actual in (
-        ("source_revision", "revision"),
-        ("asset_receipt_sha256", "asset_receipt_sha256"),
-    ):
-        if key in protocol and protocol[key] != source.get(actual):
-            raise ValueError(f"Binding conflicts with protocol {key}")
+    if "source_revision" in protocol and protocol["source_revision"] != source.get("revision"):
+        raise ValueError("Binding conflicts with protocol source_revision")
 
 
 def check_source_revision(tool, binding, served=None):

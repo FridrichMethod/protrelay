@@ -264,32 +264,10 @@ def offline_runner(source):
     return native
 
 
-def asset_records(runtime):
-    """Read checkpoint and CCD records in native record or path-plus-receipt form."""
-    assets = runtime["assets"]
-    if set(assets) != ASSET_ROLES:
-        raise ValueError(f"OpenDDE runtime.assets requires roles {sorted(ASSET_ROLES)}")
-    if all(isinstance(value, dict) for value in assets.values()):
-        return assets
-    if not all(isinstance(value, str) for value in assets.values()):
-        raise ValueError("OpenDDE runtime.assets must contain all records or all paths")
-    if runtime.get("asset_inventory"):
-        inventory = runtime["asset_inventory"]
-    elif runtime.get("asset_identity"):
-        receipt = json.loads(Path(runtime["asset_identity"]).read_text())
-        inventory = receipt.get("identity", receipt)["assets"]
-    else:
-        raise ValueError("OpenDDE asset paths require asset_identity or asset_inventory")
-    return {
-        role: {"path": path, "sha256": inventory[role]["sha256"], "size": inventory[role]["size"]}
-        for role, path in assets.items()
-    }
-
-
 def asset_binding(runtime):
-    """Resolve the registered source and checkpoint/CCD identities on this host."""
+    """The registered source and the checkpoint and CCD records of a prepared runtime."""
     return {
         "source_dir": runtime["source_dir"],
         "source_sha": runtime["source_sha"],
-        "assets": asset_records(runtime),
+        "assets": runtime["assets"],
     }

@@ -21,7 +21,10 @@ def prepare(tmp_path, backbone, *, seed=111, chains=("A",), plan=None, **extra):
         "backbone": str(FIXTURES / backbone),
         "seed": seed,
         "chains_to_design": list(chains),
-        "runtime": {"source_dir": str(tmp_path / "source"), "assets": {"checkpoint": "w"}},
+        "runtime": {
+            "source_dir": str(tmp_path / "source"),
+            "assets": {"checkpoint": {"path": "w"}},
+        },
         **extra,
     }
     if plan is not None:

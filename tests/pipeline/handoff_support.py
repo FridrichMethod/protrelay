@@ -6,6 +6,7 @@ the numbers are constants chosen so that the readers' consistency checks pass. F
 for the connections between stages only.
 """
 
+import hashlib
 import json
 import math
 import statistics
@@ -48,6 +49,18 @@ PLAN = [
 ]
 
 
+def record(path):
+    """The asset record of a file, or of a path no stand-in reads (size 0, zero digest)."""
+    path = Path(path)
+    if not path.is_file():
+        return {"path": str(path), "sha256": "0" * 64, "size": 0}
+    return {
+        "path": str(path),
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "size": path.stat().st_size,
+    }
+
+
 def esmfold2_full_runtime(root):
     """Materialize the MSA-capable folding config and its separate ESMC fixture snapshot."""
     assets = {}
@@ -58,8 +71,8 @@ def esmfold2_full_runtime(root):
         config_path.write_text(json.dumps(config))
         weights = snapshot / "model.safetensors"
         weights.write_bytes(f"{name} fixture weights".encode("ascii"))
-        assets[f"{name}/config.json"] = str(config_path)
-        assets[f"{name}/model.safetensors"] = str(weights)
+        assets[f"{name}/config.json"] = record(config_path)
+        assets[f"{name}/model.safetensors"] = record(weights)
     return {
         "model_snapshot": str(root / "full"),
         "esmc_snapshot": str(root / "esmc"),

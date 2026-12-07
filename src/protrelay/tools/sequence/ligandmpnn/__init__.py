@@ -62,7 +62,8 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     check_suffix(backbone)
     runtime = spec.get("runtime", {})
     source = Path(runtime.get("source_dir") or spec["source_dir"]).resolve()
-    checkpoint = Path(runtime.get("assets", {}).get("checkpoint") or spec["checkpoint"]).resolve()
+    bound = runtime.get("assets", {}).get("checkpoint")
+    checkpoint = Path(bound["path"] if bound else spec["checkpoint"]).resolve()
     model = spec.get("model_type", "ligand_mpnn")
     if model not in {"ligand_mpnn", "protein_mpnn", "soluble_mpnn"}:
         raise ValueError("Unsupported LigandMPNN checkpoint family")
@@ -117,7 +118,8 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "out": str(output),
         "runtime": {
             "source_dir": str(source),
-            "assets": runtime.get("assets", {}) | {"checkpoint": str(checkpoint)},
+            "checkpoint": str(checkpoint),
+            **({"assets": runtime["assets"]} if "assets" in runtime else {}),
         },
         "seed": seed,
         "draw_plan": groups,

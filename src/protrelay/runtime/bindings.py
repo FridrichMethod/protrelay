@@ -12,7 +12,23 @@ from typing import Any
 
 from protrelay.contracts import file_digest
 
-from .deployment import _SHA256, Deployment
+from .deployment import Deployment, _host_path, _keys, _mapping, _sha256
+
+
+def check_records(assets: Any) -> dict[str, dict]:
+    """Return a binding's asset records after checking their form.
+
+    `assets` maps each role to a `{path, sha256, size}` record: an absolute path without
+    `..`, 64 lowercase hex digits and a byte count >= 0. Any other value raises ValueError.
+    """
+    for role, record in _mapping(assets, "assets").items():
+        where = f"assets.{role}"
+        _keys(_mapping(record, where), where, {"path", "sha256", "size"})
+        _host_path(record["path"], f"{where}.path")
+        _sha256(record["sha256"], f"{where}.sha256")
+        if type(record["size"]) is not int or record["size"] < 0:
+            raise ValueError(f"{where}.size must be an integer >= 0")
+    return assets
 
 
 @lru_cache(maxsize=1024)
@@ -66,7 +82,7 @@ class Binding:
     conda_sh: str | None = None
     env: dict[str, str] = field(default_factory=dict)
     source: dict[str, Any] = field(default_factory=dict)
-    assets: dict[str, str] = field(default_factory=dict)
+    assets: dict[str, dict] = field(default_factory=dict)
     native: dict[str, Any] = field(default_factory=dict)
     version_argv: tuple[str, ...] = ()
 
@@ -107,8 +123,7 @@ class Binding:
             raise ValueError("Expected environment variable names and string values")
         if {"PYTHONHOME", "PYTHONPATH"} & self.env.keys():
             raise ValueError("Native bindings isolate Python paths")
-        if any(not Path(path).is_absolute() for path in self.assets.values()):
-            raise ValueError("Asset locations must be absolute")
+        check_records(self.assets)
         if type(self.gpu) is not bool:
             raise ValueError("gpu must be boolean")
 
@@ -124,97 +139,16 @@ class Binding:
             values[key] = tuple(values.get(key, ()))
         return cls(**values)
 
-    def registered_assets(self) -> dict[str, dict]:
-        """Check a deployment's asset records without touching its filesystem."""
-        inventory = self.native.get("asset_inventory")
-        digests = self.source.get("asset_digests")
-        if not isinstance(inventory, dict) or not isinstance(digests, dict):
-            raise TypeError("Expected a registered asset inventory and source digests")
-        if (
-            not inventory
-            or inventory.keys() != self.assets.keys()
-            or digests.keys() != inventory.keys()
-        ):
-            raise ValueError("Deployment asset role sets differ or are empty")
-        for role, record in inventory.items():
-            if not isinstance(record, dict) or (
-                record.get("path") != self.assets[role]
-                or record.get("sha256") != digests[role]
-                or not isinstance(digests[role], str)
-                or not _SHA256.fullmatch(digests[role])
-                or type(record.get("size")) is not int
-                or record["size"] < 0
-            ):
-                raise ValueError(f"Inconsistent deployment asset record: {role}")
-        return inventory
-
-    def asset_records(self) -> dict[str, dict] | None:
-        """Return the verified path, size and digest records a record-form binding hands over.
-
-        A deployment may state `native.assets` as one record per role next to the plain
-        locators in `assets`. The records must equal the registered inventory, which in turn
-        must agree with the locators and the pinned digests. A binding without records, or
-        without locators to compare them with, has no record form and returns None.
-        """
-        records = self.native.get("assets")
-        if not (
-            self.assets
-            and isinstance(records, dict)
-            and records
-            and all(isinstance(record, dict) for record in records.values())
-        ):
-            return None
-        if records != self.registered_assets():
-            raise ValueError("Native asset records differ from the registered inventory")
-        return records
-
-    def runtime_assets(self, runtime: dict) -> dict:
-        """Present the plain locators of a prepared runtime as this binding's asset records.
-
-        The installation states one representation of its assets. A prepared request that
-        names the same files by plain locator is presented in that representation, so the
-        launcher compares like with like; any other value is left for the launcher to refuse.
-        """
-        records = self.asset_records()
-        if records is not None and runtime.get("assets") == self.assets:
-            return {**runtime, "assets": records}
-        return runtime
-
     def check_assets(self) -> dict[str, str]:
-        """Verify bound files against any registered source and asset inventories."""
-        receipt = self.source.get("asset_receipt")
-        inventory = {}
-        if receipt:
-            path = Path(receipt)
-            if observed_digest(path) != self.source.get("asset_receipt_sha256"):
-                raise ValueError(f"Changed asset receipt: {receipt}")
-            record = json.loads(path.read_text())
-            inventory = record.get("identity", record)["assets"]
-            if inventory.keys() != self.assets.keys():
-                raise ValueError("Binding and receipt name different assets")
-        pinned = self.source.get("asset_digests", {})
-        if "asset_digests" in self.source and pinned.keys() != self.assets.keys():
-            raise ValueError("Binding and recorded digest set name different assets")
-        registered = {}
-        if "asset_digests" in self.source and isinstance(
-            self.native.get("asset_inventory"), dict
-        ):
-            registered = self.registered_assets()
+        """Verify every bound file against its record; return the observed digest by role."""
         observed = {}
-        for role, filename in self.assets.items():
-            if not Path(filename).is_file():
-                raise FileNotFoundError(filename)
-            if (
-                role in registered
-                and Path(filename).stat().st_size != registered[role]["size"]
-            ):
+        for role, record in self.assets.items():
+            path = Path(record["path"])
+            if path.stat().st_size != record["size"]:
                 raise ValueError(f"Changed native asset size: {role}")
-            digest = observed_digest(Path(filename))
-            if role in pinned and pinned[role] != digest:
+            observed[role] = observed_digest(path)
+            if observed[role] != record["sha256"]:
                 raise ValueError(f"Changed native asset: {role}")
-            if role in inventory and inventory[role]["sha256"] != digest:
-                raise ValueError(f"Changed native asset: {role}")
-            observed[role] = digest
         return observed
 
     def check_source(self) -> str | None:

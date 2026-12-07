@@ -27,7 +27,7 @@ RUNTIME = {
     "source_sha": "a" * 40,
     "af_params_dir": "/site/af",
     "mpnn_checkpoint": "/site/mpnn",
-    "asset_inventory": {},
+    "assets": {"mpnn_checkpoint": {"path": "/site/mpnn", "sha256": "a" * 64, "size": 1}},
 }
 
 

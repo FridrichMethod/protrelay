@@ -6,9 +6,10 @@ from protrelay.contracts import NativeInvocation, file_digest
 from protrelay.runtime import Binding, command, launch, load_binding
 
 
-def test_bound_asset_inventory_rejects_changed_bytes(tmp_path):
+def test_bound_asset_records_reject_changed_bytes(tmp_path):
     asset = tmp_path / "checkpoint"
     asset.write_bytes(b"pinned")
+    record = {"path": str(asset), "sha256": file_digest(asset), "size": 6}
     profile = tmp_path / "deployment.json"
     profile.write_text(
         json.dumps(
@@ -18,8 +19,7 @@ def test_bound_asset_inventory_rejects_changed_bytes(tmp_path):
                     "model": {
                         "kind": "executable",
                         "entrypoint": "true",
-                        "assets": {"model": str(asset)},
-                        "source": {"asset_digests": {"model": file_digest(asset)}},
+                        "assets": {"model": record},
                     }
                 },
             }
@@ -76,53 +76,32 @@ def test_conda_activation_receives_exact_prefix_and_entrypoint(tmp_path):
     assert run.returncode == 0 and f"MODEL_PREFIX={prefix}\n" in run.stdout
 
 
-def test_registered_inventory_can_be_checked_without_installation(tmp_path):
-    path = str(tmp_path / "remote-only" / "model")
-    digest = "abc0" * 16
-    inventory = {"weights": {"path": path, "sha256": digest, "size": 123}}
-    binding = Binding(
-        kind="executable",
-        entrypoint="native",
-        assets={"weights": path},
-        source={"asset_digests": {"weights": digest}},
-        native={"asset_inventory": inventory},
-    )
-    assert binding.registered_assets() == inventory
+def test_asset_records_are_checked_for_form_without_installation(tmp_path):
+    record = {"path": str(tmp_path / "remote-only" / "model"), "sha256": "abc0" * 16, "size": 123}
+    binding = Binding(kind="executable", entrypoint="native", assets={"weights": record})
+    assert binding.assets == {"weights": record}
     with pytest.raises(FileNotFoundError):
         binding.check_assets()
-    for field, changed in (
-        ("path", path + "-stale"),
-        ("sha256", "aaaa" * 16),
-        ("size", -1),
+    for field, changed, message in (
+        ("path", "relative/model", "assets.weights.path must be an absolute POSIX path"),
+        ("sha256", "ABC0" * 16, "assets.weights.sha256 must be 64 lowercase hex digits"),
+        ("size", -1, "assets.weights.size must be an integer >= 0"),
+        ("size", True, "assets.weights.size must be an integer >= 0"),
+        ("role", "weights", "assets.weights.role is not a known key"),
     ):
-        invalid = {**inventory["weights"], field: changed}
-        other = Binding(
-            kind="executable",
-            entrypoint="native",
-            assets=binding.assets,
-            source=binding.source,
-            native={"asset_inventory": {"weights": invalid}},
-        )
-        with pytest.raises(ValueError, match="Inconsistent deployment asset record"):
-            other.registered_assets()
+        invalid = {"weights": record | {field: changed}}
+        with pytest.raises(ValueError, match=message):
+            Binding(kind="executable", entrypoint="native", assets=invalid)
+    with pytest.raises(ValueError, match="assets.weights must be an object"):
+        Binding(kind="executable", entrypoint="native", assets={"weights": record["path"]})
 
 
 def test_physical_size_is_verified_on_site(tmp_path):
     path = tmp_path / "checkpoint"
     path.write_bytes(b"123")
     digest = file_digest(path)
-    binding = Binding(
-        kind="executable",
-        entrypoint="native",
-        assets={"weights": str(path)},
-        source={"asset_digests": {"weights": digest}},
-        native={
-            "asset_inventory": {
-                "weights": {"path": str(path), "sha256": digest, "size": 9}
-            }
-        },
-    )
-    assert binding.registered_assets()["weights"]["size"] == 9
+    record = {"path": str(path), "sha256": digest, "size": 9}
+    binding = Binding(kind="executable", entrypoint="native", assets={"weights": record})
     with pytest.raises(ValueError, match="Changed native asset size"):
         binding.check_assets()
 

@@ -8,10 +8,12 @@ its Python to install the checkout with the appropriate CUDA extra, for example
 required for the driver's source identity check. For CUDA 12, follow the
 pinned upstream CUDA 12 installation instructions.
 
-Bind native.source_dir, native.checkpoint_path, native.ccd_cache and
-native.asset_identity. The JSON identity contains source_sha and an assets
-map from checkpoint, config, polymer_templates and ccd/CODE to sha256 and
-size. The polymer template resides under src/bioemu2/assets in the checkout.
+Bind native.source_dir, native.checkpoint_path, native.ccd_cache,
+native.source_sha and native.model_name, and record checkpoint, config,
+polymer_templates and each ccd/CODE as a `{path, sha256, size}` record in the
+binding's assets. The model identity is the source_sha, the model name and the
+sha256 and size of each record; a specification's model_identity takes its
+place. The polymer template resides under src/bioemu2/assets in the checkout.
 Provide an explicit local A3M for each protein instance, a reference
 structure and an atom-order map bound to the reference bytes. In an image
 bind the checkout and all referenced assets. A native-sampler receipt

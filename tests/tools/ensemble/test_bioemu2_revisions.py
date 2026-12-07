@@ -95,7 +95,7 @@ def use_lock(tmp_path, monkeypatch):
     revisions._lock.cache_clear()
 
 
-def _spec(root, sha, *, identity_file=False):
+def _spec(root, sha, *, from_binding=False):
     root.mkdir(parents=True, exist_ok=True)
     reference = root / "reference.cif"
     reference.write_text("data_model\n")
@@ -113,12 +113,12 @@ def _spec(root, sha, *, identity_file=False):
         "runtime": runtime,
         "profile": dict(PROFILE),
     }
-    identity = {"source_sha": sha, "assets": copy.deepcopy(WEIGHTS)}
-    if identity_file:
-        runtime["asset_identity"] = str(root / "identity.json")
-        Path(runtime["asset_identity"]).write_text(json.dumps(identity))
+    if from_binding:
+        # Without a `model_identity` pin, the bound source, model name and records identify it.
+        assets = {role: {"path": str(root / role), **w} for role, w in WEIGHTS.items()}
+        runtime.update(source_sha=sha, model_name="bioemu2-preview", assets=assets)
     else:
-        spec["model_identity"] = identity
+        spec["model_identity"] = {"source_sha": sha, "assets": copy.deepcopy(WEIGHTS)}
     return spec, atoms
 
 
@@ -170,14 +170,15 @@ def test_prepare_selects_by_the_exact_full_sha(tmp_path, variant):
         bioemu2.prepare(spec, tmp_path / "run")
 
 
-@pytest.mark.parametrize("identity_file", [False, True])
-def test_prepare_accepts_registered_revision_and_keeps_the_request_shape(tmp_path, identity_file):
-    spec, _ = _spec(tmp_path, _first_sha(), identity_file=identity_file)
+@pytest.mark.parametrize("from_binding", [False, True])
+def test_prepare_accepts_registered_revision_and_keeps_the_request_shape(tmp_path, from_binding):
+    spec, _ = _spec(tmp_path, _first_sha(), from_binding=from_binding)
     inv = bioemu2.prepare(spec, tmp_path / "run")
     path = Path(inv.settings["request"])
     request = json.loads(path.read_bytes())
     assert set(request) == REQUEST_KEYS
-    assert request["model_identity"] == {"source_sha": _first_sha(), "assets": WEIGHTS}
+    named = {"name": "bioemu2-preview"} if from_binding else {}
+    assert request["model_identity"] == {"source_sha": _first_sha(), **named, "assets": WEIGHTS}
     assert path.read_bytes() == json.dumps(request, sort_keys=True, allow_nan=False).encode()
     assert inv.settings["request_sha256"] == file_digest(path)
 

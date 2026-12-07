@@ -23,8 +23,8 @@ BINDING = {
         "source_sha": "a" * 40,
         "af_params_dir": "/site/af",
         "mpnn_checkpoint": "/site/mpnn",
-        "asset_inventory": {},
-    }
+    },
+    "assets": {"mpnn_checkpoint": {"path": "/site/mpnn", "sha256": "a" * 64, "size": 1}},
 }
 SEQUENCES = [{"protein": {"id": "A", "sequence": "AGT", "msa": "empty"}}]
 MOLECULE = {
@@ -271,7 +271,7 @@ def test_direct_preparation_keeps_accepting_local_paths(bindcraft):
             "native": str(native),
             "member_id": "m",
             "seed": 1,
-            "runtime": BINDING["native"],
+            "runtime": {**BINDING["native"], "assets": BINDING["assets"]},
         },
         root / "direct",
     )

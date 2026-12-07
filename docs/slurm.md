@@ -176,7 +176,24 @@ The [portable example](../examples/containers/profile.json) deploys one label:
     "opendde": {
       "kind": "conda",
       "prefix": "/opt/protrelay/opendde/env/prefix",
-      "entrypoint": "python"
+      "entrypoint": "python",
+      "assets": {
+        "checkpoint": {
+          "path": "/assets/opendde/opendde_v2.pt",
+          "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+          "size": 1
+        },
+        "ccd_components_file": {
+          "path": "/assets/opendde/components.cif",
+          "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+          "size": 1
+        },
+        "ccd_components_rdkit_mol_file": {
+          "path": "/assets/opendde/components.cif.rdkit_mol.pkl",
+          "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+          "size": 1
+        }
+      }
     }
   },
   "site_runtime": {
@@ -220,7 +237,9 @@ root (segments of `[A-Za-z0-9._+-]` that start with a letter or digit), `sha256`
 lowercase hexadecimal characters and `size` is a positive byte count. `Deployment.load(path)`
 in `protrelay.runtime.deployment` validates the sections and returns `None` for a profile
 without them. Every refusal is a `ValueError` that names the key path; unknown keys are
-refused at every level.
+refused at every level. A binding's `assets` are `{path, sha256, size}` records too, but
+their `path` is the absolute path that the native process reads, here inside the bundle
+mounted at `/assets/opendde` ([runtime bindings](environments.md)).
 
 ### Profile sections
 

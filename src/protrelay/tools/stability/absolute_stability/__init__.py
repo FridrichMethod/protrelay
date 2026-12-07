@@ -89,12 +89,9 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
 
         native_rt["assets"] = assets
         paths = bound_paths(model, ensemble, native_rt)
-        inventory = runtime.get("asset_inventory", {})
-        for role, path in paths.items():
+        for role in paths:
             if role.startswith("ensemble/") or role in {"foldseek", "base/data/weights/esm3_sm_open_v1.pth"}:
-                item = inventory.get(role, assets[role])
-                digest = item.get("sha256") if isinstance(item, dict) else None
-                observed_assets[role] = digest or file_digest(path)
+                observed_assets[role] = assets[role]["sha256"]
         encoded = json.dumps(assets, sort_keys=True, indent=2).encode()
         asset_binding = directory / ("asset-binding-" + hashlib.sha256(encoded).hexdigest() + ".json")
         asset_binding.write_bytes(encoded)

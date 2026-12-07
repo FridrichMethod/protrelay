@@ -1,9 +1,13 @@
+import hashlib
+import sys
 from pathlib import Path
 
 import pytest
 
 from protrelay.pipeline import sequence_view
+from protrelay.runtime import run_resident
 from protrelay.tools.sequence import ligandmpnn
+from protrelay.tools.sequence.ligandmpnn import _resident_ligandmpnn as resident
 
 
 def test_supplied_backbone_and_two_native_draws(tmp_path):
@@ -100,6 +104,25 @@ def pdb_spec(tmp_path):
         "chains_to_design": ["A"],
         "seed": 12,
     }
+
+
+def test_a_direct_checkpoint_launches_against_its_bound_record(tmp_path, pdb_spec):
+    checkpoint = Path(pdb_spec["checkpoint"])
+    checkpoint.write_bytes(b"weights")
+    record = {"path": str(checkpoint), "sha256": hashlib.sha256(b"weights").hexdigest(), "size": 7}
+    binding = {"kind": "executable", "entrypoint": sys.executable, "assets": {"checkpoint": record}}
+    inv = ligandmpnn.prepare({**pdb_spec, "use_kernels": False}, tmp_path / "run")
+    request = inv.settings["resident"]["request"]
+    assert "assets" not in request["runtime"]
+    # The launcher verifies the record and starts the resident; no native model loads here.
+    [run] = run_resident(binding, [inv], timeout=20)
+    assert run.provenance["asset_digests"] == {"checkpoint": record["sha256"]}
+    # The resident sees the launcher's merge and loads only the file of the bound record.
+    other = tmp_path / "other.pt"
+    other.write_bytes(b"weights")
+    merged = {**request["runtime"], "assets": binding["assets"], "checkpoint": str(other)}
+    with pytest.raises(ValueError, match="is not the bound record"):
+        resident.Adapter({**request, "runtime": merged}, selection=object())
 
 
 @pytest.mark.parametrize("chains", [[], "A", ["AA"], ["-"], ["A", 1], [None]])

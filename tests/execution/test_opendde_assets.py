@@ -1,15 +1,14 @@
-"""OpenDDE assets cross the worker, launcher and resident process in both binding forms.
+"""OpenDDE asset records cross the worker, launcher and resident process.
 
 The two committed bindings are sanitized copies of consumer deployments: the same keys and
-structure, with fixture paths and small stand-in files. One uses an Apptainer image and
-records path, size and digest per asset next to the plain locators; the other uses a venv.
-A fake container wrapper and a mock resident module replace the vendor, so the tests run the
-public preparation and the real resident command builder on the CPU. They do not qualify the
-native vendor code, a real container or a GPU.
+structure, with fixture paths and small stand-in files. Both record path, size and digest per
+asset role; one uses an Apptainer image, the other a venv. A fake container wrapper and a mock
+resident module replace the vendor, so the tests run the public preparation and the real
+resident command builder on the CPU. They do not qualify the native vendor code, a real
+container or a GPU.
 """
 
 import hashlib
-import importlib
 import json
 import sys
 from pathlib import Path
@@ -17,11 +16,9 @@ from pathlib import Path
 import pytest
 
 from protrelay.execution.worker import _prepare
-from protrelay.runtime import Binding, run_resident
+from protrelay.runtime import run_resident
 from protrelay.tools import adapter
 from protrelay.tools.fold.opendde import _opendde_driver
-
-launcher = importlib.import_module("protrelay.runtime.launch")
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "opendde"
 SITES = ("opendde_sif.json", "opendde_venv.json")
@@ -106,22 +103,9 @@ class Site:
         self.root = tmp_path / "fixture-root"
         text = (FIXTURES / name).read_text().replace("/fixture-root", str(self.root))
         self.binding = json.loads(text)["bindings"]["opendde"]
-        for role, locator in self.binding["assets"].items():
-            Path(locator).parent.mkdir(parents=True, exist_ok=True)
-            Path(locator).write_bytes(CONTENT[role])
-        receipt = Path(self.binding["native"]["asset_identity"])
-        receipt.parent.mkdir(parents=True, exist_ok=True)
-        receipt.write_text(
-            json.dumps(
-                {
-                    "identity": {
-                        "assets": {
-                            r: {"sha256": sha(c), "size": len(c)} for r, c in CONTENT.items()
-                        }
-                    }
-                }
-            )
-        )
+        for role, record in self.binding["assets"].items():
+            Path(record["path"]).parent.mkdir(parents=True, exist_ok=True)
+            Path(record["path"]).write_bytes(CONTENT[role])
         for mount in self.binding.get("mounts", []):
             Path(mount["host"]).mkdir(parents=True, exist_ok=True) if not Path(
                 mount["host"]
@@ -147,13 +131,10 @@ class Site:
         self.work = self.root / "work"
         self.work.mkdir(parents=True)
 
-    def prepare(self, spec=None, binding="bound", *, patch=None):
+    def prepare(self, spec=None, binding="bound"):
         spec = SPEC if spec is None else spec
         used = self.binding if binding == "bound" else binding
-        inv = _prepare(adapter("opendde"), spec, {}, used, self.work, PROTOCOL)
-        if patch is not None:
-            patch(inv, used)
-        return self.retarget(inv)
+        return self.retarget(_prepare(adapter("opendde"), spec, {}, used, self.work, PROTOCOL))
 
     def retarget(self, inv):
         resident = inv.settings["resident"]
@@ -163,77 +144,30 @@ class Site:
     def run(self, invs):
         return run_resident(self.binding, invs, timeout=60)
 
-    def logical(self, text):
-        return text.replace(str(self.root), "/fixture-root")
-
-    def digests(self, inv, binding=None):
-        """Hash the request the resident process receives and the native input file."""
-        captured = []
-
-        def capture(argv, cwd, env, timeout, stdout, stderr, progress=(), on_progress=None):
-            captured.append(json.loads(Path(argv[-1]).read_text()))
-            return 0
-
-        with pytest.MonkeyPatch.context() as patched:
-            patched.setattr(launcher, "_run_process", capture)
-            run_resident(self.binding if binding is None else binding, [inv], timeout=60)
-        request = self.logical(json.dumps(captured[0][0]["request"], allow_nan=False))
-        native = Path(inv.settings["resident"]["request"]["input"])
-        return {
-            "request": sha(request.encode()),
-            "native_input": sha(self.logical(native.read_text()).encode()),
-        }
-
 
 @pytest.fixture(params=SITES)
 def site(request, tmp_path, monkeypatch, opendde_fixture_bindings):
     with opendde_fixture_bindings() as fixtures:
         site = Site(tmp_path, monkeypatch, request.param)
-        assert fixtures["opendde.pt"]["source"]["asset_digests"]["checkpoint"] == (
-            site.binding["source"]["asset_digests"]["checkpoint"]
-        )
+        expected = fixtures["opendde.pt"]["assets"]["checkpoint"]["sha256"]
+        assert site.binding["assets"]["checkpoint"]["sha256"] == expected
         yield site
-
-
-def flat_with_receipt(site):
-    """The flat form: plain locators and a pinned deployment receipt, no records."""
-    binding = json.loads(json.dumps(site.binding))
-    for key in ("assets", "asset_inventory", "asset_identity"):
-        del binding["native"][key]
-    receipt = Path(site.binding["native"]["asset_identity"])
-    binding["source"]["asset_receipt"] = str(receipt)
-    binding["source"]["asset_receipt_sha256"] = sha(receipt.read_bytes())
-    return binding
 
 
 def records(site):
     return {
-        role: {"path": site.binding["assets"][role], "sha256": sha(data), "size": len(data)}
+        role: {"path": site.binding["assets"][role]["path"], "sha256": sha(data), "size": len(data)}
         for role, data in CONTENT.items()
     }
 
 
-def consumer_patch(inv, binding):
-    """The workaround a consumer applied after preparation before the worker did this."""
-    native_assets = binding.get("native", {}).get("assets")
-    if native_assets is not None and native_assets != binding["assets"]:
-        inventory = Binding.parse(binding).registered_assets()
-        if native_assets != inventory:
-            raise ValueError("OpenDDE native asset records differ from the registered inventory")
-        runtime = inv.settings["resident"]["request"]["runtime"]
-        if runtime["assets"] != binding["assets"]:
-            raise ValueError("OpenDDE prepared asset paths differ from the bound deployment")
-        runtime["assets"] = native_assets
+# --- the records reach the vendor process ----------------------------------------------
 
 
-# --- the record form -------------------------------------------------------------------
-
-
-def test_record_form_reaches_the_mock_process_through_the_public_path(site):
+def test_records_reach_the_mock_process_through_the_public_path(site):
     inv = site.prepare()
-    # The prepared request names the files by plain locator; the launcher presents the
-    # installation's records, so the vendor process receives path, size and digest.
-    assert inv.settings["resident"]["request"]["runtime"]["assets"] == site.binding["assets"]
+    assert site.binding["assets"] == records(site)
+    assert inv.settings["resident"]["request"]["runtime"]["assets"] == records(site)
     [run] = site.run([inv])
     assert run.returncode == 0, run.stderr
     metrics = run.provenance["resident"]["metrics"]
@@ -242,21 +176,6 @@ def test_record_form_reaches_the_mock_process_through_the_public_path(site):
     assert metrics["runtime"]["source_sha"] == site.binding["source"]["revision"]
     assert run.provenance["asset_digests"] == {r: sha(c) for r, c in CONTENT.items()}
     assert (Path(inv.cwd) / "request.json").is_file()
-
-
-def test_prepared_locators_and_records_agree_with_the_consumer_workaround(site):
-    plain = site.digests(site.prepare())
-    # Replacing the locators by the records after preparation is harmless: the request the
-    # resident process receives is the same, byte for byte.
-    patched = site.digests(site.prepare(patch=consumer_patch))
-    assert plain == patched
-
-
-def test_consumer_workaround_still_rejects_what_it_rejected(site):
-    changed = json.loads(json.dumps(site.binding))
-    changed["native"]["assets"]["checkpoint"]["size"] += 1
-    with pytest.raises(ValueError, match="inventory"):
-        site.prepare(binding=changed, patch=consumer_patch)
 
 
 def test_resident_session_runs_members_with_one_representation(site):
@@ -279,8 +198,7 @@ def runtime_of(site):
         "model_name": native["model_name"],
         "source_dir": native["source_dir"],
         "source_sha": native["source_sha"],
-        "asset_identity": native["asset_identity"],
-        "assets": dict(site.binding["assets"]),
+        "assets": json.loads(json.dumps(site.binding["assets"])),
     }
 
 
@@ -301,7 +219,8 @@ def test_directly_prepared_adapter_request_is_completed_by_the_launcher(site):
 
 
 def test_a_request_naming_other_files_conflicts_with_the_installation(site):
-    moved = dict(site.binding["assets"], checkpoint=site.binding["assets"]["checkpoint"] + ".other")
+    moved = runtime_of(site)["assets"]
+    moved["checkpoint"]["path"] += ".other"
     spec = SPEC | {"runtime": runtime_of(site) | {"assets": moved}}
     inv = site.retarget(adapter("opendde").prepare(spec, site.work))
     with pytest.raises(ValueError, match="conflicts with installation binding"):
@@ -311,121 +230,80 @@ def test_a_request_naming_other_files_conflicts_with_the_installation(site):
     assert not (Path(inv.cwd) / "request.json").exists()
 
 
-# --- the flat form with a pinned receipt -----------------------------------------------
+# --- a missing role, malformed records and changed files are rejected --------------------
 
 
-def test_flat_form_with_receipt_keeps_its_representation(site):
-    binding = flat_with_receipt(site)
-    inv = site.prepare(binding=binding)
-    runtime = inv.settings["resident"]["request"]["runtime"]
-    assert runtime["assets"] == binding["assets"]
-    assert runtime["asset_identity"] == binding["source"]["asset_receipt"]
-    [run] = run_resident(binding, [inv], timeout=60)
-    assert run.returncode == 0, run.stderr
-    metrics = run.provenance["resident"]["metrics"]
-    assert metrics["runtime"]["assets"] == binding["assets"]
-    assert metrics["resolved"]["assets"] == records(site)
+def test_a_binding_without_every_role_is_refused_at_preparation(site):
+    """The host refuses a checkpoint-only binding before any job is built."""
+    binding = json.loads(json.dumps(site.binding))
+    binding["assets"] = {"checkpoint": binding["assets"]["checkpoint"]}
+    with pytest.raises(ValueError, match="requires roles"):
+        site.prepare(binding=binding)
+    spec = SPEC | {"runtime": runtime_of(site) | {"assets": binding["assets"]}}
+    with pytest.raises(ValueError, match="requires roles"):
+        adapter("opendde").prepare(spec, site.work)
 
 
-def test_flat_form_rejects_a_changed_receipt_and_changed_bytes(site):
-    binding = flat_with_receipt(site)
-    inv = site.prepare(binding=binding)
-    Path(binding["assets"]["checkpoint"]).write_bytes(b"x" * len(CONTENT["checkpoint"]))
-    with pytest.raises(ValueError, match="Changed native asset"):
-        run_resident(binding, [inv], timeout=60)
-    Path(binding["source"]["asset_receipt"]).write_text("{}")
-    with pytest.raises(ValueError, match="Changed asset receipt"):
-        run_resident(binding, [inv], timeout=60)
-    assert not (Path(inv.cwd) / "request.json").exists()
-
-
-# --- wrong path, size and digest are still rejected ------------------------------------
-
-
-def mutate(path, change):
+def change(role, key, value):
     def apply(binding):
-        target = binding
-        for key in path[:-1]:
-            target = target[key]
-        target[path[-1]] = change(target[path[-1]])
+        binding["assets"][role][key] = value(binding["assets"][role][key])
 
     return apply
 
 
-def drop_role(binding):
-    del binding["assets"]["ccd_components_file"]
+def extra_key(binding):
+    binding["assets"]["checkpoint"]["mode"] = "r"
 
 
 RECORD_FAULTS = {
-    "record path": (
-        mutate(["native", "assets", "checkpoint", "path"], lambda v: v + ".other"),
-        "differ from the registered inventory",
+    "relative path": (
+        change("checkpoint", "path", lambda v: "relative/checkpoint.pt"),
+        "assets.checkpoint.path must be an absolute POSIX path",
     ),
-    "record size": (
-        mutate(["native", "assets", "checkpoint", "size"], lambda v: v + 1),
-        "differ from the registered inventory",
+    "short digest": (
+        change("checkpoint", "sha256", lambda v: v[:12]),
+        "assets.checkpoint.sha256 must be 64 lowercase hex digits",
     ),
-    "record digest": (
-        mutate(["native", "assets", "checkpoint", "sha256"], lambda v: "0" * 64),
-        "differ from the registered inventory",
+    "negative size": (
+        change("checkpoint", "size", lambda v: -1),
+        "assets.checkpoint.size must be an integer >= 0",
     ),
-    "inventory path": (
-        mutate(["native", "asset_inventory", "checkpoint", "path"], lambda v: v + ".other"),
-        "Inconsistent deployment asset record: checkpoint",
+    "unknown key": (extra_key, "assets.checkpoint.mode is not a known key"),
+    "size": (
+        change("checkpoint", "size", lambda v: v + 1),
+        "Changed native asset size: checkpoint",
     ),
-    "inventory size": (
-        mutate(["native", "asset_inventory", "checkpoint", "size"], lambda v: v + 1),
-        "differ from the registered inventory",
-    ),
-    "inventory digest": (
-        mutate(["native", "asset_inventory", "checkpoint", "sha256"], lambda v: "0" * 64),
-        "Inconsistent deployment asset record: checkpoint",
-    ),
-    "pinned digest": (
-        mutate(["source", "asset_digests", "checkpoint"], lambda v: "0" * 64),
-        "Inconsistent deployment asset record: checkpoint",
-    ),
-    "locator": (
-        mutate(["assets", "checkpoint"], lambda v: v + ".other"),
-        "Inconsistent deployment asset record: checkpoint",
-    ),
-    "role set": (drop_role, "Deployment asset role sets differ"),
-    "relative locator": (
-        mutate(["assets", "checkpoint"], lambda v: "relative/checkpoint.pt"),
-        "Asset locations must be absolute",
+    "digest": (
+        change("checkpoint", "sha256", lambda v: "0" * 64),
+        "Changed native asset: checkpoint",
     ),
 }
 
 
 @pytest.mark.parametrize("fault", sorted(RECORD_FAULTS))
-def test_inconsistent_records_are_rejected_before_preparation_completes(site, fault):
-    change, message = RECORD_FAULTS[fault]
-    binding = json.loads(json.dumps(site.binding))
-    change(binding)
-    with pytest.raises(ValueError, match=message):
-        site.prepare(binding=binding)
-
-
-@pytest.mark.parametrize("fault", sorted(RECORD_FAULTS))
-def test_inconsistent_records_are_rejected_by_the_launcher(site, fault):
-    """A request prepared elsewhere meets the same check at the resident command builder."""
-    change, message = RECORD_FAULTS[fault]
-    # The physical size is compared with the registered size before any group is built.
-    message = {
-        "inventory size": "Changed native asset size: checkpoint",
-        "role set": "Binding and recorded digest set name different assets",
-    }.get(fault, message)
+def test_a_wrong_record_is_rejected_by_the_launcher(site, fault):
+    """A record of another form, size or digest stops the launch before any member starts."""
+    apply, message = RECORD_FAULTS[fault]
     inv = site.prepare()
     binding = json.loads(json.dumps(site.binding))
-    change(binding)
+    apply(binding)
     with pytest.raises(ValueError, match=message):
+        run_resident(binding, [inv], timeout=60)
+    assert not (Path(inv.cwd) / "request.json").exists()
+
+
+def test_a_record_naming_a_missing_file_is_rejected_by_the_launcher(site):
+    inv = site.prepare()
+    binding = json.loads(json.dumps(site.binding))
+    binding["assets"]["checkpoint"]["path"] += ".other"
+    with pytest.raises(FileNotFoundError):
         run_resident(binding, [inv], timeout=60)
     assert not (Path(inv.cwd) / "request.json").exists()
 
 
 def test_changed_files_are_rejected_before_any_member_starts(site):
     inv = site.prepare()
-    checkpoint = Path(site.binding["assets"]["checkpoint"])
+    checkpoint = Path(site.binding["assets"]["checkpoint"]["path"])
     original = checkpoint.read_bytes()
     checkpoint.write_bytes(original + b"!")
     with pytest.raises(ValueError, match="Changed native asset size: checkpoint"):
@@ -442,14 +320,9 @@ def test_changed_files_are_rejected_before_any_member_starts(site):
     assert run.returncode == 0, run.stderr
 
 
-def test_record_and_flat_forms_select_the_same_model_and_checkpoint(site):
-    record = site.prepare()
-    flat_binding = flat_with_receipt(site)
-    flat = site.prepare(binding=flat_binding)
-    for inv in (record, flat):
-        assert inv.settings["resident"]["request"]["model"] == {
-            "name": "opendde_v1",
-            "source_sha": site.binding["source"]["revision"],
-            "checkpoint_sha256": sha(CONTENT["checkpoint"]),
-        }
-    assert site.digests(record)["native_input"] == site.digests(flat, flat_binding)["native_input"]
+def test_the_records_select_the_model_and_checkpoint(site):
+    assert site.prepare().settings["resident"]["request"]["model"] == {
+        "name": "opendde_v1",
+        "source_sha": site.binding["source"]["revision"],
+        "checkpoint_sha256": sha(CONTENT["checkpoint"]),
+    }

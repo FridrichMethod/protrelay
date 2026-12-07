@@ -30,7 +30,8 @@ def _namespace(
                 raise ValueError(f"Working path is read-only: {mount.host}")
         else:
             mounts.append(mount)
-    for path in binding.assets.values():
+    for record in binding.assets.values():
+        path = record["path"]
         if all(not Path(path).is_relative_to(m.host) for m in mounts):
             mounts.append(Mount(path, path))
     return mounts

@@ -10,10 +10,9 @@ Load a binding with `load_binding(profile, tool)`. The
 [CPU example](../examples/query_only_binding.json) selects the system Python
 interpreter for the query-only ColabFold adapter. A model binding records the
 paths to that tool's installation and its assets on the execution host.
-The source object records the model revision and checksum of the existing asset
-receipt; the assets map gives the physical files. Each worker verifies the bound Git revision and hashes declared asset files. Where a tool registers its supported source revisions, the worker requires a bound checkout's revision to be one of them, at an adapter_api the adapter serves ([native revisions](revisions.md)).
-When a receipt is present, its asset names and digests must match. The worker
-can reuse an observed digest while file identity, size and timestamps agree. Input file verification
+The source object records the model revision; the assets map gives each physical
+file as a `{path, sha256, size}` record. Each worker verifies the bound Git revision and hashes declared asset files. Where a tool registers its supported source revisions, the worker requires a bound checkout's revision to be one of them, at an adapter_api the adapter serves ([native revisions](revisions.md)).
+The worker can reuse an observed digest while file identity, size and timestamps agree. Input file verification
 belongs to the workflow consuming or staging the files. The optional native
 object provides tool-specific options such as checkpoint_path or model_snapshot.
 
@@ -104,30 +103,17 @@ from protrelay.runtime import load_binding
 
 site = SiteProfile.load(Path("deployment/sherlock/profile.json"))
 model = load_binding(site.runtime_bindings, "opendde")
-model.registered_assets()
 binding = asdict(model)
 ```
 
-When a deployment supplies `native.asset_inventory` and
-`source.asset_digests`, `registered_assets()` checks the role names, locators,
-SHA-256 digests and byte counts offline. The worker checks deployed file
-sizes and hashes their contents before launch.
-
-A binding states its assets in one of two forms. In the flat form `assets` maps each
-role to a locator and an optional receipt (`source.asset_receipt`) carries size and
-digest; the prepared request keeps the locators and the receipt path. In the record form
-`native.assets` maps each role to a `{path, sha256, size}` record next to the locators. The
-records must equal the registered inventory, which must agree with the locators and the
-pinned digests: `Binding.asset_records()` returns them or raises `ValueError`. The worker
-runs that check when it prepares a member, and the resident launcher repeats it for each
-group. When a prepared request names the bound files by locator, the launcher presents the
-records, so the resident process receives the installation's own representation. A request
-that names other files conflicts with the installation and is refused. A wrong path, size
-or digest in the records, the inventory or the pinned digests, and a relative locator, are
-refused before a member starts (a binding too incomplete to parse as an installation, with no
-`kind` or `entrypoint`, is left to the launcher), and changed file sizes or bytes are refused by `run_resident` before any group is
-built. A worker preparation, an unbound preparation and a direct adapter call reach the same
-representation, because the launcher makes the choice.
+A binding names its model files in its top-level `assets`, which maps each role to a
+`{"path": ..., "sha256": ..., "size": ...}` record: an absolute path without `..`, 64
+lowercase hex digits and a byte count. `load_binding` and `Binding.parse` refuse any other
+form, offline. The worker passes the records to the adapter as `runtime.assets`, and the
+resident launcher refuses a request whose runtime names other records. `run_resident` calls
+`Binding.check_assets()`, which compares each file's size and SHA-256 with its record, before
+it builds any group, and records the observed digests in the run provenance as
+`asset_digests`.
 
 The same interface accepts a new site already supported by the Kit. The Kit
 dry run reads the site profile and can run before the native files are mounted.

@@ -243,20 +243,19 @@ class Chain:
         return runs
 
     def binding(self, tool):
-        native = (
-            {"bundle_dir": str(self.root / "rfd4-bundle")}
-            if tool == "rfd4"
-            else {
-                "source_dir": str(self.root / "src"),
-                "assets": {"checkpoint": str(self.root / "ligandmpnn.pt")},
-                "weights": str(self.root),
-                "cache": str(self.root),
-                "foldseek": "/bin/true",
-            }
-        )
+        native = {
+            "source_dir": str(self.root / "src"),
+            "weights": str(self.root),
+            "cache": str(self.root),
+            "foldseek": "/bin/true",
+        }
+        assets = {"checkpoint": self.support.record(self.root / "ligandmpnn.pt")}
         source = {"checkout": str(self.checkout), "capabilities": dict(CAPABILITIES)}
+        if tool == "rfd4":
+            native, assets = {"bundle_dir": str(self.root / "rfd4-bundle")}, {}
         if tool == "esmfold2-full":
             native = self.support.esmfold2_full_runtime(self.root / "snapshots")
+            assets = native.pop("assets")
         if tool == "opendde":
             site = self.opendde_binding
             return {
@@ -264,7 +263,7 @@ class Chain:
                 "native": site["native"],
                 "assets": site["assets"],
             }
-        return {"native": native, "source": source}
+        return {"native": native, "source": source, "assets": assets}
 
     def document(self, name, tool, spec, inputs, roles, member=None):
         shard = {
@@ -311,7 +310,11 @@ class Chain:
         entries, _ = bind_shard(shard, strict=True)
         ((_, spec),) = entries
         prepared = resolve(spec, paths)
-        prepared = prepared | {"runtime": shard["binding"]["native"] | prepared.get("runtime", {})}
+        binding = shard["binding"]
+        runtime = binding["native"] | (
+            {"assets": binding["assets"]} if binding.get("assets") else {}
+        )
+        prepared = prepared | {"runtime": runtime | prepared.get("runtime", {})}
         module = tools.adapter(tool)
         invocation = module.prepare(prepared, self.root / name / "member")
         diagnostics = align(tool, prepared, shard["protocol"], shard["binding"], invocation)

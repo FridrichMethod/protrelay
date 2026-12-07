@@ -87,7 +87,7 @@ def bindcraft2_spec(tmp, *, endpoint="generation", design_models=(0,)):
             "source_sha": "revision",
             "af_params_dir": "/af",
             "mpnn_checkpoint": "/weights/mpnn.npz",
-            "asset_inventory": {"af": {"path": "/af/a.npz", "sha256": "a" * 64, "size": 5}},
+            "assets": {"af": {"path": "/af/a.npz", "sha256": "a" * 64, "size": 5}},
         },
     }
 

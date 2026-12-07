@@ -217,6 +217,9 @@ def test_portable_rfd4_snapshot_must_come_from_its_binding():
         task_identity(design("rfd4", {"model_snapshot": "/host/model"}))
 
 
+OTHER_RECORD = {"path": "/other/model.pt", "sha256": "0" * 64, "size": 0}
+
+
 @pytest.mark.parametrize(
     ("tool", "spec", "field"),
     [
@@ -226,7 +229,7 @@ def test_portable_rfd4_snapshot_must_come_from_its_binding():
         ("saprotdg", {"foldseek": "/other/bin"}, "foldseek"),
         ("esm3dg", {"foldseek": "/other/bin"}, "foldseek"),
         ("esm3dg", {"weights": "/other/weights"}, "weights"),
-        ("opendde", {"runtime": {"assets": {"checkpoint": "/other/model.pt"}}}, "runtime.assets"),
+        ("opendde", {"runtime": {"assets": {"checkpoint": OTHER_RECORD}}}, "runtime.assets"),
     ],
 )
 def test_standalone_deployment_locators_cannot_override_a_shard_binding(tool, spec, field):

@@ -20,7 +20,9 @@ def resolve_model(runtime, *, with_assets=False):
     name = driver.selected_model(revision.raw, runtime.get("model_name"))
     model = {"name": name, "source_sha": revision.sha}
     if with_assets and "assets" in runtime:
-        digest = driver.asset_records(runtime)["checkpoint"]["sha256"]
+        if set(runtime["assets"]) != driver.ASSET_ROLES:
+            raise ValueError(f"OpenDDE runtime.assets requires roles {sorted(driver.ASSET_ROLES)}")
+        digest = runtime["assets"]["checkpoint"]["sha256"]
         driver.check_checkpoint(revision.raw, name, digest)
         model["checkpoint_sha256"] = digest
     return model

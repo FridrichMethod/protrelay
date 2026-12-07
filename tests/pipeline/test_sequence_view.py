@@ -35,7 +35,10 @@ def prepare(tmp_path, backbone="label_auth.cif", plan=PLAN, **extra):
             "seed": 111,
             "chains_to_design": ["P"],
             "draw_plan": plan,
-            "runtime": {"source_dir": str(tmp_path / "source"), "assets": {"checkpoint": "w"}},
+            "runtime": {
+                "source_dir": str(tmp_path / "source"),
+                "assets": {"checkpoint": {"path": "w"}},
+            },
             **extra,
         },
         tmp_path / "lm",

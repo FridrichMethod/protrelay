@@ -25,13 +25,10 @@ from .protocol import (
     check_source_revision,
 )
 
-# Protocol keys whose comparison with a binding reads files on the host.
-ASSET_KEYS = frozenset({"model_assets", "asset_digests", "weight_sha256", "weight_role"})
-
 NOT_CHECKED = (
     ("input_files", "Existence, readability and digests of the input files"),
     ("mounts", "Mounts, the working directory and the writability of the output directory"),
-    ("assets", "Model asset files, sizes and digests, and the deployment receipt"),
+    ("assets", "Model asset files against the sizes and digests of their records"),
     ("checkout", "The source checkout, its HEAD and its cleanliness"),
     ("prepare", "Specification fields the declarations do not name, and native option rules"),
     ("launch", "The executable, container, scheduler and GPU"),
@@ -116,20 +113,10 @@ def _binding(shard, binding, add):
     if binding is None:
         add("binding_absent", INFO, "binding", "No binding supplied; binding checks were skipped")
         return
-    stated = ASSET_KEYS & protocol.keys()
     try:
-        check_binding(
-            binding, {k: v for k, v in protocol.items() if k not in ASSET_KEYS}, tool=tool
-        )
+        check_binding(binding, protocol, tool=tool)
     except ValueError as error:
         add("binding", ERROR, "binding", str(error))
-    if stated:
-        add(
-            "not_checked",
-            INFO,
-            "assets",
-            f"Protocol keys {sorted(stated)} are compared with the host's asset inventory",
-        )
     try:
         from protrelay.tools import adapter
 

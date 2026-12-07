@@ -23,7 +23,7 @@ def test_supplied_backbone_to_apo_fold_with_native_fixture_files(tmp_path):
             "seed": 12,
             "runtime": {
                 "source_dir": str(tmp_path / "standin"),
-                "assets": {"checkpoint": str(tmp_path / "weights")},
+                "assets": {"checkpoint": {"path": str(tmp_path / "weights")}},
             },
         },
         tmp_path / "sequence",

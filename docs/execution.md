@@ -235,7 +235,7 @@ admitted member records in their frozen order and outstanding IDs.
 Use digest-bound artifact roles for native file inputs. The worker checks prepared
 precision, named model, seed and overlapping native settings against the protocol,
 then compares native precision observations when available. A protocol containing
-`model_assets` binds the canonical digest of the validated asset inventory.
+`model_assets` binds the canonical digest of the binding's asset records.
 Host installations reside in the binding. The worker records each prepared
 invocation durably before dispatch. Compatible resident members publish as their
 native replies arrive. A terminal partial-return read also runs the adapter
@@ -260,13 +260,11 @@ Abrupt process death with possible detached descendants retains ownership until
 their fate is established.
 
 Use `protrelay.execution.model_asset_fingerprint(binding)` when freezing a
-deployed protocol. Flat model receipts and deployment receipts containing
-`identity.assets` bind to the same canonical role, byte size and SHA256 map.
-Site profiles with registered digests and native inventory paths support
-offline fingerprinting. A profile with only role digests reads the sizes from
-the deployment files. Native launch verifies the physical source and asset
-bytes. A protocol can also name required role digests under `asset_digests`
-or supply a `weight_sha256` for `weight_role` (default `checkpoint`).
+deployed protocol. It hashes the canonical role, byte size and SHA256 map of the
+binding's asset records, independent of their paths, so it runs offline. Native
+launch verifies the physical source and asset bytes. A protocol can also name
+required role digests under `asset_digests` or supply a `weight_sha256` for
+`weight_role` (default `checkpoint`).
 An unbound planning protocol must be regenerated with its deployment before
 dispatch.
 

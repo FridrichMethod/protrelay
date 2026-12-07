@@ -8,8 +8,7 @@ def verify_bound_assets(native_paths, assets):
     """Preserve native filenames and accept links or byte-identical local copies."""
     for role in native_paths.keys() & assets.keys():
         native = Path(native_paths[role])
-        asset = assets[role]
-        registered = Path(asset["path"] if isinstance(asset, dict) else asset)
+        registered = Path(assets[role]["path"])
         if not native.is_file() or not registered.is_file():
             raise FileNotFoundError(f"Missing bound {role}: {native} or {registered}")
         if native.samefile(registered):

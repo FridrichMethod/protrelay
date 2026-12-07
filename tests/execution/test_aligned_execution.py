@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from protrelay import tools
-from protrelay.contracts import NativeInvocation, ToolResult
+from protrelay.contracts import NativeInvocation, ToolResult, file_digest
 from protrelay.execution import run_worker
 from protrelay.execution.worker import _prepare, write_json
 from protrelay.runtime import Run
@@ -112,13 +112,17 @@ def boltzgen_spec(tmp_path, **extra):
         path = tmp_path / "assets" / role
         path.parent.mkdir(exist_ok=True)
         path.write_text(role)
-        assets[role] = str(path)
+        assets[role] = {"path": str(path), "sha256": file_digest(path), "size": len(role)}
     return {
         "seed": 1,
         "member_id": "d",
         "binder_length": 2,
         "native": {"entities": [{"protein": {"id": "A", "sequence": "3"}}]},
-        "runtime": {"assets": assets, **assets, "cache": str(tmp_path / "cache")},
+        "runtime": {
+            "assets": assets,
+            **{role: record["path"] for role, record in assets.items()},
+            "cache": str(tmp_path / "cache"),
+        },
         **extra,
     }
 

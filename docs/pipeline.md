@@ -20,17 +20,19 @@ entry points and a researcher can start at any of them.
 
 ```python
 from pathlib import Path
-from protrelay.contracts import Artifact, Component, Molecule
+from protrelay.contracts import Artifact, Component, Molecule, file_digest
 from protrelay.pipeline import prediction_id, sequence_view, stage_inputs
 from protrelay.tools.sequence import ligandmpnn
 from protrelay.tools.fold import opendde
 
 backbone = Artifact.from_path("backbone", Path("supplied.pdb"))
+weights = Path("/models/ligandmpnn.pt")
+checkpoint = {"path": str(weights), "sha256": file_digest(weights),
+              "size": weights.stat().st_size}
 prepared = ligandmpnn.prepare({
     "backbone": str(stage_inputs([backbone], ["backbone"])["backbone"]),
     "chains_to_design": ["A"], "seed": 12,
-    "runtime": {"source_dir": "/opt/LigandMPNN",
-                "assets": {"checkpoint": "/models/ligandmpnn.pt"}},
+    "runtime": {"source_dir": "/opt/LigandMPNN", "assets": {"checkpoint": checkpoint}},
 }, Path("sequence"))
 
 # After the native invocation has completed on its bound runtime:
@@ -230,8 +232,8 @@ prepared = ligandmpnn.prepare({
     **backbone_input(selected, tool=design.tool),
     "chains_to_design": ["A"], "fixed_residues": ["B-1", "TT:2"], "seed": 12,
     "structure": {"chain_map": {"TT": "T"}},
-    "runtime": {"source_dir": "/opt/LigandMPNN",
-                "assets": {"checkpoint": "/models/ligandmpnn.pt"}},
+    # `checkpoint` is the asset record of the first example.
+    "runtime": {"source_dir": "/opt/LigandMPNN", "assets": {"checkpoint": checkpoint}},
 }, Path("sequence"))
 record = ligandmpnn.read_conversion(prepared)
 ```

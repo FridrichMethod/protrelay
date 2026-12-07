@@ -87,27 +87,27 @@ def test_timeout_preserves_native_combined_log(tmp_path):
         launch(binding, inv, timeout=0.5)
 
 
-def test_asset_receipt_binds_bytes(tmp_path):
+def test_asset_records_bind_bytes(tmp_path):
     weight = tmp_path / "checkpoint"
     weight.write_bytes(b"abc")
-    receipt = tmp_path / "inventory.json"
-    receipt.write_text(
-        json.dumps({"assets": {"model": {"sha256": file_digest(weight)}}})
-    )
+    record = {"path": str(weight), "sha256": file_digest(weight), "size": 3}
     binding = {
         "kind": "executable",
         "entrypoint": sys.executable,
-        "assets": {"model": str(weight)},
-        "source": {
-            "asset_receipt": str(receipt),
-            "asset_receipt_sha256": file_digest(receipt),
-        },
+        "assets": {"model": record},
     }
     inv = NativeInvocation("standin", ("-c", "pass"), str(tmp_path))
     run = launch(binding, inv, timeout=5)
     assert run.provenance["asset_digests"]["model"] == file_digest(weight)
+    assert run.provenance["assets"] == {"model": record}
     weight.write_bytes(b"xyz")
-    with pytest.raises(ValueError, match="Changed native asset"):
+    with pytest.raises(ValueError, match="Changed native asset: model"):
+        launch(binding, inv, timeout=5)
+    weight.write_bytes(b"abcd")
+    with pytest.raises(ValueError, match="Changed native asset size: model"):
+        launch(binding, inv, timeout=5)
+    weight.unlink()
+    with pytest.raises(FileNotFoundError):
         launch(binding, inv, timeout=5)
 
 
@@ -279,7 +279,7 @@ def test_sif_arguments_and_identity(tmp_path):
         "image": str(image),
         "image_sha256": file_digest(image),
         "apptainer": str(fake),
-        "assets": {"weights": str(weight)},
+        "assets": {"weights": {"path": str(weight), "sha256": file_digest(weight), "size": 7}},
         "mounts": [
             {"host": str(work), "guest": "/work", "writable": True},
             {"host": str(weight), "guest": "/model/checkpoint"},

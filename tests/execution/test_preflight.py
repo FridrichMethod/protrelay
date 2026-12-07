@@ -10,9 +10,10 @@ import sys
 import pytest
 
 from protrelay import revisions
-from protrelay.execution import preflight
+from protrelay.execution import model_asset_fingerprint, preflight
 
 SHA = "a" * 64
+RECORDS = {"checkpoint": {"path": "/does/not/exist.pt", "sha256": SHA, "size": 1}}
 MOLECULE = {"components": [{"instance_id": "A", "kind": "protein", "value": "A", "role": "e"}]}
 OTHER = "protenix_base_default_v1.0.0"
 FOLD = {"molecule": MOLECULE, "seed": 1, "settings": {"dtype": "fp32"}}
@@ -69,14 +70,37 @@ def test_preflight_needs_no_server_side_file():
         {"backbone": {"$artifact": "a"}, "seed": 4, "chains_to_design": ["A"]},
         inputs=[{"role": "a", "path": "/does/not/exist/a.pdb", "sha256": SHA}],
     )
-    binding = {
-        "source": {"asset_receipt": "/does/not/exist/receipt.json", "checkout": "/nope"},
-        "assets": {"checkpoint": "/does/not/exist.pt"},
-    }
-    protocol = document["protocol"] | {"model_assets": "0" * 64}
+    binding = {"source": {"checkout": "/nope"}, "assets": RECORDS}
+    protocol = document["protocol"] | {"model_assets": model_asset_fingerprint(binding)}
     found = preflight(document | {"protocol": protocol}, binding)
     assert errors(found) == []
-    assert any(d.code == "not_checked" and "asset inventory" in d.message for d in found)
+    assert any(d.code == "not_checked" and d.subject == "assets" for d in found)
+
+
+def test_asset_records_are_compared_with_the_protocol_without_their_files():
+    binding = {"assets": RECORDS}
+    document = shard(protocol={"dtype": "fp32", "model_assets": "0" * 64})
+    [error] = errors(preflight(document, binding))
+    assert (error.code, error.message) == ("binding", "Bound model assets conflict with protocol")
+    document["protocol"] = {"dtype": "fp32", "asset_digests": {"checkpoint": "b" * 64}}
+    [error] = errors(preflight(document, binding))
+    assert error.message == "Bound checkpoint digest conflicts with protocol"
+    malformed = {"assets": {"checkpoint": RECORDS["checkpoint"] | {"size": -1}}}
+    [error] = errors(preflight(document, malformed))
+    assert error.message == "assets.checkpoint.size must be an integer >= 0"
+
+
+@pytest.mark.parametrize(
+    ("pins", "message"),
+    [
+        ({"asset_digests": 5}, "Protocol asset_digests must map roles to digests"),
+        ({"weight_sha256": SHA, "weight_role": ["a"]}, "Protocol weight_role must be a role name"),
+    ],
+)
+def test_a_malformed_protocol_asset_pin_is_a_binding_error(pins, message):
+    found = preflight(shard(protocol={"dtype": "fp32"} | pins), {"assets": RECORDS})
+    assert [(d.code, d.message) for d in errors(found)] == [("binding", message)]
+    assert [d.code for d in found].count("not_checked") == 6
 
 
 @pytest.mark.parametrize(
@@ -138,10 +162,12 @@ def test_a_binding_that_conflicts_with_the_protocol_is_found():
 
 def test_a_binding_at_an_unregistered_revision_is_found():
     registered = revisions.lock("opendde").sole().sha
-    good = {"source": {"checkout": "/v", "revision": registered}}
-    assert "binding" not in codes(preflight(shard("opendde"), good))
-    bad = {"source": {"checkout": "/v", "revision": "0" * 40}}
-    assert "binding" in codes(errors(preflight(shard("opendde"), bad)))
+    document = shard("opendde")
+    document["protocol"]["model_assets"] = model_asset_fingerprint({"assets": RECORDS})
+    good = {"source": {"checkout": "/v", "revision": registered}, "assets": RECORDS}
+    assert "binding" not in codes(preflight(document, good))
+    bad = {"source": {"checkout": "/v", "revision": "0" * 40}, "assets": RECORDS}
+    assert "binding" in codes(errors(preflight(document, bad)))
 
 
 def test_an_unbound_planning_protocol_is_found():

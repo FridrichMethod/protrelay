@@ -25,15 +25,6 @@ ADAPTER_API = frozenset({1})
 HERE = Path(__file__).resolve().parent
 
 
-def _inventory(rt):
-    if "asset_inventory" in rt:
-        return document(rt["asset_inventory"])
-    identities = document(rt["asset_identity"])["assets"]
-    return {
-        name: {**item, "path": rt["assets"][name]} for name, item in identities.items()
-    }
-
-
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     DECLARATION.validate_spec(spec)
     source = spec["native"]
@@ -80,7 +71,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "--settings",
         write_json(workdir / "settings.json", settings),
         "--assets",
-        write_json(workdir / "assets.json", _inventory(rt)),
+        write_json(workdir / "assets.json", rt["assets"]),
         "--af-params",
         rt["af_params_dir"],
         "--mpnn-checkpoint",
@@ -111,7 +102,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     group.update(
         endpoint=endpoint,
         source_sha=rt["source_sha"],
-        asset_identity=identity(_inventory(rt)),
+        assets=identity(rt["assets"]),
         use_kernels=kernels,
     )
     return NativeInvocation(

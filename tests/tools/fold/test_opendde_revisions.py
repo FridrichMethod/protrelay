@@ -973,7 +973,8 @@ def test_checkpoint_is_part_of_task_prediction_and_resident_identity(tmp_path, o
                 "shard_id": "s", "tool": "opendde", "members": [{"member_id": "m", "spec": spec}],
                 "protocol": protocol,
             }, "shard")
-            inv = opendde.prepare({**spec, "runtime": binding["native"]}, tmp_path / checkpoint)
+            runtime = {**binding["native"], "assets": binding["assets"]}
+            inv = opendde.prepare({**spec, "runtime": runtime}, tmp_path / checkpoint)
             assert opendde.collect(inv, "m").metadata["resolved_model"] == {
                 "name": "opendde_v2", "source_sha": V2_SHA, "checkpoint_sha256": digest
             }

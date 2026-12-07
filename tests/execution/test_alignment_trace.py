@@ -57,9 +57,13 @@ def traces(root):
     common = {"num_cycles": 4, "num_steps": 20, "samples_per_seed": 2, "use_kernels": "auto"}
     sha = {name: revisions.lock(name).sole().sha for name in ("opendde", "boltzgen")}
     design_runtime = {"data_dir": "/data", "checkpoints": "/weights"}
-    assets = {
+    paths = {
         role: write(root / "assets" / role, role)
         for role in ("checkpoint", "folding_checkpoint", "moldir")
+    }
+    assets = {
+        role: {"path": path, "sha256": hashlib.sha256(role.encode()).hexdigest(), "size": len(role)}
+        for role, path in paths.items()
     }
     return {
         "protenix": (
@@ -150,7 +154,7 @@ def traces(root):
                     "source_sha": "b" * 40,
                     "af_params_dir": "/af",
                     "mpnn_checkpoint": "/w/mpnn.npz",
-                    "asset_inventory": {"af": {"path": "/af/x.npz", "sha256": "a" * 64, "size": 5}},
+                    "assets": {"af": {"path": "/af/x.npz", "sha256": "a" * 64, "size": 5}},
                 },
             },
             {
@@ -192,7 +196,7 @@ def traces(root):
                 "native": {"entities": [{"protein": {"id": "A", "sequence": "3"}}]},
                 "runtime": {
                     "assets": assets,
-                    **assets,
+                    **paths,
                     "cache": str(root / "cache"),
                     "source_sha": sha["boltzgen"],
                 },

@@ -7,6 +7,7 @@ from pathlib import Path
 import gemmi
 import pytest
 
+from protrelay.contracts import file_digest
 from protrelay.tools.design import bindcraft2, boltzgen, pxdesign, rfd4
 
 
@@ -206,9 +207,7 @@ def test_bc2_native_rejection_has_an_observed_trajectory(tmp_path):
             "source_sha": "revision",
             "af_params_dir": "/af",
             "mpnn_checkpoint": "/weights/mpnn.npz",
-            "asset_inventory": {
-                "af": {"path": "/af/example.npz", "sha256": "a" * 64, "size": 5}
-            },
+            "assets": {"af": {"path": "/af/example.npz", "sha256": "a" * 64, "size": 5}},
         },
     }
     invocation = bindcraft2.prepare(spec, tmp_path / "attempt")
@@ -359,13 +358,13 @@ def test_boltzgen_registered_native_assets(tmp_path, changed):
     for role in ("checkpoint", "folding_checkpoint", "moldir"):
         blob = tmp_path / ("blob-" + role)
         blob.write_bytes(role.encode())
-        assets[role] = str(blob)
+        assets[role] = {"path": str(blob), "sha256": file_digest(blob), "size": len(role)}
     design_alias = tmp_path / "design.ckpt"
-    design_alias.symlink_to(assets["checkpoint"])
+    design_alias.symlink_to(assets["checkpoint"]["path"])
     folding_copy = tmp_path / "folding.ckpt"
-    folding_copy.write_bytes(Path(assets["folding_checkpoint"]).read_bytes())
+    folding_copy.write_bytes(Path(assets["folding_checkpoint"]["path"]).read_bytes())
     molecules = tmp_path / "mols.zip"
-    molecules.symlink_to(assets["moldir"])
+    molecules.symlink_to(assets["moldir"]["path"])
     rt = {
         "assets": assets,
         "checkpoint": str(design_alias),
@@ -389,8 +388,6 @@ def test_boltzgen_registered_native_assets(tmp_path, changed):
     }
     inv = boltzgen.prepare(spec, tmp_path / "ok")
     assert inv.argv[inv.argv.index("--moldir") + 1] == str(molecules)
-    from protrelay.contracts import file_digest
-
     used = json.loads((Path(inv.cwd) / "controls.json").read_text())
     assert used["adapter_sha256"]["_boltzgen_hard.py"] == file_digest(
         Path(boltzgen.__file__).with_name("_boltzgen_hard.py")
@@ -426,7 +423,7 @@ def test_pxdesign_uses_registered_files_inside_available_caches(tmp_path, change
             filename.symlink_to(blob)
         else:
             filename.write_bytes(blob.read_bytes())
-        declared[role] = str(blob)
+        declared[role] = {"path": str(blob), "sha256": file_digest(blob), "size": len(role)}
     spec = {
         "seed": 1,
         "member_id": "p",
@@ -530,7 +527,11 @@ def test_rfd4_selected_bundle_uses_the_registered_model_files(tmp_path, changed)
         (bundle / name).write_bytes(content)
         reference = tmp_path / role
         reference.write_bytes(content)
-        assets[role] = str(reference)
+        assets[role] = {
+            "path": str(reference),
+            "sha256": file_digest(reference),
+            "size": len(content),
+        }
     spec = {
         "member_id": "m", "seed": 5,
         "annotated_cif": str(structure(tmp_path / "input.cif")),
@@ -539,7 +540,7 @@ def test_rfd4_selected_bundle_uses_the_registered_model_files(tmp_path, changed)
     accepted = rfd4.prepare(spec, tmp_path / "accepted")
     request = json.loads(Path(accepted.argv[1]).read_text())
     assert f"hf_ckpt_path={json.dumps(str(bundle))}" in request["native_argv"]
-    Path(assets[changed]).write_bytes(b"X" * Path(assets[changed]).stat().st_size)
+    Path(assets[changed]["path"]).write_bytes(b"X" * assets[changed]["size"])
     with pytest.raises(ValueError, match=f"Native {changed} differs from the bound asset"):
         rfd4.prepare(spec, tmp_path / "refused")
     assert not (tmp_path / "refused").exists()

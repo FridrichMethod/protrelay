@@ -96,7 +96,7 @@ def launch(tmp_path, monkeypatch, **spec):
         "source_sha": "revision",
         "af_params_dir": "/af",
         "mpnn_checkpoint": "/weights/mpnn.npz",
-        "asset_inventory": {"af": {"path": "/af/example.npz", "sha256": "a" * 64, "size": 5}},
+        "assets": {"af": {"path": "/af/example.npz", "sha256": "a" * 64, "size": 5}},
     }
     invocation = bindcraft2.prepare(
         {"seed": 3, "member_id": "m", "native": native, "runtime": runtime, **spec},

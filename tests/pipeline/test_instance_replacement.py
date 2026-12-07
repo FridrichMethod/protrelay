@@ -123,7 +123,7 @@ def identical_chain_draws(tmp_path, designed):
             "seed": 7,
             "chains_to_design": designed,
             "draw_plan": [{"count": 2, "temperature": 0.1, "seed_offset": 0}],
-            "runtime": {"source_dir": str(tmp_path / "s"), "assets": {"checkpoint": "w"}},
+            "runtime": {"source_dir": str(tmp_path / "s"), "assets": {"checkpoint": {"path": "w"}}},
         },
         tmp_path / "lm",
     )
