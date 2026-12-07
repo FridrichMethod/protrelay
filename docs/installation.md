@@ -322,11 +322,11 @@ source. The command does not read the source. It writes an executable bash scrip
 `{"labels", "directory", "script"}`.
 
 Run the script inside one allocation on the host that holds the source; it needs bash,
-coreutils, `cmp` and squashfs-tools 4.6 or later. It writes `SOURCE/SHA256SUMS`; every other
-write goes under `WORK/<dir>-<set>` until the bundle and its receipt are copied into the
-store. That directory must not exist from an earlier run, it needs about twice the size of
-the source, and the script leaves the packed bundle and its receipt there for the operator
-to delete. The script:
+coreutils, findutils (`find`, `xargs`), `cmp` and squashfs-tools 4.6 or later. It writes
+`SOURCE/SHA256SUMS`; every other write goes under `WORK/<dir>-<set>` until the bundle and
+its receipt are copied into the store. That directory must not exist from an earlier run, it
+needs about twice the size of the source, and the script leaves the packed bundle and its
+receipt there for the operator to delete. The script:
 
 1. refuses a `mksquashfs` older than 4.6, whose `-version` it reads;
 2. refuses a link whose target is absolute or does not resolve to a file inside the source,
