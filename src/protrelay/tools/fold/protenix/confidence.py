@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .._confidence import PairwiseNativeConfidence, _json
+from .._confidence import NativeConfidence, _json
 from .._protenix_confidence import CHAIN_PAIR_PAE, decode_confidence
 
 # The chain-pair reader checks PAE. Missing global scores are read as unavailable.
@@ -27,7 +27,7 @@ def read_protenix_confidence(
     full_path: Path,
     summary_path: Path,
     roles: Mapping[str, str],
-) -> PairwiseNativeConfidence:
+) -> NativeConfidence:
     """Read full Protenix atom confidence using its explicit atom/token/asym arrays.
 
     The original full prediction CIF is required (not *_wounresol.cif). Dense

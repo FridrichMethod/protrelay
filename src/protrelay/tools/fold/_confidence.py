@@ -26,13 +26,6 @@ class NativeConfidence:
     has_frame: np.ndarray | None = None
 
 
-@dataclass(frozen=True)
-class PairwiseNativeConfidence(NativeConfidence):
-    """Native schemas which require a complete verified PAE matrix."""
-
-    pae: np.ndarray
-
-
 def _json(path: Path) -> dict[str, Any]:
     result = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(result, dict):

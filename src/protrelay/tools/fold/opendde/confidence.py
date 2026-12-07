@@ -10,21 +10,15 @@ from .._confidence import NativeConfidence, _atoms, _json, _token
 from .._protenix_confidence import decode_confidence
 
 
-def read_opendde_confidence(
-    structure: Path, full_path: Path, summary_path: Path, roles: Mapping[str, str]
-) -> NativeConfidence:
+def _atom_confidence(structure, full, summary_path, roles):
     """Read verified atom pLDDT; OpenDDE PDE/gPDE is never interpreted as PAE.
 
-    This is the pLDDT-only reader for full data without the explicit PAE layout
+    This is the pLDDT-only reading of full data without the explicit PAE layout
     (see read_opendde_native_confidence). Atom pLDDT is in CIF atom order with
     B-factors scaled to 0-100 and full-data values rounded to two decimals.
     Protein confidence is the project-defined mean across each residue's atoms,
     not an inferred PAE map.
     """
-    return _atom_confidence(structure, _json(full_path), summary_path, roles)
-
-
-def _atom_confidence(structure, full, summary_path, roles):
     atoms = _atoms(structure, roles)
     values = np.asarray(full["atom_plddt"], dtype=float)
     if (

@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 
 from ._confidence import (
-    PairwiseNativeConfidence,
+    NativeConfidence,
     _arrays,
     _atoms,
     _score,
@@ -139,6 +139,4 @@ def decode_confidence(structure, full, summary_path, roles):
         first: {second: _score(matrix[i, j]) for j, second in enumerate(chains)}
         for i, first in enumerate(chains)
     }
-    return PairwiseNativeConfidence(
-        tokens, pae, plddt, pairs, summary, "protenix-full-native-v1", frame
-    )
+    return NativeConfidence(tokens, pae, plddt, pairs, summary, "protenix-full-native-v1", frame)

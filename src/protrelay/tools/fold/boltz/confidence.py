@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 
 from .._confidence import (
-    PairwiseNativeConfidence,
+    NativeConfidence,
     _arrays,
     _atoms,
     _json,
@@ -24,7 +24,7 @@ def read_boltz_confidence(
     roles: Mapping[str, str],
     *,
     confidence_chain_map: Mapping[str, str] | None = None,
-) -> PairwiseNativeConfidence:
+) -> NativeConfidence:
     """Read Boltz canonical-protein/residue and nonpolymer/atom tokens in CIF order.
 
     Numeric summary asym IDs require a supplied mapping to author chain IDs for
@@ -58,9 +58,7 @@ def read_boltz_confidence(
         raise ValueError("Boltz CIF B-factors disagree with native pLDDT/token order")
     summary = _json(summary_path)
     pairs = _boltz_pairs(summary, atoms, confidence_chain_map)
-    return PairwiseNativeConfidence(
-        tokens, pae, plddt, pairs, summary, "boltz-native-v1"
-    )
+    return NativeConfidence(tokens, pae, plddt, pairs, summary, "boltz-native-v1")
 
 
 def _boltz_pairs(
