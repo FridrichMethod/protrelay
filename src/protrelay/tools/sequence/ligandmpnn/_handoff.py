@@ -2,7 +2,7 @@
 
 LigandMPNN reads PDB. A design adapter emits mmCIF, so `prepare_backbone` converts a CIF
 backbone into the member workdir, translates the residue and chain selectors written in
-author (or label) terms to the identifiers the PDB carries, re-reads the PDB against the
+author terms to the identifiers the PDB carries, re-reads the PDB against the
 CIF, and writes a conversion record next to the member. A PDB backbone is used where it is
 and read in its native chain and residue order.
 
@@ -57,7 +57,7 @@ UNKNOWN_MODE = "unknown"
 MODES = (*OUTPUT_MODES, UNKNOWN_MODE)
 CIF_SUFFIXES = (".cif", ".mmcif")
 STRUCTURE_SUFFIXES = (".pdb", *CIF_SUFFIXES)
-SELECTOR_SCHEMES = ("auth", "label")
+SELECTOR_SCHEMES = ("auth",)
 #: Keys of the `structure` specification mapping.
 _STRUCTURE_KEYS = {"model", "altloc", "chain_map", "selectors"}
 _ORIGIN_KEYS = {"role", "tool", "kind", "declared_mode", "mode", "sha256"}
@@ -324,46 +324,35 @@ def _residue_key(residue) -> tuple[int, str]:
     return residue.seqid.num, residue.seqid.icode.strip()
 
 
-def _locate(model, given: str, scheme: str):
-    """Find the source residue a selector names directly in the structure."""
-    if scheme == "label":
-        asym, _, seq = given.rpartition(":")
-        if not asym or not seq.isdigit():
-            raise StructureConversionError(f"Label selector needs asym:seq, got {given!r}")
-        found = [
-            (chain.name, r)
-            for chain in model
-            for r in chain
-            if r.subchain == asym and r.label_seq == int(seq)
-        ]
+def _locate(model, given: str):
+    """Find the source residue an author selector names directly in the structure."""
+    names = {chain.name for chain in model}
+    if ":" in given:
+        chain_name, _, rest = given.rpartition(":")
+        options = [(chain_name, rest)]
     else:
-        names = {chain.name for chain in model}
-        if ":" in given:
-            chain_name, _, rest = given.rpartition(":")
-            options = [(chain_name, rest)]
-        else:
-            options = [
-                (name, given[len(name) :])
-                for name in names
-                if given.startswith(name) and _SELECTOR_TEXT.fullmatch(given[len(name) :])
-            ]
-        options = [o for o in options if o[0] in names and _SELECTOR_TEXT.fullmatch(o[1])]
-        if len(options) != 1:
-            raise StructureConversionError(
-                f"Selector {given!r} is ambiguous or names no chain of the source"
-            )
-        chain_name, rest = options[0]
-        number, icode = _SELECTOR_TEXT.fullmatch(rest).groups()
-        found = [
-            (chain.name, r)
-            for chain in model
-            if chain.name == chain_name
-            for r in chain
-            if _residue_key(r) == (int(number), icode)
+        options = [
+            (name, given[len(name) :])
+            for name in names
+            if given.startswith(name) and _SELECTOR_TEXT.fullmatch(given[len(name) :])
         ]
+    options = [o for o in options if o[0] in names and _SELECTOR_TEXT.fullmatch(o[1])]
+    if len(options) != 1:
+        raise StructureConversionError(
+            f"Selector {given!r} is ambiguous or names no chain of the source"
+        )
+    chain_name, rest = options[0]
+    number, icode = _SELECTOR_TEXT.fullmatch(rest).groups()
+    found = [
+        (chain.name, r)
+        for chain in model
+        if chain.name == chain_name
+        for r in chain
+        if _residue_key(r) == (int(number), icode)
+    ]
     if not found:
         raise StructureConversionError(f"Residue {given!r} is not in the source structure")
-    if len({r.name for _, r in found}) != 1 or len({c for c, _ in found}) != 1:
+    if len({r.name for _, r in found}) != 1:
         raise StructureConversionError(f"Residue {given!r} names several residues in the source")
     return found
 
@@ -401,7 +390,7 @@ def verify_conversion(
     conversion: StructureConversion,
     *,
     model: int,
-    selections: list[tuple[str, str, ResidueRecord]],
+    selections: list[tuple[str, ResidueRecord]],
 ) -> dict[str, Any]:
     """Re-read the published PDB and compare it with the source structure.
 
@@ -411,9 +400,9 @@ def verify_conversion(
     conformer the recorded `altloc_policy` selects (half the PDB coordinate grid). The chain
     map must send each row's author chain to its PDB chain. The atoms of each category
     (protein heavy atoms, ligand heavy atoms, metal ions, water, hydrogens) must add up to
-    the same count in the source and in the PDB. Each selector in `selections` (`given` text, scheme and resolved row) is
-    located again directly in the source structure and must land on the residue the PDB
-    selector reads, with the same residue name. Raises
+    the same count in the source and in the PDB. Each selector in `selections` (`given` author
+    text and resolved row) is located again directly in the source structure and must land on
+    the residue the PDB selector reads, with the same residue name. Raises
     `StructureConversionError` on the first difference and returns the figures otherwise.
     """
     original = gemmi.read_structure(str(source), format=gemmi.CoorFormat.Mmcif)
@@ -496,8 +485,8 @@ def verify_conversion(
             f"Atom selection differs: {dict(counts['source'])} in the source, "
             f"{dict(counts['pdb'])} in the PDB"
         )
-    for given, scheme, row in selections:
-        located = _locate(source_model, given, scheme)
+    for given, row in selections:
+        located = _locate(source_model, given)
         chain_name, first = located[0]
         number, icode = _residue_key(first)
         read = in_pdb.get((row.pdb_chain, row.pdb_number, row.pdb_icode))
@@ -540,9 +529,9 @@ class PreparedBackbone:
 
 def _selectors(
     conversion: StructureConversion, items: list[str], scheme: str
-) -> tuple[list[str], list[tuple[str, str, ResidueRecord]], list[dict[str, Any]]]:
+) -> tuple[list[str], list[tuple[str, ResidueRecord]], list[dict[str, Any]]]:
     pdb: list[str] = []
-    resolved: list[tuple[str, str, ResidueRecord]] = []
+    resolved: list[tuple[str, ResidueRecord]] = []
     listed: list[dict[str, Any]] = []
     for item in items:
         if not isinstance(item, str):
@@ -552,16 +541,11 @@ def _selectors(
             raise ValueError(
                 f"Selector {item!r} names {row.residue_name} ({row.kind}), not a protein residue"
             )
-        if not re.fullmatch(r"[A-Za-z]?", row.pdb_icode):
-            raise ValueError(
-                f"Selector {item!r} names a residue with insertion code {row.pdb_icode!r}; "
-                "a LigandMPNN selector carries a letter or none"
-            )
         text = f"{row.pdb_chain}{row.pdb_number}{row.pdb_icode}"
         if text in pdb:
             raise ValueError(f"Residue {item!r} ({text}) is selected twice")
         pdb.append(text)
-        resolved.append((item, scheme, row))
+        resolved.append((item, row))
         listed.append(
             {
                 "given": item,
@@ -583,97 +567,10 @@ def _chains(conversion: StructureConversion, chains: list[str], scheme: str) -> 
     if len(set(chains)) != len(chains):
         raise ValueError("A chain is listed twice in chains_to_design")
     protein = {r.pdb_chain for r in conversion.numbering if r.kind == "protein"}
-    labeled = {r.label_asym_id for r in conversion.numbering if r.kind == "protein"}
     for chain, pdb in zip(chains, out, strict=True):
-        if pdb not in protein or (scheme == "label" and chain not in labeled):
+        if pdb not in protein:
             raise ValueError(f"Chain {chain!r} has no protein residues to design")
     return out
-
-
-def _widened(
-    conversion: StructureConversion,
-    chains: list[str],
-    pdb_chains: list[str],
-    scheme: str,
-    fixed: list[tuple[str, str, ResidueRecord]],
-    redesigned: list[tuple[str, str, ResidueRecord]],
-) -> list[ResidueRecord]:
-    """The protein residues the native request would design that the caller did not authorize.
-
-    The native selector grammar designs a residue when its PDB chain is in `chains_to_design`
-    and, if `redesigned_residues` is given, it is listed there, or, if `fixed_residues` is
-    given, it is not listed. The caller authorized the residues of the chains it named in
-    `scheme` terms (author chains or label asym IDs) that survive the same two lists. A label
-    chain that is a part of an author chain makes the first set larger than the second.
-    """
-    named = set(chains)
-    native = set(pdb_chains)
-    held = {(row.auth_chain, row.auth_number, row.auth_icode) for _, _, row in fixed}
-    chosen = {(row.auth_chain, row.auth_number, row.auth_icode) for _, _, row in redesigned}
-    widened = []
-    for row in conversion.numbering:
-        key = (row.auth_chain, row.auth_number, row.auth_icode)
-        designed = key in chosen if chosen else key not in held
-        if row.kind != "protein" or row.pdb_chain not in native or not designed:
-            continue
-        if (row.label_asym_id if scheme == "label" else row.auth_chain) not in named:
-            widened.append(row)
-    return widened
-
-
-def _restrict(
-    conversion: StructureConversion,
-    chains: list[str],
-    pdb_chains: list[str],
-    scheme: str,
-    fixed: list[tuple[str, str, ResidueRecord]],
-    redesigned: list[tuple[str, str, ResidueRecord]],
-) -> tuple[list[str], list[dict[str, Any]]]:
-    """Native selectors that remove every residue the caller did not authorize, or an error.
-
-    Residues outside the named label chains that share a PDB chain with them are listed as
-    fixed (the selector the grammar offers for that); with `redesigned_residues` the
-    grammar cannot do that, so the call is refused naming the residues.
-    """
-    extra = _widened(conversion, chains, pdb_chains, scheme, fixed, redesigned)
-    if not extra:
-        return [], []
-    names = [f"{r.pdb_chain}{r.pdb_number}{r.pdb_icode}" for r in extra]
-    others = sorted({r.label_asym_id or "?" for r in extra})
-    where = (
-        f"Label chain(s) {sorted(set(chains))} share PDB chain(s) {sorted(set(pdb_chains))} "
-        f"with label chain(s) {others}, so the native request would also design"
-    )
-    shown = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
-    if redesigned:
-        raise ValueError(
-            f"{where} {shown}, and redesigned_residues cannot exclude residues of a designed "
-            "chain: name those label chains in chains_to_design or drop their redesigned_residues"
-        )
-    unwritable = [
-        name
-        for name, row in zip(names, extra, strict=True)
-        if not re.fullmatch(r"[A-Za-z]?", row.pdb_icode)
-    ]
-    if unwritable:
-        raise ValueError(
-            f"{where} {shown}, and the insertion code of {unwritable[0]} cannot be written as a "
-            "fixed_residues selector"
-        )
-    listed = [
-        {
-            "pdb": name,
-            "residue_name": row.residue_name,
-            "auth": f"{row.auth_chain}:{row.auth_number}{row.auth_icode}",
-            "label": (
-                None
-                if row.label_asym_id is None or row.label_seq_id is None
-                else f"{row.label_asym_id}:{row.label_seq_id}"
-            ),
-        }
-        for name, row in zip(names, extra, strict=True)
-    ]
-    return names, listed
 
 
 def _flags(origin: dict[str, Any], conversion: StructureConversion, published) -> list[str]:
@@ -772,16 +669,13 @@ def _convert(
         pdb_chains = _chains(conversion, chains, scheme)
         fixed_pdb, fixed_rows, fixed_listed = _selectors(conversion, fixed, scheme)
         designed_pdb, designed_rows, designed_listed = _selectors(conversion, redesigned, scheme)
-        added_pdb, added_listed = _restrict(
-            conversion, chains, pdb_chains, scheme, fixed_rows, designed_rows
-        )
-        if fixed_pdb or designed_pdb or added_pdb:
+        if fixed_pdb or designed_pdb:
             try:
                 locate(
                     conversion.numbering,
                     conversion.chain_sequences,
                     pdb_chains,
-                    fixed_pdb + added_pdb,
+                    fixed_pdb,
                     designed_pdb,
                 )
             except ValueError as error:
@@ -827,7 +721,6 @@ def _convert(
             ],
             "fixed_residues": fixed_listed,
             "redesigned_residues": designed_listed,
-            **({"added_fixed_residues": added_listed} if added_listed else {}),
         },
         verification=verification,
         flags=tuple(flags),
@@ -839,7 +732,7 @@ def _convert(
     return PreparedBackbone(
         destination,
         pdb_chains,
-        fixed_pdb + added_pdb,
+        fixed_pdb,
         designed_pdb,
         {
             "backbone_sha256": conversion.output_sha256,
@@ -860,9 +753,9 @@ def prepare_backbone(
 
     A PDB backbone is returned as it is with the selectors unchanged; when it states residue
     selectors their positions are placed on the native PDB residues. A CIF backbone is
-    converted into `directory` under the `structure` policies of `spec`, its selectors are
-    translated (`structure.selectors` names the author or label scheme) and the conversion
-    record is written to `directory`. `backbone_origin` states what the file is and
+    converted into `directory` under the `structure` policies of `spec`, its author selectors
+    are translated (`structure.selectors` names the `auth` scheme) and the conversion record is
+    written to `directory`. `backbone_origin` states what the file is and
     `backbone_modes` the modes this call accepts; a PDB backbone may carry both.
     """
     wanted = spec.get("backbone_origin")

@@ -139,10 +139,6 @@ def test_label_and_author_identifiers_are_both_tracked(tmp_path):
     assert (magnesium.auth_chain, magnesium.auth_number, magnesium.label_asym_id) == ("P", 300, "C")
     assert magnesium.label_seq_id is None
     assert result.to_pdb_selector("P10") == "P10"
-    assert result.to_pdb_selector("A:1", scheme="label") == "P10"
-    assert result.to_pdb_selector("B:2", scheme="label") == "Q21"
-    with pytest.raises(StructureConversionError, match="No label residue"):
-        result.to_pdb_selector("C:1", scheme="label")
     with pytest.raises(StructureConversionError, match="No source residue"):
         result.to_pdb_selector("P1")
     assert_same_atoms("label_auth.cif", result)

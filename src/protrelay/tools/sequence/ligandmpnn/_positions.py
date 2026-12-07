@@ -276,16 +276,12 @@ def mask_from_record(record: Any) -> Mask:
     """The mask of a call with a conversion record (an mmCIF backbone).
 
     The record's numbering table and sequences place the positions; its selector listing
-    names, in PDB terms, the designed chains, the fixed residues (the caller's and the ones
-    added to keep a label chain exact) and the redesigned residues. A call without residue
-    selectors needs no placement.
+    names, in PDB terms, the designed chains, the fixed residues and the redesigned residues.
+    A call without residue selectors needs no placement.
     """
     selectors = record.selectors
     designed = tuple(_names(selectors.get("chains_to_design", []), "chains_to_design"))
-    fixed = [
-        *_names(selectors.get("fixed_residues", []), "fixed_residues"),
-        *_names(selectors.get("added_fixed_residues", []), "added_fixed_residues"),
-    ]
+    fixed = _names(selectors.get("fixed_residues", []), "fixed_residues")
     redesigned = _names(selectors.get("redesigned_residues", []), "redesigned_residues")
     conversion = record.conversion
     held: FixedPositions = ()

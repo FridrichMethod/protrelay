@@ -417,41 +417,6 @@ def test_an_mmcif_without_a_readable_model_is_refused_by_name(tmp_path, kind):
     assert not (tmp_path / "run" / "structure_conversion.json").exists()
 
 
-def icode_cif(icode):
-    """Chain A: ALA 1, GLY 5 with insertion code `icode`, SER 51 (label sequence 1 to 3)."""
-    rows = [
-        f"ATOM {i} C CA . {name} A 1 {i} {code} {3.8 * i:.3f} 0.000 0.000 1.00 20.00 {number} A 1\n"
-        for i, (name, code, number) in enumerate(
-            [("ALA", "?", 1), ("GLY", icode, 5), ("SER", "?", 51)], 1
-        )
-    ]
-    return CIF_HEADER + "".join(rows) + "#\n"
-
-
-def test_a_label_selector_may_name_a_residue_with_a_letter_insertion_code(tmp_path):
-    source = tmp_path / "icode.cif"
-    source.write_text(icode_cif("A"))
-    structure = {"selectors": "label"}
-    invocation = ligandmpnn.prepare(
-        spec(tmp_path, source, structure=structure, fixed_residues=["A:2"]), tmp_path / "run"
-    )
-    assert request(invocation)["fixed_residues"] == "A5A"
-
-
-@pytest.mark.parametrize("icode", ["1", "*", "-"])
-def test_a_selector_cannot_name_a_residue_whose_insertion_code_is_not_a_letter(tmp_path, icode):
-    # With code "1" the PDB text A51 would read as residue 51, the SER of the same chain.
-    source = tmp_path / "icode.cif"
-    source.write_text(icode_cif(icode))
-    structure = {"selectors": "label"}
-    with pytest.raises(ValueError, match="insertion code"):
-        ligandmpnn.prepare(
-            spec(tmp_path, source, structure=structure, fixed_residues=["A:2"]), tmp_path / "run"
-        )
-    assert not (tmp_path / "run" / "backbone" / "icode.pdb").exists()
-    assert not (tmp_path / "run" / "structure_conversion.json").exists()
-
-
 @pytest.mark.parametrize(
     ("policy", "name", "sequence", "dropped", "atoms"),
     [
@@ -519,11 +484,6 @@ def test_microheterogeneity_needs_a_conformer_policy_and_cannot_be_selected(tmp_
     structure = {"altloc": "first"}
     with pytest.raises(ValueError, match="names several residues"):
         prepare(tmp_path, "microheterogeneity.cif", structure=structure, fixed_residues=["A2"])
-    structure = {"altloc": "first", "selectors": "label"}
-    with pytest.raises(ValueError, match="names several residues"):
-        prepare(
-            tmp_path, "microheterogeneity.cif", structure=structure, redesigned_residues=["A:2"]
-        )
     assert not (tmp_path / "run" / "backbone" / "microheterogeneity.pdb").exists()
     assert not (tmp_path / "run" / "structure_conversion.json").exists()
     invocation = prepare(

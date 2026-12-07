@@ -125,14 +125,6 @@ class StructureConversion:
         return {(r.auth_chain, r.auth_number, r.auth_icode): r for r in self.numbering}
 
     @cached_property
-    def _by_label(self) -> dict[tuple[str, int], ResidueRecord]:
-        return {
-            (r.label_asym_id, r.label_seq_id): r
-            for r in self.numbering
-            if r.label_asym_id is not None and r.label_seq_id is not None
-        }
-
-    @cached_property
     def forward_chains(self) -> dict[str, str]:
         """Source auth chain to PDB chain."""
         return dict(self.chain_map)
@@ -154,24 +146,11 @@ class StructureConversion:
         except KeyError:
             raise StructureConversionError(f"Unknown PDB chain {pdb_chain!r}") from None
 
-    def label_chain(self, label_asym_id: str) -> str:
-        """The source author chain that holds the residues of a label asym ID."""
-        chains = {r.auth_chain for r in self.numbering if r.label_asym_id == label_asym_id}
-        if not chains:
-            raise StructureConversionError(f"No label chain {label_asym_id!r}")
-        if len(chains) > 1:
-            raise StructureConversionError(
-                f"Label chain {label_asym_id!r} spans several author chains {sorted(chains)}"
-            )
-        return chains.pop()
-
     def pdb_chains(self, source_chains: Iterable[str], *, scheme: str = "auth") -> list[str]:
         """Translate a `chains_to_design` list written against the source chains.
 
-        The `auth` scheme names author chains and the `label` scheme label asym IDs.
+        The `auth` scheme names author chains.
         """
-        if scheme == "label":
-            return [self.pdb_chain(self.label_chain(chain)) for chain in source_chains]
         if scheme != "auth":
             raise StructureConversionError(f"Unknown selector scheme {scheme!r}")
         return [self.pdb_chain(chain) for chain in source_chains]
@@ -185,20 +164,12 @@ class StructureConversion:
 
         The `auth` scheme takes `<chain><number><icode>` (`A12`, `B-3`, `A12B`) or the
         unambiguous `<chain>:<number><icode>`; it is required for chains with several
-        characters. The `label` scheme takes `<label_asym_id>:<label_seq_id>`.
+        characters.
         """
         record = self._resolve(selector, scheme)
         return f"{record.pdb_chain}{record.pdb_number}{record.pdb_icode}"
 
     def _resolve(self, selector: str, scheme: str) -> ResidueRecord:
-        if scheme == "label":
-            asym, _, seq = selector.rpartition(":")
-            if not asym or not seq.isdigit():
-                raise StructureConversionError(f"Label selector needs asym:seq, got {selector!r}")
-            try:
-                return self._by_label[(asym, int(seq))]
-            except KeyError:
-                raise StructureConversionError(f"No label residue {selector!r}") from None
         if scheme != "auth":
             raise StructureConversionError(f"Unknown selector scheme {scheme!r}")
         if ":" in selector:

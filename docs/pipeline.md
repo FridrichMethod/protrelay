@@ -130,9 +130,8 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   number and insertion code) and `fasta_chain_order`, the sorted PDB chains with
   protein residues, which is the chain order of every LigandMPNN FASTA record.
   `to_pdb_selector` translates `fixed_residues` and `redesigned_residues` entries
-  written against the source (`A12`, `B-3`, `A12B`, or `chain:number` for
-  multi-character chains; `scheme="label"` takes `asym:seq_id`) and `pdb_chains`
-  translates `chains_to_design`. `to_dict` and `from_dict` round-trip the record as JSON.
+  written in author terms against the source (`A12`, `B-3`, `A12B`, or `chain:number`
+  for multi-character chains) and `pdb_chains` translates `chains_to_design`. `to_dict` and `from_dict` round-trip the record as JSON.
 - `read_numbering(source, *, model=1, altloc="first")` reads a structure (PDB or mmCIF)
   into the numbering table and the `(chain, sequence)` pairs a LigandMPNN FASTA record
   holds, with the chain IDs unchanged and nothing written. `altloc` is a conversion
@@ -264,33 +263,21 @@ Specification entries of `ligandmpnn.prepare`:
   one letter or digit needs an entry naming a letter or digit; a chain that already is one
   keeps its ID. The map must be one-to-one. More than 62 chains cannot be represented and
   are rejected.
-- `selectors` is `auth` (default) or `label`. In the `auth` scheme `chains_to_design`,
-  `fixed_residues` and `redesigned_residues` are written in author terms: chain, author
-  sequence ID and insertion code as `A12`, `B-3`, `A12B`, or `chain:number` (`TT:2`) for
-  multi-character chains and whenever the plain form is ambiguous. In the `label` scheme
-  residues are `label_asym_id:label_seq_id`. The selectors LigandMPNN reads are
+- `selectors` is `auth`, the default and the only scheme. `chains_to_design` lists author
+  chains, and `fixed_residues` and `redesigned_residues` are written in author terms:
+  chain, author sequence ID and insertion code as `A12`, `B-3`, `A12B`, or `chain:number`
+  (`TT:2`) for multi-character chains and whenever the plain form is ambiguous. A label
+  asym ID is not read as a chain. The selectors LigandMPNN reads are
   `<pdb chain><number><insertion code>`. Author numbers and insertion codes are never
-  renumbered. The scheme covers the chains too: `chains_to_design` lists author chains
-  under `auth` and label asym IDs under `label`, a label asym ID being translated to the
-  author chain that holds its residues. A name of the other scheme is not read in this
-  one: `AA` is refused under `label` when no label asym has that ID, and a label asym
-  that holds no protein residue (a ligand, an ion) cannot be designed.
+  renumbered.
 
-The designed set is what the caller named, never more. The native request designs every
-protein residue of the PDB chains in `chains_to_design`, except the listed `fixed_residues`,
-or only the listed `redesigned_residues`; a PDB chain is an author chain, so a label chain
-that is a part of an author chain would drag the other label chains of that author chain
-into the design. `prepare` compares the residues the request designs, computed from the
-numbering table, with the residues of the named chains that survive the selectors. The
-difference is added to the native `fixed_residues` after the caller's own entries and
-listed in the record as `selectors.added_fixed_residues` (absent when empty). With
-`redesigned_residues` the grammar cannot exclude them, and a call that would design a
-residue it did not name raises `ValueError` naming the residues.
+The native request designs every protein residue of the PDB chains in `chains_to_design`,
+except the listed `fixed_residues`, or only the listed `redesigned_residues`. Each PDB chain
+is the author chain it translates, so the designed set is the set the caller named.
 
 A selector that is ambiguous, names no residue, names a residue that is not a protein
-residue (a ligand, an ion, water), repeats a residue, names a residue whose insertion
-code is not a letter (the text `A5` plus code `1` would read as residue 51), or names a
-chain without protein residues raises `ValueError` naming it.
+residue (a ligand, an ion, water), repeats a residue, or names a chain without protein
+residues raises `ValueError` naming it.
 
 The converted file is read back before `prepare` returns. Against the source structure it
 must hold the same residues (chain translated, number and insertion code unchanged, same
@@ -322,9 +309,9 @@ without absolute paths, so its bytes depend only on the inputs and the stated po
 | --- | --- |
 | `source` | `role`, `tool`, `declared_mode`, `mode`, `file`, `format` and `sha256` of the structure handed over |
 | `output` | `file` and `sha256` of the converted PDB |
-| `policies` | `model`, `altloc` (value, whether the caller set it, models in the input, whether conformers were present), `chain_map` (explicit entries and the applied map) and `selectors` (scheme) |
+| `policies` | `model`, `altloc` (value, whether the caller set it, models in the input, whether conformers were present), `chain_map` (explicit entries and the applied map) and `selectors` (the scheme, `auth`) |
 | `numbering_sha256` and `conversion.numbering` | the bidirectional table: author and label chain, number and insertion code, residue name and kind, PDB chain, number and insertion code of every residue |
-| `selectors` | each `chains_to_design`, `fixed_residues` and `redesigned_residues` entry as given and as applied, with residue name and author and label identifiers, and `added_fixed_residues` (residues fixed natively to keep the design inside the named label chains) when there are any |
+| `selectors` | each `chains_to_design`, `fixed_residues` and `redesigned_residues` entry as given and as applied, with residue name and author and label identifiers |
 | `verification` | residue count, selector count, the coordinate tolerance and the largest shift, atom counts per category in the source and in the PDB, and the hetero residues |
 | `flags` | `placeholder_backbone`, `predicted_backbone`, `unknown_mode`, `nonstandard_protein_residue:<name>=<count>` (protein residues other than the twenty standard ones), `polymer_residue_not_protein:<name>=<count>` (ATOM-record amino acids LigandMPNN does not read as protein, such as UNK) and `unrecognized_polymer_residue:<name>=<count>` |
 | `conversion` | the `StructureConversion` of the [conversion library](#handoff-conversion-libraries): chain map, FASTA chain order, protein sequences and policies |
