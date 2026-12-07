@@ -108,6 +108,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
             mode=mode,
             chain_order=ids,
             sequences=[c["sequence"] for c in chains],
+            requested={"mode": mode},
         ),
     )
 
@@ -115,11 +116,12 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
 def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
     settings = invocation.settings
     try:
+        mode = settings["requested"]["mode"]
         meta = json.loads(Path(invocation.expected["provenance"]).read_text())
         if (
             meta["schema_version"] != 1
             or meta["cache_key"] != settings["cache_key"]
-            or meta["mode"] != settings["mode"]
+            or meta["mode"] != mode
         ):
             raise ValueError("Incorrect MSA protocol or request identity")
         depths = []
@@ -152,5 +154,11 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
         invocation.tool,
         "complete",
         artifacts,
-        {**settings, "depths": depths},
+        {
+            "cache_key": settings["cache_key"],
+            "mode": mode,
+            "chain_order": settings["chain_order"],
+            "sequences": settings["sequences"],
+            "depths": depths,
+        },
     )

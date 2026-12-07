@@ -18,11 +18,15 @@ def test_local_pairing_order_and_missing_partner(tmp_path):
         ],
     }
     inv = colabfold.prepare(spec, tmp_path / "r")
+    assert inv.settings["requested"] == {"mode": "paired"}
+    assert "model" not in inv.settings
     import sys
 
     subprocess.run([sys.executable, *inv.argv], check=True, cwd=inv.cwd)
     result = colabfold.collect(inv, "p1")
     assert result.state == "complete"
+    assert set(result.metadata) == {"cache_key", "mode", "chain_order", "sequences", "depths"}
+    assert result.metadata["mode"] == "paired"
     assert result.metadata["chain_order"] == ["Z", "J"]
     assert result.metadata["depths"] == [2, 2]
     b.write_text(b.read_text().replace("key=3", "key=4"))
@@ -82,6 +86,7 @@ def test_per_chain_local_evidence(tmp_path, mode):
         supplied.write_text(">first\nAC\n>hit\nAb-\n")
         chain["a3m"] = str(supplied)
     invocation = colabfold.prepare({"mode": mode, "chains": [chain]}, tmp_path / "w")
+    assert invocation.settings["requested"] == {"mode": mode}
     subprocess.run([sys.executable, "-I", *invocation.argv], check=True)
     assert colabfold.collect(invocation, "m").metadata["depths"] == (
         [1] if mode == "query-only" else [2]
