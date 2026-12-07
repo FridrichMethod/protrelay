@@ -241,6 +241,49 @@ refused at every level. A binding's `assets` are `{path, sha256, size}` records 
 their `path` is the absolute path that the native process reads, here inside the bundle
 mounted at `/assets/opendde` ([runtime bindings](environments.md)).
 
+### Lifecycle
+
+A deployment takes these steps in order; the linked sections hold the details.
+
+1. Resolution freeze: freeze each label's environment at a registered revision for the CUDA
+   release its devices need ([freeze a resolution](../examples/resolutions/README.md#freeze-a-resolution)).
+2. Tool image: the script of `protrelay container build-script` builds the image of a label
+   from the base image and the resolution and prints its record ([build a tool image](installation.md#build-a-tool-image)).
+3. Bundle: the script of `protrelay container bundle-script` checks the files that the
+   bindings' asset records place under `/assets/<dir>`, packs the source directory laid out
+   as that guest and prints its record ([build a bundle](installation.md#build-a-bundle)).
+4. Controller: the script of `protrelay container controller-script` builds the consuming
+   repository's environment at a committed `HEAD` from the input paths of the profile's
+   `controller.inputs` and prints its record ([build a controller](installation.md#build-a-controller)).
+5. Profile: commit the printed records, without their `receipt_sha256`, as the `image`,
+   `bundles` and `controller` of the profile ([profile sections](#profile-sections)).
+6. Launchers: `protrelay container launchers` writes the entries of each label, and
+   `protrelay container mirror` the scripts of an optional campaign mirror ([commands](#commands)).
+7. Preflight: `protrelay preflight SHARD --binding FILE` checks each shard against the binding
+   that `load_binding` derives from the profile ([preflight](execution.md#preflight)).
+8. Acceptance: the real runs that the [acceptance rules](#acceptance-rules) name for the
+   changes since the last accepted deployment.
+9. Object retirement: once those runs pass, delete the stored objects and receipts that no
+   committed profile names and no attempt still to be resumed is bound to, since a worker runs
+   a shard only under the objects its binding states ([container identity](environments.md#container-identity-in-bindings)).
+
+#### Acceptance rules
+
+A real run is needed only for a change that affects what a tool computes or returns, and
+then only the runs its row names:
+
+| Change | Real runs |
+| --- | --- |
+| Adapter, worker or readback code | That label, once per [kernel route](environments.md#kernel-routes-by-compute-capability) the change affects. |
+| Kernel, dtype or route selection | The affected label on each affected compute capability. |
+| Launcher, or runtime code that runs inside jobs | One smoke run of one label. |
+| Tool image, resolution or bundle | That label on each affected compute capability. |
+
+Every other change, such as other code, a new ProtRelay pin or a new controller digest,
+needs the unit tests and `make check`, a controller rebuilt when its inputs change, and the
+deployment; it needs no real run. The full matrix of labels by kernel routes is never the
+default.
+
 ### Profile sections
 
 `site_runtime` states how a launcher on the site finds its tools and objects.
@@ -282,7 +325,8 @@ and must be a key of `bindings`; that binding must not be `kind: sif`.
 Each command prints one JSON object on success. A refused profile, label, path or value
 (a `ValueError` or `OSError`) prints `protrelay: <message>` and exits 2, as does a profile
 without the deployment sections (`no container deployment`) given to a command that reads
-them; `bundle-script` reads only the bindings.
+them; `controller-script` reads only `controller.inputs`, `bundle-script` only the bindings,
+and `build-script` and `receipt` read no profile.
 
 ```sh
 protrelay container launchers PROFILE LABEL --output DIR [--mirror DIR]
@@ -318,6 +362,10 @@ protrelay container bundle-script PROFILE LABEL [LABEL ...] --source DIR --set N
   named bindings under `/assets/<dir>`. The script prints one JSON line,
   `{"path", "sha256", "size", "guest", "receipt_sha256"}`; without `receipt_sha256` it is
   one record of a label's `bundles` ([build a bundle](installation.md#build-a-bundle)).
+- `build-script` writes the bash script that builds the tool image of one label from a frozen
+  resolution and prints `{"label", "script"}`; the script prints the image record with its
+  `receipt_sha256`, and `receipt` writes the receipt inside that build and prints it
+  ([build a tool image](installation.md#build-a-tool-image)).
 
 In Python, `write_launchers`, `render_mirror_fill` and `render_mirror_remove` in
 `protrelay.runtime.launcher`, `export_seed` in `protrelay.runtime.seeds`,

@@ -355,6 +355,18 @@ the store. Without `receipt_sha256` it is one record of the label's `bundles` in
 profile's `containers`. The receipt's keys are listed under
 [bundle receipts](environments.md#bundle-receipts).
 
+For the labels above, the command prints `{"labels": ["esm3dg", "saprotdg"], "directory":
+"absolute-stability", "script": "<absolute path of build-bundle.sh>"}`. Run the script inside
+an allocation:
+
+```sh
+bash build-bundle.sh > bundle.json
+```
+
+`bundle.json` holds `{"path": "assets/absolute-stability/absolute-stability-v1-<sha12>.squashfs",
+"sha256": ..., "size": ..., "guest": "/assets/absolute-stability", "receipt_sha256": ...}`;
+without `receipt_sha256` it is the bundle record of both `esm3dg` and `saprotdg`.
+
 In Python, `render_bundle_script(profile, labels, directory=..., set_name=..., source=...,
 store=..., work=...)` in `protrelay.runtime.bundle` returns the script and
 `bundle_roles(profile, labels, directory)` the roles, `{label: {role: {"path", "sha256",
@@ -380,12 +392,23 @@ bash script. `REPO` must be the top level of a clean git checkout (`git status -
 prints nothing), since `git archive` run below it exports only that directory.
 The build takes the full sha of its `HEAD` commit, the project name from `[project].name` of
 `pyproject.toml` at that commit and the interpreter from its `.python-version`. The input
-paths are the keys of the profile's `controller.inputs`: paths relative to the repository
-root whose change calls for a new controller, such as `pyproject.toml`, `uv.lock` and the
-package directory, written without `./`, a trailing `/` or `..`. Their git object ids at the
-commit (`git rev-parse <commit>:<path>`) are the inputs, and the first twelve hex digits of
-the sha256 of their `<path> <oid>` lines, each ended by a newline, in sorted path order are
-the inputs id. A profile without input paths, a path the commit does not hold, a commit
+paths are the keys of the profile's `controller.inputs` (their values are not read): paths
+relative to the repository root, written without `./`, a trailing `/` or `..`. Their git
+object ids at the commit (`git rev-parse <commit>:<path>`) are the inputs, and the first
+twelve hex digits of the sha256 of their `<path> <oid>` lines, each ended by a newline, in
+sorted path order are the inputs id. The command reads nothing else of the profile, so the
+first build of a deployment can start from a profile whose `controller` holds only
+`inputs`; the record the build prints replaces it.
+
+List in `controller.inputs` every file the controller build reads: the package sources,
+`pyproject.toml`, `uv.lock` and `.python-version`, and any other file that `pyproject.toml`
+makes the build read, such as its readme. The controller's name, `<name>-<id>`, is derived
+from these entries only. A change to a file they leave out changes the controller but not
+its name: the profile's inputs still match the commit, and the store refuses the rebuilt
+controller because it holds one of that name with another digest. Keep the profile itself
+outside the input paths, since recording a build changes it.
+
+A profile without input paths, a path the commit does not hold, a commit
 without `.python-version` and a project name that is not a valid name are refused. The
 repository, base image, store and work directory are paths on the host that runs the
 script; the work directory must not contain `,` or `:`. The command prints `{"name", "id",
@@ -419,6 +442,36 @@ Every refusal prints a `protrelay controller build:` message and exits 1. stdout
 JSON line, `{"path", "sha256", "size", "inputs", "receipt_sha256"}`, with `path` relative to
 the store. Without `receipt_sha256` it is the profile's `controller` record. The receipt's
 keys are listed under [controller receipts](environments.md#controller-receipts).
+
+For example, a repository whose project is `consumer`, with its package under
+`src/consumer`, a `pyproject.toml` that names `README.md` as its readme and its profile at
+`configs/profile.json`, renders and runs the build from its root:
+
+```sh
+protrelay container controller-script configs/profile.json . \
+  --base /images/base.sif --base-sha256 <sha256 of base.sif> \
+  --store /store --work /scratch/build-controller --output /scratch/build-controller.sh
+bash /scratch/build-controller.sh > /scratch/controller.json
+```
+
+The first command prints `{"name": "consumer", "id": "<inputs id>", "script":
+"/scratch/build-controller.sh"}`; run the second inside an allocation. Without
+`receipt_sha256`, the line in `controller.json` becomes the profile's `controller`:
+
+```json
+{
+  "path": "controllers/consumer/consumer-<inputs id>.squashfs",
+  "sha256": "<sha256 of the controller>",
+  "size": 123456789,
+  "inputs": {
+    ".python-version": "<blob id>",
+    "README.md": "<blob id>",
+    "pyproject.toml": "<blob id>",
+    "src/consumer": "<tree id>",
+    "uv.lock": "<blob id>"
+  }
+}
+```
 
 In Python, `render_controller_script(profile, repo, base=..., base_sha256=..., store=...,
 work=...)` in `protrelay.runtime.controller` returns the script. `controller_inputs(repo,

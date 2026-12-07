@@ -126,6 +126,7 @@ A profile can deploy a label as an Apptainer tool image that a
 [container launcher](slurm.md#container-deployment) runs. The label keeps its ordinary
 binding (`conda`, `venv` or `executable`, never `sif`), whose paths are paths inside the
 image; the launcher supplies the controller, the bundles and a writable cache around it.
+The [deployment lifecycle](slurm.md#lifecycle) orders the builds of these objects.
 
 | Path in the container | Content |
 | --- | --- |
