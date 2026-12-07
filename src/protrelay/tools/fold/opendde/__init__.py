@@ -69,7 +69,6 @@ def prepare(spec, workdir):
         "opendde", __file__, spec, workdir, native, paths, settings, model=model
     )
     resident = inv.settings["resident"]
-    resident["request"]["rigid_contact"] = "native_default"
     # The retained runner rebinds guidance.enable for each job.
     del resident["compatibility"]["guided"]
     return inv

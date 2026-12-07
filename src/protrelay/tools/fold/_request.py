@@ -108,8 +108,6 @@ def build(
     }
     if spec.get("runtime"):
         req["runtime"] = dict(spec["runtime"])
-    if "guided" in settings:
-        req["guided"] = settings["guided"]
     compatible = {
         k: v
         for k, v in settings.items()

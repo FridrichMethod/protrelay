@@ -139,7 +139,6 @@ REQUEST = {
     "input": "/input.json",
     "out": "/out",
     "seed": 0,
-    "guided": False,
 }
 
 
