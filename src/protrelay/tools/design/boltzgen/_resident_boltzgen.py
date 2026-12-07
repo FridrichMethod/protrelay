@@ -89,14 +89,6 @@ class Adapter:
     def predict(self, request):
         output = Path(request["out"])
         argv = list(request["native_argv"])
-        if (
-            argv[argv.index("run") + 1] != request["input"]
-            or Path(argv[argv.index("--output") + 1]) != output
-            or int(argv[argv.index("--seed") + 1]) != request["seed"]
-        ):
-            raise ValueError(
-                "BoltzGen native argv differs from the task input, output or seed"
-            )
         if not output.is_dir() or any(output.iterdir()):
             raise ValueError(
                 "BoltzGen requires an empty task-owned native output directory"
