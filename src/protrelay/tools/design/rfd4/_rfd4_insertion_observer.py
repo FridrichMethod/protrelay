@@ -1,19 +1,12 @@
 """Observe the native insertion matcher during one ordinary RFD4 generation.
 
-Run this file in the pinned RFD4 model environment. Its first argument is the
-observation JSON path. Remaining arguments go directly to rfd4-generate.
+The shard observer loads this file in the pinned RFD4 model environment and calls
+``install`` with the event list of its receipt.
 """
 
 from __future__ import annotations
 
-import json
 import math
-import os
-import sys
-import tempfile
-import time
-from functools import wraps
-from pathlib import Path
 from typing import Any
 
 
@@ -81,78 +74,3 @@ def install(events: list[dict]) -> None:
             events.append(event)
 
     structure_export.build_predicted_insertion_mapping = observed
-
-
-def _measure_native_batch(clocks: list[dict], process_start: float) -> None:
-    """Time the compute and output of each native validation batch after model setup."""
-    import torch
-    from rfproteina.proteina import Proteina
-
-    original = Proteina.validation_step
-
-    @wraps(original)
-    def measured(model: Any, *args: Any, **kwargs: Any) -> Any:
-        torch.cuda.synchronize()
-        start = time.monotonic()
-        event = {
-            "process_start_to_batch_seconds": start - process_start,
-            "precision": str(model.trainer.precision),
-            "start_unix": time.time(),
-        }
-        clocks.append(event)
-        try:
-            return original(model, *args, **kwargs)
-        finally:
-            torch.cuda.synchronize()
-            event.update(
-                elapsed_seconds=time.monotonic() - start,
-                end_unix=time.time(),
-                max_cuda_memory_allocated_bytes=torch.cuda.max_memory_allocated(),
-                max_cuda_memory_reserved_bytes=torch.cuda.max_memory_reserved(),
-            )
-
-    Proteina.validation_step = measured
-
-
-def main() -> None:
-    """Call the original RFD4 CLI and persist every traversed matcher invocation."""
-    process_start = time.monotonic()
-    from script_utils.entrypoints import generate
-
-    sidecar = Path(sys.argv.pop(1)).resolve()
-    if sidecar.exists():
-        raise FileExistsError(sidecar)
-    events: list[dict] = []
-    clocks: list[dict] = []
-    if sys.argv[1:2] == ["--plain"]:
-        sys.argv.pop(1)
-    else:
-        install(events)
-    _measure_native_batch(clocks, process_start)
-    try:
-        # The Sherlock console shim runs in private job scratch. Keep the
-        # instrumented native CLI isolated from the read-only vendor checkout.
-        previous = Path.cwd()
-        with tempfile.TemporaryDirectory(prefix="rfd4-observed-") as workspace:
-            os.chdir(workspace)
-            try:
-                generate()
-            finally:
-                os.chdir(previous)
-    finally:
-        value = {
-            "schema": "rfd4-insertion-head-v1",
-            "events": events,
-            "native_batches": clocks,
-            "process_elapsed_seconds": time.monotonic() - process_start,
-        }
-        temporary = sidecar.with_suffix(".partial")
-        with temporary.open("x", encoding="ascii") as handle:
-            json.dump(value, handle, allow_nan=False, separators=(",", ":"))
-            handle.flush()
-            os.fsync(handle.fileno())
-        temporary.replace(sidecar)
-
-
-if __name__ == "__main__":
-    main()

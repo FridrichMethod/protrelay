@@ -151,25 +151,6 @@ def observe(observer, receipt, after_write):
 
 def main():
     """Delegate to the registered native entry and retain observation even on failure."""
-    if sys.argv[1] == "materialize":
-        driver = runpy.run_path(sys.argv[2])
-        listing = Path(sys.argv[3])
-        for ordinal, row in enumerate(json.loads(listing.read_text(encoding="utf-8"))):
-            try:
-                driver["materialize"](
-                    **{key: Path(value) for key, value in row.items()}
-                )
-            except (ValueError, FileNotFoundError, KeyError) as error:
-                failure = {
-                    "ordinal": ordinal,
-                    "error": f"{type(error).__name__}: {error}",
-                }
-                listing.with_name("materialization-failure.json").write_text(
-                    json.dumps(failure), encoding="utf-8"
-                )
-                raise
-        return
-
     output, observer, config_path, *args = sys.argv[1:]
     output = Path(output).resolve()
     if output.exists():

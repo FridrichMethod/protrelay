@@ -6,7 +6,6 @@ registry before parsing and never invokes an installer or a checkpoint downloade
 
 from __future__ import annotations
 
-import argparse
 import copy
 import gzip
 import hashlib
@@ -1053,25 +1052,3 @@ def inspect(native: Path, receipt: Path, output: Path) -> None:
             "input_receipt_sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
         },
     )
-
-
-def main() -> None:
-    """Run only the explicit model-side materialization or output inspection action."""
-    parser = argparse.ArgumentParser()
-    sub = parser.add_subparsers(dest="action", required=True)
-    prepare = sub.add_parser("materialize")
-    for key in ("spec", "contract", "output", "receipt"):
-        prepare.add_argument("--" + key, type=Path, required=True)
-    verify = sub.add_parser("inspect")
-    for key in ("native", "receipt", "output"):
-        verify.add_argument("--" + key, type=Path, required=True)
-    args = vars(parser.parse_args())
-    action = args.pop("action")
-    if action == "materialize":
-        materialize(**args)
-    else:
-        inspect(**args)
-
-
-if __name__ == "__main__":
-    main()
