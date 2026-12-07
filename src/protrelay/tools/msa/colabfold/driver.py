@@ -7,7 +7,7 @@ from pathlib import Path
 
 # Runtime bindings can isolate Python with -I. Resolve this driver's wheel sibling.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from transport import atomic_bytes, atomic_json, file_sha256, search, validate_a3m
+from transport import A3M, atomic_bytes, atomic_json, file_sha256, search
 
 
 def run(request):
@@ -36,12 +36,12 @@ def run(request):
                 source = Path(chain["a3m"])
                 if file_sha256(source) != chain["sha256"]:
                     raise ValueError("Supplied A3M changed after preparation")
-                alignment = validate_a3m(source.read_text(), chain["sequence"])
+                alignment = A3M["validate_a3m"](source.read_text(), chain["sequence"])
             alignments.append(alignment)
     records = []
     for chain, alignment in zip(chains, alignments, strict=True):
         name = f"{chain['id']}.a3m"
-        atomic_bytes(out / name, validate_a3m(alignment, chain["sequence"]).encode())
+        atomic_bytes(out / name, A3M["validate_a3m"](alignment, chain["sequence"]).encode())
         records.append(
             dict(
                 chain=chain["id"],

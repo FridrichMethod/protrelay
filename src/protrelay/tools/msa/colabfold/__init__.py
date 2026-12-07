@@ -13,37 +13,10 @@ from protrelay.contracts import (
     file_digest,
     identity,
 )
+from protrelay.tools import a3m
 
 from ._declaration import DECLARATION
-from .transport import (
-    PROTOCOL_VERSION,
-    _a3m_records,
-    _search_identity,
-    atomic_json,
-    validate_a3m,
-)
-
-
-def validate_paired_a3ms(alignments: list[str], sequences: list[str]) -> list[str]:
-    """Check exact per-chain queries and positional correspondence via explicit keys."""
-    if len(alignments) < 2:
-        raise ValueError("Expected at least two paired A3Ms")
-    normalized = []
-    previous = None
-    for alignment, sequence in zip(alignments, sequences, strict=True):
-        normalized.append(validate_a3m(alignment, sequence))
-        current = []
-        for header, _ in _a3m_records(alignment)[1:]:
-            match = re.search(r"(?:^|\s)key=(\S+)", header)
-            if not match:
-                raise ValueError("Supplied paired rows require explicit pair keys")
-            current.append(match[1])
-        if len(current) != len(set(current)) or (
-            previous is not None and previous != current
-        ):
-            raise ValueError("Mismatch in per-chain pair keys")
-        previous = current
-    return normalized
+from .transport import PROTOCOL_VERSION, _search_identity, atomic_json
 
 
 def prepare(spec: dict, workdir: Path) -> NativeInvocation:
@@ -96,11 +69,11 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     elif mode != "query-only":
         for chain in chains:
             path = Path(chain["a3m"]).resolve(strict=True)
-            alignment = validate_a3m(path.read_text(), chain["sequence"])
+            alignment = a3m.validate_a3m(path.read_text(), chain["sequence"])
             chain.update(a3m=str(path), sha256=file_digest(path))
             alignments.append(alignment)
         if mode == "paired":
-            validate_paired_a3ms(alignments, [c["sequence"] for c in chains])
+            a3m.validate_paired_a3ms(alignments, [c["sequence"] for c in chains])
     elif any("a3m" in c for c in chains):
         raise ValueError("Query-only MSA cannot take supplied alignments")
     key = identity(
@@ -154,7 +127,7 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
             settings["chain_order"], settings["sequences"], meta["records"], strict=True
         ):
             path = Path(invocation.expected[f"a3m_{chain}"])
-            records = _a3m_records(validate_a3m(path.read_text(), sequence))
+            records = a3m.a3m_records(a3m.validate_a3m(path.read_text(), sequence))
             if (record["chain"], record["sha256"], record["depth"]) != (
                 chain,
                 file_digest(path),

@@ -50,8 +50,26 @@ def test_search_identity(tmp_path):
             ]
             != key
         )
-    with pytest.raises(ValueError, match="query"):
-        colabfold.validate_a3m(">x\nGG\n", "AA")
+
+
+def test_supplied_paired_files_may_open_with_a_cardinality_line(tmp_path):
+    import sys
+
+    a, b = tmp_path / "a.a3m", tmp_path / "b.a3m"
+    a.write_text("#2\t1\n>query key=-1\nAA\n>server_row_3 key=3\nA-\n")
+    b.write_text("#3\t1\n>query key=-1\nGGG\n>server_row_3 key=3\nG-G\n")
+    spec = {
+        "mode": "paired",
+        "chains": [
+            {"id": "Z", "sequence": "AA", "a3m": str(a)},
+            {"id": "J", "sequence": "GGG", "a3m": str(b)},
+        ],
+    }
+    inv = colabfold.prepare(spec, tmp_path / "r")
+    subprocess.run([sys.executable, "-I", *inv.argv], check=True, cwd=inv.cwd)
+    assert colabfold.collect(inv, "p1").metadata["depths"] == [2, 2]
+    written = Path(inv.expected["a3m_Z"]).read_text()
+    assert written == ">query key=-1\nAA\n>server_row_3 key=3\nA-\n"
 
 
 @pytest.mark.parametrize("mode", ["query-only", "unpaired"])

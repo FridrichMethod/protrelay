@@ -42,6 +42,31 @@ polling interruptions. The journal retains original archive bytes and row
 pairing decisions. Offline mode permits reuse of verified downloads.
 Campaign owners set their permission policy for external queries.
 
+## A3M alignments
+
+`protrelay.tools.a3m` reads and checks the A3M alignment inputs of the tools: ColabFold
+`chains[].a3m`, BioEmu2 `msa`, and the `paired`, `unpaired` and Boltz `native`
+alignments of the [fold tools](fold.md). It uses the standard library only. A Protenix
+`templates` search alignment (`.a3m`, `.hhr`) is outside these rules: preparation checks
+its suffix and that it is nonempty, and the native reader parses it.
+
+A record is a `>` line with a nonempty identifier, followed by sequence lines of
+letters, `-` and `.`. Trailing whitespace is dropped from every line and blank lines
+are skipped. A `#` line is skipped before the first record and refused after it. A
+NUL character is refused. The first record is the query and equals the requested
+sequence exactly. Every record has one aligned column per query residue: uppercase
+letters and `-` are columns, lowercase letters and `.` are insertions.
+
+| Function | Result |
+| --- | --- |
+| `a3m_records(text, *, anonymous=False)` | The `(identifier, sequence)` records. `anonymous` admits an empty identifier. |
+| `validate_a3m(text, query)` | The canonical text, one identifier line and one sequence line per record. |
+| `read_a3m(path, query, *, sequence_only=False)` | The identifiers and the aligned rows of a file. `sequence_only` admits an empty identifier and drops `.` from every row; Boltz reads its `unpaired` rows this way. |
+| `validate_paired_a3ms(alignments, sequences)` | The canonical text of two or more alignments whose homolog rows state the same `key=<token>` identifiers, unique within an alignment, in the same order. ColabFold checks supplied paired alignments this way. |
+| `validate_paired_alignments(sources, queries)` | The `(key, row)` pairs of two or more `.a3m` files by protein instance, the query first under key -1. Every homolog row states exactly one `key=N`, a positive integer that is unique within its file, and aligns at least one residue; the keys agree in order across the files. The fold tools check `paired` alignments this way. |
+
+Every refusal is a `ValueError`.
+
 ## BioEmu2
 
 Pass components, local msa paths keyed by protein instance ID,

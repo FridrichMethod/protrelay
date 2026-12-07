@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 from pathlib import Path
 
-from .esmfold2._esmfold2_msa import read_a3m, validate_paired_alignments
+from protrelay.tools.a3m import read_a3m, validate_paired_alignments
 
 
 def paired_rows(msa, mol):

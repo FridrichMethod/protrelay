@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from protrelay.tools.msa.colabfold import validate_a3m
+from protrelay.tools.a3m import validate_a3m
 
 from . import _request
 from ._pairing import paired_rows, protenix_pair_file

@@ -14,6 +14,7 @@ import io
 import json
 import os
 import re
+import runpy
 import tarfile
 import time
 import urllib.error
@@ -93,43 +94,8 @@ PROTOCOL_VERSION = "colabfold-ticket-msa-v1"
 MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
 MAX_A3M_BYTES = 128 * 1024 * 1024
 _ENV_A3M = "bfd.mgnify30.metaeuk30.smag30.a3m"
-
-
-def _a3m_records(text: str) -> list[tuple[str, str]]:
-    """Read FASTA records without changing alignment symbols or sequence identities."""
-    if "\x00" in text:
-        raise ValueError("A3M contains an unexpected query separator")
-    records: list[tuple[str, str]] = []
-    header: str | None = None
-    fragments: list[str] = []
-    for line in text.splitlines():
-        if not line:
-            continue
-        if line.startswith(">"):
-            if header is not None:
-                records.append((header, "".join(fragments)))
-            header, fragments = line[1:], []
-            if not header.strip():
-                raise ValueError("A3M contains an empty sequence identifier")
-        else:
-            if header is None or not re.fullmatch(r"[A-Za-z.\-]+", line):
-                raise ValueError("A3M contains malformed sequence data")
-            fragments.append(line)
-    if header is not None:
-        records.append((header, "".join(fragments)))
-    return records
-
-
-def validate_a3m(text: str, sequence: str) -> str:
-    """Require the exact query and an aligned backbone column for every residue."""
-    records = _a3m_records(text)
-    if not records or records[0][1] != sequence:
-        raise ValueError("A3M query does not exactly match the requested sequence")
-    for _, aligned in records:
-        columns = re.sub(r"[a-z.]", "", aligned)
-        if len(columns) != len(sequence):
-            raise ValueError("A3M alignment column count differs from the query")
-    return "".join(f">{name}\n{aligned}\n" for name, aligned in records)
+# The driver's interpreter cannot import protrelay, so the shared A3M module is loaded by path.
+A3M = runpy.run_path(str(Path(__file__).resolve().parents[2] / "a3m.py"))
 
 
 def _search_identity(params: dict[str, Any]) -> dict[str, Any]:
@@ -499,7 +465,7 @@ def _archive_a3m(content: bytes, sequence: str, use_env: bool) -> str:
             blocks = [block for block in value.split("\x00") if block.strip()]
             if len(blocks) != 1:
                 raise ValueError("MSA archive contains multiple query records")
-            outputs[name] = validate_a3m(blocks[0], sequence)
+            outputs[name] = A3M["validate_a3m"](blocks[0], sequence)
     if set(outputs) != set(required):
         raise ValueError("MSA archive is missing a requested database alignment")
     merged = outputs[required[0]]
@@ -508,7 +474,7 @@ def _archive_a3m(content: bytes, sequence: str, use_env: bool) -> str:
         merged += "".join(
             lines[2:]
         )  # Canonical validation rewrites every record to two lines.
-    return validate_a3m(merged, sequence)
+    return A3M["validate_a3m"](merged, sequence)
 
 
 def _public_endpoint(identity: dict[str, Any]) -> bool:
@@ -537,11 +503,11 @@ def read_pair(content, sequences):
         raw = archive.extractfile(members[0]).read()
     for block in raw.decode().split("\x00"):
         if block.strip():
-            entries = _a3m_records(block)
-            query = entries[0][0].strip()
+            entries = A3M["a3m_records"](block)
+            query = entries[0][0].strip() if entries else ""
             if query not in blocks:
                 raise ValueError("Unexpected query in paired archive")
-            validate_a3m(block, sequences[int(query) - 101])
+            A3M["validate_a3m"](block, sequences[int(query) - 101])
             blocks[query].append(entries)
     output = [f">query key=-1\n{seq}\n" for seq in sequences]
     index = []

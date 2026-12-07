@@ -4,7 +4,7 @@ import csv
 import json
 from pathlib import Path
 
-from protrelay.tools.msa.colabfold import validate_a3m
+from protrelay.tools.a3m import validate_a3m
 
 from protrelay.contracts import ToolResult
 

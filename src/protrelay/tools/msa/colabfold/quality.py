@@ -10,8 +10,7 @@ from typing import Any
 import numpy as np
 
 from protrelay.contracts import file_digest
-
-from .transport import _a3m_records, validate_a3m
+from protrelay.tools.a3m import a3m_records, validate_a3m
 
 QUALITY_PROTOCOL = "a3m-gap-aware-neff-v1"
 NEFF_IDENTITY = 0.8
@@ -53,7 +52,7 @@ def alignment_quality(source: Path, sequence: str) -> dict[str, Any]:
     if not re.fullmatch(r"[ACDEFGHIKLMNPQRSTVWY]+", sequence):
         raise ValueError("MSA query must be a nonempty canonical amino-acid sequence")
     text = validate_a3m(source.read_text(encoding="utf-8"), sequence)
-    records = _a3m_records(text)
+    records = a3m_records(text)
     rows = [re.sub(r"[a-z.]", "", row) for _, row in records]
     unique = list(dict.fromkeys(rows))
     covered = [

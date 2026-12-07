@@ -5,7 +5,7 @@
 | [Architecture](architecture.md) and [interfaces](interfaces.md) | Contracts, scientific identity, native invocation and readback; declared inputs, settings and output roles |
 | [Design](design.md) | RFD4, BindCraft2, BoltzGen, PXDesign and native generation replay |
 | [Folding](fold.md) | OpenDDE, ESMFold2, Boltz and Protenix |
-| [Sequence, MSA, ensembles and stability](aux-tools.md) | LigandMPNN, ColabFold, BioEmu2 and absolute stability prediction |
+| [Sequence, MSA, ensembles and stability](aux-tools.md) | LigandMPNN, ColabFold, the A3M rules of every alignment input, BioEmu2 and absolute stability prediction |
 | [Environments](environments.md) and [installation](installation.md) | Executable, venv, Conda, Apptainer, [container images](environments.md#container-images) and optional upstream provisioning |
 | [Native revisions](revisions.md) | Per-tool registry of supported source revisions in `lock.json`, selection, launch checks, provisioning from frozen resolutions and adding a revision |
 | [Execution](execution.md) and [Slurm](slurm.md) | Standalone workers, scientific input verification, preflight, execution backends, shard reconciliation, batch scripts, optional sherlock-kit dispatch and [container deployment](slurm.md#container-deployment) |

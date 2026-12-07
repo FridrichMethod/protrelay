@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from protrelay.tools.a3m import validate_paired_alignments
+
 from .. import _request
 from ._declaration import BY_LABEL, DECLARATION
 from . import _esmfold2_msa as msa_codec
@@ -35,7 +37,7 @@ def prepare(spec, workdir):
     msa = _request.features(spec, mol, "msa")
     paired = {k: Path(v["paired"]) for k, v in msa.items() if "paired" in v}
     if paired:
-        msa_codec.validate_paired_alignments(
+        validate_paired_alignments(
             paired,
             {c.instance_id: c.value for c in mol.components if c.instance_id in paired},
         )

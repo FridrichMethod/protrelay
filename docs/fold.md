@@ -69,7 +69,8 @@ MSA representation. Boltz writes them to CSV before unpaired hits. Protenix and
 OpenDDE encode reversible UniRef-shaped grouping headers for their native
 species parsers. These keys represent supplied pairs. The Boltz adapter also
 accepts an existing native alignment under `native`. All files and query
-sequences are checked during preparation.
+sequences are checked during preparation; an A3M follows the
+[A3M rules](aux-tools.md#a3m-alignments).
 
 Read OpenDDE scores with `read_opendde_native_confidence(structure, full_path,
 summary_path, roles)` from `protrelay.tools.fold.opendde.confidence`. The role map associates observation

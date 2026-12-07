@@ -166,6 +166,48 @@ def test_esm_full_paired_input_for_arbitrary_instances(tmp_path):
     assert native["chains"][0]["role"] == native["chains"][1]["role"]
 
 
+def test_the_esmfold2_driver_validates_alignments_without_the_root_package(tmp_path):
+    import subprocess
+    import sys
+
+    features = {}
+    for name in ("A", "B"):
+        paired, unpaired = tmp_path / f"{name}.paired.a3m", tmp_path / f"{name}.a3m"
+        paired.write_text(">query\nA\n>homolog key=3\nG\n")
+        unpaired.write_text("#1\n>query\nA\n>hit\nG\n")
+        features[name] = {"paired": str(paired), "unpaired": str(unpaired)}
+    inv = esmfold2.prepare({"molecule": molecule(), "msa": features}, tmp_path / "full")
+    code = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import _esmfold2_msa\n"
+        "payload = json.loads(Path(sys.argv[2]).read_text())\n"
+        "contract = _esmfold2_msa.validate_input(payload, backend='esmfold2-full')\n"
+        "assert contract['targets']['B']['paired_rows'] == 1\n"
+        "assert contract['targets']['B']['prepared_depth'] == 3\n"
+        "assert not any(name.split('.')[0] == 'protrelay' for name in sys.modules)\n"
+    )
+    package = str(files("protrelay").joinpath("tools", "fold", "esmfold2"))
+    native = inv.settings["resident"]["request"]["input"]
+    subprocess.run([sys.executable, "-I", "-c", code, package, native], check=True)
+
+
+def test_esmfold2_refuses_a_hash_line_after_the_first_alignment_record(tmp_path):
+    a3m = tmp_path / "a.a3m"
+    a3m.write_text("#1\n>query\nA\n#note\n>homolog\nG\n")
+    spec = {
+        "molecule": {"components": molecule()["components"][:1]},
+        "msa": {"A": {"unpaired": str(a3m)}},
+    }
+    with pytest.raises(ValueError, match="# line after the first record"):
+        esmfold2.prepare(spec, tmp_path / "refused")
+    a3m.write_text("#1\n>query\nA\n>homolog\nG\n")
+    inv = esmfold2.prepare(spec, tmp_path / "accepted")
+    native = json.loads(Path(inv.settings["resident"]["request"]["input"]).read_text())
+    assert native["msa"]["targets"]["A"]["prepared_depth"] == 2
+
+
 def test_boltz_rank_is_mapped_to_diffusion_ordinal(tmp_path):
     inv = boltz.prepare(
         {

@@ -18,7 +18,7 @@ from protrelay.contracts import (
     file_digest,
 )
 from protrelay.tools._precision import TRAINER_PRECISIONS
-from protrelay.tools.msa.colabfold import validate_a3m
+from protrelay.tools.a3m import validate_a3m
 
 from ._declaration import DECLARATION
 from ._bioemu2_driver import ADAPTER_API
