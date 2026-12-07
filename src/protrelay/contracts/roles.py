@@ -153,26 +153,8 @@ def _seen(seen: set | None, value: Any, steps: int) -> bool:
     return False
 
 
-@dataclass(frozen=True)
-class Include:
-    """A file of a slot that is itself a specification naming one more file.
-
-    A file of the slot whose suffix is in ``suffixes`` is a YAML document (``yaml.safe_load``)
-    that the tool reads again: ``field`` of its root is a file of the slot's kind. That file is
-    read as a structure and not followed again, so the inclusion is one level deep. With
-    ``elements`` the tool reads every element of a list of files that way whatever its suffix
-    (it tests the suffix of a single file only).
-    """
-
-    suffixes: tuple[str, ...] = (".yaml", ".yml")
-    field: str = "path"
-    elements: bool = False
-
-    def __post_init__(self):
-        if not self.suffixes or any(not re.fullmatch(r"\.[a-z0-9]+", f) for f in self.suffixes):
-            raise ValueError("Include suffixes are lower-case suffixes such as '.yaml'")
-        if _is_wildcard(self.field):
-            raise ValueError(f"An included file is named at one field: {self.field!r}")
+# The suffixes of a single file of an ``include`` slot that the tool reads again as a specification.
+INCLUDED_SUFFIXES = (".yaml", ".yml")
 
 
 @dataclass(frozen=True)
@@ -186,10 +168,13 @@ class FileSlot:
     of a file reference. ``parse`` names how the adapter reads a ``document`` file whatever its
     suffix, and only a document slot names it: ``"json"``, or ``"yaml"`` for YAML with unique
     explicit keys (``contracts.strict_yaml``); a JSON document that holds a non-finite number
-    (``NaN``, ``Infinity``, ``1e999``) is refused. ``lists`` marks a field at
-    which the adapter accepts one file or a list of files: each element is then a located file.
-    ``include`` marks a file kind that may itself be a specification naming one more file (see
-    ``Include``). A document is decoded as UTF-8 text, as the adapters read it: a byte-order
+    (``NaN``, ``Infinity``, ``1e999``) is refused. ``lists`` marks a field at which the adapter
+    accepts one file or a list of files: each element is then a located file.
+    ``include`` marks a file kind that may itself be a specification naming one more file: the
+    tool reads a single file whose suffix is in ``INCLUDED_SUFFIXES``, and every element of a list
+    of files whatever its suffix, again as YAML with unique explicit keys, and the ``path`` of its
+    root is a file of the slot's kind. That file is not followed again, so the inclusion is one
+    level deep. A document is decoded as UTF-8 text, as the adapters read it: a byte-order
     mark or another encoding is no document of the rule. Its ``shape`` is ``"mapping"`` when the
     adapter takes only an object and ``"container"`` when it takes an object or an array.
     ``names`` lists the fields of a document (paths from its root, with the wildcards of a field
@@ -201,10 +186,10 @@ class FileSlot:
     ``nullable`` marks an optional file field at which the tool reads a null or an empty string as
     no file: the slot then selects nothing there. ``mappings`` lists the fields of a document that
     the tool takes as a mapping whenever they are present (a null is no mapping): a value of
-    another type makes the tool fail when it builds its settings.
-    ``artifact_locator`` marks a file field inside a document at which the tool also accepts a
-    ``{role, path, sha256}`` mapping in place of the path: its path must name a declared input
-    and its digest must be that input's digest.
+    another type makes the tool fail when it builds its settings. ``artifact_locator`` marks a
+    file field inside a document at which the tool also accepts a ``{role, path, sha256}`` mapping
+    in place of the path: its path must name a declared input and its digest must be that
+    input's digest.
     """
 
     field: str
@@ -215,7 +200,7 @@ class FileSlot:
     inline: bool = False
     parse: Literal["json", "yaml"] | None = None
     lists: bool = False
-    include: Include | None = None
+    include: bool = False
     shape: Literal["mapping", "container"] = "mapping"
     names: tuple[str, ...] = ()
     nullable: bool = False
@@ -232,7 +217,7 @@ class FileSlot:
             self.kind == "document"
         ):
             raise ValueError(f"A document slot, and only it, declares its decoder: {self.field!r}")
-        if self.include is not None and self.kind == "document":
+        if self.include and self.kind == "document":
             raise ValueError(f"A document slot is parsed, not included: {self.field!r}")
         if self.shape not in ("mapping", "container"):
             raise ValueError(f"Unknown document shape {self.shape!r}")
@@ -372,9 +357,9 @@ class FileSlot:
 
     def included(self) -> FileSlot:
         """The file an included specification names, as a slot of that specification's root."""
-        if self.include is None:
+        if not self.include:
             raise ValueError(f"{self.field!r} includes no specification")
-        return FileSlot(self.include.field, self.kind, self.formats, optional=True)
+        return FileSlot("path", self.kind, self.formats, optional=True)
 
 
 @dataclass(frozen=True)

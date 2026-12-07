@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
+from protrelay.contracts.roles import INCLUDED_SUFFIXES
 from protrelay.contracts.strict_yaml import load_yaml
 
 from ..._assets import verify_bound_assets
@@ -49,7 +50,7 @@ def _design_document(source):
         if not isinstance(name, (str, Path)):
             raise ValueError(f"BoltzGen expects a file path at {location!r}")
         path = base / name
-        if slot.is_element(location) or path.suffix in slot.include.suffixes:
+        if slot.is_element(location) or path.suffix in INCLUDED_SUFFIXES:
             if path not in checked:
                 with path.open(encoding="utf-8") as stream:
                     scaffold = load_yaml(stream)

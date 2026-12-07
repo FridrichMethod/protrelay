@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 from protrelay import revisions
 from protrelay.contracts import file_digest, identity
+from protrelay.contracts.roles import INCLUDED_SUFFIXES
 
 
 def _declares(roles, role):
@@ -236,15 +237,10 @@ class _Named(NamedTuple):
 def _followed(slot, file, located):
     """Whether the file ``file`` bound at ``slot`` (located at ``located``) is a specification.
 
-    The tool reads a file again by its suffix, and every element of a list of files whatever its
-    suffix when the slot's ``Include.elements`` says so.
+    The tool of an ``include`` slot reads a single file again by its suffix, and every element of
+    a list of files whatever its suffix.
     """
-    include = slot.include
-    if include is None:
-        return False
-    return (include.elements and slot.is_element(located)) or (
-        Path(file).suffix in include.suffixes
-    )
+    return slot.include and (slot.is_element(located) or Path(file).suffix in INCLUDED_SUFFIXES)
 
 
 def _inspect_included(slot, role, declared, show, *, strict, element=False):
