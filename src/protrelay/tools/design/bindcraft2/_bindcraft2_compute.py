@@ -439,7 +439,6 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
-    parser.add_argument("--platform", choices=("cpu", "gpu"), default="gpu")
     parser.add_argument(
         "--operator",
         choices=("device", "reference", "cudnn", "cuequivariance"),
@@ -447,8 +446,6 @@ def main():
     )
     parser.add_argument("--dtype", choices=("float32", "bfloat16"), default="bfloat16")
     args = parser.parse_args()
-    if args.platform == "cpu" and args.operator in {"cudnn", "cuequivariance"}:
-        parser.error("fused probes require the GPU platform")
     started = time.monotonic()
     source = args.source.resolve(strict=True)
     sys.path.insert(0, str(source))
@@ -458,11 +455,9 @@ def main():
     origin = Path(campaign.__file__).resolve()
     if not origin.is_relative_to(source):
         raise RuntimeError("Imported BindCraft2 differs from the specified source")
-    available = jax.devices(args.platform)
-    if len(available) != 1 or available[0].platform != args.platform:
-        raise RuntimeError(
-            f"Expected one visible JAX {args.platform} device, got {available!r}"
-        )
+    available = jax.devices("gpu")
+    if len(available) != 1 or available[0].platform != "gpu":
+        raise RuntimeError(f"Expected one visible JAX gpu device, got {available!r}")
     device = available[0]
     dtype = jnp.dtype(args.dtype)
     with jax.default_device(device):
@@ -488,8 +483,8 @@ def main():
                 "packages": runtime_versions(),
                 "operators": operators,
                 "seconds": time.monotonic() - started,
-            }
-            | ({"device": allocated_device()} if args.platform == "gpu" else {}),
+                "device": allocated_device(),
+            },
             allow_nan=False,
             sort_keys=True,
         )
