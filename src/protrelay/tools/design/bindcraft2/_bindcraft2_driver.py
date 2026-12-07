@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -21,15 +20,8 @@ def verify_assets(path: Path) -> dict:
     assets = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(assets, dict) or not assets:
         raise ValueError("BC2 requires an explicit asset inventory")
-    observed = {}
-    for key, item in assets.items():
-        source = Path(item["path"])
-        with source.open("rb") as handle:
-            digest = hashlib.file_digest(handle, "sha256").hexdigest()
-        if source.stat().st_size != item["size"] or digest != item["sha256"]:
-            raise ValueError(f"BC2 consumed asset differs: {key}")
-        observed[key] = {"size": item["size"], "sha256": digest}
-    return observed
+    shared = runpy.run_path(str(Path(__file__).resolve().parents[2] / "_assets.py"))
+    return shared["verify_records"](assets, "BC2")
 
 
 def _key(value: Any) -> list:

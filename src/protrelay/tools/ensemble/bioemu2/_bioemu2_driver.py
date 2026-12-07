@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import runpy
 import subprocess
 from pathlib import Path
 
@@ -134,14 +135,10 @@ def atom_order(topology):
 
 
 def verify_assets(request, assets):
-    for name, path in assets.items():
-        captured = request["model_identity"]["assets"].get(name, {})
-        if (
-            not path.is_file()
-            or path.stat().st_size != captured.get("size")
-            or digest(path) != captured.get("sha256")
-        ):
-            raise ValueError("BioEmu2 runtime asset mismatch: " + name)
+    identity = request["model_identity"]["assets"]
+    records = {name: {**identity.get(name, {}), "path": path} for name, path in assets.items()}
+    shared = runpy.run_path(str(Path(__file__).resolve().parents[2] / "_assets.py"))
+    shared["verify_records"](records, "BioEmu2")
 
 
 def runtime_key(request):

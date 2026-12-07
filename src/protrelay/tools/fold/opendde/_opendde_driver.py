@@ -6,11 +6,11 @@ The vendor process loads this module as ``_protrelay_native._opendde_driver`` an
 
 from __future__ import annotations
 
-import hashlib
 import importlib
 import json
 import math
 import re
+import runpy
 import subprocess
 from pathlib import Path
 
@@ -175,15 +175,8 @@ def verify_binding(binding, *, model_name=None, lock_path=None):
             f"OpenDDE binds asset roles {sorted(assets)}; expected {sorted(ASSET_ROLES)}"
         )
     check_checkpoint(entry, model_name, assets["checkpoint"]["sha256"])
-    for role, item in assets.items():
-        with Path(item["path"]).open("rb") as handle:
-            digest = hashlib.file_digest(handle, "sha256").hexdigest()
-        size = Path(item["path"]).stat().st_size
-        if digest != item["sha256"] or size != item["size"]:
-            raise ValueError(
-                f"OpenDDE {role} {item['path']} has sha256 {digest} and size {size}; "
-                f"bound {item['sha256']} and {item['size']}"
-            )
+    shared = runpy.run_path(str(Path(__file__).resolve().parents[2] / "_assets.py"))
+    shared["verify_records"](assets, "OpenDDE")
     return source
 
 

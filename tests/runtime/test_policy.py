@@ -357,7 +357,7 @@ DOWNLOAD_MARKERS = (
     ("precheck", r"missing local Protenix asset"),
     ("env", r"HF_HUB_OFFLINE|TRANSFORMERS_OFFLINE"),
 )
-ASSET_MARKER = r"verify_bound_assets|verify_assets|item\[\"sha256\"\]"
+ASSET_MARKER = r"verify_bound_assets|verify_assets|verify_records"
 
 
 def native_sources(package):
