@@ -243,9 +243,8 @@ relative to the store. Its `path`, `sha256` and `size` are the object record of 
 a profile's `containers`, which takes no other key; `receipt_sha256` is the digest of the
 receipt.
 
-Packing holds resident memory of the order of the tree being packed: `mksquashfs`
-reaches about 16.7 GB for a 10.2 GB sandbox. Request about 32 GB of memory for the
-allocation that runs a tool image build.
+A tool image build holds 40 to 49 GiB of resident memory at its peak. Request about 64 GB
+of memory for the allocation that runs a tool image build.
 
 ### Prebuild files
 

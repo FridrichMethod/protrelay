@@ -143,12 +143,15 @@ image; the launcher supplies the controller, the bundles and a writable cache ar
 
 | Path in the container | Content |
 | --- | --- |
-| `/opt/protrelay/<tool>/src` | The tool's source checkout. |
-| `/opt/protrelay/<tool>/env` | The tool's installation; a Conda environment's prefix is `env/prefix`. |
-| `/opt/protrelay/<tool>/receipt.json` | The receipt of the image build. |
-| `/assets/<tool>/` | Bundles: weights and databases mounted read-only from their own images. |
+| `/opt/protrelay/<dir>/src` | The tool's source checkout. |
+| `/opt/protrelay/<dir>/env` | The tool's installation; a Conda environment's prefix is `env/prefix`. |
+| `/opt/protrelay/<dir>/receipt.json` | The receipt of the image build. |
+| The `guest` of each bundle (by convention `/assets/<dir>/`) | Bundles: weights and databases mounted read-only from their own images. |
 | `/ctl` | The controller, mounted read-only; `/ctl/venv/bin/python` runs ProtRelay and `/ctl/venv/bin/shk` the Kit. |
 | `/cache` | The job's writable cache, with `home/` (the home directory) and `tmp/`. |
+
+`<dir>` is the label's directory name, which the labels of one family share
+([build a tool image](installation.md#build-a-tool-image)).
 
 A tool image obeys these rules:
 
@@ -178,7 +181,7 @@ chain got no template geometry
 ### Image receipts
 
 A tool image built with `protrelay container build-script` holds
-`/opt/protrelay/<tool>/receipt.json` ([build a tool image](installation.md#build-a-tool-image)),
+`/opt/protrelay/<dir>/receipt.json` ([build a tool image](installation.md#build-a-tool-image)),
 `schema_version` 1, with exactly these keys:
 
 | Key | Content |
@@ -203,9 +206,8 @@ malformed digest or another `schema_version`.
 ### Kernel seeds
 
 Compiled kernels depend on the image and the GPU model. After a run on one GPU model, the
-job cache holds them under `home/`; `protrelay container kernel-seed` exports them as a seed.
-Run inside a launcher, it reads the label, image digest and GPU model token from the
-`PROTRELAY_CONTAINER_*` variables:
+job cache holds them under `home/`; `protrelay container kernel-seed` exports them as a seed
+([commands](slurm.md#commands) lists its options and their defaults inside a launcher):
 
 ```sh
 DIR/protrelay container kernel-seed /cache --output /cache/tmp/seed.tar

@@ -165,8 +165,8 @@ and [site configuration](https://github.com/FridrichMethod/sherlock-kit/blob/v0.
 
 A runtime profile can deploy labels as Apptainer images. Three sections next to `bindings`
 describe the deployment; they are all present or all absent, and a profile without them
-binds installations as before. The [portable example](../examples/containers/profile.json)
-deploys one label:
+binds each label's installation directly, as [runtime bindings](environments.md) describe.
+The [portable example](../examples/containers/profile.json) deploys one label:
 
 ```json
 {
@@ -274,8 +274,8 @@ protrelay container kernel-seed CACHE --output FILE [--label L] [--image-sha256 
 - `mirror` writes `DIR/fill.sh` and `DIR/remove.sh` with mode 0755 for the named labels and
   prints `{"fill", "remove", "objects", "bytes"}`: the script paths, the number of distinct
   objects and their total size.
-- `kernel-seed` exports a kernel seed archive from a job cache (see
-  [container images](environments.md#container-images)) and prints `{"path", "sha256",
+- `kernel-seed` exports a kernel seed archive from a job cache (its format is under
+  [kernel seeds](environments.md#kernel-seeds)) and prints `{"path", "sha256",
   "size", "gpu_model"}`. Inside a launcher `--label`, `--image-sha256` and `--gpu-model`
   default to `PROTRELAY_CONTAINER_LABEL`, `PROTRELAY_CONTAINER_IMAGE` and
   `PROTRELAY_CONTAINER_GPU_MODEL`. A value that is neither given nor set, or an empty GPU

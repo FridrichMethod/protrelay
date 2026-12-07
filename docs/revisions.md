@@ -10,7 +10,8 @@ live in the lock, not in Python; the remaining revision-bound literals are liste
 [Limits](#limits).
 
 `colabfold` is a search service with no vendor source and has no registry. Its
-`lock.json` keeps the pre-registry layout.
+`lock.json` records `implementation`, `protocol_reference`, `requires_python` and
+`database_revision`, without `schema_version` or `revisions`.
 
 ## Lock file
 
