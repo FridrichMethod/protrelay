@@ -80,9 +80,12 @@ enter `prepare` and come back in a receipt, so that a protocol and a binding can
 compared with what `prepare` produced (see
 [execution](execution.md#alignment-of-protocol-binding-and-prepared-request)).
 `prepare` records what it applied at the top level of `NativeInvocation.settings`:
-`requested` maps the name of every declared setting to the typed value applied, leaving
-out an `ABSENT` setting the caller did not state, and `model` holds the effective model
-`name` and its `source_sha` for the model fields the declaration declares. Run provenance
+`requested` maps the name of each declared setting `prepare` applied to the typed value
+applied. It leaves out a setting `prepare` applied no value for: an `ABSENT` setting the
+caller did not state, or a setting the selected mode does not use (BioEmu2
+`samples_per_seed` outside `equilibrium` mode). `model` holds the effective model `name`
+and its `source_sha` for the model fields the declaration declares; a field the
+specification and the binding state no value for is `None` or left out. Run provenance
 records both under `settings`.
 
 | Descriptor | Meaning |
@@ -103,7 +106,7 @@ records both under `settings`.
 | BoltzGen | revision `runtime.source_sha` | `dtype`, `use_kernels`, `seed`, `step_scale`, `noise_scale`, `sampling_steps`, `recycling_steps` | none |
 | PXDesign | fixed `pxdesign_v0.1.0` | `dtype`, `num_steps`, `use_kernels`, `seed` | none |
 | LigandMPNN | `model_type`, default `ligand_mpnn` | `seed`, `use_kernels`, `use_side_chain_context`, `omit_AA` | none |
-| BioEmu2 | `model_identity.name` and `.source_sha` | `dtype` (`profile.precision`), `seed`, `seeds`, `mode`, `num_steps`, `batch_size`, `samples_per_seed` | `dtype` (`metadata.resolved_profile.precision`) |
+| BioEmu2 | `model_identity.name` and `.source_sha` | `dtype` (`profile.precision`), `seed`, `seeds`, `mode`, `num_steps`, `batch_size`, `samples_per_seed` (`equilibrium` mode) | `dtype` (`metadata.resolved_profile.precision`) |
 | ESM3dG, SaProtdG | `variant` | `seed`, `ensemble` | `ensemble` |
 | ColabFold | none | `mode` | none |
 

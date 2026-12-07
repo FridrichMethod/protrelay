@@ -564,8 +564,9 @@ class SettingField:
     when the default depends on other fields, ``ABSENT`` when ``prepare`` then applies
     nothing) and ``values`` the literal spellings ``prepare`` accepts for a specification
     value (empty when unconstrained). ``prepare`` records the value it applies under ``name``
-    in the invocation's ``settings["requested"]`` and leaves an ``ABSENT`` setting the caller
-    did not state out. ``normalize`` names the spelling map used to compare a protocol value
+    in the invocation's ``settings["requested"]`` and leaves out a setting it applies no value
+    for: an ``ABSENT`` setting the caller did not state, or a setting the selected mode does
+    not use. ``normalize`` names the spelling map used to compare a protocol value
     with a requested or observed one: ``"dtype"`` equates ``bf16``, ``bf16-mixed`` and
     ``torch.bfloat16``. It never widens ``values``.
     """
