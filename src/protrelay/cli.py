@@ -77,11 +77,11 @@ _CONTAINER_IDENTITY = {
 
 def _container_arguments(commands) -> None:
     """Add `protrelay container` with the actions launchers, mirror, kernel-seed, build-script,
-    receipt and controller-script."""
+    receipt, controller-script and bundle-script."""
     container = commands.add_parser(
         "container",
-        help="Render container launchers, mirror scripts, image and controller builds; export "
-        "kernel seeds; write image receipts",
+        help="Render container launchers, mirror scripts, image, controller and bundle builds; "
+        "export kernel seeds; write image receipts",
     )
     actions = container.add_subparsers(dest="action", required=True)
     launchers = actions.add_parser(
@@ -183,6 +183,32 @@ def _container_arguments(commands) -> None:
     controller.add_argument("--output", required=True, type=Path, help="Build script to write")
     controller.add_argument("--apptainer", default="apptainer", help="Apptainer executable")
     controller.add_argument("--mksquashfs", default="mksquashfs", help="mksquashfs executable")
+    bundle = actions.add_parser(
+        "bundle-script",
+        help="Write the bash script that builds the asset bundle of labels that share a directory",
+    )
+    bundle.add_argument(
+        "profile", type=Path, help="Runtime profile whose bindings name the asset records"
+    )
+    bundle.add_argument(
+        "labels",
+        nargs="+",
+        metavar="LABEL",
+        help="Binding of a ProtRelay label, or another binding of the same tool",
+    )
+    bundle.add_argument(
+        "--source", required=True, type=Path, help="Directory laid out as /assets/<dir> shows it"
+    )
+    bundle.add_argument(
+        "--set", required=True, dest="set_name", metavar="NAME", help="Name of the set of files"
+    )
+    bundle.add_argument("--store", required=True, type=Path, help="Source root that receives it")
+    bundle.add_argument(
+        "--work", required=True, type=Path, help="Directory that receives every build write"
+    )
+    bundle.add_argument("--output", required=True, type=Path, help="Build script to write")
+    bundle.add_argument("--mksquashfs", default="mksquashfs", help="mksquashfs executable")
+    bundle.add_argument("--unsquashfs", default="unsquashfs", help="unsquashfs executable")
 
 
 def _container_stop(message: str):
@@ -304,6 +330,38 @@ def _container(args) -> dict:
         output.parent.mkdir(parents=True, exist_ok=True)
         _write_executable(output, text)
         return {"name": controller["name"], "id": controller["id"], "script": str(output)}
+    if args.action == "bundle-script":
+        from .runtime.bundle import render_bundle_script
+        from .runtime.deployment import _write_executable
+        from .tools import package_name
+
+        # A name that is no ProtRelay label is another binding of the labels' tool.
+        directories = {
+            package_name(label).replace("_", "-") for label in args.labels if label in TOOLS
+        }
+        if not directories:
+            raise ValueError(f"A bundle needs a ProtRelay label among {', '.join(args.labels)}")
+        if len(directories) != 1:
+            raise ValueError(
+                f"A bundle serves one directory; the labels {', '.join(args.labels)} use "
+                f"{', '.join(sorted(directories))}"
+            )
+        (directory,) = directories
+        text = render_bundle_script(
+            args.profile,
+            args.labels,
+            directory=directory,
+            set_name=args.set_name,
+            source=str(args.source.absolute()),
+            store=str(args.store.absolute()),
+            work=str(args.work.absolute()),
+            mksquashfs=args.mksquashfs,
+            unsquashfs=args.unsquashfs,
+        )
+        output = args.output.absolute()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        _write_executable(output, text)
+        return {"labels": args.labels, "directory": directory, "script": str(output)}
     from .runtime.seeds import export_seed
 
     identity = {}

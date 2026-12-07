@@ -272,7 +272,7 @@ and must be a key of `bindings`; that binding must not be `kind: sif`.
 | Key | Meaning |
 | --- | --- |
 | `image` | Object record of the tool image. |
-| `bundles` | Object records with a `guest`: a read-only image mounted at that absolute, normalized path. A guest is not `/`, not `/ctl`, `/cache` or `/tmp` or under them, unique within the container and not under another guest. |
+| `bundles` | Object records with a `guest`: a read-only image mounted at that absolute, normalized path. A guest is not `/`, not `/ctl`, `/cache` or `/tmp` or under them, unique within the container and not under another guest. `protrelay container bundle-script` builds a bundle and prints its record with its `receipt_sha256` ([build a bundle](installation.md#build-a-bundle)). |
 | `kernels` | Kernel seed records keyed by GPU model token: the GPU name with every character outside `[A-Za-z0-9._-]` replaced by `_`, such as `NVIDIA_A100-SXM4-80GB`. |
 | `gpu` | `true` to run with `--nv` and apply kernel seeds. |
 | `compute_capabilities` | Unique, ascending compute capabilities such as `8.0`; non-empty when `gpu` is true. |
@@ -281,13 +281,15 @@ and must be a key of `bindings`; that binding must not be `kind: sif`.
 
 Each command prints one JSON object on success. A refused profile, label, path or value
 (a `ValueError` or `OSError`) prints `protrelay: <message>` and exits 2, as does a profile
-without the deployment sections (`no container deployment`).
+without the deployment sections (`no container deployment`) given to a command that reads
+them; `bundle-script` reads only the bindings.
 
 ```sh
 protrelay container launchers PROFILE LABEL --output DIR [--mirror DIR]
 protrelay container mirror PROFILE LABEL [LABEL ...] --mirror DIR --output DIR
 protrelay container kernel-seed CACHE --output FILE [--label L] [--image-sha256 HEX] [--gpu-model M] [--include PATH ...]
 protrelay container controller-script PROFILE REPO --base FILE --base-sha256 HEX --store DIR --work DIR --output FILE [--apptainer PATH] [--mksquashfs PATH]
+protrelay container bundle-script PROFILE LABEL [LABEL ...] --source DIR --set NAME --store DIR --work DIR --output FILE [--mksquashfs PATH] [--unsquashfs PATH]
 ```
 
 - `launchers` writes `DIR/protrelay`, `DIR/python` and `DIR/shk` with mode 0755 and prints
@@ -309,10 +311,18 @@ protrelay container controller-script PROFILE REPO --base FILE --base-sha256 HEX
   with mode 0755, and prints `{"name", "id", "script"}`. The script prints one JSON line,
   `{"path", "sha256", "size", "inputs", "receipt_sha256"}`; without `receipt_sha256` it is
   the profile's `controller` record ([build a controller](installation.md#build-a-controller)).
+- `bundle-script` writes the bash script that builds the bundle `/assets/<dir>` of labels
+  that share the image directory `<dir>` from the source directory `--source`, with mode
+  0755, and prints `{"labels", "directory", "script"}`. A name that is not a ProtRelay label
+  is another binding of the same tool. The roles it checks are the asset records of the
+  named bindings under `/assets/<dir>`. The script prints one JSON line,
+  `{"path", "sha256", "size", "guest", "receipt_sha256"}`; without `receipt_sha256` it is
+  one record of a label's `bundles` ([build a bundle](installation.md#build-a-bundle)).
 
 In Python, `write_launchers`, `render_mirror_fill` and `render_mirror_remove` in
-`protrelay.runtime.launcher`, `export_seed` in `protrelay.runtime.seeds` and
-`render_controller_script` in `protrelay.runtime.controller` do the same.
+`protrelay.runtime.launcher`, `export_seed` in `protrelay.runtime.seeds`,
+`render_controller_script` in `protrelay.runtime.controller` and `render_bundle_script` in
+`protrelay.runtime.bundle` do the same.
 
 ### Launcher
 

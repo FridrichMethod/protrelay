@@ -293,6 +293,73 @@ runs inside the sandbox from the build environment. It reads `env/installation.j
 `env/binding.json` and `env/installed.json` under the root, writes the receipt and prints
 it. Its keys are listed under [image receipts](environments.md#image-receipts).
 
+## Build a bundle
+
+A bundle is the squashfs file that a container launcher mounts read-only at its guest,
+`/assets/<dir>` ([container images](environments.md#container-images)): the model files of
+the labels whose image directory is `<dir>`, with `SHA256SUMS` at its root. Lay the files
+out in a source directory on the site exactly as the guest shows them, then render the
+build script:
+
+```sh
+protrelay container bundle-script PROFILE esm3dg saprotdg \
+  --source /site/assets/absolute-stability --set v1 \
+  --store /store --work /scratch/build-bundles --output build-bundle.sh \
+  [--mksquashfs PATH] [--unsquashfs PATH]
+```
+
+Each LABEL names a binding of `PROFILE`. The ProtRelay labels among them, at least one, must
+share one directory, `<dir>` of [build a tool image](#build-a-tool-image); any other name is
+another binding of the same tool, such as one that loads another checkpoint, and its records
+are checked with theirs. The roles of the bundle are the asset records of these bindings
+whose path lies under `/assets/<dir>`; a record elsewhere, such as a file of the tool image
+under `/opt/protrelay`, belongs to no bundle. A name without a binding, a binding that does
+not parse, a binding without such a record, two records that state one path with another
+sha256 or size and a record at `/assets/<dir>/SHA256SUMS` are refused. `--set` names the set
+of files; it matches `[A-Za-z0-9][A-Za-z0-9._+-]*`. The source, store and work directory are
+paths on the host that runs the script, and the store and work directory lie outside the
+source. The command does not read the source. It writes an executable bash script and prints
+`{"labels", "directory", "script"}`.
+
+Run the script inside one allocation on the host that holds the source; it needs bash,
+coreutils, `cmp` and squashfs-tools 4.6 or later. It writes `SOURCE/SHA256SUMS`; every other
+write goes under `WORK/<dir>-<set>` until the bundle and its receipt are copied into the
+store. That directory must not exist from an earlier run, it needs about twice the size of
+the source, and the script leaves the packed bundle and its receipt there for the operator
+to delete. The script:
+
+1. refuses a `mksquashfs` older than 4.6, whose `-version` it reads;
+2. refuses a link whose target is absolute or does not resolve to a file inside the source,
+   and checks the size and sha256 of every role file against its record;
+3. lists the sha256 of every regular file and link under the source but `SHA256SUMS`, by
+   relative path in `LC_ALL=C` order, in `sha256sum` format; it writes the listing to
+   `SOURCE/SHA256SUMS`, and a `SHA256SUMS` already there must be the same listing;
+4. packs the source by its resolved path, since `mksquashfs` packs a source that is a link
+   as that link, with `mksquashfs SOURCE ... -noappend -no-progress -noD -all-root -no-xattrs
+   -mkfs-time 0 -all-time 0 -action 'chmod(a+rX)@true' -processors "$(nproc)"`: data blocks
+   uncompressed, every owner root, everything readable by all and every time zero, so the
+   same files give the same bytes;
+5. unpacks the bundle with `unsquashfs -no-progress -d WORK/<dir>-<set>/verify`, runs
+   `sha256sum --check --strict` on its `SHA256SUMS` there, compares that file and the number
+   of files and links with the listing and removes the unpacked tree;
+6. writes the receipt;
+7. copies the bundle to `STORE/assets/<dir>/<dir>-<set>-<sha12>.squashfs` and the receipt
+   beside it as `<dir>-<set>-<sha12>.receipt.json`, each through a `.partial` name, verified
+   and made read-only (mode 0444). `<sha12>` is the first twelve hex digits of the bundle's
+   sha256. A stored file of the same name and digest is kept; one with another digest is
+   refused before anything is copied.
+
+Every refusal prints a `protrelay bundle build:` message and exits 1. stdout carries one
+JSON line, `{"path", "sha256", "size", "guest", "receipt_sha256"}`, with `path` relative to
+the store. Without `receipt_sha256` it is one record of the label's `bundles` in the
+profile's `containers`. The receipt's keys are listed under
+[bundle receipts](environments.md#bundle-receipts).
+
+In Python, `render_bundle_script(profile, labels, directory=..., set_name=..., source=...,
+store=..., work=...)` in `protrelay.runtime.bundle` returns the script and
+`bundle_roles(profile, labels, directory)` the roles, `{label: {role: {"path", "sha256",
+"size"}}}` with `path` relative to the guest.
+
 ## Build a controller
 
 A controller is the squashfs file that a container launcher mounts read-only at `/ctl`
