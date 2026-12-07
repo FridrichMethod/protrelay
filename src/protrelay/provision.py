@@ -144,7 +144,7 @@ def validate_requirements(path: Path) -> dict[str, str]:
         )
         if match is None:
             raise ValueError("Runtime requirements must be exact, SHA256-locked packages")
-        name = re.sub(r"[-_.]+", "-", match[1]).lower()
+        name = _distribution(match[1])
         if name in packages:
             raise ValueError("Runtime requirements contain duplicate locked packages")
         packages[name] = match[2]
@@ -731,10 +731,7 @@ def _install_packages(
     inspected = inspect(prefix, source, record["backend"])
     if overrides or excluded:
         inspected["metadata_conflicts"] = conflicts
-    actual = {
-        re.sub(r"[-_.]+", "-", item["name"]).lower(): item["version"]
-        for item in inspected["packages"]
-    }
+    actual = {_distribution(item["name"]): item["version"] for item in inspected["packages"]}
     if any(actual.get(name) != version for name, version in record["packages"].items()):
         raise ValueError("Installed distribution versions differ from the resolved lock")
     if excluded:
