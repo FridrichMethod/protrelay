@@ -26,16 +26,6 @@ def registered_revision(source_sha: str | None = None) -> revisions.Revision:
     return revision
 
 
-def vendor_hashes(source_sha: str | None = None) -> dict[str, str]:
-    """Return the registered hashes of the BoltzGen files the controls depend on.
-
-    Keys are relative to the imported ``boltzgen`` package directory, in the order recorded in
-    the registry, because the native process compares them against
-    ``Path(boltzgen.__file__).parent``.
-    """
-    return registered_revision(source_sha).guarded[1]
-
-
 def validate_output(structure: Path, receipt: Path) -> dict[str, Any]:
     """Re-read fixed output atoms and require native serialization accuracy."""
     evidence = json.loads(receipt.read_text(encoding="utf-8"))

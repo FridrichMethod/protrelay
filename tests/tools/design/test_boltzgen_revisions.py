@@ -92,20 +92,20 @@ def _second_revision(document):
 
 
 def test_controls_read_the_guards_of_the_selected_revision():
-    table = boltzgen_controls.vendor_hashes()
+    table = boltzgen_controls.registered_revision().guarded[1]
     assert table == REGISTERED_GUARDS
     assert list(table.items()) == list(REGISTERED_GUARDS.items())
-    assert boltzgen_controls.vendor_hashes(REGISTERED_SHA) == table
+    assert boltzgen_controls.registered_revision(REGISTERED_SHA).guarded[1] == table
     root, files = revisions.lock("boltzgen").select(REGISTERED_SHA).guarded
     assert root == GUARD_ROOT
     assert files == REGISTERED_GUARDS
 
 
-def test_vendor_hashes_are_a_private_copy():
-    first = boltzgen_controls.vendor_hashes()
+def test_registered_guards_are_a_private_copy():
+    first = boltzgen_controls.registered_revision().guarded[1]
     first["model/modules/utils.py"] = "0" * 64
     first.clear()
-    assert boltzgen_controls.vendor_hashes() == REGISTERED_GUARDS
+    assert boltzgen_controls.registered_revision().guarded[1] == REGISTERED_GUARDS
 
 
 @pytest.mark.parametrize("source_sha", [None, REGISTERED_SHA])
@@ -144,11 +144,11 @@ def test_prepare_without_controls_refuses_to_choose_between_revisions(tmp_path, 
 def test_second_revision_is_selected_by_its_own_sha(tmp_path, boltzgen_lock):
     boltzgen_lock(_second_revision)
     second_table = {"model/modules/utils.py": "e" * 64, "extra/module.py": "f" * 64}
-    assert boltzgen_controls.vendor_hashes(REGISTERED_SHA) == REGISTERED_GUARDS
-    assert boltzgen_controls.vendor_hashes(OTHER_SHA) == second_table
-    assert list(boltzgen_controls.vendor_hashes(OTHER_SHA)) == list(second_table)
+    assert boltzgen_controls.registered_revision(REGISTERED_SHA).guarded[1] == REGISTERED_GUARDS
+    assert boltzgen_controls.registered_revision(OTHER_SHA).guarded[1] == second_table
+    assert list(boltzgen_controls.registered_revision(OTHER_SHA).guarded[1]) == list(second_table)
     with pytest.raises(ValueError, match="declare runtime.source_sha"):
-        boltzgen_controls.vendor_hashes()
+        boltzgen_controls.registered_revision()
     chosen = boltzgen.prepare(_spec(tmp_path, source_sha=OTHER_SHA), tmp_path / "second")
     assert json.loads(_controls_file(chosen).read_text())["vendor_sha256"] == second_table
     original = boltzgen.prepare(_spec(tmp_path, source_sha=REGISTERED_SHA), tmp_path / "first")
@@ -156,7 +156,7 @@ def test_second_revision_is_selected_by_its_own_sha(tmp_path, boltzgen_lock):
         REGISTERED_GUARDS
     )
     with pytest.raises(UnregisteredRevision, match="second=" + OTHER_SHA):
-        boltzgen_controls.vendor_hashes(REGISTERED_SHA[:12])
+        boltzgen_controls.registered_revision(REGISTERED_SHA[:12])
 
 
 def test_unsupported_adapter_api_is_refused(boltzgen_lock):
@@ -165,7 +165,7 @@ def test_unsupported_adapter_api_is_refused(boltzgen_lock):
 
     boltzgen_lock(bump)
     with pytest.raises(ValueError, match=r"needs adapter_api 2; this adapter serves \[1\]"):
-        boltzgen_controls.vendor_hashes(REGISTERED_SHA)
+        boltzgen_controls.registered_revision(REGISTERED_SHA)
 
 
 def test_revision_without_a_package_guard_is_refused(boltzgen_lock):
@@ -174,14 +174,14 @@ def test_revision_without_a_package_guard_is_refused(boltzgen_lock):
 
     boltzgen_lock(drop)
     with pytest.raises(ValueError, match="imported boltzgen package"):
-        boltzgen_controls.vendor_hashes()
+        boltzgen_controls.registered_revision()
 
     def move(document):
         document["revisions"][0]["guarded_files"]["root"] = "src/other"
 
     boltzgen_lock(move)
     with pytest.raises(ValueError, match="imported boltzgen package"):
-        boltzgen_controls.vendor_hashes()
+        boltzgen_controls.registered_revision()
 
 
 def _vendor_checkout():
@@ -197,7 +197,8 @@ def test_registered_guards_match_the_pinned_git_blobs():
     git = ["git", "-C", str(checkout)]
     if subprocess.run([*git, "cat-file", "-e", REGISTERED_SHA], capture_output=True).returncode:
         pytest.skip(f"Registered BoltzGen source is unavailable at {checkout}")
-    for name, expected in boltzgen_controls.vendor_hashes(REGISTERED_SHA).items():
+    guards = boltzgen_controls.registered_revision(REGISTERED_SHA).guarded[1]
+    for name, expected in guards.items():
         blob = subprocess.check_output([*git, "show", f"{REGISTERED_SHA}:{GUARD_ROOT}/{name}"])
         assert hashlib.sha256(blob).hexdigest() == expected, name
 
