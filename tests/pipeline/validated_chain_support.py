@@ -2,7 +2,7 @@
 
 Every stage runs the real adapter `prepare` and `collect` and the shard machinery of the
 installed distribution: the shard document, `task_identity`, `bind_shard`, `Coordinator.register`,
-`preflight`, `run_worker`, the return checkpoint and the verified views. Only the native tools
+`preflight`, `run_worker`, the return checkpoint and its stored objects. Only the native tools
 are replaced. `native_stub` writes the files each tool would leave behind from the invocation
 and from the bytes it was given, so a changed input changes every file derived from it and the
 connections between stages carry content. Fixture evidence on CPU: no model ran.
@@ -25,6 +25,7 @@ from protrelay import runtime, tools
 from protrelay.contracts import Artifact, NativeInvocation
 from protrelay.execution import Coordinator, preflight, run_worker, settings_report, task_identity
 from protrelay.execution.alignment import ERROR, align, check_observation
+from protrelay.execution.checkpoints import object_locator
 from protrelay.execution.protocol import bind_shard, model_asset_fingerprint
 from protrelay.execution.worker import write_json
 from protrelay.pipeline import declared_roles, read_checkpoint, read_worker_results
@@ -217,7 +218,7 @@ class Chain:
     `direct` binds the inputs of the
     shard document and calls the adapters in this process; `worker` registers the shard,
     preflights it and runs it with `run_worker`; `checkpoint` also publishes a return
-    checkpoint, moves it and reads the result back through the verified views.
+    checkpoint, moves it and reads the result back from its stored objects.
     """
 
     def __init__(self, root, support, checkout, *, mode, opendde_binding=None, prefix=""):
@@ -349,9 +350,12 @@ class Chain:
         for native in (self.root / "out" / name).glob("native-*"):
             shutil.rmtree(native)
         shutil.rmtree(self.root / "out" / name / "objects", ignore_errors=True)
-        envelope, (stored,) = read_checkpoint(moved)
-        assert all(Path(a.path).name == a.sha256 for a in stored.artifacts)
-        envelope, (result,) = read_checkpoint(moved, views=self.root / "views" / name)
+        envelope, (result,) = read_checkpoint(moved)
+        native = {a["role"]: a["path"] for a in result.metadata["native_files"]}
+        for artifact in result.artifacts:
+            assert artifact.path == str(
+                moved / object_locator(artifact.sha256, native[artifact.role])
+            )
         return envelope, result
 
     def registered(self, label):

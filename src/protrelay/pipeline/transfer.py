@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from protrelay.contracts import Artifact, ToolResult, file_digest, identity, wire
+from protrelay.execution.checkpoints import object_locator
 
 from .handoff import effective_mode
 from .selection import BACKBONE_ROLE, declared_roles, select_artifact
@@ -131,9 +132,8 @@ def stage_parents(parents: Mapping[str, Artifact], destination: Path) -> dict[st
             if not isinstance(parent, str) or not parent:
                 raise ValueError("Invalid parent identity")
             source = artifact.verify()
-            # The native suffix informs format detection (including compressed CIF).
-            suffix = "".join(source.suffixes[-2:]) if source.suffix == ".gz" else source.suffix
-            name = artifact.sha256 + suffix
+            # A member is named like a stored checkpoint object, with its native suffix.
+            name = Path(object_locator(artifact.sha256, source)).name
             copy = bundle / name
             if not copy.exists():
                 shutil.copyfile(source, copy)
@@ -161,13 +161,8 @@ def stage_parents(parents: Mapping[str, Artifact], destination: Path) -> dict[st
     return staged
 
 
-def read_staged_parents(destination: Path, *, views: Path | None = None) -> dict[str, Artifact]:
-    """Resolve a transferred bundle relative to its new root and verify every file.
-
-    A staged file already carries its suffix. A member stored without one (an object of a
-    return checkpoint) is replaced, when ``views`` names a directory, by a suffixed view of
-    the same bytes, so its role and digest are unchanged.
-    """
+def read_staged_parents(destination: Path) -> dict[str, Artifact]:
+    """Resolve a transferred bundle relative to its new root and verify every file."""
     root = Path(destination)
     document = wire.loads(
         (root / "manifest.json").read_bytes(),
@@ -187,10 +182,6 @@ def read_staged_parents(destination: Path, *, views: Path | None = None) -> dict
         artifact = Artifact(metadata["role"], str(path), metadata["sha256"])
         artifact.verify()
         assets[parent] = artifact
-    if views is not None:
-        from .transport import view_artifact
-
-        assets = {p: view_artifact(a, directory=views).artifact() for p, a in assets.items()}
     return assets
 
 

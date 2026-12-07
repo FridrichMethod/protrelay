@@ -14,7 +14,8 @@ import pytest
 
 from protrelay.contracts import ToolResult, identity
 from protrelay.contracts.attempts import Assignment
-from protrelay.integrations.sherlock_kit import ReturnLocation, checkpoint_return, collect_returns
+from protrelay.execution.checkpoints import checkpoint_return
+from protrelay.integrations.sherlock_kit import ReturnLocation, collect_returns
 
 PROTOCOL = {"dtype": "fp32"}
 

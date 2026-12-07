@@ -6,7 +6,7 @@ folded structure. Every shard of the chain is validated: each file input is boun
 a digest, `$artifact` references carry the files, and one file serves two input roles. The chain
 runs three ways and the traces are compared stage by stage: validated adapter calls with bound
 inputs, the validated worker (register, preflight, `run_worker`) and the validated worker with a
-return checkpoint that is moved and read back through the verified views.
+return checkpoint that is moved and read back from its stored objects.
 
 The adapters, the shard documents, the task identity, the worker and the readers are the real
 code. Only the native tools are replaced by `validated_chain_support`, which writes the files each

@@ -58,7 +58,7 @@ def test_exact_role_lists_keep_their_behavior_and_templates_select_every_draw(tm
     roles, document = returned(templated)
     assert roles == ["draw_0_structure", "draw_1_structure", "site_extra"]
     for artifact in document["results"][0]["artifacts"]:
-        assert artifact["path"] == object_locator(artifact["sha256"])
+        assert artifact["path"] == object_locator(artifact["sha256"], tmp_path / artifact["role"])
         assert (templated / artifact["path"]).read_text() == artifact["role"]
     nothing = tmp_path / "nothing"
     checkpoint_return(made, {"directory": str(nothing), "roles": []})

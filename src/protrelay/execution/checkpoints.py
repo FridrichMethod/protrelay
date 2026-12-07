@@ -8,18 +8,25 @@ import shutil
 import tempfile
 import uuid
 from dataclasses import asdict
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from protrelay.contracts import Artifact, file_digest, identity, wire
 from protrelay.contracts.roles import role_matches
 
-#: Directory of a checkpoint bundle that holds one file per artifact, named by its digest.
+#: Directory of a checkpoint bundle that holds the stored objects, each named by its digest and
+#: native suffix.
 OBJECTS = "objects"
 
 
-def object_locator(sha256: str) -> str:
-    """The bundle-relative path of the stored object with this digest."""
-    return f"{OBJECTS}/{sha256}"
+def object_locator(sha256: str, path: str | os.PathLike[str]) -> str:
+    """The bundle-relative path of the stored object with this digest and the suffix of ``path``.
+
+    The suffix is the last one of ``path``, or the last two when the last is ``.gz``:
+    ``model.cif.gz`` is stored as ``objects/<sha256>.cif.gz``.
+    """
+    name = PurePath(path)
+    suffix = "".join(name.suffixes[-2:]) if name.suffix == ".gz" else name.suffix
+    return f"{OBJECTS}/{sha256}{suffix}"
 
 
 def _object(source: Artifact, store: Path) -> Path:
@@ -90,9 +97,10 @@ def checkpoint_return(
             metadata["return_error"] = "Site score unavailable"
         files = []
         for artifact in artifacts:
-            object_path = _object(artifact, objects)
-            retained[artifact.sha256] = object_path
-            files.append(asdict(artifact) | {"path": object_locator(artifact.sha256)})
+            # One digest under two suffixes is stored under both names.
+            locator = object_locator(artifact.sha256, artifact.path)
+            retained[locator] = _object(artifact, objects)
+            files.append(asdict(artifact) | {"path": locator})
         records.append(row | {"artifacts": files, "metadata": metadata, "state": state})
     if derived.keys() - {row["member_id"] for row in records}:
         raise ValueError("Site score belongs to an unexpected worker member")
@@ -102,12 +110,11 @@ def checkpoint_return(
         with tempfile.TemporaryDirectory(dir=depot) as scratch:
             stage = Path(scratch) / "bundle"
             stage.mkdir()
-            blob = stage / OBJECTS
-            blob.mkdir()
+            (stage / OBJECTS).mkdir()
             hashes = {}
-            for digest, path in retained.items():
-                os.link(path, blob / digest)
-                hashes[object_locator(digest)] = digest
+            for locator, path in retained.items():
+                os.link(path, stage / locator)
+                hashes[locator] = path.name  # the private depot names an object by its digest
             result = stage / "return.json"
             result.write_text(
                 json.dumps(document, sort_keys=True, allow_nan=False) + "\n"

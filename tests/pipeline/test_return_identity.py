@@ -43,7 +43,7 @@ def returns(tmp_path):
     )
     bundle = tmp_path / "return"
     checkpoint_return(envelope, {"directory": str(bundle), "roles": ["structure"]})
-    _, (returned,) = read_checkpoint(bundle, views=tmp_path / "views")
+    _, (returned,) = read_checkpoint(bundle)
     assert returned.artifacts[0].sha256 == structure.sha256
     assert returned.artifacts[0].path != structure.path
     return direct, returned, coordinator, envelope, protocol

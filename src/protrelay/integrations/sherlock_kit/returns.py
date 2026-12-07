@@ -7,10 +7,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
 from protrelay.contracts import identity, wire
-from protrelay.execution.checkpoints import checkpoint_return as checkpoint_return
 from protrelay.execution.checkpoints import object_locator
 from protrelay.contracts.attempts import Assignment
-from protrelay.pipeline import view_result
 from protrelay.pipeline.manifests import worker_results
 
 from .client import KitClient, KitRefusal
@@ -64,14 +62,10 @@ def collect_returns(
     client: KitClient,
     assignment: Assignment,
     location: ReturnLocation,
-    *,
-    views: Path | None = None,
 ) -> dict:
     """Pull every array snapshot, verify local bytes and combine disjoint rows.
 
-    Returned artifacts are the pulled ``objects/<sha256>`` files, which carry no suffix.
-    When ``views`` names a directory each is replaced by a suffixed view of the same bytes
-    (same role, same digest) that tools can read.
+    Returned artifacts are the pulled ``objects/<sha256><suffix>`` files (``object_locator``).
     """
     assignment_identity = {
         "attempt": assignment.token,
@@ -91,7 +85,6 @@ def collect_returns(
             ):
                 continue
             raise
-        allowed = {digest: local / name for name, digest in receipt["files"].items()}
         if "return.json" not in receipt["files"]:
             raise ValueError("Kit payload lacks return.json")
         # One read of the bytes serves the digest check, the locator checks and the results.
@@ -101,10 +94,11 @@ def collect_returns(
         document = wire.loads(data, "worker_result", refusal="Unsupported worker result schema")
         for row in document["results"]:
             for art in row["artifacts"]:
-                name = object_locator(art["sha256"])
-                if art["path"] != name or receipt["files"].get(name) != art["sha256"]:
+                name, digest = art["path"], art["sha256"]
+                if name != object_locator(digest, name) or receipt["files"].get(name) != digest:
                     raise ValueError("Artifact outside the verified return payload")
-        provenance, results = worker_results(document, relocated=allowed)
+                art["path"] = str(local / name)
+        provenance, results = worker_results(document)
         if provenance != assignment_identity:
             raise ValueError("Unexpected returned assignment")
         admitted = set(assignment.admit[index::count])
@@ -114,8 +108,6 @@ def collect_returns(
                 or result.tool != assignment.shard["tool"]
             ):
                 raise ValueError("Returned member was owned by another element or tool")
-            if views is not None:
-                result = view_result(result, views).result
             row = asdict(result)
             row["artifacts"] = list(row["artifacts"])
             rows.append(row)

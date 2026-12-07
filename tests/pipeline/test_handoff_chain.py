@@ -2,7 +2,7 @@
 
 One chain, three ways of running it: direct adapter calls, the shard worker with a CPU
 stand-in for the native launch, and the worker with a return checkpoint that is moved and read
-back through the transport views. Every stage uses the real adapter `prepare` and `collect`;
+back from its stored objects. Every stage uses the real adapter `prepare` and `collect`;
 only the native tools are replaced by `handoff_support`, which writes the files they would
 leave. Fixture evidence for the connections between stages: no model ran.
 
@@ -20,6 +20,7 @@ import pytest
 from protrelay import runtime, tools
 from protrelay.contracts import Component, Molecule
 from protrelay.execution import model_asset_fingerprint, run_worker
+from protrelay.execution.checkpoints import object_locator
 from protrelay.execution.worker import write_json
 from protrelay.pipeline import (
     declared_roles,
@@ -183,20 +184,18 @@ class Worker:
 class Checkpointed(Worker):
     """The worker publishes a return checkpoint; the stage is read from a moved copy of it."""
 
-    def __init__(self, *args):
-        super().__init__(*args)
-        self.suffixless = {}
-
     def read(self, name):
         directory = self.root / "ck" / name
         moved = self.root / "moved" / name
         shutil.copytree(directory.resolve(), moved)
         shutil.rmtree(self.root / "ck")
         shutil.rmtree(self.root / "out" / name / "objects", ignore_errors=True)
-        _, (stored,) = read_checkpoint(moved)
-        assert all(Path(a.path).name == a.sha256 for a in stored.artifacts)
-        self.suffixless[name] = stored
-        _, (result,) = read_checkpoint(moved, views=self.root / "views" / name)
+        _, (result,) = read_checkpoint(moved)
+        native = {a["role"]: a["path"] for a in result.metadata["native_files"]}
+        for artifact in result.artifacts:
+            assert artifact.path == str(
+                moved / object_locator(artifact.sha256, native[artifact.role])
+            )
         assert result.state == "complete"
         return result
 
@@ -266,10 +265,6 @@ def test_the_chain_agrees_in_direct_worker_and_checkpoint_modes(
         traces[name] = run_chain(stage, design, support, fold)
     assert traces["worker"] == traces["direct"]
     assert traces["checkpoint"] == traces["direct"]
-    # The suffixless objects of the moved checkpoint hold the same sequences.
-    stored = stages["checkpoint"].suffixless["sequence"]
-    assert all(Path(a.path).suffix == "" for a in stored.artifacts)
-    assert sequence_view(stored) == traces["direct"]["view"]
 
 
 def test_repeated_target_chains_follow_the_instance_map_through_a_fold(

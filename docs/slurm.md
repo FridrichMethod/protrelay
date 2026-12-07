@@ -131,7 +131,8 @@ backend has a `ReturnLocation` (or the campaign passes a collector). It depends 
    `returns` directory per element, the absolute `remote_kit` and `site`:
    Kit writes SHA256SUMS for the selected export after successful scoring.
    For a registered checkpoint use the consumer scorer's publish flag or
-   `checkpoint_return(envelope, config, derived=member_scores)` to attach the
+   `protrelay.execution.checkpoints.checkpoint_return(envelope, config,
+   derived=member_scores)` to attach the
    compact score artifacts to the worker envelope. The worker publishes an
    initial snapshot and refreshes it after each result. A site scorer publishes
    the final evaluated snapshot. A pointer switch exposes a complete SHA256SUMS
@@ -139,8 +140,8 @@ backend has a `ReturnLocation` (or the campaign passes a collector). It depends 
    share immutable objects via hard links and live under the attempt's return
    root until its receiving evidence is settled.
    Raw model files stay in their registered location. The site's `collect`
-   callback fetches each element's snapshot, verifies ownership, rebinds local
-   artifacts by content digest and admits partial terminal returns. It reads each
+   callback fetches each element's snapshot, verifies ownership, rebinds each
+   artifact to its pulled object and admits partial terminal returns. It reads each
    `return.json` once, checks those bytes against the digest the transfer verified
    and refuses a document that is malformed, repeats a member or names an artifact
    outside the payload with `ValueError`. Supply a

@@ -78,7 +78,7 @@ def test_worker_checkpoints_and_replays_without_kit(tmp_path):
     (alignment,) = exported["artifacts"]
     expected = b">query\nAGT\n"
     digest = sha256(expected).hexdigest()
-    object_name = f"objects/{digest}"
+    object_name = f"objects/{digest}.a3m"
     assert (alignment["role"], alignment["path"], alignment["sha256"]) == (
         "a3m_A",
         object_name,

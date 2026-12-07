@@ -9,7 +9,7 @@
 | [Environments](environments.md) and [installation](installation.md) | Executable, venv, Conda, Apptainer, [container images](environments.md#container-images) and optional upstream provisioning |
 | [Native revisions](revisions.md) | Per-tool registry of supported source revisions in `lock.json`, selection, launch checks, provisioning from frozen resolutions and adding a revision |
 | [Execution](execution.md) and [Slurm](slurm.md) | Standalone workers, scientific input verification, preflight, execution backends, shard reconciliation, batch scripts, optional sherlock-kit dispatch and [container deployment](slurm.md#container-deployment) |
-| [Pipeline](pipeline.md) | Lineage, supplied inputs, stage entry, structure and sequence handoff, checkpoints, transported-artifact views, selective export |
+| [Pipeline](pipeline.md) | Lineage, supplied inputs, stage entry, structure and sequence handoff, checkpoints, transported artifacts, selective export |
 | [Experiment directory layout](experiment-layout.md) | Study plans, handoffs, reports and payload locators |
 | [Archive readback](archive.md) | File and Git identities, indexed byte ranges, directory verification and isolated recovery |
 | [Analysis](analysis.md) | Explicit selections, confidence, geometry, diversity and measurements |

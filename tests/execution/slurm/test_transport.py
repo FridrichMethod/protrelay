@@ -11,8 +11,6 @@ from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
-
 from protrelay.contracts import Artifact, Molecule, ToolResult, identity
 from protrelay.execution.checkpoints import checkpoint_return
 from protrelay.execution.coordinator import Assignment
@@ -88,7 +86,7 @@ def through_checkpoint(result, tmp_path, name):
     return destination
 
 
-def through_kit(result, tmp_path, views):
+def through_kit(result, tmp_path):
     assignment, envelope = head("kit-" + result.tool, result.tool, result.member_id)
     location = ReturnLocation(str(tmp_path / "cluster"), tmp_path / "workstation")
     ((remote, _),) = location.dirs(assignment)
@@ -97,7 +95,7 @@ def through_kit(result, tmp_path, views):
         envelope | {"results": [asdict(result)]}, {"directory": remote, "roles": roles}
     )
     client = SimpleNamespace(pull=pull)
-    returned = collect_returns(client, assignment, location, views=views)
+    returned = collect_returns(client, assignment, location)
     (row,) = returned["results"]
     return ToolResult(
         row["member_id"],
@@ -148,39 +146,6 @@ def fingerprint(result):
     return [(a.role, a.sha256) for a in result.artifacts]
 
 
-def test_the_stored_objects_cannot_be_consumed_without_a_view(tmp_path, adapter_scenarios):
-    fold, design = results(tmp_path, adapter_scenarios)
-    molecule = Molecule.from_dict(fold.metadata["molecule"])
-    _, stored_design = read_checkpoint(through_checkpoint(design, tmp_path, "design"))
-    _, stored_fold = read_checkpoint(through_checkpoint(fold, tmp_path, "fold"))
-    stored_fold, stored_design = stored_fold[0], stored_design[0]
-    assert Path(stored_design.artifacts[0].path).suffix == ""
-    with pytest.raises(ValueError, match="requires a supplied PDB"):
-        ligandmpnn.prepare(
-            {
-                "backbone": stored_design.artifacts[0].path,
-                "seed": 3,
-                "chains_to_design": ["A"],
-                "source_dir": str(tmp_path),
-                "checkpoint": str(tmp_path / "c"),
-            },
-            tmp_path / "w1",
-        )
-    with pytest.raises(ValueError, match="PDB or CIF"):
-        stability.prepare(
-            {
-                "structure": stored_design.artifacts[0].path,
-                "variant": "esm3dg",
-                "weights": str(tmp_path),
-                "cache": str(tmp_path),
-                "chain": "A",
-            },
-            tmp_path / "w2",
-        )
-    with pytest.raises(ValueError, match="original, unmodified mmCIF"):
-        read_confidence(stored_fold, 0, instances=molecule)
-
-
 def test_the_same_structure_has_one_digest_on_the_direct_checkpoint_and_kit_paths(tmp_path, adapter_scenarios):
     fold, design = results(tmp_path, adapter_scenarios)
     molecule = Molecule.from_dict(fold.metadata["molecule"])
@@ -192,11 +157,10 @@ def test_the_same_structure_has_one_digest_on_the_direct_checkpoint_and_kit_path
         "fold": next(a.sha256 for a in fold.artifacts if a.role == "structure"),
     }
 
-    views = tmp_path / "views"
-    _, (ck_design,) = read_checkpoint(through_checkpoint(design, tmp_path, "design"), views=views)
-    _, (ck_fold,) = read_checkpoint(through_checkpoint(fold, tmp_path, "fold"), views=views)
-    kit_design = through_kit(design, tmp_path, tmp_path / "kit-views")
-    kit_fold = through_kit(fold, tmp_path, tmp_path / "kit-views")
+    _, (ck_design,) = read_checkpoint(through_checkpoint(design, tmp_path, "design"))
+    _, (ck_fold,) = read_checkpoint(through_checkpoint(fold, tmp_path, "fold"))
+    kit_design = through_kit(design, tmp_path)
+    kit_fold = through_kit(fold, tmp_path)
 
     for stored, original in (
         (ck_design, design),

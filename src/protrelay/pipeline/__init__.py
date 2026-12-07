@@ -36,17 +36,10 @@ from .transfer import (
     stage_parents,
     write_scores,
 )
-from .transport import (
-    ConsumableResult,
-    Conversion,
-    read_checkpoint,
-    view_artifact,
-    view_result,
-)
+from .transport import Conversion, read_checkpoint, view_result
 
 __all__ = [
     "BACKBONE_ROLE",
-    "ConsumableResult",
     "Conversion",
     "DrawView",
     "GroupView",
@@ -78,7 +71,6 @@ __all__ = [
     "stage_inputs",
     "stage_parents",
     "structure_lineage",
-    "view_artifact",
     "view_result",
     "write_scores",
 ]

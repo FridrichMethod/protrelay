@@ -482,7 +482,7 @@ def same_reading(first, second):
 
 
 def transported(tmp_path, result):
-    """A return checkpoint of the result, relocated, read back through suffixed views."""
+    """A return checkpoint of the result, relocated and read back from its stored objects."""
     envelope = {
         "schema_version": 2,
         "kind": "worker_result",
@@ -495,8 +495,8 @@ def transported(tmp_path, result):
     roles = [a.role for a in result.artifacts]
     checkpoint_return(envelope, {"directory": str(tmp_path / "ck"), "roles": roles})
     shutil.copytree(tmp_path / "ck", tmp_path / "moved")
-    _, (viewed,) = read_checkpoint(tmp_path / "moved", views=tmp_path / "views")
-    return viewed
+    _, (stored,) = read_checkpoint(tmp_path / "moved")
+    return stored
 
 
 @pytest.mark.parametrize("ranks", [[0], [0, 1], [1, 0], [2, 0, 1]])
@@ -522,7 +522,7 @@ def test_boltz_staged_draw_files_read_back(tmp_path):
     molecule, inv = boltz_group(tmp_path / "native", [1, 0])
     result = boltz.collect(inv, "m")
     staged = stage_parents({a.role: a for a in result.artifacts}, tmp_path / "bundle")
-    again = read_staged_parents(tmp_path / "bundle", views=tmp_path / "views")
+    again = read_staged_parents(tmp_path / "bundle")
     assert {k: a.sha256 for k, a in again.items()} == {k: a.sha256 for k, a in staged.items()}
     moved = replace(result, artifacts=tuple(again[a.role] for a in result.artifacts))
     for ordinal in (0, 1):

@@ -1,9 +1,11 @@
+import gzip
 import json
 from dataclasses import asdict
+from pathlib import Path
 
 import pytest
 
-from protrelay.contracts import Artifact
+from protrelay.contracts import Artifact, file_digest
 from protrelay.execution.checkpoints import OBJECTS, checkpoint_return, object_locator
 from protrelay.pipeline import read_checkpoint
 
@@ -52,9 +54,60 @@ def test_the_checksums_list_every_object_and_return_json(tmp_path):
         for line in (destination / "SHA256SUMS").read_text().splitlines()
     )
     (stored,) = (destination / OBJECTS).iterdir()
-    assert set(listed) == {"return.json", object_locator(stored.name)}
-    assert listed[object_locator(stored.name)] == stored.name
+    assert set(listed) == {"return.json", f"{OBJECTS}/{stored.name}"}
+    assert stored.name == listed[f"{OBJECTS}/{stored.name}"] + ".cif"
+    assert listed[f"{OBJECTS}/{stored.name}"] == file_digest(stored)
     assert read_checkpoint(destination)[1][0].member_id == "m"
+
+
+def test_checkpoint_objects_keep_their_native_suffix(tmp_path):
+    digest = "0" * 64
+    assert object_locator(digest, "/run/model.cif") == f"{OBJECTS}/{digest}.cif"
+    assert object_locator(digest, Path("seed.1/model.cif.gz")) == f"{OBJECTS}/{digest}.cif.gz"
+    assert object_locator(digest, "draw.0.json") == f"{OBJECTS}/{digest}.json"
+    assert object_locator(digest, "model.gz") == f"{OBJECTS}/{digest}.gz"
+    assert object_locator(digest, "native") == f"{OBJECTS}/{digest}"
+    native = tmp_path / "native"
+    native.mkdir()
+    contents = {
+        "structure.cif": b"data_x\n",
+        "alias.pdb": b"data_x\n",
+        "packed.cif.gz": gzip.compress(b"data_x\n"),
+        "bare": b"x\n",
+    }
+    artifacts = []
+    for name, data in contents.items():
+        (native / name).write_bytes(data)
+        artifacts.append(asdict(Artifact.from_path(name.partition(".")[0], native / name)))
+    made = envelope(tmp_path)
+    made["results"][0]["artifacts"] = artifacts
+    roles = [a["role"] for a in artifacts]
+    destination, _ = publish(tmp_path, made, roles=roles)
+    document = json.loads((destination / "return.json").read_text())
+    paths = [a["path"] for a in document["results"][0]["artifacts"]]
+    assert paths == [object_locator(a["sha256"], a["path"]) for a in artifacts]
+    assert [Path(p).name.removeprefix(a["sha256"]) for p, a in zip(paths, artifacts)] == [
+        ".cif",
+        ".pdb",
+        ".cif.gz",
+        "",
+    ]
+    # The same bytes under two suffixes are two names in the bundle and one depot object.
+    assert sorted(p.name for p in (destination / OBJECTS).iterdir()) == sorted(
+        Path(p).name for p in paths
+    )
+    depot = tmp_path / ".out-checkpoints" / OBJECTS
+    assert sorted(p.name for p in depot.iterdir()) == sorted({a["sha256"] for a in artifacts})
+    listed = dict(
+        reversed(line.split("  ", 1))
+        for line in (destination / "SHA256SUMS").read_text().splitlines()
+    )
+    assert listed.keys() - {"return.json"} == set(paths)
+    assert all(listed[p] == a["sha256"] for p, a in zip(paths, artifacts))
+    _, (result,) = read_checkpoint(destination)
+    assert [(a.role, a.path, a.sha256) for a in result.artifacts] == [
+        (a["role"], str(destination / p), a["sha256"]) for p, a in zip(paths, artifacts)
+    ]
 
 
 def test_a_required_site_score_that_is_missing_turns_the_member_into_a_failure(tmp_path):

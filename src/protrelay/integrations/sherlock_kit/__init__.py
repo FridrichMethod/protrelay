@@ -3,7 +3,7 @@
 from .backend import SlurmBackend
 from .client import KitClient, KitError, KitIdentity, KitRefusal, UnsupportedSchema
 from .jobs import SiteProfile, Submission, render_worker_script
-from .returns import ReturnLocation, checkpoint_return, collect_returns
+from .returns import ReturnLocation, collect_returns
 from .staging import StagedWorkers, stage_workers
 
 __all__ = [
@@ -19,6 +19,5 @@ __all__ = [
     "StagedWorkers",
     "stage_workers",
     "ReturnLocation",
-    "checkpoint_return",
     "collect_returns",
 ]

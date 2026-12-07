@@ -1,7 +1,7 @@
 # Handoff fixtures
 
 Tiny, hand-checkable inputs for the LigandMPNN structure conversion, FASTA reader
-and checkpoint object views. They are fixture evidence only: no native tool
+and checkpoint read-back. They are fixture evidence only: no native tool
 produced them and they say nothing about model behavior.
 
 All files are ASCII text. Every mmCIF file was written by one small script that

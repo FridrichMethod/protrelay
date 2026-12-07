@@ -76,9 +76,9 @@ def test_terminal_partial_array_joins_compact_artifacts_on_separate_roots(tmp_pa
     from protrelay.execution.coordinator import Assignment
 
     from protrelay.contracts import Artifact, identity
+    from protrelay.execution.checkpoints import checkpoint_return
     from protrelay.integrations.sherlock_kit import (
         ReturnLocation,
-        checkpoint_return,
         collect_returns,
     )
 
@@ -149,4 +149,4 @@ def test_terminal_partial_array_joins_compact_artifacts_on_separate_roots(tmp_pa
             Path(a["path"]).is_relative_to(local) and a["role"] == "scores" for a in art
         )
         assert all(r["metadata"]["native_files"] == [raw] for r in returned["results"])
-    assert not any(p.name == raw["sha256"] for p in local.rglob("*"))
+    assert not any(p.name.startswith(raw["sha256"]) for p in local.rglob("*"))

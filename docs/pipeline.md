@@ -174,24 +174,6 @@ identical sequences remain separate entries. `collect` and the view compare the 
 record with the input structure: a native chain whose sequence digest differs from the
 prepared one is refused.
 
-`protrelay.pipeline.objects.object_view(artifact, format=None, decompress=False,
-directory=None)` materializes a content-addressed checkpoint object
-(`objects/<sha256>`, no suffix) as a read-only file that readers can dispatch on.
-The object is verified before and after copying. The suffix comes from `format`
-(`cif`, `pdb`, `json`, `npz`, `fa`, `a3m`, or a literal such as `.cif`), else from
-the content, else from known roles (`a3m_*`, `sequences*`); an undecidable object
-raises `ValueError`. gzip objects keep their bytes and a
-compression suffix (`.cif.gz`), or with `decompress=True` become a decompressed
-view with a bounded size, a new `sha256` and `converted` set; `source_sha256`
-always names the stored object.
-`formats` (the suffixes a declaration accepts) keeps sniffed content that agrees with
-them, gives content that cannot be sniffed the first one and rejects content that
-contradicts them; `reuse=True` accepts an existing view of the right digest in
-`directory` (for a decompressed view, the digest of the decompressed object). `ObjectView.artifact()` wraps the view for `stage_inputs`, and `close()` (or
-the context manager) removes the view and any directory the function created. The
-readers of [Read transported artifacts](#read-transported-artifacts) apply it to whole
-checkpoints and returns.
-
 ## Structure and sequence handoff
 
 A design result hands its backbone to sequence design. Design adapters write mmCIF while
@@ -259,7 +241,7 @@ Specification entries of `ligandmpnn.prepare`:
 
 | Key | Meaning |
 | --- | --- |
-| `backbone` | A `.pdb`, `.cif` or `.mmcif` file. Preparation preserves the input PDB bytes and records the chain and residue mapping for draw validation (see [Sequence view](#sequence-view-of-the-designed-draws)). An mmCIF file is converted into `<workdir>/backbone/<stem>.pdb`, and the native FASTA is named after that stem. A compressed object needs a decompressed view first (`view_result(..., decompress=...)`), and a stored checkpoint object (`objects/<sha256>`, no suffix) needs a suffixed view from `read_checkpoint(directory, views=...)` or `view_result`; the error for a file without a structure suffix names both. |
+| `backbone` | A `.pdb`, `.cif` or `.mmcif` file. Preparation preserves the input PDB bytes and records the chain and residue mapping for draw validation (see [Sequence view](#sequence-view-of-the-designed-draws)). An mmCIF file is converted into `<workdir>/backbone/<stem>.pdb`, and the native FASTA is named after that stem. A gzip file needs a decompressed copy first (`view_result(result, directory, decompress=...)`). |
 | `backbone_origin` | Optional mapping `role`, `tool`, `kind`, `declared_mode`, `mode` and `sha256` that states what the file is. `mode` and `declared_mode` are one of the output modes or `unknown` (the default). A stated `sha256` must equal the file's digest. |
 | `backbone_modes` | Optional list of modes this call accepts; the effective mode of the backbone must be in it. |
 | `structure` | Conversion parameters of an mmCIF backbone (an error for a PDB backbone): `model`, `altloc`, `chain_map` and `selectors`. |
@@ -484,10 +466,10 @@ fold through the public adapter API, and the ESM3dG and SaProtdG score of the fo
 structure. Each stage runs the real `prepare` and `collect` and the native tools are
 replaced by files they would leave. The chain runs three ways: direct adapter calls, the
 shard worker with a CPU stand-in for the native launch, and a worker return checkpoint that is
-moved and read through the transport views, including the stored `objects/<sha256>` files
-without a suffix. The structure digest is the same at every hop, the same designed sequence
-reaches the fold request in all three, and the sequence view, molecule and score are equal
-across them. This is fixture evidence for the connections between stages; no model ran.
+moved and read back from its stored `objects/<sha256><suffix>` files. The structure digest is
+the same at every hop, the same designed sequence reaches the fold request in all three, and the
+sequence view, molecule and score are equal across them. This is fixture evidence for the
+connections between stages; no model ran.
 
 The [worker guide](execution.md#registering-a-validated-chain) describes shard registration for this chain.
 
@@ -553,52 +535,27 @@ locator. Keep the original evidence for each execution attempt in the database.
 
 ## Read transported artifacts
 
-A return checkpoint stores each artifact as `objects/<sha256>` with no suffix, and
-`collect_returns` pulls those files. Tool readers and native loaders dispatch on the
-suffix, so LigandMPNN, stability preparation and the fold confidence readers refuse the
-stored path. Three readers return artifacts a consumer can use directly when given a
-`views` directory:
+A return checkpoint stores each artifact as `objects/<sha256><suffix>`:
+`protrelay.execution.checkpoints.object_locator(sha256, path)` takes the suffix of the native
+file, its last suffix or its last two when the last is `.gz` (`.cif.gz`). Roles that share a
+file share one object, and tool readers and native loaders read the stored objects in place.
+`read_checkpoint(directory)` returns `(provenance, results)` like `read_worker_results`, and
+`collect_returns(client, assignment, location)` of `protrelay.integrations.sherlock_kit` returns
+rows whose artifacts are the pulled objects. Both require each artifact path to equal
+`object_locator(sha256, path)` and to be listed with that digest, and both parse `return.json`
+from the bytes whose digest they checked; `read_scores` does the same for an `Artifact`.
+`SHA256SUMS` must be UTF-8 text and list `return.json`; an entry that is absolute, contains
+`..`, repeats a name or names a symbolic link is refused. `stage_parents` names each member of a
+staged bundle `<sha256><suffix>` by the same rule, and `read_staged_parents(directory)` refuses a
+member that is not a regular file in the bundle.
 
-- `read_checkpoint(directory, views=None)` verifies `SHA256SUMS`, checks that every
-  artifact is a stored object of the bundle and returns `(provenance, results)` like
-  `read_worker_results`.
-- `collect_returns(client, assignment, location, views=None)` of
-  `protrelay.integrations.sherlock_kit` returns rows whose artifacts are views.
-- `read_staged_parents(directory, views=None)` replaces a staged member that has no
-  suffix by a view; members that already carry one are used in place.
-
-A view is a verified copy named `<sha256><suffix>` with the same role and the same
-digest as the stored object, so identities, lineage and digest checks agree on the
-direct path, from a checkpoint and from a Kit return. The suffix comes from the
-artifact's declared `formats`, else from its content, else from its role; content that
-contradicts the declaration raises. gzip objects keep their bytes and a
-compression suffix (`.cif.gz`). Roles that share one object share one view, and roles that
-share one compressed object share one decompressed view when it is converted. Views
-share a file in a given `views` or `directory`; without one, each view has its own
-temporary directory.
-
-A view is created exclusively and read only, from bytes hashed as they are copied. An existing
-entry at the view name that is not a regular file (a symbolic link, dangling or not, or a directory)
-raises `FileExistsError`, also when `reuse` is set, and nothing is written or changed through it.
-A truncated or corrupt gzip object raises a `ValueError` that names the digest of
-the stored object, whether the object is to be decompressed or only inspected for its inner
-format. A decompressed view is built from the compressed bytes that were verified: the stream is
-hashed as the decoder consumes it, and a different stream raises `ValueError`.
-
-`read_checkpoint` requires `SHA256SUMS` to be UTF-8 text and to list `return.json`; an entry that
-is absolute, contains `..`, repeats a name or names a symbolic link is refused. It reads
-`return.json` once, checks those bytes against the listed digest and parses the document from the
-same bytes; `read_scores` does the same for an `Artifact`. `view_result` closes the views it made
-when a later artifact fails. A staged bundle names each member by its base name, and a member that
-is a symbolic link or not a regular file is refused.
-
-`view_result(result, directory=None, decompress=False)` applies the same views to any
-`ToolResult` and returns a `ConsumableResult`. Decompression is a conversion:
-`decompress` is true or a collection of roles or role templates, and each decompressed
-artifact has the digest of the decompressed bytes and a `Conversion(role,
-source_sha256, sha256, path, operation, compression)` record that names the stored
-object. `view_artifact(artifact, tool=None, decompress=False, directory=None)` does it
-for one artifact.
+`view_result(result, directory, *, decompress)` returns `(result, conversions)`. Each `.gz`
+artifact that `decompress` selects (true, or a collection of roles or role templates) becomes a
+read-only copy `<sha256><inner suffix>` in `directory` (`.cif.gz` gives `.cif`) of at most
+`protrelay.contracts.DEFAULT_MAX_DECOMPRESSED_BYTES` bytes, with the digest of the decompressed bytes and a
+`Conversion(role, source_sha256, sha256, path)` record that names the stored object. An existing
+copy with that digest is reused. A truncated or corrupt stream raises a `ValueError` that names
+the digest of the stored object.
 
 The offline tests use a supplied apo backbone with native-format sequence and
 fold fixtures, repeated protein and ligand instances, independent parent poses,
