@@ -292,3 +292,69 @@ protrelay container receipt LABEL --root /opt/protrelay/<dir> --base-sha256 HEX 
 runs inside the sandbox from the build environment. It reads `env/installation.json`,
 `env/binding.json` and `env/installed.json` under the root, writes the receipt and prints
 it. Its keys are listed under [image receipts](environments.md#image-receipts).
+
+## Build a controller
+
+A controller is the squashfs file that a container launcher mounts read-only at `/ctl`
+([container images](environments.md#container-images)): the Python environment of one
+consuming repository, with the interpreter in `/ctl/python` and the environment in
+`/ctl/venv`. Render and run its build script on the host that holds a clone of the
+repository:
+
+```sh
+protrelay container controller-script PROFILE REPO \
+  --base /images/base.sif --base-sha256 <sha256 of base.sif> \
+  --store /store --work /scratch/build-controller --output build-controller.sh \
+  [--apptainer PATH] [--mksquashfs PATH]
+```
+
+The command reads the build from the profile and the repository and writes an executable
+bash script. `REPO` must be the top level of a clean git checkout (`git status --porcelain`
+prints nothing), since `git archive` run below it exports only that directory.
+The build takes the full sha of its `HEAD` commit, the project name from `[project].name` of
+`pyproject.toml` at that commit and the interpreter from its `.python-version`. The input
+paths are the keys of the profile's `controller.inputs`: paths relative to the repository
+root whose change calls for a new controller, such as `pyproject.toml`, `uv.lock` and the
+package directory, written without `./`, a trailing `/` or `..`. Their git object ids at the
+commit (`git rev-parse <commit>:<path>`) are the inputs, and the first twelve hex digits of
+the sha256 of their `<path> <oid>` lines, each ended by a newline, in sorted path order are
+the inputs id. A profile without input paths, a path the commit does not hold, a commit
+without `.python-version` and a project name that is not a valid name are refused. The
+repository, base image, store and work directory are paths on the host that runs the
+script; the work directory must not contain `,` or `:`. The command prints `{"name", "id",
+"script"}`.
+
+Run the script inside one allocation that reaches the network. Every write goes under
+`WORK/<name>-<id>` until the controller and its receipt are copied into the store; that
+directory must not exist from an earlier run, and the script leaves it for the operator to
+delete. The script:
+
+1. verifies the base image against its sha256;
+2. exports the tree of the commit with `git archive` into `WORK/<name>-<id>/build/src`;
+3. runs `uv sync --frozen --no-dev --no-editable --python <interpreter>` in `/build/src`
+   inside the base image, with `apptainer exec --containall --cleanenv`, a home and `/tmp`
+   under the work directory and `WORK/<name>-<id>/ctl` bound at `/ctl`; uv installs a
+   managed interpreter into `/ctl/python` and the environment into `/ctl/venv`, copies
+   files out of its cache and compiles bytecode;
+4. refuses a file under `/ctl` that names the work directory;
+5. packs `/ctl` with `mksquashfs ... -noappend -all-root -no-xattrs -processors "$(nproc)"`;
+6. mounts the packed file read-only at `/ctl` in the base image, as a launcher runs an
+   entry, and runs `/ctl/venv/bin/python -I -m protrelay --help` and
+   `/ctl/venv/bin/shk --version`; the controller's python then imports `protrelay` and the
+   project's package (the name in lowercase with `-` and `.` written `_`) and writes the
+   receipt;
+7. copies the controller to `STORE/controllers/<name>/<name>-<id>.squashfs` and the receipt
+   beside it as `<name>-<id>.receipt.json`, each through a `.partial` name, verified and
+   made read-only (mode 0444). A stored file of the same name and digest is kept; one with
+   another digest is refused before anything is copied.
+
+Every refusal prints a `protrelay controller build:` message and exits 1. stdout carries one
+JSON line, `{"path", "sha256", "size", "inputs", "receipt_sha256"}`, with `path` relative to
+the store. Without `receipt_sha256` it is the profile's `controller` record. The receipt's
+keys are listed under [controller receipts](environments.md#controller-receipts).
+
+In Python, `render_controller_script(profile, repo, base=..., base_sha256=..., store=...,
+work=...)` in `protrelay.runtime.controller` returns the script. `controller_inputs(repo,
+paths, commit)` returns the inputs and `inputs_id(inputs)` their id, so a consuming
+repository's test can compare its profile's `controller.inputs` with
+`controller_inputs(repo, inputs, "HEAD")`.

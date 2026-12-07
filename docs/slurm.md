@@ -260,8 +260,11 @@ segment. The variables expand when the launcher runs. An expression expands to t
 string when a variable it names is unset or empty, so `$TMPDIR/protrelay-job` cannot
 become `/protrelay-job` outside an allocation.
 
-`controller` is the object record of the controller image mounted at `/ctl`, with an
-optional `inputs` object of strings that records what it was built from.
+`controller` is the object record of the controller mounted at `/ctl`, with an optional
+`inputs` object that records what it was built from: each input path of the consuming
+repository and its git object id. `protrelay container controller-script` builds from the
+paths and prints the record with its `receipt_sha256`
+([build a controller](installation.md#build-a-controller)).
 
 `containers` maps a label to its container. A label matches `[A-Za-z0-9][A-Za-z0-9._-]*`
 and must be a key of `bindings`; that binding must not be `kind: sif`.
@@ -284,6 +287,7 @@ without the deployment sections (`no container deployment`).
 protrelay container launchers PROFILE LABEL --output DIR [--mirror DIR]
 protrelay container mirror PROFILE LABEL [LABEL ...] --mirror DIR --output DIR
 protrelay container kernel-seed CACHE --output FILE [--label L] [--image-sha256 HEX] [--gpu-model M] [--include PATH ...]
+protrelay container controller-script PROFILE REPO --base FILE --base-sha256 HEX --store DIR --work DIR --output FILE [--apptainer PATH] [--mksquashfs PATH]
 ```
 
 - `launchers` writes `DIR/protrelay`, `DIR/python` and `DIR/shk` with mode 0755 and prints
@@ -300,9 +304,15 @@ protrelay container kernel-seed CACHE --output FILE [--label L] [--image-sha256 
   default to `PROTRELAY_CONTAINER_LABEL`, `PROTRELAY_CONTAINER_IMAGE` and
   `PROTRELAY_CONTAINER_GPU_MODEL`. A value that is neither given nor set, or an empty GPU
   model, is a usage error. `--include` lists paths relative to the cache (default `home`).
+- `controller-script` writes the bash script that builds the controller of the clean git
+  checkout `REPO` at its `HEAD` from the input paths of the profile's `controller.inputs`,
+  with mode 0755, and prints `{"name", "id", "script"}`. The script prints one JSON line,
+  `{"path", "sha256", "size", "inputs", "receipt_sha256"}`; without `receipt_sha256` it is
+  the profile's `controller` record ([build a controller](installation.md#build-a-controller)).
 
 In Python, `write_launchers`, `render_mirror_fill` and `render_mirror_remove` in
-`protrelay.runtime.launcher` and `export_seed` in `protrelay.runtime.seeds` do the same.
+`protrelay.runtime.launcher`, `export_seed` in `protrelay.runtime.seeds` and
+`render_controller_script` in `protrelay.runtime.controller` do the same.
 
 ### Launcher
 

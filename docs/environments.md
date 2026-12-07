@@ -133,7 +133,7 @@ image; the launcher supplies the controller, the bundles and a writable cache ar
 | `/opt/protrelay/<dir>/env` | The tool's installation; a Conda environment's prefix is `env/prefix`. |
 | `/opt/protrelay/<dir>/receipt.json` | The receipt of the image build. |
 | The `guest` of each bundle (by convention `/assets/<dir>/`) | Bundles: weights and databases mounted read-only from their own images. |
-| `/ctl` | The controller, mounted read-only; `/ctl/venv/bin/python` runs ProtRelay and `/ctl/venv/bin/shk` the Kit. |
+| `/ctl` | The controller, mounted read-only: the interpreter in `/ctl/python` and the environment in `/ctl/venv` ([build a controller](installation.md#build-a-controller)); `/ctl/venv/bin/python` runs ProtRelay and `/ctl/venv/bin/shk` the Kit. |
 | `/cache` | The job's writable cache, with `home/` (the home directory) and `tmp/`. |
 
 `<dir>` is the label's directory name, which the labels of one family share
@@ -189,6 +189,21 @@ the family form `sm_XZf`) with `Z <= Y`, or the architecture-specific `sm_XYa`. 
 nothing below 10.0. `protrelay container receipt` refuses a `--base-sha256` that is not 64
 lowercase hex digits, a checkout at a revision the label does not register and an
 architecture list entry that is not `sm_<N>` or `compute_<N>` (optionally suffixed `a` or `f`).
+
+### Controller receipts
+
+A controller built with `protrelay container controller-script`
+([build a controller](installation.md#build-a-controller)) is stored beside its receipt,
+`<name>-<id>.receipt.json`, `schema_version` 1, with exactly these keys:
+
+| Key | Content |
+| --- | --- |
+| `name` | `[project].name` of the repository's `pyproject.toml`. |
+| `commit` | The full sha of the commit the controller was built from. |
+| `inputs`, `inputs_id` | The git object id of each input path at that commit, and the inputs id. |
+| `python` | The version of `/ctl/venv/bin/python`, such as `3.13.5`. |
+| `base_image_sha256` | The sha256 of the base image file. |
+| `protrelay`, `shk`, `package` | The installed versions of ProtRelay, sherlock-kit and the repository's own distribution. |
 
 ### Kernel seeds
 

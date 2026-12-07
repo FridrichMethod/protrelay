@@ -76,11 +76,12 @@ _CONTAINER_IDENTITY = {
 
 
 def _container_arguments(commands) -> None:
-    """Add `protrelay container launchers|mirror|kernel-seed|build-script|receipt`."""
+    """Add `protrelay container` with the actions launchers, mirror, kernel-seed, build-script,
+    receipt and controller-script."""
     container = commands.add_parser(
         "container",
-        help="Render container launchers, mirror scripts and image builds; export kernel seeds; "
-        "write image receipts",
+        help="Render container launchers, mirror scripts, image and controller builds; export "
+        "kernel seeds; write image receipts",
     )
     actions = container.add_subparsers(dest="action", required=True)
     launchers = actions.add_parser(
@@ -163,6 +164,25 @@ def _container_arguments(commands) -> None:
         help="Where the resolution was read from, as recorded in the receipt",
     )
     receipt.add_argument("--output", required=True, type=Path, help="Receipt file to write")
+    controller = actions.add_parser(
+        "controller-script",
+        help="Write the bash script that builds the controller of a repository at its HEAD",
+    )
+    controller.add_argument(
+        "profile", type=Path, help="Runtime profile whose controller.inputs name the input paths"
+    )
+    controller.add_argument("repo", type=Path, help="Clean git checkout of the repository")
+    controller.add_argument("--base", required=True, type=Path, help="Base image file")
+    controller.add_argument("--base-sha256", required=True, metavar="HEX", help="sha256 of --base")
+    controller.add_argument(
+        "--store", required=True, type=Path, help="Source root that receives the controller"
+    )
+    controller.add_argument(
+        "--work", required=True, type=Path, help="Directory that receives every build write"
+    )
+    controller.add_argument("--output", required=True, type=Path, help="Build script to write")
+    controller.add_argument("--apptainer", default="apptainer", help="Apptainer executable")
+    controller.add_argument("--mksquashfs", default="mksquashfs", help="mksquashfs executable")
 
 
 def _container_stop(message: str):
@@ -266,6 +286,24 @@ def _container(args) -> dict:
             resolution_location=args.resolution_location,
             output=args.output,
         )
+    if args.action == "controller-script":
+        from .runtime.controller import _controller, _render
+        from .runtime.deployment import _write_executable
+
+        controller = _controller(args.profile, str(args.repo.absolute()))
+        text = _render(
+            controller,
+            base=str(args.base.absolute()),
+            base_sha256=args.base_sha256,
+            store=str(args.store.absolute()),
+            work=str(args.work.absolute()),
+            apptainer=args.apptainer,
+            mksquashfs=args.mksquashfs,
+        )
+        output = args.output.absolute()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        _write_executable(output, text)
+        return {"name": controller["name"], "id": controller["id"], "script": str(output)}
     from .runtime.seeds import export_seed
 
     identity = {}
