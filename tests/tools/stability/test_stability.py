@@ -40,6 +40,9 @@ def test_score_output(tmp_path, backend, model):
     result = stability.collect(inv, "s")
     assert result.state == "complete"
     assert result.metadata["dg"] == 2
+    for predictions in ([1, 2], [1, 2, float("nan")]):
+        score.write_text(json.dumps({**record, "checkpoint_predictions": predictions}))
+        assert stability.collect(inv, "s").state == "failed"
     record["consumed"]["structure"]["sha256"] = "0" * 64
     score.write_text(json.dumps(record))
     assert stability.collect(inv, "s").state == "failed"

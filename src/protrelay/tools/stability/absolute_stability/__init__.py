@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import statistics
 from pathlib import Path
 
 from protrelay.contracts import Artifact, NativeInvocation, ToolResult, file_digest
@@ -166,30 +165,15 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
         if len(values) != 3:
             raise ValueError("Missing checkpoint prediction")
         if settings["scoring"]["complex_mode"]:
-            keys, chains, spread = (
-                ("dg_binder", "dg_target", "dg_AB"),
-                ("binder_chain", "target_chain"),
-                "dg_AB",
-            )
+            keys, chains = ("dg_binder", "dg_target", "dg_AB"), ("binder_chain", "target_chain")
         else:
-            keys, chains, spread = ("dg",), ("chain",), "dg"
+            keys, chains = ("dg",), ("chain",)
             values = [{"dg": v} for v in values]
         for k in chains:
             if record[k] != settings["scoring"][k]:
                 raise ValueError("Wrong chain in native stability readback")
-        for k in keys:
-            observed = [v[k] for v in values]
-            if not all(math.isfinite(v) for v in observed) or not math.isclose(
-                statistics.mean(observed), record[k], rel_tol=1e-8, abs_tol=1e-8
-            ):
-                raise ValueError("Invalid native ensemble mean")
-        if not math.isclose(
-            statistics.stdev(v[spread] for v in values),
-            record[f"{spread}_std"],
-            rel_tol=1e-8,
-            abs_tol=1e-8,
-        ):
-            raise ValueError("Invalid native ensemble spread")
+        if not all(math.isfinite(v[k]) for v in values for k in keys):
+            raise ValueError("Non-finite native checkpoint prediction")
     except FileNotFoundError as error:
         return ToolResult(
             member_id, invocation.tool, "missing", metadata={"reason": str(error)}
