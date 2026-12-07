@@ -173,6 +173,16 @@ def test_pxdesign_native_placeholder(tmp_path):
         "runtime": {"data_dir": "/data", "checkpoints": "/weights"},
     }
     invocation = pxdesign.prepare(spec, tmp_path / "w")
+    assert invocation.settings["requested"] == {
+        "dtype": "bf16",
+        "num_steps": 400,
+        "use_kernels": "auto",
+        "seed": 21,
+    }
+    assert invocation.settings["model"] == {"name": "pxdesign_v0.1.0"}
+    chosen = {"dtype": "fp32", "num_steps": 8, "use_kernels": False}
+    explicit = pxdesign.prepare({**spec, **chosen}, tmp_path / "explicit")
+    assert explicit.settings["requested"] == {**chosen, "seed": 21}
     native = structure(Path(invocation.expected["native"]) / "sample.cif", "xpb")
     original = native.read_bytes()
     result = pxdesign.collect(invocation, "p")

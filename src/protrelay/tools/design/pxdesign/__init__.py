@@ -56,6 +56,8 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "member_id": spec["member_id"],
         "seed": seed,
         "binder_length": spec["binder_length"],
+        "requested": {**settings, "use_kernels": request["use_kernels"], "seed": seed},
+        "model": dict(request["model"]),
         "resident": resident(
             HERE,
             "pxdesign",
@@ -100,7 +102,7 @@ def collect(invocation, member_id):
             "pxdesign",
             "complete",
             files,
-            {"seed": invocation.settings["seed"], "sequence_is_placeholder": True},
+            {"seed": invocation.settings["requested"]["seed"], "sequence_is_placeholder": True},
         )
     except (OSError, ValueError, RuntimeError, TypeError, KeyError) as error:
         return failure("pxdesign", member_id, error)
