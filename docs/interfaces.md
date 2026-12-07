@@ -97,7 +97,7 @@ after `key=` in the list element that starts with it.
 | Protenix | `spec.model`, default `protenix-v2` | `dtype`, `num_cycles`, `num_steps`, `samples_per_seed`, `use_template`, `use_msa`, `use_kernels`, `seed` | `dtype` (`metrics.effective_dtype`), `samples_per_seed` |
 | OpenDDE | `runtime.model_name`; revision `runtime.source_sha` | `dtype`, `num_cycles`, `num_steps`, `samples_per_seed`, `guided`, `use_msa`, `use_kernels`, `seed` | `dtype`, `samples_per_seed`, `num_cycles`, `num_steps`, `guided` (resident metrics) |
 | Boltz | fixed `boltz2_conf` | `samples_per_seed`, `dtype`, `use_kernels`, `num_cycles`, `num_steps`, `use_potentials`, `max_parallel_samples`, `seed` | `seed`, `samples_per_seed` |
-| ESMFold2 | the execution label | `samples_per_seed`, `dtype`, `num_loops`, `num_sampling_steps`, `use_kernels`, `seed` | `seed` |
+| ESMFold2 | the execution label | `samples_per_seed`, `dtype`, `num_cycles`, `num_steps`, `use_kernels`, `seed` | `seed` |
 | RFD4 | `model_identity` or `runtime.model_name`; revision `runtime.source_sha` | `dtype`, `seed`, `batch_size`, `recycle_strategy`, `use_kernels` | `dtype` (`metadata.precision`) |
 | BindCraft2 | revision `runtime.source_sha` | `seed`, `endpoint`, `use_kernels` | none |
 | BoltzGen | revision `runtime.source_sha` | `dtype`, `use_kernels`, `seed`, `step_scale`, `noise_scale`, `sampling_steps`, `recycling_steps` | none |

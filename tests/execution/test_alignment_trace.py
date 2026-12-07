@@ -97,8 +97,8 @@ def traces(root):
             fold(
                 {
                     "dtype": "fp32",
-                    "num_loops": 4,
-                    "num_sampling_steps": 20,
+                    "num_cycles": 4,
+                    "num_steps": 20,
                     "samples_per_seed": 2,
                     "use_kernels": "auto",
                 }
@@ -108,8 +108,8 @@ def traces(root):
                 "seed": 5,
                 "model": "biohub/ESMFold2-Fast",
                 "settings": {
-                    "num_loops": 4,
-                    "num_sampling_steps": 20,
+                    "num_cycles": 4,
+                    "num_steps": 20,
                     "samples_per_seed": 2,
                     "use_kernels": "auto",
                 },

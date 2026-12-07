@@ -26,8 +26,8 @@ def _compatibility(request: dict[str, Any]) -> str:
             "dtype": settings["dtype"],
             "runtime": request["runtime"],
             "use_kernels": request.get("use_kernels", "auto"),
-            "num_loops": settings.get("num_loops", 3),
-            "num_sampling_steps": settings.get("num_sampling_steps", 50),
+            "num_cycles": settings.get("num_cycles", 3),
+            "num_steps": settings.get("num_steps", 50),
         },
         sort_keys=True,
     )
@@ -182,10 +182,8 @@ class Adapter:
                     TimedBuilder,
                     self.model,
                     model_input,
-                    num_loops=request["settings"].get("num_loops", 3),
-                    num_sampling_steps=request["settings"].get(
-                        "num_sampling_steps", 50
-                    ),
+                    num_loops=request["settings"].get("num_cycles", 3),
+                    num_sampling_steps=request["settings"].get("num_steps", 50),
                     num_diffusion_samples=request["settings"].get(
                         "samples_per_seed", 1
                     ),
@@ -202,10 +200,8 @@ class Adapter:
                     consumed=_driver.consumption_receipt(payload, sequences),
                     samples_per_seed=request["settings"].get("samples_per_seed", 1),
                     seed=request["seed"],
-                    num_loops=request["settings"].get("num_loops", 3),
-                    num_sampling_steps=request["settings"].get(
-                        "num_sampling_steps", 50
-                    ),
+                    num_loops=request["settings"].get("num_cycles", 3),
+                    num_sampling_steps=request["settings"].get("num_steps", 50),
                 )
         finally:
             for handle in handles:

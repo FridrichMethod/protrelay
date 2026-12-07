@@ -40,8 +40,8 @@ DECLARATION = Declaration(
     settings=(
         common.setting("samples_per_seed", 1),
         common.dtype(),
-        common.setting("num_loops", 3),
-        common.setting("num_sampling_steps", 50),
+        common.setting("num_cycles", 3),
+        common.setting("num_steps", 50),
         common.kernels(),
         common.seed(),
     ),
