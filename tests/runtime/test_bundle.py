@@ -512,9 +512,12 @@ class Site:
 
 def test_build_script_lists_packs_checks_and_stores(tmp_path):
     site = Site(tmp_path)
+    # A SHA256SUMS.partial an interrupted run left in the source is not listed.
+    (site.source / "SHA256SUMS.partial").write_text("interrupted\n")
     done = site.run(site.script())
     assert done.returncode == 0, done.stderr
     work = tmp_path / "work/opendde-v1"
+    assert not (site.source / "SHA256SUMS.partial").exists()
 
     # SHA256SUMS lists every file and link but itself, in byte order of the relative path.
     listed = site.source / "SHA256SUMS"

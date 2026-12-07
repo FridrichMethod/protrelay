@@ -110,6 +110,7 @@ done <<<"$PR_FILES"
 
 # 3. SHA256SUMS: the sha256 of every regular file and link but itself, by relative path in
 # byte order. A SHA256SUMS the source already holds must be this listing.
+rm -f -- "$pr_listed.partial"
 (cd -- "$PR_SOURCE" && pr_list | LC_ALL=C sort -z | xargs -0 -r sha256sum --) >"$pr_sums" ||
     pr_fail "cannot list the files of $PR_SOURCE"
 if [[ -e $pr_listed ]]; then
