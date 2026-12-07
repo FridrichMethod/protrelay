@@ -6,7 +6,7 @@ Fixture evidence only: prepare runs on CPU and no native process starts.
 import pytest
 
 from protrelay import tools
-from protrelay.contracts.roles import ABSENT, UNSET, Declaration
+from protrelay.contracts.roles import ABSENT, UNSET, Declaration, ObservedField, SettingField
 
 # (kind, spec, default, fixed, equivalents) of every model field,
 # (name, spec, default, values, normalize) of every setting and
@@ -215,6 +215,16 @@ def test_each_declaration_matches_its_golden_model_settings_and_observations(pac
     assert model == EXPECTED[package]["model"]
     assert settings == EXPECTED[package]["settings"]
     assert observed == EXPECTED[package]["observed"]
+
+
+def test_a_declaration_observes_each_setting_once():
+    reports = (
+        ObservedField("dtype", "resident", "metrics.dtype"),
+        ObservedField("dtype", "metadata", "precision"),
+    )
+    with pytest.raises(ValueError, match="Duplicate observed setting"):
+        Declaration("x", settings=(SettingField("dtype"),), observed=reports)
+    assert Declaration("x", settings=(SettingField("dtype"),), observed=reports[:1]).observed
 
 
 def test_boltzgen_capability_table():

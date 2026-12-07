@@ -544,6 +544,7 @@ def settings_report(tool: str, protocol: dict, inv=None, result=None, run=None) 
     declaration = declared(tool)
     requests, _ = requested_settings(protocol, declaration)
     names = {s.name: s for s in declaration.settings}
+    observers = {f.setting: f for f in declaration.observed}
     context = _context(declaration, requests, {}, inv)
     rows = {}
     for name, (value, origin) in sorted(requests.items()):
@@ -568,24 +569,17 @@ def settings_report(tool: str, protocol: dict, inv=None, result=None, run=None) 
         else:
             same = same_value(value, applied, setting.normalize)
             row["applied"] = {"state": "applied" if same else "conflict", "value": applied}
-        fields = [f for f in declaration.observed if f.setting == name]
-        if not fields:
+        field = observers.get(name)
+        if field is None:
             row["observed"] = {"state": "unavailable", "reason": "producer_cannot_observe"}
         else:
-            first = None
-            for field in fields:
-                state, observed, why = _observe(field, result, run)
-                found = {"state": state, "reason": why, "field": f"{field.source}:{field.path}"}
-                if state == "reported":
-                    found = {
-                        "state": _compare(setting, value, observed),
-                        "value": observed,
-                        "field": found["field"],
-                    }
-                    first = found
-                    break
-                first = first or {k: v for k, v in found.items() if v != ""}
-            row["observed"] = first
+            state, observed, why = _observe(field, result, run)
+            where = f"{field.source}:{field.path}"
+            if state == "reported":
+                state = _compare(setting, value, observed)
+                row["observed"] = {"state": state, "value": observed, "field": where}
+            else:
+                row["observed"] = {"state": state, "reason": why, "field": where}
         rows[name] = row
     report = {"tool": tool, "settings": rows, "policy": recorded_policy(result)}
     model = _model_row(declaration, protocol, inv)

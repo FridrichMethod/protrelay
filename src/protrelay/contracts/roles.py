@@ -713,10 +713,11 @@ class Declaration:
 
     ``inputs`` lists the scientific file slots. ``model`` names the effective model and
     revision fields, ``settings`` the executable settings, ``observed`` the values a
-    producer reports and ``capabilities`` the requests whose execution the adapter cannot
-    apply or prove. ``outputs`` lists every artifact role the adapter emits; each entry
-    takes this declaration's adapter as its producer. ``misplaced`` lists the fields that
-    sibling adapters read and this one does not. The containers may be empty.
+    producer reports (at most one per setting) and ``capabilities`` the requests whose
+    execution the adapter cannot apply or prove. ``outputs`` lists every artifact role the
+    adapter emits; each entry takes this declaration's adapter as its producer.
+    ``misplaced`` lists the fields that sibling adapters read and this one does not. The
+    containers may be empty.
     """
 
     adapter: str
@@ -738,6 +739,9 @@ class Declaration:
         kinds = [field.kind for field in self.model]
         if len(set(kinds)) != len(kinds):
             raise ValueError("Duplicate model field kind")
+        observed = [field.setting for field in self.observed]
+        if len(set(observed)) != len(observed):
+            raise ValueError("Duplicate observed setting")
         for field in self.observed:
             if field.setting not in names:
                 raise ValueError(f"Observed field for undeclared setting {field.setting!r}")
