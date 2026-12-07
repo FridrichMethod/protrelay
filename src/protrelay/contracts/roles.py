@@ -738,6 +738,8 @@ class Declaration:
     adapter emits; each entry takes this declaration's adapter as its producer.
     ``misplaced`` lists the fields that sibling adapters read and this one does not. The
     containers may be empty. ``guards`` states the guards the native modules enforce.
+    ``ordered_units`` marks a tool that runs a frozen ordered group of members as one native
+    request (a shard's ``unit_spec``).
     """
 
     adapter: str
@@ -749,6 +751,7 @@ class Declaration:
     capabilities: tuple[Capability, ...] = ()
     misplaced: tuple[Misplaced, ...] = ()
     guards: GuardFacts = GuardFacts()
+    ordered_units: bool = False
 
     def __post_init__(self):
         fields = [slot.field for slot in self.inputs]

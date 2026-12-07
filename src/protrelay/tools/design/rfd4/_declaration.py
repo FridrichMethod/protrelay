@@ -95,4 +95,5 @@ DECLARATION = Declaration(
     observed=(ObservedField("dtype", "metadata", "precision"),),
     outputs=OUTPUTS,
     guards=GuardFacts(download="env"),
+    ordered_units=True,
 )

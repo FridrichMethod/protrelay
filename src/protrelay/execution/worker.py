@@ -70,7 +70,10 @@ def members_of(shard: dict) -> list[str]:
     protocol = shard["protocol"]
     if tool not in TOOLS:
         raise WireError("shard", wire.CURRENT, "tool", f"unknown tool {tool!r}")
-    if any(field.name == "dtype" for field in declaration(tool).settings):
+    decl = declaration(tool)
+    if "unit_spec" in shard and not decl.ordered_units:
+        raise WireError("shard", wire.CURRENT, "unit_spec", f"{tool} runs no ordered units")
+    if any(field.name == "dtype" for field in decl.settings):
         if not protocol.get("dtype", protocol.get("settings", {}).get("dtype")):
             raise ValueError("Protocol requires the effective dtype")
     if tool == "opendde" and not re.fullmatch(
@@ -79,13 +82,13 @@ def members_of(shard: dict) -> list[str]:
         raise ValueError("OpenDDE protocol.model_assets requires the model asset fingerprint")
     if shard.get("slurm_array_count", 1) < 1:
         raise ValueError("slurm_array_count must be positive")
-    if shard["tool"] == "rfd4" and (len(ids) > 1 or "unit_spec" in shard):
+    if decl.ordered_units and (len(ids) > 1 or "unit_spec" in shard):
         unit = shard.get("unit_spec", {})
         if [entry["member_id"] for entry in unit.get("members", [])] != ids or unit.get(
             "batch_size", 0
         ) <= 0:
             raise ValueError(
-                "RFD4 replay requires seed, ordered members and the frozen native width"
+                f"{tool} replay requires seed, ordered members and the frozen native width"
             )
     return ids
 

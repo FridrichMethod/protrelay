@@ -47,10 +47,11 @@ Bindings eligible for a protocol must implement its effective settings.
 ## Scientific inputs
 
 Each ordinary member supplies a unique `member_id` and a `spec` object. For an
-ordered RFD4 request, put the complete native group in `unit_spec`, and list
-the member IDs in the same order in the outer `members`. The group's seed,
-batch width and member order determine replay. The optional `lineage` on a
-member carries its scientific parentage.
+ordered request of a tool that declares ordered units (RFD4), put the complete
+native group in `unit_spec`, and list the member IDs in the same order in the
+outer `members`; a shard of any other tool with a `unit_spec` is refused. The
+group's seed, batch width and member order determine replay. The optional
+`lineage` on a member carries its scientific parentage.
 
 Use `{"$artifact": "role"}` for a file slot in a portable specification.
 List each role once in `inputs` with its SHA-256 and deployment locator. Omit
@@ -77,10 +78,11 @@ model load depends on into `compatibility`; a value applied per prediction stays
 A member whose working path or expected outputs are not writable in an Apptainer
 binding's container view fails alone, before launch, with the reason in its record;
 the remaining members run ([runtime bindings](environments.md)).
-Set `unit_spec` to an RFD4 native request to execute a frozen multi-member RNG
-unit. Its ordered `members`, `batch_size` and `seed` are retained even when
-handoff admits only a subset. An interrupted attempt can retain verified
-published members. Native preparation and new processes use fresh directories.
+Set `unit_spec` to the native request of a tool that declares ordered units (RFD4)
+to execute a frozen multi-member RNG unit. Its ordered `members`, `batch_size`
+and `seed` are retained even when handoff admits only a subset. An interrupted
+attempt can retain verified published members. Native preparation and new
+processes use fresh directories.
 Each result records the tool disposition, artifacts and available native
 provenance. The worker atomically publishes member records and the final
 `<output_dir>/<attempt>/results.json`. Reentry to the same attempt verifies

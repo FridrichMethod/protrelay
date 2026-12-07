@@ -348,10 +348,11 @@ def main(argv=None):
     elif args.command == "tools":
         result = [{"name": name, "module": module} for name, module in TOOLS.items()]
     elif args.command == "worker":
-        from .execution.worker import read_shard, run_shard
+        from .execution.worker import members_of, read_shard, run_shard
 
         try:
             shard = read_shard(args.shard)
+            members_of(shard)
         except WireError as error:
             raise _not_valid("shard", args.shard, error) from None
         except OSError as error:

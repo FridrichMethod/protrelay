@@ -315,8 +315,6 @@ def _check_members(document: Mapping, kind: Kind, ctx: _Context, path: str) -> N
                 raise ctx.error(f"{prefix}{name}", "required member is missing")
             continue
         if kind.name == "shard" and name == "members" and "unit_spec" in document:
-            if document.get("tool") != "rfd4":
-                raise ctx.error("unit_spec", "ordered units require rfd4")
             spec = Field("list", items="unit_member", unique="member_id")
         _check_value(document[name], spec, ctx, f"{prefix}{name}")
     if kind.name in {"tool_result", "result_manifest"} and document["state"] not in {

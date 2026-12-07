@@ -2,6 +2,7 @@ import hashlib
 
 import pytest
 
+from protrelay.contracts import WireError
 from protrelay.execution import Coordinator, task_identity
 from tests.input_evidence import input_evidence
 
@@ -78,6 +79,14 @@ def test_optional_inputs_and_ordered_unit_members():
     doc["members"][0]["spec"] = {}
     with pytest.raises(ValueError, match="spec"):
         task_identity(doc)
+
+
+def test_a_tool_without_ordered_units_refuses_a_unit_specification():
+    doc = shard([]) | {"members": [{"member_id": "m"}]}
+    doc["unit_spec"] = {"members": list(doc["members"]), "seed": 5, "batch_size": 1}
+    with pytest.raises(WireError, match="ligandmpnn runs no ordered units") as error:
+        task_identity(doc)
+    assert error.value.field == "unit_spec"
 
 
 def design(tool, spec, inputs=()):

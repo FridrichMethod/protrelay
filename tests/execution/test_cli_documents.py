@@ -266,6 +266,23 @@ def test_a_document_that_is_not_readable_json_is_one_line_with_status_one(
         main(build(bad, tmp_path))
 
 
+def test_a_shard_its_tool_refuses_is_one_line_before_the_worker_lifecycle(tmp_path):
+    members = [{"member_id": "m"}]
+    unit = {"members": members, "seed": 5, "batch_size": 1}
+    shard = tmp_path / "shard.json"
+    shard.write_text(
+        json.dumps(SHARD | {"members": members, "unit_spec": unit, "local_lifecycle": True})
+    )
+    done = run_cli("worker", str(shard))
+    refusal = (
+        f"protrelay: the shard file {shard} is not valid: shard (version 2): "
+        "field unit_spec: colabfold runs no ordered units"
+    )
+    assert done.returncode == 1 and done.stdout == ""
+    assert done.stderr.strip().splitlines() == [refusal]
+    assert not (tmp_path / "worker.json").exists()
+
+
 @COMMANDS
 def test_a_directory_where_a_file_is_expected_is_one_line_with_status_one(tmp_path, noun, build):
     done = run_cli(*build(tmp_path, tmp_path))
