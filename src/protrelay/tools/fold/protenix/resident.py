@@ -45,16 +45,8 @@ def _arguments(request: dict, selection: dict | None = None) -> str:
     """Match the existing protenix_body CLI flags without its shell wrapper."""
     settings = request["settings"]
     model_name = request["model"]["name"]
-    for key in ("num_cycles", "num_steps"):
-        if type(settings[key]) is not int or settings[key] < 1:
-            raise ValueError(f"{key} must be a positive integer")
-    if type(request["seed"]) is not int or request["seed"] < 0:
-        raise ValueError("seed must be a nonnegative integer")
     if settings["dtype"] not in {"bf16", "fp32"}:
         raise ValueError("Protenix dtype must be bf16 or fp32")
-    samples = settings["samples_per_seed"]
-    if type(samples) is not int or samples < 1:
-        raise ValueError("samples_per_seed must be a positive integer")
     policy = request["use_kernels"]
     fused = (
         selection["selected_kernel_backend"] == "fused"
@@ -71,7 +63,7 @@ def _arguments(request: dict, selection: dict | None = None) -> str:
         "model_name": model_name,
         "seeds": request["seed"],
         "use_seeds_in_json": False,
-        "sample_diffusion.N_sample": samples,
+        "sample_diffusion.N_sample": settings["samples_per_seed"],
         "sample_diffusion.N_step": settings["num_steps"],
         "model.N_cycle": settings["num_cycles"],
         "dtype": selection["selected_dtype"] if selection else settings["dtype"],
