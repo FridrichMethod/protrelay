@@ -26,35 +26,6 @@ def main() -> None:
     observe(native.Proteina, "predict_step", selection, args)
 
 
-def _pxdesign_native(decision):
-    binding = decision.get("pxdesign_fast_layernorm")
-    extension = None
-    if binding is not None and decision["selected_kernel_backend"] == "fused":
-        loader = (
-            Path(__file__).resolve().parents[2]
-            / "tools/design/pxdesign/_pxdesign_layernorm.py"
-        )
-        extension = runpy.run_path(str(loader))["load"](binding)
-    native = import_module("pxdesign.runner.inference")
-    if extension is not None:
-        layers = import_module("protenix.model.layer_norm.layer_norm")
-        if layers.fastfold_layer_norm_cuda is not extension:
-            raise ValueError("PXDesign did not import the frozen extension")
-    return native, extension
-
-
-def _record_pxdesign_layernorm(selection, decision, extension):
-    if extension is None:
-        return
-    report = selection.with_name("pxdesign-layernorm-native.json")
-    with report.open("x", encoding="utf-8") as handle:
-        json.dump(
-            {**decision["pxdesign_fast_layernorm"], "origin": extension.__file__},
-            handle,
-        )
-        handle.write("\n")
-
-
 def observe(owner, method, selection, args):
     trace_type = runpy.run_path(str(Path(__file__).with_name("_native_compute.py")))[
         "NativeCompute"

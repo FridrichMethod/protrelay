@@ -59,7 +59,7 @@ def device(driver, monkeypatch, cc):
     monkeypatch.setattr(policy, "_isolated_device", lambda: policy.allocated_device(torch))
     monkeypatch.setattr(policy, "_isolated_probe", probe)
     monkeypatch.setattr(
-        driver._portable_fold_entry,
+        driver,
         "_pxdesign_native",
         lambda decision: (types.SimpleNamespace(InferenceRunner=object), None),
     )
@@ -256,6 +256,46 @@ def test_later_devices_run_the_requested_dtype(dtype, driver, tmp_path, monkeypa
     device(driver, monkeypatch, (8, 0))
     adapter = resident(driver, request(tmp_path, dtype=dtype))
     assert adapter.dtype == dtype
+
+
+def vendor(driver, monkeypatch, extension):
+    """Stand in for the vendor inference module and the extension loader of the resident."""
+    native, loaded = types.SimpleNamespace(), []
+    module = types.SimpleNamespace(__file__=str(extension))
+    monkeypatch.setitem(sys.modules, "pxdesign.runner.inference", native)
+    monkeypatch.setattr(
+        driver._pxdesign_layernorm, "load", lambda binding: loaded.append(binding) or module
+    )
+    return native, module, loaded
+
+
+def test_a_fused_selection_loads_the_frozen_extension_and_records_its_origin(
+    driver, tmp_path, monkeypatch
+):
+    _, record, extension = frozen(tmp_path)
+    native, module, loaded = vendor(driver, monkeypatch, extension)
+    layers = types.SimpleNamespace(fastfold_layer_norm_cuda=module)
+    monkeypatch.setitem(sys.modules, "protenix.model.layer_norm.layer_norm", layers)
+    decision = {"selected_kernel_backend": "fused", "pxdesign_fast_layernorm": record}
+    assert driver._pxdesign_native(decision) == (native, module)
+    assert loaded == [record]
+    driver._record_pxdesign_layernorm(tmp_path / "kernel-selection.json", decision, module)
+    report = json.loads((tmp_path / "pxdesign-layernorm-native.json").read_text())
+    assert report == record | {"origin": str(extension)}
+    layers.fastfold_layer_norm_cuda = object()
+    with pytest.raises(ValueError, match="did not import the frozen extension"):
+        driver._pxdesign_native(decision)
+
+
+def test_a_reference_selection_loads_and_records_no_extension(driver, tmp_path, monkeypatch):
+    _, record, extension = frozen(tmp_path)
+    native, _, loaded = vendor(driver, monkeypatch, extension)
+    bound = {"selected_kernel_backend": "reference", "pxdesign_fast_layernorm": record}
+    for decision in ({}, bound):
+        assert driver._pxdesign_native(decision) == (native, None)
+        driver._record_pxdesign_layernorm(tmp_path / "kernel-selection.json", decision, None)
+    assert loaded == []
+    assert not (tmp_path / "pxdesign-layernorm-native.json").exists()
 
 
 def test_the_installation_binding_key_reaches_the_resident_request(tmp_path):

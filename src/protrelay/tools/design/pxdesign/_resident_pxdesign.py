@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import runpy
 from contextlib import ExitStack
@@ -9,7 +10,7 @@ from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
 
-from . import _kernel_policy, _portable_fold_entry, _pxdesign_layernorm
+from . import _kernel_policy, _pxdesign_layernorm
 from ._paths import DATA_FILES, native_assets
 
 RNG_POLICY = "pxdesign-native-inference-seed-after-model-init-v1"
@@ -26,6 +27,31 @@ def _decide(request):
 def prepare_kernels(request):
     """Under auto, decide before this process claims the GPU."""
     return _decide(request) if request.get("use_kernels") == "auto" else None
+
+
+def _pxdesign_native(decision):
+    binding = decision.get("pxdesign_fast_layernorm")
+    extension = None
+    if binding is not None and decision["selected_kernel_backend"] == "fused":
+        extension = _pxdesign_layernorm.load(binding)
+    native = import_module("pxdesign.runner.inference")
+    if extension is not None:
+        layers = import_module("protenix.model.layer_norm.layer_norm")
+        if layers.fastfold_layer_norm_cuda is not extension:
+            raise ValueError("PXDesign did not import the frozen extension")
+    return native, extension
+
+
+def _record_pxdesign_layernorm(selection, decision, extension):
+    if extension is None:
+        return
+    report = selection.with_name("pxdesign-layernorm-native.json")
+    with report.open("x", encoding="utf-8") as handle:
+        json.dump(
+            {**decision["pxdesign_fast_layernorm"], "origin": extension.__file__},
+            handle,
+        )
+        handle.write("\n")
 
 
 class Adapter:
@@ -66,9 +92,7 @@ class Adapter:
         )
         os.environ["PROTENIX_DATA_ROOT_DIR"] = str(self.data)
         os.environ["LAYERNORM_TYPE"] = "fast_layernorm" if self.fast_ln else "torch"
-        self.native, self.extension = _portable_fold_entry._pxdesign_native(
-            self.selection or {}
-        )
+        self.native, self.extension = _pxdesign_native(self.selection or {})
         self.runner_type = self.native.InferenceRunner
 
     def _runner_for(self, configs):
@@ -101,7 +125,7 @@ class Adapter:
         previous = self.loads
         if self.selection is not None:
             _kernel_policy.bind_resident_selection(self.selection, out)
-            _portable_fold_entry._record_pxdesign_layernorm(
+            _record_pxdesign_layernorm(
                 out.parent / "kernel-selection.json", self.selection, self.extension
             )
         cli = import_module("pxdesign.runner.cli").cli
