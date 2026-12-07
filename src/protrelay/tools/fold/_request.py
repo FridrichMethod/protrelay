@@ -9,7 +9,6 @@ from pathlib import Path
 
 from protrelay.contracts import Artifact, Molecule, NativeInvocation, ToolResult, file_digest
 from protrelay.contracts.roles import Declaration, UNSET
-from protrelay.tools._precision import DTYPES
 
 from . import _smiles
 
@@ -42,10 +41,6 @@ def options(spec, declaration: Declaration, **computed_defaults):
             raise ValueError(f"{key} must be a positive integer")
         if type(default) is bool and key != "use_kernels" and type(value) is not bool:
             raise ValueError(f"{key} must be boolean")
-    if settings.get("dtype", "bf16") not in DTYPES:
-        raise ValueError("dtype must be fp32 or bf16")
-    if type(settings["use_kernels"]) is not bool and settings["use_kernels"] != "auto":
-        raise ValueError("use_kernels must be boolean or auto")
     return settings
 
 
