@@ -63,7 +63,9 @@ or the order of an ordered unit changes its scientific identity.
 Put deployment locations for weights, caches, source checkouts and executable
 dependencies in the binding. A portable member's `spec.runtime` can name the
 scientific selectors that its adapter declares, such as OpenDDE's model name
-and source SHA. Direct local preparation can use deployment paths explicitly.
+and source SHA. Direct local preparation can use deployment paths explicitly;
+a shard specification that states one of the declaration's `direct_locators`
+is refused.
 
 The adapter declaration identifies the files read inside native documents.
 Preflight inspects locally available documents, including BoltzGen YAML

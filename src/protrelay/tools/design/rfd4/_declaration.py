@@ -96,4 +96,5 @@ DECLARATION = Declaration(
     outputs=OUTPUTS,
     guards=GuardFacts(download="env"),
     ordered_units=True,
+    direct_locators=frozenset({"model_snapshot"}),
 )

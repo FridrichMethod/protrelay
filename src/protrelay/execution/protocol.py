@@ -569,24 +569,15 @@ def _inspect_spec(tool, spec, declared, scope, *, strict):
     return evidence
 
 
-# These standalone prepare arguments are local deployment locators. In a shard
-# their native equivalents come from the selected site's binding.
-_DIRECT_LOCATORS = {
-    "rfd4": {"model_snapshot"},
-    "ligandmpnn": {"source_dir", "checkpoint"},
-    "esm3dg": {"weights", "cache"},
-    "saprotdg": {"weights", "cache", "foldseek"},
-}
-
-
 def _portable_spec(tool, spec, scope):
-    for key in sorted(_DIRECT_LOCATORS.get(tool, set()).intersection(spec)):
+    from protrelay.tools import declaration
+
+    declared = declaration(tool)
+    # A direct call names local deployment locators; a shard takes them from its binding.
+    for key in sorted(declared.direct_locators.intersection(spec)):
         raise ValueError(f"{scope}.{key} must be provided by the runtime binding")
     runtime = spec.get("runtime", {})
     if runtime:
-        from protrelay.tools import declaration
-
-        declared = declaration(tool)
         selectors = {
             path.removeprefix("runtime.")
             for field in (*declared.model, *declared.settings)

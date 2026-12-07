@@ -36,4 +36,5 @@ DECLARATION = Declaration(
     misplaced=(Misplaced("model", "variant"),),
     outputs=(OutputRole("score", "score", "raw_native", formats=(".json",)),),
     guards=GuardFacts(download="env"),
+    direct_locators=frozenset({"weights", "cache", "foldseek"}),
 )

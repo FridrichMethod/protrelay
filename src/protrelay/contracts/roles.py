@@ -742,7 +742,9 @@ class Declaration:
     request (a shard's ``unit_spec``). ``model_from_binding`` marks a tool whose binding's
     source revision and model name select the model, whose protocol pins the model assets by
     fingerprint (``model_assets``) and whose adapter exports ``feature_defaults(spec)`` and
-    ``resolve_model(runtime)`` for alignment without preparation.
+    ``resolve_model(runtime)`` for alignment without preparation. ``direct_locators`` lists
+    the top-level specification keys that a direct call may set to a local deployment path and
+    that a shard takes from its binding instead.
     """
 
     adapter: str
@@ -756,6 +758,7 @@ class Declaration:
     guards: GuardFacts = GuardFacts()
     ordered_units: bool = False
     model_from_binding: bool = False
+    direct_locators: frozenset[str] = frozenset()
 
     def __post_init__(self):
         fields = [slot.field for slot in self.inputs]

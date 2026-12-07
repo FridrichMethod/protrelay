@@ -46,4 +46,5 @@ DECLARATION = Declaration(
             "structure_conversion", "document", "derived", optional=True, formats=(".json",)
         ),
     ),
+    direct_locators=frozenset({"source_dir", "checkpoint"}),
 )

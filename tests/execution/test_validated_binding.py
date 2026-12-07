@@ -224,6 +224,7 @@ def test_portable_rfd4_snapshot_must_come_from_its_binding():
         ("ligandmpnn", {"source_dir": "/other/vendor"}, "source_dir"),
         ("ligandmpnn", {"checkpoint": "/other/weights"}, "checkpoint"),
         ("saprotdg", {"foldseek": "/other/bin"}, "foldseek"),
+        ("esm3dg", {"foldseek": "/other/bin"}, "foldseek"),
         ("esm3dg", {"weights": "/other/weights"}, "weights"),
         ("opendde", {"runtime": {"assets": {"checkpoint": "/other/model.pt"}}}, "runtime.assets"),
     ],
