@@ -5,6 +5,7 @@ from protrelay.contracts.roles import (
     Capability,
     Declaration,
     FileSlot,
+    GuardFacts,
     Include,
     ModelField,
     OutputRole,
@@ -134,4 +135,5 @@ DECLARATION = Declaration(
         OutputRole("features", "document", "derived", optional=True, formats=(".json",)),
         OutputRole("projection", "document", "derived", optional=True, formats=(".json",)),
     ),
+    guards=GuardFacts(download="protocol"),
 )

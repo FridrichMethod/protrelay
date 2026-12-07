@@ -1,6 +1,6 @@
 """Declared inputs and settings of the ColabFold adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot, OutputRole, SettingField
+from protrelay.contracts.roles import Declaration, FileSlot, GuardFacts, OutputRole, SettingField
 
 # Supplied alignments are read for the paired and unpaired modes without a remote search.
 # The adapter runs on CPU and has no model or precision.
@@ -17,4 +17,5 @@ DECLARATION = Declaration(
         ),
         OutputRole("provenance", "document", "receipt", formats=(".json",)),
     ),
+    guards=GuardFacts(network=("msa",)),
 )

@@ -199,7 +199,9 @@ class Stage:
     def policy(self):
         """The source policy of the run: recorded by a worker, checked directly otherwise."""
         if self.run is not None:
-            return check_policy(self.tool, self.shard["binding"])
+            return check_policy(
+                self.tool, self.shard["binding"], tools.declaration(self.tool).guards
+            )
         return self.result.metadata["execution"]["policy"]
 
     def report(self):

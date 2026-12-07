@@ -30,9 +30,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from protrelay.contracts.roles import Capability, ObservedField
+from protrelay.contracts.roles import Capability, GuardFacts, ObservedField
 
-from .native.capability import GuardFacts, KernelFacts, guard_facts
+from .native.capability import KernelFacts
 from .native.capability import kernel_facts as _driver_kernel_facts
 
 CLEAN = ("tracked", "all")
@@ -265,10 +265,12 @@ def source_state(checkout: str | Path) -> SourceState:
     return SourceState(head, tuple(modified), tuple(untracked), tuple(hidden))
 
 
-def check_policy(tool: str, binding: dict) -> dict[str, str]:
-    """Verify the declared installation guarantees and report the evidence for each."""
+def check_policy(tool: str, binding: dict, guards: GuardFacts) -> dict[str, str]:
+    """Verify the declared installation guarantees and report the evidence for each.
+
+    ``guards`` are the tool's declared guard facts (``Declaration.guards``).
+    """
     wanted = declared_capabilities(binding)
-    guards: GuardFacts = guard_facts(tool)
     source = binding.get("source", {})
     report = {}
     if wanted.clean is None:

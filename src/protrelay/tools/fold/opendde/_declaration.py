@@ -4,6 +4,7 @@ from protrelay.contracts.roles import (
     UNSET,
     Declaration,
     FileSlot,
+    GuardFacts,
     Misplaced,
     ModelField,
     ObservedField,
@@ -57,4 +58,5 @@ DECLARATION = Declaration(
         Misplaced("model_name", "runtime.model_name"),
         Misplaced("source_sha", "runtime.source_sha"),
     ),
+    guards=GuardFacts(imports=True, assets=True, download="hook"),
 )

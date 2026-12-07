@@ -73,7 +73,7 @@ def test_a_new_adapter_package_is_admitted_only_when_every_table_names_it():
         )
         assert (directory / "_declaration.py").is_file(), package
         assert (directory / "lock.json").is_file(), package
-        assert package in capability.KERNELS and package in capability.GUARDS
+        assert package in capability.KERNELS
 
 
 @pytest.mark.parametrize("label", LABELS)
@@ -193,7 +193,6 @@ def test_declared_capability_facts_are_consistent(label):
     names = {s.name for s in declaration.settings}
     if kernels.policy == "none":
         assert "use_kernels" not in names or label == "ligandmpnn"
-    assert capability.guard_facts(label) is capability.GUARDS[package_dir(label).name]
     for rule in declaration.capabilities:
         assert rule.setting in names
 

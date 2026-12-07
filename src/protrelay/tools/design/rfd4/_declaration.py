@@ -3,6 +3,7 @@
 from protrelay.contracts.roles import (
     Declaration,
     FileSlot,
+    GuardFacts,
     ModelField,
     ObservedField,
     OutputRole,
@@ -93,4 +94,5 @@ DECLARATION = Declaration(
     # The native trainer reports its precision per batch; the adapter copies it into the result.
     observed=(ObservedField("dtype", "metadata", "precision"),),
     outputs=OUTPUTS,
+    guards=GuardFacts(download="env"),
 )

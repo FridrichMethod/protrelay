@@ -3,6 +3,7 @@
 from protrelay.contracts.roles import (
     Declaration,
     FileSlot,
+    GuardFacts,
     ModelField,
     ObservedField,
     OutputRole,
@@ -82,4 +83,5 @@ DECLARATION = Declaration(
             formats=(".json",),
         ),
     ),
+    guards=GuardFacts(imports=True, assets=True, download="env"),
 )

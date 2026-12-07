@@ -3,6 +3,7 @@
 from protrelay.contracts.roles import (
     Declaration,
     FileSlot,
+    GuardFacts,
     Misplaced,
     ModelField,
     OutputRole,
@@ -68,4 +69,5 @@ DECLARATION = Declaration(
         Misplaced(field, reason="PXDesign supports hotspot conditioning")
         for field in ("motif_mapping", "motif_atoms")
     ),
+    guards=GuardFacts(assets=True, download="hook"),
 )

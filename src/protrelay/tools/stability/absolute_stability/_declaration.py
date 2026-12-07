@@ -1,6 +1,15 @@
 """Declared inputs, model and settings of the ESM3dG and SaProtdG stability adapter."""
 
-from protrelay.contracts.roles import Declaration, FileSlot, Misplaced, ModelField, ObservedField, OutputRole, SettingField
+from protrelay.contracts.roles import (
+    Declaration,
+    FileSlot,
+    GuardFacts,
+    Misplaced,
+    ModelField,
+    ObservedField,
+    OutputRole,
+    SettingField,
+)
 
 MODELS = {"esm3dg": ("esm3", "ESM3dG"), "saprotdg": ("saprot", "SaProtdG")}
 
@@ -26,4 +35,5 @@ DECLARATION = Declaration(
     observed=(ObservedField("ensemble", "metadata", "variant"),),
     misplaced=(Misplaced("model", "variant"),),
     outputs=(OutputRole("score", "score", "raw_native", formats=(".json",)),),
+    guards=GuardFacts(download="env"),
 )

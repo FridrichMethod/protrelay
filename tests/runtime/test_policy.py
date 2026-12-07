@@ -63,6 +63,11 @@ def binding(root, **capabilities):
     }
 
 
+def check_policy(label, binding):
+    """The policy check the worker runs for a label, with the label's declared guards."""
+    return policy.check_policy(label, binding, tools.declaration(label).guards)
+
+
 # Kernel facts against the shared policy
 
 
@@ -342,12 +347,14 @@ def observed_download(package):
     return "none"
 
 
+def guards(package):
+    return tools.declaration(LABELS[package]).guards
+
+
 @pytest.mark.parametrize("package", sorted(LABELS))
 def test_guard_facts_match_the_native_sources(package):
-    facts = capability.GUARDS[package]
+    facts = guards(package)
     text = "\n".join(sources(package).values())
-    cleanliness = bool(re.search(r"diff\", \"--quiet|--porcelain", text))
-    assert cleanliness is (facts.clean == "tracked")
     assert ("is_relative_to(source)" in text) is facts.imports
     assert observed_download(package) == facts.download
     rehashes = any(re.search(ASSET_MARKER, t) for t in native_sources(package).values())
@@ -359,19 +366,19 @@ def test_guard_facts_match_the_native_sources(package):
 
 @pytest.mark.parametrize("tool", ["esmfold2-fast", "esmfold2-full", "esm3dg", "saprotdg"])
 def test_checkpoint_verification_does_not_claim_every_registered_asset_was_consumed(checkout, tool):
-    report = policy.check_policy(tool, binding(checkout, assets="consumed"))
+    report = check_policy(tool, binding(checkout, assets="consumed"))
     assert report["assets"] == "unverifiable"
 
 
 def test_the_source_markers_tell_the_download_modes_apart():
-    assert {capability.GUARDS[p].download for p in LABELS} == {
+    assert {guards(p).download for p in LABELS} == {
         "hook",
         "env",
         "precheck",
         "protocol",
         "none",
     }
-    assert {p for p in LABELS if capability.GUARDS[p].assets} == {
+    assert {p for p in LABELS if guards(p).assets} == {
         "bindcraft2",
         "pxdesign",
         "opendde",
@@ -379,10 +386,14 @@ def test_the_source_markers_tell_the_download_modes_apart():
     }
 
 
-def test_every_guard_and_kernel_row_names_an_adapter_package():
-    assert set(capability.KERNELS) == set(capability.GUARDS) == set(LABELS)
-    assert capability.guard_facts("esmfold2-fast") is capability.GUARDS["esmfold2"]
+def test_every_kernel_row_names_an_adapter_package():
+    assert set(capability.KERNELS) == set(LABELS)
     assert capability.kernel_facts("saprotdg") is capability.KERNELS["absolute_stability"]
+
+
+def test_the_labels_of_one_package_share_its_guards():
+    for label, module in tools.TOOLS.items():
+        assert tools.declaration(label).guards == guards(module.rsplit(".", 1)[1]), label
 
 
 # Source state
@@ -411,7 +422,7 @@ def test_a_modified_file_hidden_from_status_is_reported_not_verified(checkout, f
     hide(checkout, flag)
     assert policy.source_state(checkout).modified == ()
     assert policy.source_state(checkout).hidden == ("tracked.py",)
-    report = policy.check_policy("opendde", binding(checkout, clean="tracked"))
+    report = check_policy("opendde", binding(checkout, clean="tracked"))
     assert report["clean"] == "unverifiable"
 
 
@@ -437,7 +448,7 @@ def test_source_state_does_not_touch_the_index(checkout):
     before = (index.read_bytes(), index.stat().st_mtime_ns)
     time.sleep(0.05)
     policy.source_state(checkout)
-    policy.check_policy("opendde", binding(checkout, clean="all"))
+    check_policy("opendde", binding(checkout, clean="all"))
     assert (index.read_bytes(), index.stat().st_mtime_ns) == before
 
 
@@ -503,7 +514,7 @@ def test_a_missing_or_unversioned_checkout_is_a_value_error(tmp_path):
         "source": {"checkout": str(tmp_path / "absent"), "capabilities": {"clean": "tracked"}}
     }
     with pytest.raises(ValueError, match="checkout"):
-        policy.check_policy("opendde", absent)
+        check_policy("opendde", absent)
 
 
 def test_a_repository_without_a_commit_is_a_value_error(tmp_path):
@@ -525,7 +536,7 @@ def test_a_subdirectory_of_another_repository_is_not_a_checkout(checkout):
     nested = binding(checkout, clean="tracked")
     nested["source"]["checkout"] = str(inner)
     with pytest.raises(ValueError, match="not the root"):
-        policy.check_policy("opendde", nested)
+        check_policy("opendde", nested)
     git(checkout, "add", "inner")
     git(checkout, "commit", "-qm", "inner")
     with pytest.raises(ValueError, match="not the root"):
@@ -588,33 +599,26 @@ def test_capabilities_round_trip_through_json():
 
 
 def test_policy_verifies_cleanliness_by_policy(checkout):
-    report = policy.check_policy("opendde", binding(checkout, clean="all"))
+    report = check_policy("opendde", binding(checkout, clean="all"))
     assert report["clean"] == "verified"
     (checkout / "new.py").write_text("y")
-    assert (
-        policy.check_policy("opendde", binding(checkout, clean="tracked"))["clean"]
-        == "verified"
-    )
+    assert check_policy("opendde", binding(checkout, clean="tracked"))["clean"] == "verified"
     with pytest.raises(ValueError, match="untracked"):
-        policy.check_policy("opendde", binding(checkout, clean="all"))
+        check_policy("opendde", binding(checkout, clean="all"))
     (checkout / "tracked.py").write_text("x = 2\n")
     with pytest.raises(ValueError, match="tracked changes"):
-        policy.check_policy("opendde", binding(checkout, clean="tracked"))
+        check_policy("opendde", binding(checkout, clean="tracked"))
 
 
 def test_policy_reports_what_it_cannot_prove(checkout):
-    report = policy.check_policy(
-        "boltz", binding(checkout, imports="checkout", assets="consumed")
-    )
+    report = check_policy("boltz", binding(checkout, imports="checkout", assets="consumed"))
     assert (report["imports"], report["assets"]) == ("unverifiable", "unverifiable")
-    report = policy.check_policy(
-        "opendde", binding(checkout, imports="checkout", assets="consumed")
-    )
+    report = check_policy("opendde", binding(checkout, imports="checkout", assets="consumed"))
     assert (report["imports"], report["assets"]) == ("declared", "declared")
 
 
 def test_policy_without_declarations_adds_no_requirement(checkout):
-    report = policy.check_policy("boltz", binding(checkout))
+    report = check_policy("boltz", binding(checkout))
     assert set(report.values()) == {"not declared"}
 
 
@@ -623,40 +627,38 @@ def test_a_moved_head_fails_the_declared_cleanliness(checkout):
     (checkout / "tracked.py").write_text("x = 2\n")
     git(checkout, "commit", "-qam", "next")
     with pytest.raises(ValueError, match="revision changed"):
-        policy.check_policy("opendde", pinned)
+        check_policy("opendde", pinned)
 
 
 def test_clean_needs_a_checkout():
     with pytest.raises(ValueError, match="checkout"):
-        policy.check_policy(
-            "opendde", {"source": {"capabilities": {"clean": "tracked"}}}
-        )
+        check_policy("opendde", {"source": {"capabilities": {"clean": "tracked"}}})
 
 
 def test_the_msa_network_mode_is_intentional_and_exclusive_with_offline():
     msa = {"source": {"capabilities": {"network": ["msa"]}}}
-    assert policy.check_policy("colabfold", msa)["network"] == "declared"
+    assert check_policy("colabfold", msa)["network"] == "declared"
     with pytest.raises(ValueError, match="no network mode"):
-        policy.check_policy("boltz", msa)
+        check_policy("boltz", msa)
     both = {"source": {"capabilities": {"network": ["msa"], "offline": True}}}
     with pytest.raises(ValueError, match="not both"):
-        policy.check_policy("colabfold", both)
+        check_policy("colabfold", both)
 
 
 def test_an_offline_msa_binding_sets_the_cache_only_option():
     offline = {"source": {"capabilities": {"offline": True}}}
     with pytest.raises(ValueError, match="native.offline"):
-        policy.check_policy("colabfold", offline)
+        check_policy("colabfold", offline)
     ready = offline | {"native": {"offline": True}}
-    assert policy.check_policy("colabfold", ready)["offline"] == "declared"
+    assert check_policy("colabfold", ready)["offline"] == "declared"
 
 
 def test_offline_caches_must_be_provided_by_the_binding():
     spec = {"source": {"capabilities": {"offline": True, "caches": ["ccd", "mols"]}}}
     with pytest.raises(ValueError, match=r"\['mols'\]"):
-        policy.check_policy("boltz", spec | {"assets": {"ccd": "/c"}})
+        check_policy("boltz", spec | {"assets": {"ccd": "/c"}})
     provided = spec | {"assets": {"ccd": "/c"}, "native": {"mols": 1}}
-    assert policy.check_policy("protenix", provided)["offline"] == "declared"
+    assert check_policy("protenix", provided)["offline"] == "declared"
 
 
 @pytest.mark.parametrize("package", sorted(LABELS))
@@ -664,12 +666,12 @@ def test_offline_is_declared_only_where_the_tool_guards_downloads(package):
     # Evidence honesty: the binding's word alone is "unverifiable" when the tool leaves
     # download prevention to the environment, as for imports and assets.
     label = LABELS[package]
-    guards = capability.GUARDS[package]
+    guarded = guards(package)
     offline = {"source": {"capabilities": {"offline": True}}}
-    if guards.network:
+    if guarded.network:
         offline = offline | {"native": {"offline": True}}
-    report = policy.check_policy(label, offline)
-    expected = "declared" if guards.download != "none" or guards.network else "unverifiable"
+    report = check_policy(label, offline)
+    expected = "declared" if guarded.download != "none" or guarded.network else "unverifiable"
     assert report["offline"] == expected, package
 
 

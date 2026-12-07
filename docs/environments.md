@@ -402,11 +402,11 @@ The routes leave these faster paths unused:
 
 ### Source and offline policy
 
-`GuardFacts` (same module) records what a tool's native modules enforce themselves: a clean
-tracked tree, an import from the bound checkout, an asset re-hash, and how downloads are kept
-away (`hook`, `env`, `precheck`, `protocol` or `none`). It also lists the tool's intentional
-network modes (`msa` for ColabFold). A binding states what its installation guarantees in
-`source.capabilities`:
+`Declaration.guards`, a `GuardFacts` of `protrelay.contracts.roles`, records what a tool's
+native modules enforce themselves: an import from the bound checkout (`imports`), an asset
+re-hash (`assets`) and how downloads are kept away (`download`: `hook`, `env`, `precheck`,
+`protocol` or `none`). It also lists the tool's intentional network modes (`network`, `msa`
+for ColabFold). A binding states what its installation guarantees in `source.capabilities`:
 
 | Key | Meaning |
 | --- | --- |

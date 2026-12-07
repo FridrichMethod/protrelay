@@ -708,6 +708,26 @@ class Misplaced:
 
 
 @dataclass(frozen=True)
+class GuardFacts:
+    """The guards a tool's native modules enforce themselves.
+
+    ``imports`` is true when the native side checks that the vendor package was imported
+    from the bound checkout, and ``assets`` when it re-hashes the bound asset files.
+    ``download`` is how it keeps the vendor from fetching files: ``"hook"`` replaces the
+    vendor downloader, ``"env"`` sets the offline variables of the hub libraries,
+    ``"precheck"`` requires every local file before the vendor import, ``"protocol"``
+    records and checks a no-download receipt and ``"none"`` leaves it to the environment.
+    ``network`` lists the intentional network modes of the tool (``"msa"`` for the search
+    service client).
+    """
+
+    imports: bool = False
+    assets: bool = False
+    download: Literal["hook", "env", "precheck", "protocol", "none"] = "none"
+    network: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Declaration:
     """What one adapter package reads, controls and produces.
 
@@ -717,7 +737,7 @@ class Declaration:
     execution the adapter cannot apply or prove. ``outputs`` lists every artifact role the
     adapter emits; each entry takes this declaration's adapter as its producer.
     ``misplaced`` lists the fields that sibling adapters read and this one does not. The
-    containers may be empty.
+    containers may be empty. ``guards`` states the guards the native modules enforce.
     """
 
     adapter: str
@@ -728,6 +748,7 @@ class Declaration:
     outputs: tuple[OutputRole, ...] = ()
     capabilities: tuple[Capability, ...] = ()
     misplaced: tuple[Misplaced, ...] = ()
+    guards: GuardFacts = GuardFacts()
 
     def __post_init__(self):
         fields = [slot.field for slot in self.inputs]

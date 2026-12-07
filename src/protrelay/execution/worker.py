@@ -294,7 +294,7 @@ def run_shard(shard: dict, directory: Path) -> dict:
 def _run(shard):
     from protrelay.runtime import check_container, launch, run_resident
     from protrelay.runtime.policy import check_policy
-    from protrelay.tools import adapter
+    from protrelay.tools import adapter, declaration
 
     members = members_of(shard)
     if absent := sorted({"attempt", "timeout", "output_dir", "binding"} - shard.keys()):
@@ -350,7 +350,7 @@ def _run(shard):
         check_source_revision(shard["tool"], binding, getattr(module, "ADAPTER_API", None))
         check_binding(binding, shard["protocol"], tool=shard["tool"], deployed=True)
         container = check_container(binding, os.environ)
-        policy = check_policy(shard["tool"], binding)
+        policy = check_policy(shard["tool"], binding, declaration(shard["tool"]).guards)
         journal = directory / "prepared"
 
         def checkpoint():
