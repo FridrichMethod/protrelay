@@ -1,8 +1,8 @@
 """Protenix offline prediction on local MSAs and native template features."""
 
 from .. import _request
+from .._protenix_input import native_job
 from ._declaration import DECLARATION
-from .input import native_job
 
 # adapter_api levels of the lock.json revisions that this adapter serves.
 ADAPTER_API = frozenset({1})
