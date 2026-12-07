@@ -41,7 +41,7 @@ class Structure:
 
     def forge(self, result, native, draw):
         text = self.selection.fasta_text(
-            native, [draw], temperature=0.1, seed=self.invocation.settings["seed"]
+            native, [draw], temperature=0.1, seed=self.invocation.settings["requested"]["seed"]
         )
         forged = self.selection.reregister(result, self.tmp_path, {"sequences": text})
         return forged

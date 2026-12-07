@@ -283,7 +283,7 @@ def sequence_and_stability(root: Path, adapter) -> None:
     }.items():
         work = root / name
         inv = ligandmpnn.prepare(spec, work)
-        seed = inv.settings["seed"]
+        seed = inv.settings["requested"]["seed"]
         for path, group in zip(inv.expected.values(), inv.settings["groups"], strict=True):
             records = [f">monomer, seed={seed + group['seed_offset']}\nA\n"]
             for i in range(1, group["count"] * group["batches"] + 1):

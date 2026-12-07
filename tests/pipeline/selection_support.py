@@ -198,7 +198,9 @@ def write_fasta(invocation, native, groups, *, temperature=None, seeds=None):
         value = temperature.get(index) if isinstance(temperature, dict) else temperature
         if value is None:
             value = entry["temperature"]
-        seed = (seeds or {}).get(index, invocation.settings["seed"] + entry["seed_offset"])
+        seed = (seeds or {}).get(
+            index, invocation.settings["requested"]["seed"] + entry["seed_offset"]
+        )
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(fasta_text(native, draws, temperature=value, seed=seed))
 

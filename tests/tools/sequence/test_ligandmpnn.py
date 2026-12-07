@@ -62,6 +62,31 @@ def test_conditioning_changes_native_model_group(tmp_path, pdb_spec):
     assert key(True) != key(False)
 
 
+def test_prepare_records_the_requested_settings_and_the_model(tmp_path, pdb_spec):
+    defaults = ligandmpnn.prepare(pdb_spec, tmp_path / "defaults").settings
+    assert defaults["requested"] == {
+        "seed": 12,
+        "use_kernels": "auto",
+        "use_side_chain_context": True,
+        "omit_AA": "",
+    }
+    assert defaults["model"] == {"name": "ligand_mpnn"}
+    stated = {
+        "model_type": "soluble_mpnn",
+        "use_kernels": False,
+        "use_side_chain_context": False,
+        "omit_AA": "CW",
+    }
+    settings = ligandmpnn.prepare({**pdb_spec, **stated}, tmp_path / "stated").settings
+    assert settings["requested"] == {
+        "seed": 12,
+        "use_kernels": False,
+        "use_side_chain_context": False,
+        "omit_AA": "CW",
+    }
+    assert settings["model"] == {"name": "soluble_mpnn"}
+
+
 @pytest.fixture
 def pdb_spec(tmp_path):
     pdb = tmp_path / "monomer.pdb"

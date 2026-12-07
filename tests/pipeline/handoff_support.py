@@ -84,7 +84,7 @@ def write_fasta(invocation):
     for group, (path, plan) in enumerate(
         zip(invocation.expected.values(), invocation.settings["groups"], strict=True)
     ):
-        seed = invocation.settings["seed"] + plan["seed_offset"]
+        seed = invocation.settings["requested"]["seed"] + plan["seed_offset"]
         base = f"{stem}, T={plan['temperature']}, seed={seed}"
         lines = [f">{base}, num_res=8", ":".join(native[c] for c in order)]
         for draw_id in range(1, plan["count"] * plan["batches"] + 1):

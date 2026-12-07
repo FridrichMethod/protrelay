@@ -25,7 +25,7 @@ def spec_for(tmp_path):
 def test_direct_prepare_without_a_binding_or_protocol_needs_no_alignment(tmp_path):
     spec = spec_for(tmp_path)
     inv = tools.adapter("ligandmpnn").prepare(spec, tmp_path / "work")
-    assert inv.settings["seed"] == 3
+    assert inv.settings["requested"]["seed"] == 3
     assert align("ligandmpnn", spec, {}, None, inv) == []
 
 

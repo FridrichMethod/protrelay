@@ -170,6 +170,13 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     settings = {
         "groups": groups,
         "seed": seed,
+        "requested": {
+            "seed": seed,
+            "use_kernels": request["use_kernels"],
+            "use_side_chain_context": context,
+            "omit_AA": omit,
+        },
+        "model": {"name": model},
         "resident": {
             "module": str(Path(__file__).with_name("_resident_ligandmpnn.py")),
             "compatibility": {
@@ -198,7 +205,11 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
         backbone = Path(settings["resident"]["request"]["input"])
         if backbone.exists() and file_digest(backbone) != settings["backbone_sha256"]:
             raise ValueError("The input structure changed after preparation")
-        metadata = {k: settings[k] for k in ("groups", "seed", "backbone_sha256")}
+        metadata = {
+            "groups": groups,
+            "seed": settings["requested"]["seed"],
+            "backbone_sha256": settings["backbone_sha256"],
+        }
         recorded = recorded_artifact(invocation)
         if recorded is None:
             metadata.update(

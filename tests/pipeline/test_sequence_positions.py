@@ -44,7 +44,7 @@ class Call:
 
     def forge(self, result, draw):
         """The result with its FASTA replaced and registered again, as if collect had missed it."""
-        seed = self.invocation.settings["seed"]
+        seed = self.invocation.settings["requested"]["seed"]
         text = self.selection.fasta_text(
             BINDER + self.tail, [draw + self.tail], temperature=0.1, seed=seed
         )

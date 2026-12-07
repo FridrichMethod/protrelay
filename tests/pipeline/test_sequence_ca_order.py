@@ -436,7 +436,7 @@ class Call:
 
     def forge(self, result, draw):
         text = self.selection.fasta_text(
-            self.native, [draw], temperature=0.1, seed=self.invocation.settings["seed"]
+            self.native, [draw], temperature=0.1, seed=self.invocation.settings["requested"]["seed"]
         )
         forged = self.selection.reregister(result, self.tmp_path, {"sequences": text})
         return forged
