@@ -269,8 +269,17 @@ A deployment takes these steps in order; the linked sections hold the details.
 
 #### Acceptance rules
 
-A real run is needed only for a change that affects what a tool computes or returns, and
-then only the runs its row names:
+An acceptance run proves that the deployed environment runs on the GPU models that jobs may
+be scheduled on: under its launcher, a label starts and completes a forward there. The run is
+judged on execution alone: [preflight](execution.md#preflight) and the worker exit 0, the
+worker ran under the objects its binding states, `kernel-selection.json` records the route
+and dtype that the device's compute capability admits, and the logs name no load or kernel
+error. An acceptance run asserts nothing about the content of an input or an output. That
+correctness belongs to `tests/`: a behavior worth asserting gets a test there, and a content
+defect that a real run exposes is fixed with a test, not judged by another run.
+
+A real run is needed only for a change to what executes inside a job, and then only the
+runs its row names:
 
 | Change | Real runs |
 | --- | --- |

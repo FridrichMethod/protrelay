@@ -21,4 +21,7 @@ isolated smoke, and records that route ([kernel routes](docs/environments.md#ker
 Give each writer a separate ignored .worktrees/ checkout. Preserve unique outputs.
 Write English ASCII project text. Test installed distributions outside the checkout.
 Distinguish fixture evidence, actual runtime execution and native GPU qualification.
+An acceptance run proves only that the deployed environment runs on the GPU models its
+jobs may be scheduled on; `tests/` establishes the correctness of inputs and outputs
+([acceptance rules](docs/slurm.md#acceptance-rules)).
 Start with the [guide index](docs/README.md).
