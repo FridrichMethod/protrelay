@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from protrelay.contracts import ToolResult, identity
+from protrelay.contracts import Artifact, ToolResult, identity
 from protrelay.contracts.attempts import Assignment
 from protrelay.execution.checkpoints import checkpoint_return
 from protrelay.integrations.sherlock_kit import ReturnLocation, collect_returns
@@ -145,3 +145,24 @@ def test_a_return_that_is_not_json_is_a_value_error(tmp_path):
     assignment, location, _, _ = scenario(tmp_path)
     with pytest.raises(ValueError):
         collect_returns(client(rewrite=lambda: b"{not json"), assignment, location)
+
+
+@pytest.mark.parametrize("outside", ["native", "wrong_suffix"])
+def test_an_artifact_outside_the_pulled_payload_is_refused(tmp_path, outside):
+    assignment, location, head, result = scenario(tmp_path)
+    ((remote, _),) = location.dirs(assignment)
+    native = tmp_path / "native" / "model.cif"
+    native.parent.mkdir()
+    native.write_text("data_model\n")
+    artifact = asdict(Artifact.from_path("structure", native))
+    row = result | {"artifacts": [artifact]}
+    checkpoint_return(head | {"results": [row]}, {"directory": remote, "roles": ["structure"]})
+    outside_payload = {"native": str(native), "wrong_suffix": f"objects/{artifact['sha256']}.pdb"}
+
+    def rewrite():
+        document = json.loads((Path(remote) / "return.json").read_text())
+        document["results"][0]["artifacts"][0]["path"] = outside_payload[outside]
+        return json.dumps(document).encode()
+
+    with pytest.raises(ValueError, match="outside the verified return payload"):
+        collect_returns(client(rewrite=rewrite), assignment, location)
