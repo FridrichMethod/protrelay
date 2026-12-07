@@ -665,7 +665,7 @@ def _install_packages(
     receipts: Path,
     backend: Backend,
 ) -> Path:
-    """Install and check the same locked wheels and source in either form of prefix.
+    """Install and check the locked wheels and the source in a Conda prefix.
 
     The hashed requirements install first, then each Git source at its pinned commit without
     its dependencies, then the checkout: editable with a project file, not at all without one.
