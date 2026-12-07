@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from contextlib import contextmanager
 from importlib import import_module
@@ -16,11 +17,7 @@ validate_input = import_module(f"{__package__}._esmfold2_msa").validate_input
 def native_inputs(payload, protein_class, ligand_class, msa_class):
     """Load already validated A3Ms into the pinned native MSA object."""
     sequences = []
-    seen = set()
     for chain in payload["chains"]:
-        if chain["id"] in seen:
-            raise ValueError("Duplicate chain ID")
-        seen.add(chain["id"])
         if chain["type"] == "protein":
             kwargs = {}
             if "msa" in chain:
@@ -38,15 +35,6 @@ def native_inputs(payload, protein_class, ligand_class, msa_class):
         else:
             raise ValueError("Unsupported chain type")
     return sequences
-
-
-def native_distograms(payload, conditioning_class):
-    """Bind target-only intrachain distance arrays to the exact native chain IDs."""
-    if payload.get("distogram_conditioning"):
-        raise ValueError(
-            "Released ESMFold2 checkpoints have no distogram projection weights"
-        )
-    return None
 
 
 def _snapshot_directory(runtime, key):
@@ -91,13 +79,11 @@ def snapshot_config(runtime, variant, *, required=True):
     return config
 
 
-def msa_fold_settings(payload, model_config, seed):
-    """Validate Full capability before loading weights; preserve old no-MSA kwargs."""
+def msa_fold_settings(payload, seed):
+    """Validate the MSA contract before loading weights; a request without one adds no kwargs."""
     contract = validate_input(payload)
     if contract is None:
         return {}
-    if not model_config.get("msa_encoder", {}).get("enabled", False):
-        raise ValueError("ESMFold2 Fast checkpoint does not support MSA")
     if contract["selection_seed"] != seed:
         raise ValueError("MSA selection seed differs from the actual inference seed")
     return {
@@ -203,7 +189,7 @@ def validate_confidence(plddt, pae, tokens):
 
 
 def consumption_receipt(payload, sequences):
-    """Observe the native objects passed to fold, including parsed MSA contents."""
+    """Observe the native objects passed to fold; a parsed MSA by its row count and digest."""
     chains = []
     for requested, actual in zip(payload["chains"], sequences, strict=True):
         if actual.id != requested["id"]:
@@ -227,7 +213,9 @@ def consumption_receipt(payload, sequences):
                         expected[-1] += line.strip()
                 if actual.msa.sequences != expected:
                     raise ValueError("Native parsed MSA differs from frozen A3M")
-                row["msa_sequences"] = list(actual.msa.sequences)
+                # The rows the native object holds, joined by newlines.
+                row["msa_rows"] = len(expected)
+                row["msa_rows_sha256"] = hashlib.sha256("\n".join(expected).encode()).hexdigest()
         elif "smiles" in requested:
             if actual.smiles != requested["smiles"] or actual.ccd is not None:
                 raise ValueError("Native consumed SMILES changed")
@@ -426,8 +414,6 @@ def _write_confidence(
         record["conditioning_arrays"] = conditioning
     if payload.get("msa") is not None:
         record["msa"] = payload["msa"]
-    if payload.get("distogram_conditioning"):
-        record["distogram_conditioning"] = payload["distogram_conditioning"]
     if consumed is not None:
         record["consumed"] = consumed
     summary = json.dumps(record, indent=2, allow_nan=False)

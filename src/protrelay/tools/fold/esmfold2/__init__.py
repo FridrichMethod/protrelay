@@ -70,7 +70,6 @@ def prepare(spec, workdir):
             "selection_seed": seed,
             "targets": targets,
         }
-    msa_codec.validate_input(native, backend="esmfold2-" + variant)
     if "native" in spec and native != spec["native"]:
         raise ValueError("ESMFold2 native request differs from declared inputs")
     expected = {}

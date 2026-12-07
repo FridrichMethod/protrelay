@@ -166,6 +166,16 @@ def test_esm_full_paired_input_for_arbitrary_instances(tmp_path):
     assert native["chains"][0]["role"] == native["chains"][1]["role"]
 
 
+def test_esmfold2_checks_paired_alignments_during_preparation(tmp_path):
+    features = {}
+    for name, key in (("A", 3), ("B", 4)):
+        path = tmp_path / f"{name}.a3m"
+        path.write_text(f">query\nA\n>homolog key={key}\nG\n")
+        features[name] = {"paired": str(path)}
+    with pytest.raises(ValueError, match="keys and row order must agree"):
+        esmfold2.prepare({"molecule": molecule(), "msa": features}, tmp_path / "full")
+
+
 def test_the_esmfold2_driver_validates_alignments_without_the_root_package(tmp_path):
     import subprocess
     import sys
@@ -183,7 +193,7 @@ def test_the_esmfold2_driver_validates_alignments_without_the_root_package(tmp_p
         "sys.path.insert(0, sys.argv[1])\n"
         "import _esmfold2_msa\n"
         "payload = json.loads(Path(sys.argv[2]).read_text())\n"
-        "contract = _esmfold2_msa.validate_input(payload, backend='esmfold2-full')\n"
+        "contract = _esmfold2_msa.validate_input(payload)\n"
         "assert contract['targets']['B']['paired_rows'] == 1\n"
         "assert contract['targets']['B']['prepared_depth'] == 3\n"
         "assert not any(name.split('.')[0] == 'protrelay' for name in sys.modules)\n"
@@ -191,6 +201,34 @@ def test_the_esmfold2_driver_validates_alignments_without_the_root_package(tmp_p
     package = str(files("protrelay").joinpath("tools", "fold", "esmfold2"))
     native = inv.settings["resident"]["request"]["input"]
     subprocess.run([sys.executable, "-I", "-c", code, package, native], check=True)
+
+
+def test_the_esmfold2_receipt_records_a_consumed_alignment_by_row_count_and_digest(tmp_path):
+    import hashlib
+    from types import SimpleNamespace
+
+    from protrelay.tools.fold.esmfold2._esmfold2_driver import consumption_receipt, native_inputs
+
+    a3m = tmp_path / "alignment.a3m"
+    a3m.write_text(">A_0 key=-1\nAG\n>A_1 key=-1\nA-\n")
+    chain = {"id": "A", "type": "protein", "role": "enzyme", "sequence": "AG", "msa": str(a3m)}
+    payload = {"chains": [chain]}
+
+    class Alignment:
+        @staticmethod
+        def from_a3m(path, remove_insertions):
+            return SimpleNamespace(sequences=["AG", "A-"])
+
+    sequences = native_inputs(payload, lambda **kwargs: SimpleNamespace(**kwargs), None, Alignment)
+    (row,) = consumption_receipt(payload, sequences)["chains"]
+    assert row == {
+        **chain,
+        "msa_rows": 2,
+        "msa_rows_sha256": hashlib.sha256(b"AG\nA-").hexdigest(),
+    }
+    sequences[0].msa.sequences[1] = "AA"
+    with pytest.raises(ValueError, match="differs from frozen A3M"):
+        consumption_receipt(payload, sequences)
 
 
 def test_esmfold2_refuses_a_hash_line_after_the_first_alignment_record(tmp_path):

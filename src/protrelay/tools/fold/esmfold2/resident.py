@@ -35,15 +35,14 @@ def _compatibility(request: dict[str, Any]) -> str:
 
 def _input(request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     payload = json.loads(Path(request["input"]).read_text(encoding="utf-8"))
-    if payload.get("pocket") or payload.get("templates"):
-        raise ValueError("Pocket/PDB templates are unsupported by this ESM adapter")
     chains = payload.get("chains", [])
     if not chains or len({chain["id"] for chain in chains}) != len(chains):
         raise ValueError("Missing or duplicate ESMFold2 chain IDs")
     if any(chain.get("type") not in {"protein", "ligand"} for chain in chains):
         raise ValueError("Unsupported chain type")
-    config = _driver.snapshot_config(request.get("runtime", {}), request["backend"].removeprefix("esmfold2-"))
-    return payload, _driver.msa_fold_settings(payload, config, request["seed"])
+    variant = request["backend"].removeprefix("esmfold2-")
+    _driver.snapshot_config(request.get("runtime", {}), variant)
+    return payload, _driver.msa_fold_settings(payload, request["seed"])
 
 
 def prepare_kernels(request):
@@ -145,18 +144,7 @@ class Adapter:
                 self.native.LigandInput,
                 self.msa_class,
             )
-            model_input = self.native.StructurePredictionInput(
-                sequences=sequences,
-                **(
-                    {
-                        "distogram_conditioning": _driver.native_distograms(
-                            payload, self.native.DistogramConditioning
-                        )
-                    }
-                    if payload.get("distogram_conditioning")
-                    else {}
-                ),
-            )
+            model_input = self.native.StructurePredictionInput(sequences=sequences)
         timer = self._timed
         builder_class: Any = self.native.ESMFold2InputBuilder
 

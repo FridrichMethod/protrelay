@@ -166,9 +166,7 @@ def _validate_alignment(chain, contract, paired):
     return positive
 
 
-def validate_input(
-    payload: Mapping[str, Any], *, backend: str | None = None
-) -> dict[str, Any] | None:
+def validate_input(payload: Mapping[str, Any]) -> dict[str, Any] | None:
     """Validate chain roles, query alignment, artifact hashes and pairing contract."""
     contract = payload.get("msa")
     chains = payload.get("chains", [])
@@ -176,8 +174,6 @@ def validate_input(
         if any("msa" in chain for chain in chains):
             raise ValueError("ESMFold2 chain MSA requires the recorded MSA contract")
         return None
-    if backend not in {None, "esmfold2-full"}:
-        raise ValueError("ESMFold2 Fast does not support MSA; use esmfold2-full")
     if not isinstance(contract, dict) or set(contract) != {
         "protocol",
         "policy",
@@ -193,8 +189,6 @@ def validate_input(
         or normalize_policy(contract["policy"], paired=paired) != contract["policy"]
     ):
         raise ValueError("Invalid ESMFold2 MSA protocol/policy")
-    if payload.get("templates") or payload.get("pocket"):
-        raise ValueError("ESMFold2 MSA does not enable template/pocket input")
     targets = _validate_roles(chains, contract["targets"])
     pair_keys = []
     for chain in targets:
