@@ -398,7 +398,7 @@ The routes leave these faster paths unused:
 | OpenDDE-Kernel under the OpenDDE `cuda12.9` resolution | That resolution installs OpenDDE without its `gpu` extra. There the OpenDDE-Kernel smoke fails at import, the receipt records that attempt, and cuEquivariance serves compute capability 8.0, 9.0 and 12.0. `use_kernels=True` selects OpenDDE-Kernel on those devices without a smoke, which that environment cannot serve, so keep `auto` there. |
 | TF32 and fp8 | A route selects kernels, not the matmul precision protocol. Boltz keeps the native `float32_matmul_precision("highest")`, ESMFold2's `fast` diffusion sampler stays fp32, ESMC runs in the requested dtype rather than fp8, and BioEmu2 and the stability adapters keep their native precision. |
 | ESMFold2 `opt_core` and FlashAttention | The bound environments do not install them. Without `opt_core`, `fast` on `sm_90` uses its Triton members, and the model warns once. |
-| BindCraft2 chunked attention with cuEquivariance | `auto` takes cuDNN attention whenever its smoke passes, and the driver's `--chunked-attention-with-cueq` policy is not exposed. With `use_kernels` false in the specification, `attention_backend: "chunked"` and `use_cueq: true` in the native document request the combination, without a smoke or a kernel record. |
+| BindCraft2 chunked attention with cuEquivariance | `auto` takes cuDNN attention whenever its smoke passes, and no kernel policy selects the combination. The native document requests it: with `use_kernels` false in the specification, `attention_backend: "chunked"` and `use_cueq: true` there reach BindCraft2 without a smoke or a kernel record ([BindCraft2 installation](../src/protrelay/tools/design/bindcraft2/install.md)). |
 
 ### Source and offline policy
 

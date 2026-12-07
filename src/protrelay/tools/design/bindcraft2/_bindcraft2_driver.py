@@ -371,18 +371,6 @@ def settings_evidence(value: Any) -> Any:
     return value
 
 
-def _chunked_with_cueq(decision: dict, output: Path) -> dict:
-    """Select the measured combination after preserving all isolated probe results."""
-    _record_native_event(output / "auto-kernel-selection.json", decision, "x")
-    if not {"reference", "cuequivariance"} <= decision["probes"].keys():
-        raise RuntimeError("Chunked attention with cuEquivariance requires both probes")
-    return {
-        **decision,
-        "requested_kernel_policy": "chunked-attention-with-cueq",
-        "selected_components": {"attention_backend": "chunked", "use_cueq": True},
-    }
-
-
 def _launch(
     source: Path, args: argparse.Namespace, settings: dict, receipt: dict
 ) -> int:
@@ -398,8 +386,6 @@ def _launch(
         namespace = runpy.run_path(compute_driver)
         output = Path(args.receipt).parent
         decision = namespace["select_policy"](source)
-        if getattr(args, "chunked_attention_with_cueq", False):
-            decision = _chunked_with_cueq(decision, output)
         _record_native_event(output / "kernel-selection.json", decision, "x")
         if not decision["reference_smoke_ok"]:
             raise RuntimeError(
@@ -500,7 +486,6 @@ def main(arguments: list[str] | None = None) -> None:
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--generation-only", action="store_true")
     parser.add_argument("--compute-driver")
-    parser.add_argument("--chunked-attention-with-cueq", action="store_true")
     parser.add_argument("--seed", type=int, required=True)
     args = parser.parse_args(arguments)
     settings_path = Path(args.settings).resolve(strict=True)
