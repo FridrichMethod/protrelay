@@ -17,6 +17,8 @@ from .wire import is_number
 
 #: Availability states of a Measurement.
 MEASUREMENT_STATES = ("measured", "not_applicable", "unavailable")
+#: Default limit on the bytes a reader takes from a file or from its decompressed content.
+DEFAULT_MAX_DECOMPRESSED_BYTES = 4 * 2**30
 
 
 def identity(value: Any) -> str:

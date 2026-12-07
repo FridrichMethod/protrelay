@@ -1,5 +1,6 @@
 import gzip
 import hashlib
+import inspect
 import json
 import tracemalloc
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import gemmi
 import pytest
 
-from protrelay.pipeline.objects import DEFAULT_MAX_DECOMPRESSED_BYTES
+from protrelay.contracts import DEFAULT_MAX_DECOMPRESSED_BYTES
 from protrelay.tools.sequence.ligandmpnn import _structure
 from protrelay.tools.sequence.ligandmpnn._structure import (
     COORDINATE_TOLERANCE,
@@ -441,8 +442,10 @@ def gzip_stream(tmp_path, megabytes, name="bomb.cif"):
     return path
 
 
-def test_structure_reads_share_the_decompression_limit_of_object_views():
-    assert _structure.DEFAULT_MAX_DECOMPRESSED_BYTES == DEFAULT_MAX_DECOMPRESSED_BYTES
+def test_structure_reads_default_to_the_contract_decompression_limit():
+    for reader in (inspect_structure, read_numbering, convert_to_pdb):
+        default = inspect.signature(reader).parameters["max_decompressed_bytes"].default
+        assert default == DEFAULT_MAX_DECOMPRESSED_BYTES
 
 
 def test_a_gzip_stream_over_the_limit_is_refused_before_it_is_expanded(tmp_path):

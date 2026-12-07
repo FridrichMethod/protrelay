@@ -24,9 +24,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO, Self
 
-from protrelay.contracts import Artifact, file_digest
+from protrelay.contracts import DEFAULT_MAX_DECOMPRESSED_BYTES, Artifact, file_digest
 
-DEFAULT_MAX_DECOMPRESSED_BYTES = 4 * 2**30
 _CHUNK = 1 << 20
 
 #: Declared format name to file suffix. A declared string that starts with a dot is used as is.

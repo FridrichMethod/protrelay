@@ -31,8 +31,7 @@ from typing import Any
 
 import gemmi
 
-from protrelay.contracts import file_digest
-from protrelay.pipeline.objects import DEFAULT_MAX_DECOMPRESSED_BYTES
+from protrelay.contracts import DEFAULT_MAX_DECOMPRESSED_BYTES, file_digest
 
 CONVERTER = "protrelay.ligandmpnn.structure-to-pdb"
 CONVERTER_VERSION = 2
@@ -571,7 +570,7 @@ def inspect_structure(
     """Count the models and report alternate locations and chains without converting.
 
     A file, or the expansion of a gzip stream, over `max_decompressed_bytes` is refused (the
-    default is the limit of `protrelay.pipeline.objects.object_view`; `None` lifts it).
+    default is `protrelay.contracts.DEFAULT_MAX_DECOMPRESSED_BYTES`; `None` lifts it).
     """
     text, _, _ = _read_text(Path(source), max_decompressed_bytes)
     fmt, models = _read_models(text)

@@ -103,10 +103,11 @@ def test_importing_the_pipeline_loads_neither_the_adapter_nor_gemmi():
     assert callable(sequence_view)
 
 
-def test_importing_the_ligandmpnn_package_does_not_load_the_vendor_side_module():
+def test_importing_the_ligandmpnn_package_loads_neither_the_vendor_side_module_nor_the_pipeline():
     loaded = loaded_by(ADAPTER)
     assert f"{ADAPTER}._resident_ligandmpnn" not in loaded
     assert "unittest.mock" not in loaded
+    assert {name for name in loaded if name.startswith("protrelay.pipeline")} == set()
     from protrelay.tools.sequence import ligandmpnn
 
     assert ligandmpnn.ADAPTER_API == frozenset({1})

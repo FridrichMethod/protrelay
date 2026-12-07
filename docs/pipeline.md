@@ -77,9 +77,10 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
 
 - The file is read once; the input digest is that of the bytes that were parsed. A gzip
   stream is recognized by its content, whatever the file is named, and expanded in chunks.
-  A file or an expansion over `max_decompressed_bytes` (default: the limit of
-  `object_view`, 4 GiB; `None` lifts it) raises `StructureConversionError` naming the
-  limit, before the rest of the stream is read. `inspect_structure` takes the same limit.
+  A file or an expansion over `max_decompressed_bytes` (default:
+  `protrelay.contracts.DEFAULT_MAX_DECOMPRESSED_BYTES`, 4 GiB; `None` lifts it) raises
+  `StructureConversionError` naming the limit, before the rest of the stream is read.
+  `inspect_structure` takes the same limit.
 
 - Author chain IDs, author residue numbers, insertion codes and negative numbers
   are kept; nothing is renumbered. Numbers outside -999..9999, residue names over
