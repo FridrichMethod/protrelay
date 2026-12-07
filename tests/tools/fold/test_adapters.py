@@ -248,6 +248,56 @@ def test_boltz_rank_is_mapped_to_diffusion_ordinal(tmp_path):
     ] == "ensemble_model_1.cif"
 
 
+def test_boltz_writes_its_rank_receipt_only_after_a_diffusion_forward(monkeypatch, tmp_path):
+    import sys
+    from types import ModuleType, SimpleNamespace
+
+    from protrelay.tools.fold.boltz._boltz_draws import observe_draws
+
+    def argsort(values, descending):
+        order = sorted(range(len(values)), key=values.__getitem__, reverse=descending)
+        return SimpleNamespace(tolist=lambda: order)
+
+    writer_module = ModuleType("boltz_writer_fixture")
+    writer_module.torch = SimpleNamespace(argsort=argsort)
+
+    class Writer:
+        def write_on_batch_end(self, trainer, model, prediction, indices, batch, index, loader):
+            writer_module.torch.argsort(prediction["confidence_score"], descending=True)
+
+    class Diffusion:
+        def preconditioned_network_forward(self, noised_atom_coords):
+            return noised_atom_coords
+
+    Writer.__module__ = writer_module.__name__
+    monkeypatch.setitem(sys.modules, writer_module.__name__, writer_module)
+    monkeypatch.setitem(
+        sys.modules,
+        "boltz.model.modules.diffusionv2",
+        SimpleNamespace(AtomDiffusion=Diffusion),
+    )
+    native = SimpleNamespace(BoltzWriter=Writer)
+    prediction = {
+        "exception": False,
+        "coords": SimpleNamespace(shape=(3,)),
+        "confidence_score": [0.5, 0.1, 0.9],
+    }
+    batch = {"record": [SimpleNamespace(id="ensemble")]}
+
+    with observe_draws(native, tmp_path, 3, 7):
+        with pytest.raises(ValueError, match="No native Boltz diffusion forward was observed"):
+            Writer().write_on_batch_end(None, None, prediction, [0], batch, 0, 0)
+        assert list(tmp_path.iterdir()) == []
+        Diffusion().preconditioned_network_forward(None)
+        Writer().write_on_batch_end(None, None, prediction, [0], batch, 0, 0)
+    assert json.loads((tmp_path / "draw-ranks.json").read_text()) == {
+        "record_id": "ensemble",
+        "seed": 7,
+        "samples_per_seed": 3,
+        "draw_to_rank": [1, 2, 0],
+    }
+
+
 @pytest.mark.parametrize("adapter", [protenix, opendde, boltz])
 def test_pair_keys_survive_native_input_codec(adapter, tmp_path):
     a3m = tmp_path / "pair.a3m"

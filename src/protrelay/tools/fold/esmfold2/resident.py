@@ -18,12 +18,6 @@ _driver = import_module(
     f"{__package__}._esmfold2_driver" if __package__ else "_esmfold2_driver"
 )
 
-_diagnostics = import_module(
-    f"{__package__}._resident_diagnostics" if __package__ else "_resident_diagnostics"
-)
-_Diagnostics = _diagnostics._Diagnostics
-_model_state = _diagnostics._model_state
-
 
 def _compatibility(request: dict[str, Any]) -> str:
     settings = request["settings"]
@@ -125,11 +119,6 @@ class Adapter:
         self.initialization_timings["esmc_checkpoint_kernel_seconds"] = (
             perf_counter() - started
         )
-        self.diagnostic_initial_state = (
-            _model_state(self.model, self.torch)
-            if request["runtime"].get("resident_diagnostics")
-            else None
-        )
 
     @contextmanager
     def _timed(self, timings: dict[str, Any], key: str):
@@ -207,17 +196,7 @@ class Adapter:
                     return super().decode(*args, **kwargs)
 
         handles: list[Any] = []
-        diagnostic = (
-            _Diagnostics(self.model, self.torch, self.diagnostic_initial_state)
-            if self.diagnostic_initial_state is not None
-            else None
-        )
         try:
-            if diagnostic is not None:
-                diagnostic.observe_model(self.model)
-                diagnostic.observe_atom_reductions(
-                    self.model.inputs_embedder.atom_attention_encoder
-                )
             handles.extend(self._hooks(self.model, timings, "model_forward_seconds"))
             if self.model.esmc is not None:
                 handles.extend(
@@ -228,15 +207,14 @@ class Adapter:
                 if self.selection
                 else nullcontext()
             )
+            compute = import_module(f"{__package__}._native_compute")
             observed = (
-                _diagnostics.diffusion_widths(
-                    self.model.structure_head.diffusion_module
-                )
+                compute.require_diffusion_forward(self.model.structure_head.diffusion_module)
                 if "samples_per_seed" in request["settings"]
                 else nullcontext()
             )
             with (
-                observed as widths,
+                observed,
                 self._timed(timings, "native_fold_seconds"),
                 self.torch.inference_mode(),
                 _driver.reference_precision(self.torch, self.precision),
@@ -257,9 +235,6 @@ class Adapter:
                     complex_id=payload.get("id", "prediction"),
                     **msa_settings,
                 )
-            if widths:
-                timings["diffusion_forward_width_counts"] = dict(widths)
-                timings["peak_diffusion_forward_width"] = max(widths)
             with self._timed(timings, "output_validation_write_seconds"):
                 _driver.write_predictions(
                     result,
@@ -277,9 +252,4 @@ class Adapter:
         finally:
             for handle in handles:
                 handle.remove()
-            if diagnostic is not None:
-                # Keep multi-MB diagnostic records out of the bounded control socket.
-                timings["diagnostics"] = diagnostic.finish(
-                    self.model, Path(request["out"]) / "resident-diagnostics.json"
-                )
         return timings

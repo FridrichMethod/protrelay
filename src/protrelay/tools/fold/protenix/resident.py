@@ -19,10 +19,6 @@ from collections.abc import Mapping
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-_diagnostics = importlib.import_module(
-    f"{__package__}._resident_diagnostics" if __package__ else "_resident_diagnostics"
-)
-
 
 def _signature(request: dict) -> str:
     """Separate model settings from per-task MSA hashes, selection seeds and maps."""
@@ -243,11 +239,6 @@ class Adapter:
             )
         self.runner = self.native.InferenceRunner(copy.deepcopy(self.configs))
         self.torch.cuda.synchronize()
-        self.diagnostic_initial_state = (
-            _diagnostics._model_state(self.runner.model, self.torch)
-            if request["runtime"].get("resident_diagnostics")
-            else None
-        )
         self.initialization_timings = {
             "import_seconds": imported - started,
             "model_initialization_seconds": time.perf_counter() - imported,
@@ -331,11 +322,6 @@ class Adapter:
             self.native.seed_everything(
                 seed=request["seed"], deterministic=configs.deterministic
             )
-            seeded_rng = (
-                _diagnostics._rng_fingerprint(self.torch)
-                if self.diagnostic_initial_state is not None
-                else None
-            )
             iterator = iter(loader)
             batch = next(iterator)
         if len(batch) != 1:
@@ -350,78 +336,29 @@ class Adapter:
         self.runner.update_model_configs(configs)
         self.torch.cuda.synchronize()
         features_done = time.perf_counter()
-        diagnostic = None
-        diagnostic_receipt = None
-        try:
-            if self.diagnostic_initial_state is not None:
-                diagnostic = _diagnostics._Diagnostics(
-                    self.runner.model,
-                    self.torch,
-                    self.diagnostic_initial_state,
-                    protocol="protenix-native-stage-fingerprints-v1",
-                )
-                diagnostic.record["rng_after_native_seed"] = seeded_rng
-                diagnostic.record["features_before_predict"] = (
-                    _diagnostics._fingerprint(data["input_feature_dict"], self.torch)
-                )
-                diagnostic.record["rng_before_predict"] = _diagnostics._rng_fingerprint(
-                    self.torch
-                )
-                diagnostic.record["runner_config"] = configs.to_dict()
-                diagnostic.observe_model(
-                    self.runner.model,
-                    names=(
-                        "model",
-                        "input_embedder",
-                        "input_embedder.atom_attention_encoder",
-                        "input_embedder.atom_attention_encoder.linear_no_bias_q",
-                        "input_embedder.atom_attention_encoder.atom_transformer",
-                        "relative_position_encoding",
-                        "msa_module",
-                        "pairformer_stack",
-                        "diffusion_module",
-                        "confidence_head",
-                    ),
-                )
-                diagnostic.observe_atom_reductions(
-                    self.runner.model.input_embedder.atom_attention_encoder
-                )
-            if self.selection:
-                compute = importlib.import_module(
-                    f"{__package__}._native_compute"
-                    if __package__
-                    else "_native_compute"
-                )
-                scope = compute.NativeCompute(
-                    Path(request["out"]).parent / "native-compute.json"
-                )
+        compute = importlib.import_module(f"{__package__}._native_compute")
+        scope = (
+            compute.NativeCompute(Path(request["out"]).parent / "native-compute.json")
+            if self.selection
+            else nullcontext()
+        )
+        observed = (
+            compute.require_diffusion_forward(self.runner.model.diffusion_module)
+            if "samples_per_seed" in request["settings"]
+            else nullcontext()
+        )
+        with scope as trace, observed:
+            if trace is None:
+                prediction = self.runner.predict(data)
             else:
-                scope = nullcontext()
-            observed = (
-                _diagnostics.diffusion_widths(self.runner.model.diffusion_module)
-                if "samples_per_seed" in request["settings"]
-                else nullcontext()
-            )
-            with scope as trace, observed as widths:
-                if trace is None:
+                assert self.selection is not None
+                if self.selection["selected_kernel_backend"] == "fused":
+                    importlib.import_module("cuequivariance_torch.primitives.triangle")
+                    trace.watch_cueq()
+                with trace.forward():
                     prediction = self.runner.predict(data)
-                else:
-                    assert self.selection is not None
-                    if self.selection["selected_kernel_backend"] == "fused":
-                        importlib.import_module(
-                            "cuequivariance_torch.primitives.triangle"
-                        )
-                        trace.watch_cueq()
-                    with trace.forward():
-                        prediction = self.runner.predict(data)
-            self.torch.cuda.synchronize()
-            forward_done = time.perf_counter()
-        finally:
-            if diagnostic is not None:
-                diagnostic_receipt = diagnostic.finish(
-                    self.runner.model,
-                    Path(request["out"]) / "resident-diagnostics.json",
-                )
+        self.torch.cuda.synchronize()
+        forward_done = time.perf_counter()
         prediction["coordinate"] = self.native.fix_cterminal_carboxyl_oxygens(
             prediction["coordinate"], atom_array
         )
@@ -447,17 +384,8 @@ class Adapter:
                 "output_seconds": finished - forward_done,
                 "prediction_seconds": finished - started,
             },
-            **({"diagnostics": diagnostic_receipt} if diagnostic_receipt else {}),
             "effective_dtype": configs.dtype,
             "seed": request["seed"],
             "num_samples": configs.sample_diffusion.N_sample,
-            **(
-                {
-                    "diffusion_forward_width_counts": dict(widths),
-                    "peak_diffusion_forward_width": max(widths),
-                }
-                if widths
-                else {}
-            ),
             "rng_policy": "native-seed-before-loader-iteration-v1",
         }

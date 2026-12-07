@@ -60,7 +60,7 @@ def parse_configs(configs, arg_str, fill_required_with_null):
 
 
 class Denoiser:
-    def register_forward_pre_hook(self, hook, with_kwargs):
+    def register_forward_pre_hook(self, hook):
         self.hook = hook
         return SimpleNamespace(remove=lambda: None)
 
@@ -84,7 +84,7 @@ class Runner:
     def predict(self, data):
         self.predictions += 1
         denoiser = self.model.diffusion_module
-        denoiser.hook(denoiser, (), {"x_noisy": SimpleNamespace(shape=(1, 6, 3))})
+        denoiser.hook(denoiser, ())
         return {"coordinate": None}
 
 
@@ -217,6 +217,10 @@ def adapter_for(
     )
     monkeypatch.setitem(sys.modules, "runner.inference", native)
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+    # The shared native observations import the dispatch mode of the vendor torch.
+    monkeypatch.setitem(
+        sys.modules, "torch.utils._python_dispatch", SimpleNamespace(TorchDispatchMode=object)
+    )
     monkeypatch.setattr(sys, "path", list(sys.path))
     for name in ("PROTENIX_ROOT_DIR", "LAYERNORM_TYPE", "TORCH_EXTENSIONS_DIR"):
         monkeypatch.setenv(name, "")
@@ -255,6 +259,14 @@ def test_embedded_templates_predict_from_a_read_only_mount(monkeypatch, tmp_path
 
     ((library, listing),) = native.libraries
     assert listing == [] and not library.is_relative_to(root)
+
+
+def test_a_prediction_without_a_denoiser_forward_is_refused(monkeypatch, tmp_path, root):
+    adapter, request, _native = adapter_for(monkeypatch, tmp_path, root, None)
+    monkeypatch.setattr(Runner, "predict", lambda self, data: {"coordinate": None})
+
+    with pytest.raises(RuntimeError, match="No native diffusion denoiser forward was observed"):
+        adapter.predict(request)
 
 
 def test_other_library_errors_are_not_hidden(monkeypatch, tmp_path, root):

@@ -1,10 +1,9 @@
-"""Observe Boltz2's native confidence permutation and actual diffusion widths."""
+"""Observe Boltz2's native confidence permutation and require a diffusion forward."""
 
 from __future__ import annotations
 
 import importlib
 import json
-from collections import Counter
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
@@ -38,12 +37,13 @@ def observe_draws(native, out: Path, count: int, seed: int | None):
     diffusion = importlib.import_module("boltz.model.modules.diffusionv2").AtomDiffusion
     native_forward = diffusion.preconditioned_network_forward
     native_write = native.BoltzWriter.write_on_batch_end
-    widths: Counter[int] = Counter()
+    forwards = 0
 
     @wraps(native_forward)
-    def forward(self, noised_atom_coords, *args, **kwargs):
-        widths[int(noised_atom_coords.shape[0])] += 1
-        return native_forward(self, noised_atom_coords, *args, **kwargs)
+    def forward(self, *args, **kwargs):
+        nonlocal forwards
+        forwards += 1
+        return native_forward(self, *args, **kwargs)
 
     @wraps(native_write)
     def write(
@@ -88,7 +88,7 @@ def observe_draws(native, out: Path, count: int, seed: int | None):
             raise ValueError(
                 "Native Boltz writer did not expose a complete draw permutation"
             )
-        if not widths:
+        if not forwards:
             raise ValueError("No native Boltz diffusion forward was observed")
         draw_to_rank = [0] * count
         for rank, ordinal in enumerate(observed.order):
@@ -98,8 +98,6 @@ def observe_draws(native, out: Path, count: int, seed: int | None):
             "seed": seed,
             "samples_per_seed": count,
             "draw_to_rank": draw_to_rank,
-            "diffusion_forward_width_counts": dict(sorted(widths.items())),
-            "peak_diffusion_forward_width": max(widths),
         }
         with (out / "draw-ranks.json").open("x", encoding="utf-8") as stream:
             json.dump(receipt, stream, allow_nan=False)

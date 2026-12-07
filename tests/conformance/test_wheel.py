@@ -24,7 +24,6 @@ RUNTIME_FILES = (
     "_kernel_policy.py",
     "_portable_fold_entry.py",
     "_native_compute.py",
-    "_resident_diagnostics.py",
     "capability.py",
 )
 SOURCE = Path(__file__).resolve().parents[2] / "src" / "protrelay"

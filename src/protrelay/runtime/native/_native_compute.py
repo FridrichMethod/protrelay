@@ -167,3 +167,21 @@ class NativeCompute:
         for owner, name, original in reversed(self.restores):
             setattr(owner, name, original)
         self.write()
+
+
+@contextmanager
+def require_diffusion_forward(module):
+    """Refuse a prediction during which the native diffusion denoiser never ran."""
+    calls = 0
+
+    def record(_module, _args):
+        nonlocal calls
+        calls += 1
+
+    handle = module.register_forward_pre_hook(record)
+    try:
+        yield
+        if not calls:
+            raise RuntimeError("No native diffusion denoiser forward was observed")
+    finally:
+        handle.remove()
