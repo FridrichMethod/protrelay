@@ -3,6 +3,7 @@ ENV ?=
 WHEEL ?=
 .PHONY: check wheel
 wheel:
+	rm -rf build
 	uv build --wheel --out-dir dist
 
 check:
