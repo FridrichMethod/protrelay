@@ -356,8 +356,11 @@ def test_a_reregistered_valid_fasta_is_the_only_source_of_draw_sequences(tmp_pat
 
 def test_only_a_complete_ligandmpnn_result_has_a_view(tmp_path):
     _, result = collected(tmp_path)
-    with pytest.raises(ValueError, match="ligandmpnn"):
-        sequence_view(dataclasses.replace(result, tool="rfd4"))
+    for tool in ("rfd4", "esmfold2-fast"):
+        with pytest.raises(ValueError, match=f"{tool} produces no designed sequences"):
+            sequence_view(dataclasses.replace(result, tool=tool))
+    with pytest.raises(ValueError, match="Unknown tool"):
+        sequence_view(dataclasses.replace(result, tool="other"))
     with pytest.raises(ValueError, match="complete"):
         sequence_view(dataclasses.replace(result, state="failed"))
     with pytest.raises(ValueError, match="groups"):

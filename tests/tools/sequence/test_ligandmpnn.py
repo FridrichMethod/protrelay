@@ -39,6 +39,7 @@ def test_supplied_backbone_and_two_native_draws(tmp_path):
     assert result.state == "complete", result.metadata
     assert "draws" not in result.metadata
     assert [draw.sequences["A"] for draw in sequence_view(result).draws] == ["AY", "AC"]
+    assert ligandmpnn.designed_sequences(result) == sequence_view(result)
     with pytest.raises(ValueError):
         ligandmpnn.prepare({**spec, "redesigned_residues": ["A1"]}, tmp_path)
 
@@ -103,6 +104,7 @@ def test_dir_and_star_import_list_the_declared_names_including_the_lazy_one():
         "ADAPTER_API",
         "HandoffRecord",
         "collect",
+        "designed_sequences",
         "prepare",
         "read_conversion",
     }

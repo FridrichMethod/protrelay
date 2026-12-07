@@ -220,9 +220,14 @@ into a result and keep every identity. The records they return and take, `Sequen
 `STANDARD_RESIDUES`, the twenty one-letter codes a draw may hold, and are exported from
 `protrelay.pipeline` as well.
 
+A tool package that designs sequences exports, next to `prepare` and `collect`, the adapter
+function `designed_sequences(result, *, chain_order=None, designed_chains=None, record=None,
+seed=None) -> SequenceView`. LigandMPNN is the package that does
+(`protrelay.tools.sequence.ligandmpnn.designed_sequences`).
+
 | Function | Meaning |
 | --- | --- |
-| `sequence_view(result, *, chain_order=None, designed_chains=None, record=None, seed=None) -> SequenceView` | Selects each FASTA with `select_artifact` (digest verified), parses it in the chain order of the records and returns frozen `SequenceView`, `GroupView` and `DrawView` objects keyed by group and native draw ID. Both collection and readback check group sizes, native IDs, seeds, temperatures, chains and unreleased residues against the prepared layout. Optional layout arguments assert the recorded values. |
+| `sequence_view(result, *, chain_order=None, designed_chains=None, record=None, seed=None) -> SequenceView` | Calls `designed_sequences` of the adapter of `result.tool` with the same arguments and refuses a tool whose adapter exports none (`produces no designed sequences`). The LigandMPNN adapter takes exactly the FASTA roles of the draw plan, each once and digest verified, parses each file in the chain order of the records and returns frozen `SequenceView`, `GroupView` and `DrawView` objects keyed by group and native draw ID. Both collection and readback check group sizes, native IDs, seeds, temperatures, chains and unreleased residues against the prepared layout. Optional layout arguments assert the recorded values. |
 | `apply_draw(molecule, draw, instances) -> Molecule` | Returns a new `Molecule` whose designed protein instances carry the sequences of `draw`. `instances` maps every FASTA chain of the draw to a distinct protein instance ID; chains are never matched by sequence or name. Fixed chains must equal their instance, designed chains keep its length, keep the residue of every position in `draw.fixed_positions` and the instance must hold the chain's native sequence (an `X` of the native record matches any residue), other components are untouched. |
 
 See [pipeline](pipeline.md#sequence-view-of-the-designed-draws) for the checks and the

@@ -406,6 +406,11 @@ and they say nothing about model behavior.
 ### Sequence view of the designed draws
 
 Call `sequence_view(result)` to read the checksum-verified FASTA artifacts.
+The function dispatches on the tool of the result to the adapter function
+`designed_sequences`, which the LigandMPNN package exports with the same
+arguments; a result of a tool whose adapter exports none is refused with
+`produces no designed sequences`. The result must hold exactly the FASTA roles
+of its draw plan, each once.
 Preparation records the input digest, chain order, residue mapping, draw plan
 and base seed for both direct PDB and converted mmCIF backbones. If supplied,
 `chain_order`, `designed_chains` and `seed` must agree with that evidence.

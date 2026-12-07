@@ -12,8 +12,16 @@ from ._fasta import native_seed, plan_entry, sequence_roles
 from ._handoff import HandoffRecord as HandoffRecord
 from ._handoff import check_suffix, prepare_backbone, read_conversion, recorded_artifact
 from ._positions import mask_from_metadata, mask_from_record
+from ._view import designed_sequences
 
-__all__ = ["ADAPTER_API", "HandoffRecord", "collect", "prepare", "read_conversion"]
+__all__ = [
+    "ADAPTER_API",
+    "HandoffRecord",
+    "collect",
+    "designed_sequences",
+    "prepare",
+    "read_conversion",
+]
 
 
 def __getattr__(name: str):

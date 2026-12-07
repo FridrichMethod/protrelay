@@ -15,7 +15,8 @@ seed_offset and temperature per group. Each group starts its own native RNG
 schedule after the model has loaded; its native seed is the base seed plus the
 offset (either sign) and lies in 1..2147483647. The adapter reads the original FASTA
 and verifies the native record and numbered draws against the prepared structure.
-Use `sequence_view(result).draw(group, draw_id).sequences` for chain-separated readback. A draw
+Use `sequence_view(result).draw(group, draw_id).sequences` for chain-separated readback; it
+calls `designed_sequences`, which the package exports next to prepare and collect. A draw
 may change only the residues the request released for design: collect refuses a draw
 that changes a fixed residue, a residue outside redesigned_residues or a chain that is
 not designed, and names the chain, the position and the residue.
