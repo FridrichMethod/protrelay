@@ -10,9 +10,7 @@ from pathlib import Path
 from runpy import run_path
 from unittest.mock import patch
 
-validate_input = import_module(
-    f"{__package__}._esmfold2_msa" if __package__ else "_esmfold2_msa"
-).validate_input
+validate_input = import_module(f"{__package__}._esmfold2_msa").validate_input
 
 
 def native_inputs(payload, protein_class, ligand_class, msa_class):
@@ -242,12 +240,6 @@ def consumption_receipt(payload, sequences):
     return {"chains": chains, "fold_returned": True}
 
 
-def sample_count(value):
-    if type(value) is not int or value < 1:
-        raise ValueError("samples_per_seed must be a positive integer")
-    return value
-
-
 def as_array(value):
     import numpy as np
 
@@ -267,7 +259,6 @@ def write_predictions(
     """Keep each native draw and its confidence together, preserving partial returns."""
     import numpy as np
 
-    samples = sample_count(samples_per_seed)
     draws = result if isinstance(result, list) else [result]
     out.mkdir(parents=True, exist_ok=True)
     # Native decode shares these conditioning arrays across every draw of this seed.
@@ -287,9 +278,7 @@ def write_predictions(
         np.savez_compressed(out / "conditioning.npz", **shared)
     errors = []
     for ordinal, draw in enumerate(draws):
-        destination = (
-            out if samples == 1 and len(draws) == 1 else out / f"draw_{ordinal}"
-        )
+        destination = out if samples_per_seed == 1 and len(draws) == 1 else out / f"draw_{ordinal}"
         conditioning = (
             "conditioning.npz" if destination == out else "../conditioning.npz"
         )
@@ -300,14 +289,14 @@ def write_predictions(
                 payload,
                 destination,
                 draw_ordinal=ordinal,
-                samples_per_seed=samples,
+                samples_per_seed=samples_per_seed,
                 conditioning=conditioning if shared else None,
                 **settings,
             )
         except ValueError as exc:
             errors.append(f"draw {ordinal}: {exc}")
-    if len(draws) != samples:
-        errors.append(f"expected {samples} ESMFold2 draws, received {len(draws)}")
+    if len(draws) != samples_per_seed:
+        errors.append(f"expected {samples_per_seed} ESMFold2 draws, received {len(draws)}")
     if errors:
         raise ValueError(", ".join(errors))
 
@@ -498,9 +487,7 @@ def reference_precision(torch, precision):
 
 @contextmanager
 def observe_compute(out):
-    trace_type = import_module(
-        f"{__package__}._native_compute" if __package__ else "_native_compute"
-    ).NativeCompute
+    trace_type = import_module(f"{__package__}._native_compute").NativeCompute
     layers = import_module("esm.models.esmfold2.layers")
     model = import_module("esm.models.esmfold2.model")
     with trace_type(out / "native-compute.json") as trace:

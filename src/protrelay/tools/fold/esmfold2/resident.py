@@ -14,9 +14,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any
 
-_driver = import_module(
-    f"{__package__}._esmfold2_driver" if __package__ else "_esmfold2_driver"
-)
+_driver = import_module(f"{__package__}._esmfold2_driver")
 
 
 def _compatibility(request: dict[str, Any]) -> str:
@@ -36,9 +34,6 @@ def _compatibility(request: dict[str, Any]) -> str:
 
 
 def _input(request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    if request["backend"] not in {"esmfold2-fast", "esmfold2-full"}:
-        raise ValueError("ESMFold2 resident adapter received another backend")
-    _driver.sample_count(request["settings"].get("samples_per_seed", 1))
     payload = json.loads(Path(request["input"]).read_text(encoding="utf-8"))
     if payload.get("pocket") or payload.get("templates"):
         raise ValueError("Pocket/PDB templates are unsupported by this ESM adapter")
@@ -52,9 +47,7 @@ def _input(request: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
 
 
 def prepare_kernels(request):
-    policy = import_module(
-        f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
-    )
+    policy = import_module(f"{__package__}._kernel_policy")
     return policy.prepare_resident_kernels(request)
 
 
@@ -63,14 +56,11 @@ class Adapter:
 
     def __init__(self, request: dict[str, Any], *, selection=None) -> None:
         """Validate the first request before importing or loading native models."""
-        started = perf_counter()
         _input(request)
         self.compatibility = _compatibility(request)
         requested = request.get("use_kernels")
         self.selection = None
-        policy = import_module(
-            f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
-        )
+        policy = import_module(f"{__package__}._kernel_policy")
         if requested == "auto":
             self.selection = selection or policy.resident_decision(request)
             policy.require_selected_dtype(self.selection, request["settings"]["dtype"])
@@ -85,20 +75,13 @@ class Adapter:
             if self.selection
             else request["settings"].get("dtype", "bf16")
         )
-        self.initialization_timings = {
-            "input_validation_seconds": perf_counter() - started
-        }
-        started = perf_counter()
         self.torch = import_module("torch")
         self.native = import_module("esm.models.esmfold2")
         self.msa_class = import_module("esm.utils.msa").MSA
-        self.initialization_timings["native_import_seconds"] = perf_counter() - started
         if not self.torch.cuda.is_available():
             raise RuntimeError(
                 "This profile requires CUDA; CPU fallback is not authorized"
             )
-        # Include the first CUDA context creation in model/device initialization.
-        started = perf_counter()
         self.model = _driver.load_folding_checkpoint(
             self.native.EsmFold2Model,
             request["runtime"]["model_snapshot"],
@@ -106,19 +89,12 @@ class Adapter:
             self.precision,
         )
         self.torch.cuda.synchronize()
-        self.initialization_timings["folding_checkpoint_device_seconds"] = (
-            perf_counter() - started
-        )
-        started = perf_counter()
         if self.model.config.esmc_config is None:
             self.model.load_esmc(
                 request["runtime"]["esmc_snapshot"], precision=self.precision
             )
         self.model.set_kernel_backend(None if self.route == "reference" else self.route)
         self.torch.cuda.synchronize()
-        self.initialization_timings["esmc_checkpoint_kernel_seconds"] = (
-            perf_counter() - started
-        )
 
     @contextmanager
     def _timed(self, timings: dict[str, Any], key: str):
@@ -158,9 +134,7 @@ class Adapter:
                 "Incompatible ESMFold2 resident checkpoint/runtime/settings"
             )
         if self.selection:
-            policy = import_module(
-                f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
-            )
+            policy = import_module(f"{__package__}._kernel_policy")
             policy.bind_resident_selection(self.selection, Path(request["out"]))
         timings: dict[str, Any] = {}
         with self._timed(timings, "input_validation_msa_read_seconds"):
@@ -208,11 +182,7 @@ class Adapter:
                 else nullcontext()
             )
             compute = import_module(f"{__package__}._native_compute")
-            observed = (
-                compute.require_diffusion_forward(self.model.structure_head.diffusion_module)
-                if "samples_per_seed" in request["settings"]
-                else nullcontext()
-            )
+            observed = compute.require_diffusion_forward(self.model.structure_head.diffusion_module)
             with (
                 observed,
                 self._timed(timings, "native_fold_seconds"),

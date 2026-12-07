@@ -51,12 +51,6 @@ def _arguments(request: dict, selection: dict | None = None) -> str:
     """Match the existing protenix_body CLI flags without its shell wrapper."""
     settings = request["settings"]
     model_name = request.get("model", {}).get("name", "protenix-v2")
-    if model_name not in {
-        "protenix-v2",
-        "protenix_base_20250630_v1.0.0",
-        "protenix_base_default_v1.0.0",
-    }:
-        raise ValueError("Unsupported Protenix checkpoint")
     for key, default in (("num_cycles", 10), ("num_steps", 200)):
         if (
             type(settings.get(key, default)) is not int
@@ -70,8 +64,6 @@ def _arguments(request: dict, selection: dict | None = None) -> str:
     samples = settings.get("samples_per_seed", 1)
     if type(samples) is not int or samples < 1:
         raise ValueError("samples_per_seed must be a positive integer")
-    if settings.get("num_samples", samples) != samples:
-        raise ValueError("num_samples conflicts with samples_per_seed")
     policy = request.get("use_kernels")
     fused = (
         selection["selected_kernel_backend"] == "fused"
@@ -186,9 +178,7 @@ def _require_template_geometry(features: Mapping, job: dict) -> None:
 
 
 def prepare_kernels(request):
-    policy = importlib.import_module(
-        f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
-    )
+    policy = importlib.import_module(f"{__package__}._kernel_policy")
     return policy.prepare_resident_kernels(request)
 
 
@@ -197,14 +187,10 @@ class Adapter:
 
     def __init__(self, request: dict, *, selection=None):
         """Initialize vendor modules and model once inside the backend environment."""
-        started = time.perf_counter()
-        _arguments(request)
         self.signature = _signature(request)
         self.selection = None
         if request.get("use_kernels") == "auto":
-            policy_module = importlib.import_module(
-                f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
-            )
+            policy_module = importlib.import_module(f"{__package__}._kernel_policy")
             self.selection = selection or policy_module.resident_decision(request)
             policy_module.require_selected_dtype(self.selection, request["settings"]["dtype"])
         root = Path(request["runtime"]["runtime_root"]).resolve()
@@ -231,7 +217,6 @@ class Adapter:
             raise RuntimeError(
                 "resident Protenix does not support distributed inference"
             )
-        imported = time.perf_counter()
         self.configs = self._configs(request)
         if self.configs.dtype != request["settings"]["dtype"]:
             raise ValueError(
@@ -239,10 +224,6 @@ class Adapter:
             )
         self.runner = self.native.InferenceRunner(copy.deepcopy(self.configs))
         self.torch.cuda.synchronize()
-        self.initialization_timings = {
-            "import_seconds": imported - started,
-            "model_initialization_seconds": time.perf_counter() - imported,
-        }
 
     @staticmethod
     def _check_assets(root: Path, model_name: str, use_template: bool) -> None:
@@ -289,11 +270,8 @@ class Adapter:
                 "incompatible Protenix resident session settings/runtime/model"
             )
         if self.selection:
-            policy = importlib.import_module(
-                f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
-            )
+            policy = importlib.import_module(f"{__package__}._kernel_policy")
             policy.bind_resident_selection(self.selection, Path(request["out"]))
-        _arguments(request)
         started = time.perf_counter()
         inputs = json.loads(Path(request["input"]).read_text(encoding="utf-8"))
         if not isinstance(inputs, list) or len(inputs) != 1:
@@ -342,11 +320,7 @@ class Adapter:
             if self.selection
             else nullcontext()
         )
-        observed = (
-            compute.require_diffusion_forward(self.runner.model.diffusion_module)
-            if "samples_per_seed" in request["settings"]
-            else nullcontext()
-        )
+        observed = compute.require_diffusion_forward(self.runner.model.diffusion_module)
         with scope as trace, observed:
             if trace is None:
                 prediction = self.runner.predict(data)

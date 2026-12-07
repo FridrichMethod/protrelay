@@ -45,9 +45,7 @@ def _identity(request: dict) -> str:
 
 
 def prepare_kernels(request):
-    policy = importlib.import_module(
-        f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
-    )
+    policy = importlib.import_module(f"{__package__}._kernel_policy")
     return policy.prepare_resident_kernels(request)
 
 
@@ -56,14 +54,11 @@ class Adapter:
 
     def __init__(self, request: dict, *, selection=None) -> None:
         """Load the frozen confidence checkpoint once, with native CLI defaults."""
-        started = time.perf_counter()
         self.identity = _identity(request)
         requested = request.get("use_kernels")
         self.selection = None
         if requested == "auto":
-            policy = importlib.import_module(
-                f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
-            )
+            policy = importlib.import_module(f"{__package__}._kernel_policy")
             self.selection = selection or policy.resident_decision(request)
             policy.require_selected_dtype(self.selection, request["settings"]["dtype"])
         self.dtype = (
@@ -78,7 +73,6 @@ class Adapter:
         )
         self.native = importlib.import_module("boltz.main")
         self.torch = self.native.torch
-        imported = time.perf_counter()
         self.torch.set_grad_enabled(False)
         self.torch.set_float32_matmul_precision("highest")
         self.native.Chem.SetDefaultPickleProperties(
@@ -135,10 +129,6 @@ class Adapter:
         self.device = self.torch.device("cuda:0")
         self.model.to(self.device)
         self.torch.cuda.synchronize()
-        self.initialization_timings = {
-            "import_s": imported - started,
-            "checkpoint_and_device_s": time.perf_counter() - imported,
-        }
         self.completed = 0
 
     def _prepare(self, request: dict) -> tuple[Path, Any, Any]:
@@ -209,16 +199,10 @@ class Adapter:
         if _identity(request) != self.identity:
             raise ValueError("Incompatible request cannot reuse resident Boltz model")
         if self.selection:
-            policy = importlib.import_module(
-                f"{__package__}._kernel_policy" if __package__ else "_kernel_policy"
-            )
+            policy = importlib.import_module(f"{__package__}._kernel_policy")
             policy.bind_resident_selection(self.selection, Path(request["out"]))
         samples = request["settings"].get("samples_per_seed", 1)
         limit = request["settings"].get("max_parallel_samples")
-        if type(samples) is not int or samples < 1:
-            raise ValueError("samples_per_seed must be a positive integer")
-        if limit is not None and (type(limit) is not int or limit < 1):
-            raise ValueError("max_parallel_samples must be a positive integer")
         self.model.predict_args.update(
             diffusion_samples=samples, max_parallel_samples=limit
         )
@@ -235,11 +219,7 @@ class Adapter:
         self.torch.cuda.synchronize()
         prepared = time.perf_counter()
         compute = (
-            importlib.import_module(
-                f"{__package__}._native_compute" if __package__ else "_native_compute"
-            )
-            if self.selection
-            else None
+            importlib.import_module(f"{__package__}._native_compute") if self.selection else None
         )
         scope = (
             compute.NativeCompute(Path(request["out"]).parent / "native-compute.json")
@@ -251,14 +231,10 @@ class Adapter:
             if self.dtype == "bf16"
             else nullcontext()
         )
-        observed = nullcontext()
-        if "samples_per_seed" in request["settings"]:
-            draws = importlib.import_module(
-                f"{__package__}._boltz_draws" if __package__ else "_boltz_draws"
-            )
-            observed = draws.observe_draws(
-                self.native, Path(request["out"]), samples, int(request["seed"])
-            )
+        draws = importlib.import_module(f"{__package__}._boltz_draws")
+        observed = draws.observe_draws(
+            self.native, Path(request["out"]), samples, int(request["seed"])
+        )
         with observed:
             with self.torch.inference_mode(), cast, scope as trace:
                 if trace is not None and self.use_kernels:

@@ -204,10 +204,6 @@ def native_arguments(
     Guidance options other than ``guidance.enable`` keep the native defaults of the selected
     revision, including ``sample_diffusion.guidance.rigid.contact`` (auto).
     """
-    if type(samples) is not int or samples < 1:
-        raise ValueError("Unsupported OpenDDE samples per seed")
-    if type(guided) is not bool:
-        raise ValueError("OpenDDE guidance must be boolean")
     if model_name is None:
         model_name = selected_model(registered_revision(binding["source_sha"]))
     settings = settings or {}

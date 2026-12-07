@@ -125,11 +125,6 @@ class Adapter:
             raise RuntimeError("Resident OpenDDE requires a single CUDA device")
         if self.runner.model.configs is not self.runner.configs:
             raise RuntimeError("OpenDDE model and runner no longer share one config object")
-        self.initialization_timings = {
-            "runner_class": type(self.runner).__name__,
-            "checkpoint_loads": load.call_count,
-            "kernel_route": self.route,
-        }
 
     def _bind_request(self, request):
         """Point the retained runner at one request and return the configs it runs with."""
