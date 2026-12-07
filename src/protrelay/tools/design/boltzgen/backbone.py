@@ -9,6 +9,7 @@ import gemmi
 import numpy as np
 
 from protrelay.contracts import file_digest
+
 from .._products import placeholder_atoms, write_placeholder
 
 
