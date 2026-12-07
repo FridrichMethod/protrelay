@@ -482,14 +482,6 @@ def _public_endpoint(identity: dict[str, Any]) -> bool:
     return host == "colabfold.com" or host.endswith(".colabfold.com")
 
 
-def concurrency(runtime: dict[str, Any]) -> int:
-    """Maximum simultaneous distinct searches in this manifest worker."""
-    count = runtime.get("msa_concurrency", 1)
-    if type(count) is not int or count < 1:
-        raise ValueError("MSA concurrency must be a positive integer")
-    return count
-
-
 def read_pair(content, sequences):
     blocks = {str(i): [] for i in range(101, 101 + len(sequences))}
     with tarfile.open(fileobj=io.BytesIO(content), mode="r:gz") as archive:
