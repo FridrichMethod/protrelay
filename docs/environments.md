@@ -330,12 +330,12 @@ them for compute capability 8.0 and 9.0, and a CUDA 13 environment can also hold
 ([OpenDDE installation](../src/protrelay/tools/fold/opendde/INSTALL.md)). Elsewhere
 cuEquivariance serves those columns.
 
-On compute capability 7 every tool whose shared policy selects `fp32` on compute capability 7
-(the table above) selects `fp32`, and under `use_kernels="auto"` its adapter refuses a request
-for another dtype before it builds a model, with a message that names the dtype the device
-needs. A `kernel_selection` supplied to
-the RFD4 generator is enforced the same way under any `use_kernels`. BindCraft2 is the
-exception: its own driver selects `bfloat16` on every device, including compute capability 7.
+On compute capability 7, every tool whose shared policy selects `fp32` there (the table above)
+runs in `fp32`, and under `use_kernels="auto"` its adapter refuses a request for another dtype
+before it builds a model, with a message that names the dtype the device needs. A
+`kernel_selection` supplied to the RFD4 generator is enforced the same way under any
+`use_kernels`. BindCraft2 is the exception: its own driver selects `bfloat16` on every device,
+including compute capability 7.
 
 A device is served only when the environment's builds carry its architecture. CUDA 13 builds
 of PyTorch and JAX carry no `sm_70` code, and neither does PyTorch 2.11 built for CUDA 12.8,
