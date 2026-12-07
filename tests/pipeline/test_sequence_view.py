@@ -245,17 +245,17 @@ def test_a_duplicate_draw_id_is_refused(tmp_path):
 def test_a_missing_draw_is_refused(tmp_path):
     _, result = collected(tmp_path)
     text = header() + "AGS:VL\n" + header(1) + "AAT:VL\n"
-    with pytest.raises(ValueError, match="missing \\[2\\]"):
+    with pytest.raises(ValueError, match="draw ids differ from 1..2"):
         sequence_view(altered(result, tmp_path, sequences_0=text))
     skipped = header() + "AGS:VL\n" + header(1) + "AAT:VL\n" + header(3) + "GGS:VL\n"
-    with pytest.raises(ValueError, match="missing \\[2\\], unexpected \\[3\\]"):
+    with pytest.raises(ValueError, match="draw ids differ from 1..2"):
         sequence_view(altered(result, tmp_path, sequences_0=skipped))
 
 
 def test_a_surplus_draw_is_refused(tmp_path):
     _, result = collected(tmp_path)
     text = first_group() + header(3) + "GGA:VL\n"
-    with pytest.raises(ValueError, match="unexpected \\[3\\]"):
+    with pytest.raises(ValueError, match="draw ids differ from 1..2"):
         sequence_view(altered(result, tmp_path, sequences_0=text))
 
 

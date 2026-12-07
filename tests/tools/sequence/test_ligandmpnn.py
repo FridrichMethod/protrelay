@@ -33,7 +33,7 @@ def test_supplied_backbone_and_two_native_draws(tmp_path):
     complete = fasta.read_text()
     fasta.write_text(complete.replace("id=2", "id=99"))
     invalid = ligandmpnn.collect(invocation, "M")
-    assert invalid.state == "failed" and "unexpected [99]" in invalid.metadata["reason"]
+    assert invalid.state == "failed" and "draw ids differ from 1..2" in invalid.metadata["reason"]
     fasta.write_text(complete)
     result = ligandmpnn.collect(invocation, "M")
     assert result.state == "complete", result.metadata

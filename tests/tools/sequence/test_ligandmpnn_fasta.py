@@ -35,7 +35,6 @@ def test_groups_separate_designed_and_fixed_chains_by_draw_id():
         [FIXTURES / "group0.fa", FIXTURES / "group1.fa"],
         PLAN,
         seed=111,
-        native_sequences={"P": "AGS", "Q": "VL"},
         **COMMON,
     )
     assert [g.group for g in groups] == [0, 1]
@@ -51,11 +50,10 @@ def test_groups_separate_designed_and_fixed_chains_by_draw_id():
 
 def test_one_shot_chain_arguments_serve_every_group():
     """Each group reads the chain order and designed chains: an iterator is not used up by one."""
-    kwargs = {"seed": 111, "native_sequences": {"P": "AGS", "Q": "VL"}}
     paths = [FIXTURES / "group0.fa", FIXTURES / "group1.fa"]
-    listed = read_groups(paths, PLAN, **COMMON, **kwargs)
+    listed = read_groups(paths, PLAN, seed=111, **COMMON)
     once = read_groups(
-        paths, PLAN, chain_order=iter(["P", "Q"]), designed_chains=(c for c in "P"), **kwargs
+        paths, PLAN, seed=111, chain_order=iter(["P", "Q"]), designed_chains=(c for c in "P")
     )
     assert once == listed
 
@@ -79,45 +77,25 @@ def test_an_absurd_draw_count_is_compared_without_building_the_range(tmp_path, c
     path = write(tmp_path, header() + "AG:VL\n", header(1) + "SG:VL\n", header(2) + "SG:VL\n")
     tracemalloc.start()
     try:
-        with pytest.raises(FastaError) as error:
+        with pytest.raises(FastaError, match=f"draw ids differ from 1..{count}"):
             read_fasta(path, expected_draws=count, seed=111, **COMMON)
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
     assert peak < 1 << 20
-    message = str(error.value)
-    assert f"1..{count}" in message and len(message) < 400
-    assert f"missing [3, 4, 5, 6, 7, 8, 9, 10, 11, 12] and {count - 12} more" in message
 
 
-def test_the_draw_id_check_lists_a_bounded_number_of_ids(tmp_path):
-    ids = (*range(1, 4), *range(100, 130))
+def test_the_draw_ids_are_one_to_the_count_in_any_order(tmp_path):
+    ids = (*range(1, 4), *range(100, 102))
     path = write(tmp_path, header() + "AG:VL\n", *(header(i) + "SG:VL\n" for i in ids))
-    with pytest.raises(FastaError) as error:
+    with pytest.raises(FastaError, match="draw ids differ from 1..5"):
         read_fasta(path, expected_draws=5, seed=111, **COMMON)
-    message = str(error.value)
-    assert "missing [4, 5], unexpected [100, 101, 102, 103, 104, 105, 106, 107, 108, 109]" in (
-        message
-    )
-    assert "and 20 more" in message
     ok = write(tmp_path, header() + "AG:VL\n", *(header(i) + "SG:VL\n" for i in (3, 1, 2)))
     assert [d.draw_id for d in read_fasta(ok, expected_draws=3, seed=111, **COMMON).draws] == [
         3,
         1,
         2,
     ]
-    shifted = write(tmp_path, header() + "AG:VL\n", *(header(i) + "SG:VL\n" for i in (2, 3)))
-    assert len(read_fasta(shifted, expected_draws=2, first_id=2, seed=111, **COMMON).draws) == 2
-
-
-def test_wrong_chain_order_is_caught_by_the_input_sequences():
-    with pytest.raises(FastaError, match="native chain Q differs"):
-        read_fasta(
-            FIXTURES / "group0.fa",
-            chain_order=["Q", "P"],
-            designed_chains=["Q"],
-            native_sequences={"P": "AGS", "Q": "VL"},
-        )
 
 
 def test_identical_chains_remain_separate_entries(tmp_path):
@@ -140,10 +118,14 @@ def test_all_chains_can_be_designed(tmp_path):
             (header() + "AG:AG\n", header(1) + "SG:AG\n", header(1) + "SG:AG\n"),
             "duplicate draw id 1",
         ),
-        ((header() + "AG:AG\n", header(1) + "SG:AG\n"), "missing \\[2\\]"),
+        ((header() + "AG:AG\n", header(1) + "SG:AG\n"), "draw ids differ from 1..2"),
         (
             (header() + "AG:AG\n", header(1) + "SG:AG\n", header(3) + "SG:AG\n"),
-            "unexpected \\[3\\]",
+            "draw ids differ from 1..2",
+        ),
+        (
+            (header() + "AG:AG\n", header(0) + "SG:AG\n", header(1) + "SG:AG\n"),
+            "draw ids differ from 1..2",
         ),
         ((header() + "AG:AG\n", header(1) + "SG\n", header(2) + "SG:AG\n"), "1 chain\\(s\\) but 2"),
         ((header() + "AG:AG:AG\n", header(1) + "SG:AG\n"), "3 chain\\(s\\) but 2"),
@@ -153,7 +135,7 @@ def test_all_chains_can_be_designed(tmp_path):
         ((header(1) + "SG:AG\n", header(2) + "SG:AG\n"), "native record is missing"),
         ((header() + "AG:AG\n", ">design, T=0.1\nSG:AG\n", header(2) + "SG:AG\n"), "no id"),
         ((header() + "AG:AG\n", header(1, seed=9) + "SG:AG\n", header(2) + "SG:AG\n"), "seed 9"),
-        ((header() + "AG:AG\n",), "missing \\[1, 2\\]"),
+        ((header() + "AG:AG\n",), "draw ids differ from 1..2"),
         ((), "no FASTA records"),
     ],
 )
@@ -169,25 +151,13 @@ def test_incomplete_or_inconsistent_outputs_are_errors(tmp_path, records, messag
         )
 
 
-def test_native_sequence_and_group_count_mismatches_are_errors(tmp_path):
-    with pytest.raises(FastaError, match="differs from the input structure"):
-        read_fasta(FIXTURES / "group0.fa", native_sequences={"P": "AGT", "Q": "VL"}, **COMMON)
+def test_group_count_designed_chain_and_seed_mismatches_are_errors():
     with pytest.raises(FastaError, match="1 FASTA file"):
         read_groups([FIXTURES / "group0.fa"], PLAN, seed=111, **COMMON)
     with pytest.raises(FastaError, match="designed chains"):
         read_fasta(FIXTURES / "group0.fa", chain_order=["P", "Q"], designed_chains=["Z"])
     with pytest.raises(FastaError, match="seed 111 differs from native seed 110"):
         read_groups([FIXTURES / "group0.fa", FIXTURES / "group1.fa"], PLAN, seed=110, **COMMON)
-
-
-def test_zero_indexed_draw_ids(tmp_path):
-    path = write(tmp_path, header() + "AG:AG\n", header(0) + "SG:AG\n", header(1) + "GG:AG\n")
-    result = read_fasta(
-        path, chain_order=["A", "B"], designed_chains=["A"], expected_draws=2, first_id=0
-    )
-    assert [d.draw_id for d in result.draws] == [0, 1]
-    with pytest.raises(FastaError, match="missing \\[2\\]"):
-        read_fasta(path, chain_order=["A", "B"], designed_chains=["A"], expected_draws=2)
 
 
 def test_a_file_with_only_the_native_record_has_no_draws_when_the_count_is_open(tmp_path):

@@ -169,38 +169,6 @@ def _split(sequence: str, chain_order: Sequence[str], where: str) -> tuple[tuple
     return tuple(zip(chain_order, parts, strict=True))
 
 
-_LISTED = 10
-
-
-def _listed(ids: list[int], total: int) -> str:
-    shown = ", ".join(str(i) for i in ids)
-    return f"[{shown}]" if total <= len(ids) else f"[{shown}] and {total - len(ids)} more"
-
-
-def _check_ids(seen: set[int], first_id: int, count: int, path: Path) -> None:
-    """Require the draw IDs `first_id` ... `first_id + count - 1`, each once.
-
-    The comparison needs the records read, not the range: `count` comes from result metadata
-    and may be absurd. The message names a bounded number of the ids that differ.
-    """
-    last = first_id + count - 1
-    inside = sum(1 for i in seen if first_id <= i <= last)
-    if inside == count == len(seen):
-        return
-    extra = sorted(i for i in seen if not first_id <= i <= last)
-    missing = []
-    candidate = first_id
-    while candidate <= last and len(missing) < _LISTED:  # at most len(seen) + _LISTED steps
-        if candidate not in seen:
-            missing.append(candidate)
-        candidate += 1
-    raise FastaError(
-        f"{path}: draw ids differ from {first_id}..{last}; "
-        f"missing {_listed(missing, count - inside)}, "
-        f"unexpected {_listed(extra[:_LISTED], len(extra))}"
-    )
-
-
 def read_fasta(
     path: Path | str,
     *,
@@ -208,21 +176,18 @@ def read_fasta(
     designed_chains: Iterable[str],
     group: int = 0,
     expected_draws: int | None = None,
-    first_id: int = 1,
     seed: int | None = None,
     temperature: float | None = None,
-    native_sequences: Mapping[str, str] | None = None,
 ) -> GroupSequences:
     """Parse one LigandMPNN FASTA file.
 
     `chain_order` is the chain ID order inside each record. `designed_chains` must be
     among them. `expected_draws` (batch size times batches) makes missing and surplus
-    draws errors; draw IDs must then be exactly `first_id` ... `first_id + n - 1`
-    (LigandMPNN counts from 1 unless run zero-indexed). `seed` is the native seed of the
-    group and is compared to each header. `temperature` is the declared sampling temperature
-    of the group; a header that states another one raises (a header without `T=` states none
-    and each record reports what its header says). `native_sequences` maps chain IDs to the
-    sequences read from the input structure and is compared with the native record.
+    draws errors; the draw IDs must then be exactly 1 ... `expected_draws`, as LigandMPNN
+    counts them. `seed` is the native seed of the group and is compared to each header.
+    `temperature` is the declared sampling temperature of the group; a header that states
+    another one raises (a header without `T=` states none and each record reports what its
+    header says).
     """
     path = Path(path)
     order = tuple(chain_order)
@@ -248,12 +213,6 @@ def read_fasta(
         )
     native = _split(native_text, order, f"{path} native record")
     native_temperature = check_temperature(native_header, temperature, f"{path} native record")
-    if native_sequences is not None:
-        for chain, sequence in native:
-            if native_sequences.get(chain) != sequence:
-                raise FastaError(
-                    f"{path}: native chain {chain} differs from the input structure sequence"
-                )
     lengths = {chain: len(sequence) for chain, sequence in native}
     fixed_native = {chain: sequence for chain, sequence in native if chain not in designed}
     draws: list[Draw] = []
@@ -288,8 +247,11 @@ def read_fasta(
                 temperature=observed,
             )
         )
-    if expected_draws is not None:
-        _check_ids(seen, first_id, expected_draws, path)
+    # The count is compared first, so the range is built only at the size of the records read.
+    if expected_draws is not None and (
+        len(seen) != expected_draws or seen != set(range(1, expected_draws + 1))
+    ):
+        raise FastaError(f"{path}: draw ids differ from 1..{expected_draws}")
     if not draws:
         raise FastaError(f"{path}: no draw records")
     return GroupSequences(
@@ -314,8 +276,6 @@ def read_groups(
     seed: int,
     chain_order: Iterable[str],
     designed_chains: Iterable[str],
-    first_id: int = 1,
-    native_sequences: Mapping[str, str] | None = None,
 ) -> tuple[GroupSequences, ...]:
     """Read every group of a draw plan, one FASTA per group, in plan order.
 
@@ -334,10 +294,8 @@ def read_groups(
             designed_chains=designed,
             group=index,
             expected_draws=plan["count"] * plan.get("batches", 1),
-            first_id=first_id,
             seed=native_seed(seed, plan["seed_offset"]),
             temperature=plan.get("temperature"),
-            native_sequences=native_sequences,
         )
         for index, (path, plan) in enumerate(zip(paths, groups, strict=True))
     )

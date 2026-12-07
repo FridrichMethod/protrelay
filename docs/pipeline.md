@@ -160,20 +160,19 @@ design-output mmCIF, or a PDB, as the PDB form LigandMPNN reads and returns a
   selector grammar to it ([Sequence view](#sequence-view-of-the-designed-draws)).
 
 `protrelay.tools.sequence.ligandmpnn._fasta.read_fasta(path, chain_order=...,
-designed_chains=..., expected_draws=..., seed=..., temperature=...,
-native_sequences=...)` reads one LigandMPNN FASTA file and
-`read_groups(paths, groups, seed=..., ...)` reads every file of a draw plan; a header
-`T=` other than the declared `temperature` raises, and `Draw.temperature` and
-`GroupSequences.temperature` hold the header values (`None` without `T=`).
-`native_seed(base, offset)` and `plan_entry(entry)` are the seed and draw-plan rules of
-`prepare`, `collect` and the view. The first record is the native record; each later record
-needs a unique `id`. Sequences are split by `:` along `chain_order`, designed
-chains are separated from fixed chains, and each fixed chain must equal the
-native record. Duplicate IDs, missing or surplus IDs (`first_id` selects zero-
-indexed output; the expected count comes from result metadata, so the IDs are compared by
-count and bounds and the message names at most ten of each kind), chain-count and length mismatches, seed mismatches and native
-sequences that differ from the input structure raise `FastaError`. Chains with
-identical sequences remain separate entries.
+designed_chains=..., expected_draws=..., seed=..., temperature=...)` reads one
+LigandMPNN FASTA file and `read_groups(paths, groups, seed=..., ...)` reads every file
+of a draw plan; a header `T=` other than the declared `temperature` raises, and
+`Draw.temperature` and `GroupSequences.temperature` hold the header values (`None`
+without `T=`). `native_seed(base, offset)` and `plan_entry(entry)` are the seed and
+draw-plan rules of `prepare`, `collect` and the view. The first record is the native
+record; each later record needs a unique `id`. Sequences are split by `:` along
+`chain_order`, designed chains are separated from fixed chains, and each fixed chain must
+equal the native record. Duplicate IDs, IDs other than 1 through `expected_draws`,
+chain-count and length mismatches and seed mismatches raise `FastaError`. Chains with
+identical sequences remain separate entries. `collect` and the view compare the native
+record with the input structure: a native chain whose sequence digest differs from the
+prepared one is refused.
 
 `protrelay.pipeline.objects.object_view(artifact, format=None, decompress=False,
 directory=None)` materializes a content-addressed checkpoint object
