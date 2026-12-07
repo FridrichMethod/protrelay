@@ -289,6 +289,9 @@ def test_placeholder_receipts_are_read_per_producer_and_verified(tmp_path, produ
     document = json.loads(select_artifact(px, role="placeholder").path.read_text())
     for change, message in (
         ({"native_format": "other"}, "Unknown placeholder receipt format"),
+        # A tool that writes no placeholder receipt states the empty format.
+        ({"native_format": ""}, "Unknown placeholder receipt format"),
+        ({"native_format": None}, "Unknown placeholder receipt format"),
         ({"schema_version": 2}, "version 1"),
         ({"prepared_structure": None}, "lacks"),
     ):

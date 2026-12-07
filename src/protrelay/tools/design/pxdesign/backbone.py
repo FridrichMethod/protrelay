@@ -8,6 +8,7 @@ from typing import Any
 import gemmi
 
 from .._products import placeholder_atoms, write_placeholder
+from ._declaration import DECLARATION
 
 
 def prepare_px_backbone(
@@ -65,7 +66,7 @@ def prepare_px_backbone(
         structure,
         source,
         out,
-        native_format="pxdesign-xpb-backbone",
+        native_format=DECLARATION.placeholder_format,
         replacement={"source_resname": "xpb", "placeholder_resname": "GLY"},
         residues=converted,
     )

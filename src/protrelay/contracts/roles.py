@@ -748,7 +748,8 @@ class Declaration:
     fingerprint (``model_assets``) and whose adapter exports ``feature_defaults(spec)`` and
     ``resolve_model(runtime)`` for alignment without preparation. ``direct_locators`` lists
     the top-level specification keys that a direct call may set to a local deployment path and
-    that a shard takes from its binding instead.
+    that a shard takes from its binding instead. ``placeholder_format`` is the
+    ``native_format`` of the placeholder receipt the adapter writes (empty when it writes none).
     """
 
     adapter: str
@@ -763,6 +764,7 @@ class Declaration:
     ordered_units: bool = False
     model_from_binding: bool = False
     direct_locators: frozenset[str] = frozenset()
+    placeholder_format: str = ""
 
     def __post_init__(self):
         fields = [slot.field for slot in self.inputs]

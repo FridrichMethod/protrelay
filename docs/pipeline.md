@@ -323,7 +323,8 @@ native sequences of the LigandMPNN FASTA.
 ### Raw native, placeholder and converted PDB
 
 `read_placeholder_receipt(receipt, native=None, placeholder=None, verify=True)` reads the `placeholder.json` of BoltzGen (`boltzgen-atom14-UNK`) or PXDesign
-(`pxdesign-xpb-backbone`), selects the producer from its `native_format`, rejects another
+(`pxdesign-xpb-backbone`), selects as the producer the registered tool whose declaration
+states its `native_format` as `placeholder_format`, rejects another
 format or schema version (the version is the integer 1, not a bool or a float), and compares
 the digests of the files it is given with those the receipt names. It returns a
 `PlaceholderTrace`. Every document that is not a receipt, however malformed or deeply nested,

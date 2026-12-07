@@ -136,4 +136,5 @@ DECLARATION = Declaration(
         OutputRole("projection", "document", "derived", optional=True, formats=(".json",)),
     ),
     guards=GuardFacts(download="protocol"),
+    placeholder_format="boltzgen-atom14-UNK",
 )

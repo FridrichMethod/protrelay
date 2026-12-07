@@ -70,4 +70,5 @@ DECLARATION = Declaration(
         for field in ("motif_mapping", "motif_atoms")
     ),
     guards=GuardFacts(assets=True, download="hook"),
+    placeholder_format="pxdesign-xpb-backbone",
 )

@@ -41,13 +41,6 @@ MODES = (*OUTPUT_MODES, "unknown")
 #: files listed in `verified`).
 EVIDENCE = ("frozen_receipt", "current_file_verified", "partial_file_verified")
 
-#: Producers whose placeholder receipt (`placeholder.json`, schema version 1) a reader knows,
-#: keyed by the receipt's `native_format`.
-PLACEHOLDER_FORMATS = {
-    "boltzgen-atom14-UNK": "boltzgen",
-    "pxdesign-xpb-backbone": "pxdesign",
-}
-
 
 def effective_mode(selected: Selected) -> str:
     """The mode of the selected file: its declared mode, unless the result says otherwise.
@@ -161,11 +154,12 @@ def read_placeholder_receipt(
 ) -> PlaceholderTrace:
     """Read a BoltzGen or PXDesign `placeholder.json` and verify the digests it names.
 
-    The producer follows from the receipt's `native_format`; an unknown format or schema
-    version raises `ValueError`. When `native` or `placeholder` is given its digest must equal
-    the receipt's, otherwise the receipt does not describe that file. An `Artifact` is hashed
-    again against its recorded digest unless `verify` is false, which compares the receipt
-    with the digests the artifacts record and reads the receipt file without hashing it;
+    The producer is the registered tool whose declaration states the receipt's `native_format`
+    as its `placeholder_format`; an unknown format or schema version raises `ValueError`.
+    When `native` or `placeholder` is given its digest must equal the receipt's, otherwise
+    the receipt does not describe that file. An `Artifact` is hashed again against its
+    recorded digest unless `verify` is false, which compares the receipt with the digests
+    the artifacts record and reads the receipt file without hashing it;
     `PlaceholderTrace.verified` then names no file.
     """
     path, receipt_digest = _file(receipt, verify)
@@ -179,8 +173,17 @@ def read_placeholder_receipt(
         or data["schema_version"] != 1
     ):
         raise ValueError("Placeholder receipt is not a version 1 document")
+    from protrelay.tools import TOOLS, declaration
+
     native_format = data.get("native_format")
-    producer = PLACEHOLDER_FORMATS.get(native_format) if isinstance(native_format, str) else None
+    producer = next(
+        (
+            label
+            for label in TOOLS
+            if native_format and declaration(label).placeholder_format == native_format
+        ),
+        None,
+    )
     if producer is None:
         raise ValueError(f"Unknown placeholder receipt format {native_format!r}")
     try:

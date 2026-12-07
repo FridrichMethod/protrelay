@@ -11,6 +11,7 @@ import numpy as np
 from protrelay.contracts import file_digest
 
 from .._products import placeholder_atoms, write_placeholder
+from ._declaration import DECLARATION
 
 
 def _protein_chains(structure: gemmi.Structure) -> dict[str, list[gemmi.Residue]]:
@@ -165,7 +166,7 @@ def prepare_boltzgen_backbone(  # ruff: ignore[complex-structure]
         structure,
         source,
         out,
-        native_format="boltzgen-atom14-UNK",
+        native_format=DECLARATION.placeholder_format,
         replacement={
             "source_resname": "UNK",
             "placeholder_resname": "ALA",
