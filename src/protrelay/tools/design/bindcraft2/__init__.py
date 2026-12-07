@@ -90,10 +90,10 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "--receipt",
         str(receipt),
     ]
-    endpoint = spec.get("endpoint", "generation")
+    endpoint, kernels = spec.get("endpoint", "generation"), spec.get("use_kernels", "auto")
     if endpoint == "generation":
         args.append("--generation-only")
-    if spec.get("use_kernels", "auto") == "auto":
+    if kernels == "auto":
         args.extend(["--compute-driver", str(HERE / "_bindcraft2_compute.py")])
     request = {
         "backend": "bindcraft2",
@@ -112,7 +112,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         endpoint=endpoint,
         source_sha=rt["source_sha"],
         asset_identity=identity(_inventory(rt)),
-        use_kernels=spec.get("use_kernels", "auto"),
+        use_kernels=kernels,
     )
     return NativeInvocation(
         "bindcraft2",
@@ -124,6 +124,8 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
             "seed": seed,
             "source_sha": rt["source_sha"],
             "endpoint": endpoint,
+            "requested": {"seed": seed, "endpoint": endpoint, "use_kernels": kernels},
+            "model": {"source_sha": rt["source_sha"]},
             "resident": resident(HERE, "bindcraft2", request, group, "jax"),
         },
     )
@@ -139,6 +141,7 @@ def collect(invocation, member_id):
     try:
         if member_id != settings["member_id"]:
             raise ValueError("Unowned BC2 member")
+        requested, source_sha = settings["requested"], settings["model"]["source_sha"]
         native, receipt = (
             Path(invocation.expected["native"]),
             Path(invocation.expected["receipt"]),
@@ -155,20 +158,14 @@ def collect(invocation, member_id):
                     "exit_code": observed["native_exit_code"],
                 },
             )
-        if (
-            observed["seed"] != settings["seed"]
-            or observed["source_sha"] != settings["source_sha"]
-        ):
+        if observed["seed"] != requested["seed"] or observed["source_sha"] != source_sha:
             raise ValueError("BC2 receipt differs from the requested source or seed")
         state_path, metadata_path = (
             native / ".campaign_state.json",
             native / "campaign_metadata.json",
         )
         state = document(state_path)
-        if (
-            state["trajectories"] != 1
-            or document(metadata_path)["revision"] != settings["source_sha"]
-        ):
+        if state["trajectories"] != 1 or document(metadata_path)["revision"] != source_sha:
             raise ValueError("Invalid native BC2 campaign state")
         table = native / "1_Trajectories/!_Trajectories.csv"
         (trajectory,) = _rows(table)
@@ -194,11 +191,11 @@ def collect(invocation, member_id):
         if geometry.is_file():
             files.append(Artifact.from_path("backbone", geometry))
         info = {
-            "seed": settings["seed"],
+            "seed": requested["seed"],
             "design": name,
             "native_hash": trajectory["hash"],
             "termination": trajectory["terminated"],
-            "endpoint": settings["endpoint"],
+            "endpoint": requested["endpoint"],
         }
         if trajectory["terminated"]:
             return ToolResult(member_id, "bindcraft2", "rejected", tuple(files), info)
@@ -206,7 +203,7 @@ def collect(invocation, member_id):
         block = gemmi.cif.read(str(geometry)).sole_block()
         chain = gemmi.cif.as_string(block.find_value("_bindcraft.binder_chains") or "")
         info.update(binder_chain=chain, trajectory_sequence=chain_sequences[chain])
-        if settings["endpoint"] == "generation":
+        if requested["endpoint"] == "generation":
             if (
                 observed["validation_calls"]
                 or observed["retention_calls"]

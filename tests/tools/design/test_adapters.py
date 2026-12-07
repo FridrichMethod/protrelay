@@ -169,6 +169,16 @@ def test_bc2_native_rejection_has_an_observed_trajectory(tmp_path):
         },
     }
     invocation = bindcraft2.prepare(spec, tmp_path / "attempt")
+    assert invocation.settings["requested"] == {
+        "seed": 13,
+        "endpoint": "generation",
+        "use_kernels": "auto",
+    }
+    assert invocation.settings["model"] == {"source_sha": "revision"}
+    ranked = bindcraft2.prepare(
+        {**spec, "endpoint": "ranked", "use_kernels": False}, tmp_path / "ranked"
+    )
+    assert ranked.settings["requested"] == {"seed": 13, "endpoint": "ranked", "use_kernels": False}
     assert bindcraft2.collect(invocation, "m").state == "missing"
     native = Path(invocation.expected["native"])
     table = native / "1_Trajectories/!_Trajectories.csv"
