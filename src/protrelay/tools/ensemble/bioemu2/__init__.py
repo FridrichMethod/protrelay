@@ -238,14 +238,6 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
                 "BioEmu2 native receipt request, profile or seed differs"
             )
         revisions.lock("bioemu2").select(declared)
-        if (
-            file_digest(Path(request["chemistry_contract"]))
-            != request["input_identities"]["chemistry"]
-        ):
-            raise ValueError("Stored chemistry closure changed")
-        atoms = json.loads(Path(request["chemistry_contract"]).read_text())[
-            "atom_order"
-        ]
         for row in receipt["runs"]:
             seed = row["seed"]
             expected_count = (
@@ -254,11 +246,9 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
                 else profile["trajectory_steps"] + 1
             )
             atoms_file = Path(invocation.expected[f"{seed}/atoms.json"])
-            if (
-                json.loads(atoms_file.read_bytes())["atom_order"] != atoms
-                or row["raw_frames"] != expected_count
-            ):
-                raise ValueError("BioEmu2 atom order or frame denominator differs")
+            atom_count = len(json.loads(atoms_file.read_bytes())["atom_order"])
+            if row["raw_frames"] != expected_count:
+                raise ValueError("BioEmu2 frame denominator differs")
             physicality = json.loads(
                 Path(invocation.expected[f"{seed}/physicality.json"]).read_bytes()
             )
@@ -274,15 +264,9 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
                 xyz = arrays["coordinates_nm"]
                 times = arrays["time_ps"]
                 reference = arrays["reference_nm"]
-                if (
-                    reference.shape != (len(atoms), 3)
-                    or not np.isfinite(reference).all()
-                ):
+                if reference.shape != (atom_count, 3) or not np.isfinite(reference).all():
                     raise ValueError("Invalid BioEmu2 reference coordinates")
-                if (
-                    xyz.shape != (expected_count, len(atoms), 3)
-                    or not np.isfinite(xyz).all()
-                ):
+                if xyz.shape != (expected_count, atom_count, 3) or not np.isfinite(xyz).all():
                     raise ValueError("Invalid BioEmu2 frame shape or coordinates")
                 expected_times = np.arange(expected_count) * (
                     profile.get("lag_time_ns", 0) * 1000

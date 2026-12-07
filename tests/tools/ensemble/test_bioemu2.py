@@ -112,5 +112,13 @@ def test_ensemble_preparation_and_complete_raw_collection(tmp_path):
 
     frames([0, 10000, 20000])
     assert bioemu2.collect(inv, "m").state == "complete"
+    # Readback takes the atom count from the atoms.json beside the frames.
+    chemistry.unlink()
+    assert bioemu2.collect(inv, "m").state == "complete"
+    (directory / "atoms.json").write_text(json.dumps({"atom_order": atoms * 2}))
+    result = bioemu2.collect(inv, "m")
+    assert result.state == "failed"
+    assert result.metadata["reason"] == "Invalid BioEmu2 reference coordinates"
+    (directory / "atoms.json").write_text(json.dumps({"atom_order": atoms}))
     frames([0, 1, 2])
     assert bioemu2.collect(inv, "m").state == "failed"
