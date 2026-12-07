@@ -269,6 +269,7 @@ def test_roles_refuse_a_binding_that_does_not_parse(tmp_path, capsys):
     for binding, message in (
         ({**opendde, "unknown_key": 1}, "bindings.opendde is not a binding: .*'unknown_key'"),
         ({**opendde, "activation_hooks": "x"}, "activation_hooks requires an argument list"),
+        ({**opendde, "env": []}, "bindings.opendde is not a binding"),
         ("opendde", "bindings.opendde must be an object"),
     ):
         payload["bindings"]["opendde"] = binding

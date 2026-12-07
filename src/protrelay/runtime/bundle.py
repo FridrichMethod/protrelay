@@ -65,7 +65,7 @@ def bundle_roles(
         roles[label] = {}
         try:
             binding = Binding.parse(_mapping(bindings[label], f"bindings.{label}"))
-        except TypeError as error:
+        except (TypeError, AttributeError) as error:
             raise ValueError(f"bindings.{label} is not a binding: {error}") from None
         for role, record in binding.assets.items():
             path = PurePosixPath(record["path"])
