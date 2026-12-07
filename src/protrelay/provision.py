@@ -574,8 +574,6 @@ print(json.dumps({'python':sys.version,'executable':sys.executable,'libc':platfo
     if backend.module is not None:
         command.append(backend.module)
     record = json.loads(subprocess.check_output(command, text=True))
-    if backend.module is None:
-        record["import_origin"] = None
     origin = record["import_origin"]
     paths = (
         []
