@@ -82,6 +82,42 @@ def test_ensemble_preparation_and_complete_raw_collection(tmp_path):
         },
     }
     inv = bioemu2.prepare(spec, tmp_path / "run")
+    # The envelope states every declared setting prepare applied and the model identity;
+    # propagation applies no samples_per_seed and this identity names no model.
+    assert inv.settings["requested"] == {
+        "dtype": "bf16-mixed",
+        "seed": 123,
+        "seeds": [123],
+        "mode": "propagation",
+        "num_steps": 5,
+        "batch_size": 1,
+    }
+    assert inv.settings["model"] == {"source_sha": source_sha}
+    equilibrium = bioemu2.prepare(
+        {
+            **spec,
+            "model_identity": {**spec["model_identity"], "name": "bioemu2-preview"},
+            "profile": {
+                "precision": "32-true",
+                "seeds": [7, 11],
+                "mode": "equilibrium",
+                "samples_per_seed": 4,
+                "num_steps": 5,
+                "batch_size": 2,
+            },
+        },
+        tmp_path / "equilibrium",
+    )
+    assert equilibrium.settings["requested"] == {
+        "dtype": "32-true",
+        "seed": 7,
+        "seeds": [7, 11],
+        "mode": "equilibrium",
+        "num_steps": 5,
+        "batch_size": 2,
+        "samples_per_seed": 4,
+    }
+    assert equilibrium.settings["model"] == {"name": "bioemu2-preview", "source_sha": source_sha}
     assert bioemu2.collect(inv, "m").state == "missing"
     directory = Path(inv.expected["123/coordinates.npz"]).parent
     directory.mkdir(parents=True)

@@ -166,6 +166,16 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "components": spec["components"],
         "request": str(path),
         "profile": profile,
+        "requested": {
+            "dtype": profile["precision"],
+            "seed": profile["seeds"][0],
+            **{
+                k: profile[k]
+                for k in ("seeds", "mode", "num_steps", "batch_size", "samples_per_seed")
+                if k in profile
+            },
+        },
+        "model": {k: model[k] for k in ("name", "source_sha") if k in model},
         "resident": {
             "module": str(Path(__file__).with_name("_resident_bioemu2.py")),
             "request": {
@@ -211,7 +221,7 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
 
 def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
     settings = invocation.settings
-    profile = settings["profile"]
+    requested = settings["requested"]
     try:
         receipt = json.loads(Path(invocation.expected["receipt"]).read_text())
         request_path = Path(settings["request"])
@@ -222,6 +232,9 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
         if stored != settings["request_sha256"]:
             raise ValueError("Stored BioEmu2 request bytes changed")
         request = json.loads(request_path.read_text())
+        # The receipt echoes the resolved profile of the stored request, which also holds
+        # the propagation values that are not declared settings.
+        profile = request["profile"]
         # Readback follows the revision the stored request declares, never a current one.
         declared = request["model_identity"]["source_sha"]
         if receipt["source_sha"] != declared:
@@ -232,7 +245,7 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
         if (
             receipt["request_sha256"] != settings["request_sha256"]
             or receipt["resolved_profile"] != profile
-            or [r["seed"] for r in receipt["runs"]] != profile["seeds"]
+            or [r["seed"] for r in receipt["runs"]] != requested["seeds"]
         ):
             raise ValueError(
                 "BioEmu2 native receipt request, profile or seed differs"
@@ -241,8 +254,8 @@ def collect(invocation: NativeInvocation, member_id: str) -> ToolResult:
         for row in receipt["runs"]:
             seed = row["seed"]
             expected_count = (
-                profile["samples_per_seed"]
-                if profile["mode"] == "equilibrium"
+                requested["samples_per_seed"]
+                if requested["mode"] == "equilibrium"
                 else profile["trajectory_steps"] + 1
             )
             atoms_file = Path(invocation.expected[f"{seed}/atoms.json"])
