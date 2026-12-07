@@ -25,7 +25,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from protrelay import provision, revisions
-from protrelay.runtime.deployment import _SHA256, _host_path, _sha256
+from protrelay.runtime.deployment import _SHA256, _host_path, _script, _sha256
 from protrelay.tools import TOOLS
 
 # label -> directory name under /opt/protrelay; labels of one family share it.
@@ -167,10 +167,8 @@ def render_build_script(
         "PR_APPTAINER": apptainer,
         "PR_MKSQUASHFS": mksquashfs,
     }
-    lines = ["#!/bin/bash", "set -euo pipefail"]
-    lines.extend(f"{name}={shlex.quote(value)}" for name, value in assignments.items())
     body = files("protrelay.runtime").joinpath("image_build.sh").read_text()
-    return "\n".join(lines) + "\n" + body
+    return _script((f"{name}={shlex.quote(value)}" for name, value in assignments.items()), body)
 
 
 def _read(path: Path) -> Any:

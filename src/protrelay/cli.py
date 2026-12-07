@@ -191,6 +191,7 @@ def _container(args) -> dict:
             "launchers": {entry: str(path) for entry, path in paths.items()},
         }
     if args.action == "mirror":
+        from .runtime.deployment import _write_executable
         from .runtime.launcher import mirror_objects, render_mirror_fill, render_mirror_remove
 
         deployment = _container_deployment(args.profile)
@@ -204,11 +205,11 @@ def _container(args) -> dict:
         result = {}
         for name, text in scripts.items():
             path = directory / f"{name}.sh"
-            path.write_text(text)
-            path.chmod(0o755)
+            _write_executable(path, text)
             result[name] = str(path)
         return {**result, "objects": len(objects), "bytes": sum(obj.size for obj in objects)}
     if args.action == "build-script":
+        from .runtime.deployment import _write_executable
         from .runtime.image import render_build_script
 
         text = render_build_script(
@@ -226,8 +227,7 @@ def _container(args) -> dict:
         )
         output = args.output.absolute()
         output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(text)
-        output.chmod(0o755)
+        _write_executable(output, text)
         return {"label": args.label, "script": str(output)}
     if args.action == "receipt":
         from .runtime.image import write_receipt

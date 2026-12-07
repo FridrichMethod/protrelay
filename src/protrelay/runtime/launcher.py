@@ -18,7 +18,13 @@ from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
 
-from protrelay.runtime.deployment import Deployment, StoredObject, _host_path
+from protrelay.runtime.deployment import (
+    Deployment,
+    StoredObject,
+    _host_path,
+    _script,
+    _write_executable,
+)
 
 ENTRIES = {
     "protrelay": ("/ctl/venv/bin/python", "-m", "protrelay"),
@@ -72,9 +78,7 @@ def render_launcher(
     if mirror is not None:
         sources.insert(0, shlex.quote(_host_path(mirror, "mirror")))
     bundles = sorted(container.bundles, key=lambda bundle: bundle.guest)
-    lines = [
-        "#!/bin/bash",
-        "set -euo pipefail",
+    assignments = [
         f"PR_LABEL={shlex.quote(label)}",
         f"PR_APPTAINER={shlex.quote(site.apptainer)}",
         _array("PR_SOURCES", sources),
@@ -101,8 +105,7 @@ def render_launcher(
         ),
         _array("PR_ENTRY", [shlex.quote(word) for word in ENTRIES[entry]]),
     ]
-    body = files("protrelay.runtime").joinpath("launcher.sh").read_text()
-    return "\n".join(lines) + "\n" + body
+    return _script(assignments, files("protrelay.runtime").joinpath("launcher.sh").read_text())
 
 
 def write_launchers(
@@ -114,10 +117,8 @@ def write_launchers(
     directory.mkdir(parents=True, exist_ok=True)
     paths = {}
     for entry, text in scripts.items():
-        path = directory / entry
-        path.write_text(text)
-        path.chmod(0o755)
-        paths[entry] = path
+        paths[entry] = directory / entry
+        _write_executable(paths[entry], text)
     return paths
 
 
@@ -279,9 +280,7 @@ def render_mirror_fill(deployment: Deployment, labels: Sequence[str], mirror: st
     quoted = shlex.quote(_host_path(mirror, "mirror"))
     objects = mirror_objects(deployment, labels)
     sources = [_site_expression(source) for source in deployment.site_runtime.sources]
-    lines = [
-        "#!/bin/bash",
-        "set -euo pipefail",
+    assignments = [
         f"PR_MIRROR={quoted}",
         _array("PR_SOURCES", sources),
         _array(
@@ -289,7 +288,7 @@ def render_mirror_fill(deployment: Deployment, labels: Sequence[str], mirror: st
             [shlex.quote(f"{obj.path} {obj.sha256} {obj.size}") for obj in objects],
         ),
     ]
-    return "\n".join(lines) + "\n" + _MIRROR_LINKED + _MIRROR_FILL
+    return _script(assignments, _MIRROR_LINKED, _MIRROR_FILL)
 
 
 def render_mirror_remove(deployment: Deployment, labels: Sequence[str], mirror: str) -> str:
@@ -311,10 +310,5 @@ def render_mirror_remove(deployment: Deployment, labels: Sequence[str], mirror: 
     """
     quoted = shlex.quote(_host_path(mirror, "mirror"))
     paths = [shlex.quote(obj.path) for obj in mirror_objects(deployment, labels)]
-    lines = [
-        "#!/bin/bash",
-        "set -euo pipefail",
-        f"PR_MIRROR={quoted}",
-        _array("PR_PATHS", paths),
-    ]
-    return "\n".join(lines) + "\n" + _MIRROR_LINKED + _MIRROR_REMOVE
+    assignments = [f"PR_MIRROR={quoted}", _array("PR_PATHS", paths)]
+    return _script(assignments, _MIRROR_LINKED, _MIRROR_REMOVE)

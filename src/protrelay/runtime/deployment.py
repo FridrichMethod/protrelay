@@ -15,7 +15,7 @@ from __future__ import annotations
 import itertools
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -83,6 +83,16 @@ def _sha256(value: Any, where: str) -> str:
     if not isinstance(value, str) or not _SHA256.fullmatch(value):
         raise ValueError(f"{where} must be 64 lowercase hex digits")
     return value
+
+
+def _script(assignments: Iterable[str], *bodies: str) -> str:
+    """Return a bash script: the strict-mode header, one assignment per line, the bodies."""
+    return "\n".join(["#!/bin/bash", "set -euo pipefail", *assignments]) + "\n" + "".join(bodies)
+
+
+def _write_executable(path: Path, text: str) -> None:
+    path.write_text(text)
+    path.chmod(0o755)
 
 
 @dataclass(frozen=True)
