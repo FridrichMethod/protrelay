@@ -187,8 +187,8 @@ def _validate(document: Any) -> None:
         raise ValueError(f"A lock must declare schema_version {SCHEMA_VERSION}")
     unknown = sorted(set(document) - TOOL_KEYS)
     if unknown:
-        legacy = sorted(set(unknown) & REVISION_KEYS)
-        hint = f" (half-migrated: {legacy} belong inside a revision)" if legacy else ""
+        misplaced = sorted(set(unknown) & REVISION_KEYS)
+        hint = f" ({misplaced} belong inside a revision)" if misplaced else ""
         raise ValueError(f"Lock has unsupported tool-level keys {unknown}{hint}")
     if "binding_kinds" in document and not (
         isinstance(document["binding_kinds"], list)
