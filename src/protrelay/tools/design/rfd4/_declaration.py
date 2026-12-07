@@ -82,9 +82,7 @@ DECLARATION = Declaration(
         ),
         SettingField("seed", spec=("seed",)),
         SettingField("batch_size", spec=("batch_size",), default=1),
-        SettingField(
-            "recycle_strategy", spec=("recycle_strategy",), default="medium/front_loaded"
-        ),
+        SettingField("recycle_strategy", spec=("recycle_strategy",), default="medium/front_loaded"),
         SettingField(
             "use_kernels",
             spec=("use_kernels",),
