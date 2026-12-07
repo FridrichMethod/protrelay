@@ -98,9 +98,7 @@ class NativeCompute:
                 for name, component in names.items():
                     self.watch(sys.modules[module], name, component)
 
-    def watch_forward(
-        self, owner: Any, name: str, *, check_boltz: bool = False
-    ) -> None:
+    def watch_forward(self, owner: Any, name: str) -> None:
         """Bind observations to a native invocation after its runtime overrides."""
         original = getattr(owner, name)
 
@@ -108,8 +106,7 @@ class NativeCompute:
         def observed(*args, **kwargs):
             with _ObserveOps(self.counts):
                 result = original(*args, **kwargs)
-            if not check_boltz or not result.get("exception"):
-                self._complete_forward()
+            self._complete_forward()
             return result
 
         self.restores.append((owner, name, original))
