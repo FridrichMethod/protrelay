@@ -133,6 +133,22 @@ def test_each_invocation_has_a_loadable_entry(label, recorded):
 
 
 @pytest.mark.parametrize("label", LABELS)
+def test_the_invocation_envelope_names_declared_fields_and_stays_out_of_results(label, recorded):
+    declaration = tools.declaration(label)
+    names = {setting.name for setting in declaration.settings}
+    kinds = {{"name": "name", "revision": "source_sha"}[field.kind] for field in declaration.model}
+    for invocation in recorded[label]["prepared"]:
+        requested = invocation.settings["requested"]
+        assert requested.keys() <= names, label
+        # No setting is also written at the top level beside the envelope.
+        assert not requested.keys() & invocation.settings.keys(), label
+        assert invocation.settings.get("model", {}).keys() <= kinds, label
+    for invocation, result in recorded[label]["collected"]:
+        for key in ("requested", "model"):
+            assert result.metadata.get(key) != invocation.settings.get(key, {}), (label, key)
+
+
+@pytest.mark.parametrize("label", LABELS)
 def test_ordered_replay_tracks_the_native_invocation(label, recorded):
     for invocation in recorded[label]["prepared"]:
         settings = invocation.settings

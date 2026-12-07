@@ -54,7 +54,6 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     }
     options = {
         "member_id": spec["member_id"],
-        "seed": seed,
         "binder_length": spec["binder_length"],
         "requested": {**settings, "use_kernels": request["use_kernels"], "seed": seed},
         "model": dict(request["model"]),

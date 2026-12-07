@@ -213,7 +213,7 @@ PAE = np.array([[1.0, 5.0], [6.0, 2.0]])
 def protenix_group(adapter, tmp_path, molecule, *, frame=True, pae=True, **spec):
     """Two protein instances A and B, one token each, in the Protenix full-data layout."""
     inv = adapter.prepare({"molecule": molecule.to_dict(), "name": "fold", **spec}, tmp_path)
-    count = inv.settings["settings"]["samples_per_seed"]
+    count = inv.settings["requested"]["samples_per_seed"]
     for i in range(count):
         prefix = "" if count == 1 else f"draw_{i}_"
         write_cif(Path(inv.expected[prefix + "structure"]))

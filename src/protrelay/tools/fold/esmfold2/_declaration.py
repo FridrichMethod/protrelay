@@ -36,7 +36,6 @@ DECLARATION = Declaration(
     # The execution label selects the variant; the registry names the two checkpoints.
     model=(
         ModelField(
-            applied=("resident.request.model.name",),
             fixed="{label}",
             equivalents=(
                 ("esmfold2-fast", "biohub/ESMFold2-Fast"),

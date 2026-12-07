@@ -553,43 +553,22 @@ CAPABILITY_RESULTS = ("supported", "unsupported", "unverifiable")
 
 _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 _DOTTED = rf"{_NAME}(\.{_NAME})*"
-_CARRIER = re.compile(rf"(?:argv\[(\d+)\]:)?({_DOTTED})(?:\|(--{_NAME}|{_NAME}=))?")
-
-
-def check_carrier(locator: str) -> str:
-    """Validate a prepared-request locator and return it.
-
-    A locator names where a value sits in the prepared ``NativeInvocation``. ``a.b.c`` walks
-    the nested ``settings`` mapping. ``argv[N]:a.b`` walks the JSON document named by
-    ``argv[N]``. ``a.b|--flag`` is the list element after ``--flag`` in the list at ``a.b``
-    and ``a.b|key=`` the text after ``key=`` in the list element that starts with it.
-    """
-    if not isinstance(locator, str) or not _CARRIER.fullmatch(locator):
-        raise ValueError(f"Invalid prepared-request locator: {locator!r}")
-    return locator
-
-
-def carrier_parts(locator: str) -> tuple[int | None, str, str | None]:
-    """Split a validated locator into its argv index, dotted path and list selector."""
-    match = _CARRIER.fullmatch(check_carrier(locator))
-    index, path, _, selector = match.groups()
-    return (None if index is None else int(index)), path, selector
 
 
 @dataclass(frozen=True)
 class ModelField:
     """How an adapter names the effective model or the source revision it runs.
 
-    ``kind`` is ``"name"`` or ``"revision"``. ``applied`` lists the prepared-request
-    locators that carry the value after ``prepare``. ``spec`` lists the specification paths
-    where a caller selects it and ``default`` the value ``prepare`` applies when none is
-    given. ``fixed`` is the only value an adapter applies when the caller cannot select
-    one; ``{label}`` stands for the execution label. ``equivalents`` groups the spellings
-    that name one model, such as the adapter's name and its registry identifier.
+    ``kind`` is ``"name"`` or ``"revision"``; ``prepare`` records the value it applies as
+    ``name`` or ``source_sha`` of the invocation's ``settings["model"]``. ``spec`` lists the
+    specification paths where a caller selects it and ``default`` the value ``prepare``
+    applies when none is given. ``fixed`` is the only value an adapter applies when the
+    caller cannot select one; ``{label}`` stands for the execution label. ``equivalents``
+    groups the spellings that name one model, such as the adapter's name and its registry
+    identifier.
     """
 
     kind: Literal["name", "revision"] = "name"
-    applied: tuple[str, ...] = ()
     spec: tuple[str, ...] = ()
     default: str | None = None
     fixed: str | None = None
@@ -598,8 +577,6 @@ class ModelField:
     def __post_init__(self):
         if self.kind not in MODEL_KINDS:
             raise ValueError(f"Unknown model field kind {self.kind!r}")
-        for locator in self.applied:
-            check_carrier(locator)
         for path in self.spec:
             _segments(path)
         if self.fixed is not None and (self.spec or self.default is not None):
@@ -617,17 +594,17 @@ class SettingField:
     ``prepare`` reads, ``default`` the value ``prepare`` applies when none is given (``UNSET``
     when the default depends on other fields, ``ABSENT`` when ``prepare`` then applies
     nothing) and ``values`` the literal spellings ``prepare`` accepts for a specification
-    value (empty when unconstrained). ``applied`` lists every prepared-request locator that
-    carries the value ``prepare`` produced; they must agree. ``normalize`` names the spelling
-    map used to compare a protocol value with a carried or observed one: ``"dtype"`` equates
-    ``bf16``, ``bf16-mixed`` and ``torch.bfloat16``. It never widens ``values``.
+    value (empty when unconstrained). ``prepare`` records the value it applies under ``name``
+    in the invocation's ``settings["requested"]`` and leaves an ``ABSENT`` setting the caller
+    did not state out. ``normalize`` names the spelling map used to compare a protocol value
+    with a requested or observed one: ``"dtype"`` equates ``bf16``, ``bf16-mixed`` and
+    ``torch.bfloat16``. It never widens ``values``.
     """
 
     name: str
     spec: tuple[str, ...] = ()
     default: Any = UNSET
     values: tuple[Any, ...] = ()
-    applied: tuple[str, ...] = ()
     normalize: Literal["", "dtype"] = ""
 
     def __post_init__(self):
@@ -637,8 +614,6 @@ class SettingField:
             raise ValueError(f"Unknown normalizer {self.normalize!r}")
         for path in self.spec:
             _segments(path)
-        for locator in self.applied:
-            check_carrier(locator)
 
 
     def specified(self, spec: dict, default=UNSET):
@@ -737,12 +712,11 @@ class Declaration:
     """What one adapter package reads, controls and produces.
 
     ``inputs`` lists the scientific file slots. ``model`` names the effective model and
-    revision fields, ``settings`` the executable settings with their prepared-request
-    carriers, ``observed`` the values a producer reports and ``capabilities`` the requests
-    whose execution the adapter cannot apply or prove. ``outputs`` lists every artifact role
-    the adapter emits; each entry takes this declaration's adapter as its producer.
-    ``misplaced`` lists the fields that sibling adapters read and this one does not. The
-    containers may be empty.
+    revision fields, ``settings`` the executable settings, ``observed`` the values a
+    producer reports and ``capabilities`` the requests whose execution the adapter cannot
+    apply or prove. ``outputs`` lists every artifact role the adapter emits; each entry
+    takes this declaration's adapter as its producer. ``misplaced`` lists the fields that
+    sibling adapters read and this one does not. The containers may be empty.
     """
 
     adapter: str

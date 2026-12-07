@@ -138,12 +138,13 @@ def _finish(inv, atoms, sha, times=(0, 10000, 20000)):
         time_ps=np.asarray(times),
         reference_nm=np.zeros((1, 3)),
     )
+    profile = json.loads(Path(inv.settings["request"]).read_text())["profile"]
     Path(inv.expected["receipt"]).write_text(
         json.dumps(
             {
                 "request_sha256": inv.settings["request_sha256"],
                 "source_sha": sha,
-                "resolved_profile": inv.settings["profile"],
+                "resolved_profile": profile,
                 "runs": [{"seed": 123, "raw_frames": 3}],
             }
         )

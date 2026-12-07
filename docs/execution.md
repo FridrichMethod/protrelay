@@ -112,7 +112,10 @@ The declaration describes each tool's accepted setting locations, model and
 receipt fields. Supply Boltz precision as `settings.dtype` and templates as
 `boltz_templates`. A misplaced setting raises a field diagnostic in direct
 preparation, the CLI and the shard worker. The protocol records the requested
-scientific settings. Preparation records what will be passed to the tool.
+scientific settings. Preparation records the values it applied in the prepared
+invocation's `settings["requested"]` and the model in `settings["model"]` (see
+[interfaces](interfaces.md#declared-models-settings-and-observations)); the worker
+compares the protocol and the binding with them before the native run.
 An observation requires a native receipt that reports the setting.
 
 ## Source policy record
@@ -137,7 +140,7 @@ contains it. For each setting it gives `requested`, `capability`, `applied` and 
 
 | Field | States |
 | --- | --- |
-| `applied.state` | `applied`, `conflict`, `dropped`, `unsupported`, `unavailable` (no prepared invocation) |
+| `applied.state` | `applied`, `conflict`, `dropped`, `unsupported`, `unavailable` (no prepared invocation); `applied.value` is the value of `settings["requested"]` |
 | `observed.state` | `consistent`, `conflict`, `indeterminate` (a value such as `mixed`), `unavailable` |
 | `observed.reason` | `unsupported_setting`, `producer_cannot_observe`, `no_native_record` (a run without a native record), `recovered_after_interruption` (a partial return), `not_reported`, `not_run` (no run was given, for a resident-sourced or a metadata-sourced field alike) |
 

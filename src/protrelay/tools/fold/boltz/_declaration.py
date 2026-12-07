@@ -36,7 +36,7 @@ DECLARATION = Declaration(
         FileSlot("native.templates[].cif", "template", (".cif",), optional=True),
         FileSlot("native.templates[].pdb", "template", (".pdb",), optional=True),
     ),
-    model=(ModelField(applied=("resident.request.model.name",), fixed="boltz2_conf"),),
+    model=(ModelField(fixed="boltz2_conf"),),
     settings=(
         common.setting("samples_per_seed", 1),
         common.dtype(),

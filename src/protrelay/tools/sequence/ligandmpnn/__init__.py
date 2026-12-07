@@ -169,7 +169,6 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
     }
     settings = {
         "groups": groups,
-        "seed": seed,
         "requested": {
             "seed": seed,
             "use_kernels": request["use_kernels"],

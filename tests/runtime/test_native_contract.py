@@ -2,6 +2,7 @@
 
 import ast
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,32 @@ def test_resident_records_success_and_failure_for_each_member(tmp_path):
     assert set(bad) == common | {"error"}
     assert (good["ok"], bad["ok"]) == (True, False)
     assert good["metrics"] == {"ok": True}
+
+
+@pytest.mark.parametrize("label", ["boltz", "esmfold2-fast", "esmfold2-full", "protenix"])
+def test_the_run_provenance_of_a_prepared_fold_records_its_model(label, tmp_path):
+    # A fold resident reports no model, so the run provenance takes it from the prepared
+    # invocation's settings["model"]. A stand-in resident replaces the native one.
+    module = tmp_path / "stand_in.py"
+    module.write_text(
+        "class Adapter:\n"
+        "    def __init__(self, request): pass\n"
+        "    def predict(self, request): return {}\n"
+    )
+    molecule = {"components": [{"instance_id": "A", "kind": "protein", "value": "A", "role": "e"}]}
+    inv = tools.adapter(label).prepare({"molecule": molecule, "seed": 5}, tmp_path / "work")
+    stand_in = {**inv.settings["resident"], "module": str(module), "engine": "cpu"}
+    binding = {"kind": "executable", "entrypoint": sys.executable}
+    (run,) = run_resident(
+        binding, [replace(inv, settings={**inv.settings, "resident": stand_in})], timeout=20
+    )
+    assert run.provenance["resident"]["ok"]
+    recorded = run.provenance["settings"]
+    assert recorded["model"]["name"] == inv.settings["resident"]["request"]["model"]["name"]
+    assert recorded["requested"] == inv.settings["requested"]
+    assert run.provenance["requested_dtype"] == "bf16"
+    if label == "boltz":
+        assert recorded["model"] == {"name": "boltz2_conf"}
 
 
 @pytest.mark.parametrize(

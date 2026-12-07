@@ -31,11 +31,7 @@ def test_an_applied_and_consistent_dtype(tmp_path):
     inv = prepared(tmp_path)
     report = settings_report("protenix", {"dtype": "fp32"}, inv, run=resident("fp32"))
     assert row(report)["requested"] == "fp32"
-    assert row(report)["applied"] == {
-        "state": "applied",
-        "value": "fp32",
-        "carrier": "settings.dtype",
-    }
+    assert row(report)["applied"] == {"state": "applied", "value": "fp32"}
     assert row(report)["observed"]["state"] == "consistent"
     assert row(report)["capability"]["result"] == "supported"
 

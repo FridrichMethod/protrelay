@@ -137,27 +137,18 @@ def test_a_declared_boltzgen_setting_that_prepare_leaves_out_is_an_error(tmp_pat
     )
 
 
-def merged_dtype_module(top, request):
-    def make(spec, cwd):
-        return NativeInvocation(
-            "protenix",
-            (),
-            str(cwd),
-            settings={
-                "dtype": top,
-                "settings": {"dtype": "fp32"},
-                "resident": {"request": {"settings": {"dtype": request}}},
-            },
+def test_worker_compares_the_protocol_with_the_requested_settings(tmp_path):
+    def check(settings):
+        module = SimpleNamespace(
+            prepare=lambda spec, cwd: NativeInvocation("protenix", (), str(cwd), settings=settings)
         )
+        _prepare(module, {}, {}, {}, tmp_path, {"dtype": "fp32"}, validated_tool="protenix")
 
-    return SimpleNamespace(prepare=make)
-
-
-def test_worker_rejects_disagreement_between_prepared_dtype_carriers(tmp_path):
-    module = merged_dtype_module("bf16", "bf16")
-    protocol = {"dtype": "fp32"}
-    with pytest.raises(ValueError, match="carries"):
-        _prepare(module, {}, {}, {}, tmp_path, protocol, validated_tool="protenix")
+    check({"requested": {"dtype": "fp32"}})
+    with pytest.raises(ValueError, match="carries 'bf16'"):
+        check({"requested": {"dtype": "bf16"}})
+    with pytest.raises(ValueError, match="requested settings carry no dtype"):
+        check({})
 
 
 def test_unsupported_settings_are_reported_not_applied(tmp_path):

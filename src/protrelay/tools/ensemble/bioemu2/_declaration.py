@@ -13,7 +13,7 @@ from protrelay.tools._precision import TRAINER_PRECISIONS
 
 def _profile(name, **extra):
     path = f"profile.{name}"
-    return SettingField(name, spec=(path,), applied=(path,), **extra)
+    return SettingField(name, spec=(path,), **extra)
 
 
 # "msa" maps each protein instance ID to its alignment.
@@ -25,14 +25,10 @@ DECLARATION = Declaration(
         FileSlot("reference_structure", "structure"),
     ),
     # The model identity is the specification mapping or, without one, the asset identity
-    # file the runtime names; both end up in the resident compatibility record.
+    # file the runtime names.
     model=(
-        ModelField(applied=("resident.compatibility.model.name",), spec=("model_identity.name",)),
-        ModelField(
-            "revision",
-            applied=("resident.compatibility.model.source_sha",),
-            spec=("model_identity.source_sha",),
-        ),
+        ModelField(spec=("model_identity.name",)),
+        ModelField("revision", spec=("model_identity.source_sha",)),
     ),
     settings=(
         SettingField(
@@ -40,10 +36,9 @@ DECLARATION = Declaration(
             spec=("profile.precision",),
             default="bf16-mixed",
             values=TRAINER_PRECISIONS,
-            applied=("profile.precision", "resident.compatibility.precision"),
             normalize="dtype",
         ),
-        SettingField("seed", applied=("resident.request.seed",)),
+        SettingField("seed"),
         _profile("seeds"),
         _profile("mode", values=("equilibrium", "propagation")),
         _profile("num_steps"),

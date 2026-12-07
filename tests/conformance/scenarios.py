@@ -601,13 +601,14 @@ def bioemu2(root: Path, adapter) -> None:
     )
     for name in ("samples.xtc", "topology.cif"):
         write(directory / name, "fixture")
+    profile = json.loads(Path(inv.settings["request"]).read_text())["profile"]
     write(
         Path(inv.expected["receipt"]),
         json.dumps(
             {
                 "request_sha256": inv.settings["request_sha256"],
                 "source_sha": revision.sha,
-                "resolved_profile": inv.settings["profile"],
+                "resolved_profile": profile,
                 "runs": [{"seed": 123, "raw_frames": 3}],
             }
         ),

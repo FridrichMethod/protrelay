@@ -68,11 +68,9 @@ DECLARATION = Declaration(
     inputs=_row("") + _row("members[].") + (
         FileSlot("kernel_selection", "document", (".json",), optional=True, parse="json"),
     ),
-    # The replay unit records the model and the revision; the generation request file
-    # (the second argument of the command) records the requested precision and kernel policy.
     model=(
-        ModelField(applied=("replay.model",), spec=("model_identity", "runtime.model_name")),
-        ModelField("revision", applied=("replay.source_revision",), spec=("runtime.source_sha",)),
+        ModelField(spec=("model_identity", "runtime.model_name")),
+        ModelField("revision", spec=("runtime.source_sha",)),
     ),
     settings=(
         SettingField(
@@ -80,23 +78,18 @@ DECLARATION = Declaration(
             spec=("dtype",),
             default="bf16",
             values=DTYPES,
-            applied=("replay.requested_dtype", "argv[1]:dtype"),
             normalize="dtype",
         ),
-        SettingField("seed", spec=("seed",), applied=("replay.seed",)),
-        SettingField("batch_size", spec=("batch_size",), default=1, applied=("replay.batch_size",)),
+        SettingField("seed", spec=("seed",)),
+        SettingField("batch_size", spec=("batch_size",), default=1),
         SettingField(
-            "recycle_strategy",
-            spec=("recycle_strategy",),
-            default="medium/front_loaded",
-            applied=("replay.recycle_strategy",),
+            "recycle_strategy", spec=("recycle_strategy",), default="medium/front_loaded"
         ),
         SettingField(
             "use_kernels",
             spec=("use_kernels",),
             default="auto",
             values=(None, False, "auto"),
-            applied=("argv[1]:use_kernels",),
         ),
     ),
     # The native trainer reports its precision per batch; the adapter copies it into the result.

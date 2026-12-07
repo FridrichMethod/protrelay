@@ -30,12 +30,8 @@ DECLARATION = Declaration(
     ),
     # The model comes from the runtime map, or from the first model of the selected revision.
     model=(
-        ModelField(applied=("resident.request.model.name",), spec=("runtime.model_name",)),
-        ModelField(
-            "revision",
-            applied=("resident.request.model.source_sha",),
-            spec=("runtime.source_sha",),
-        ),
+        ModelField(spec=("runtime.model_name",)),
+        ModelField("revision", spec=("runtime.source_sha",)),
     ),
     settings=(
         common.dtype(),

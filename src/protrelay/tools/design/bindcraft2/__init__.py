@@ -121,9 +121,6 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         {"native": str(native), "receipt": str(receipt)},
         {
             "member_id": spec["member_id"],
-            "seed": seed,
-            "source_sha": rt["source_sha"],
-            "endpoint": endpoint,
             "requested": {"seed": seed, "endpoint": endpoint, "use_kernels": kernels},
             "model": {"source_sha": rt["source_sha"]},
             "resident": resident(HERE, "bindcraft2", request, group, "jax"),

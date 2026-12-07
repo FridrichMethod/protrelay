@@ -165,7 +165,6 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         "request_sha256": file_digest(path),
         "components": spec["components"],
         "request": str(path),
-        "profile": profile,
         "requested": {
             "dtype": profile["precision"],
             "seed": profile["seeds"][0],

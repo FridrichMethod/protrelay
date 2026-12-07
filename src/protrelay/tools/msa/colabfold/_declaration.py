@@ -7,14 +7,7 @@ from protrelay.contracts.roles import Declaration, FileSlot, OutputRole, Setting
 DECLARATION = Declaration(
     "colabfold",
     inputs=(FileSlot("chains[].a3m", "alignment", (".a3m",), optional=True),),
-    settings=(
-        SettingField(
-            "mode",
-            spec=("mode",),
-            values=("paired", "unpaired", "query-only"),
-            applied=("mode",),
-        ),
-    ),
+    settings=(SettingField("mode", spec=("mode",), values=("paired", "unpaired", "query-only")),),
     outputs=(
         OutputRole(
             "a3m_{chain}",

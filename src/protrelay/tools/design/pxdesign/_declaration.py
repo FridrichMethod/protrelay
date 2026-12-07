@@ -32,30 +32,23 @@ DECLARATION = Declaration(
             optional=True,
         ),
     ),
-    model=(ModelField(applied=("resident.request.model.name",), fixed="pxdesign_v0.1.0"),),
+    model=(ModelField(fixed="pxdesign_v0.1.0"),),
     settings=(
         SettingField(
             "dtype",
             spec=("dtype",),
             default="bf16",
             values=DTYPES,
-            applied=("resident.request.settings.dtype", "resident.compatibility.dtype"),
             normalize="dtype",
         ),
-        SettingField(
-            "num_steps",
-            spec=("num_steps",),
-            default=400,
-            applied=("resident.request.settings.num_steps",),
-        ),
+        SettingField("num_steps", spec=("num_steps",), default=400),
         SettingField(
             "use_kernels",
             spec=("use_kernels",),
             default="auto",
             values=(False, True, "auto"),
-            applied=("resident.request.use_kernels", "resident.compatibility.use_kernels"),
         ),
-        SettingField("seed", spec=("seed",), applied=("seed", "resident.request.seed")),
+        SettingField("seed", spec=("seed",)),
     ),
     outputs=(
         OutputRole("native_structure", "structure", "raw_native", formats=(".cif",)),

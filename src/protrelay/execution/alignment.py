@@ -1,9 +1,10 @@
 """Align a frozen protocol, a host binding and a prepared request through a declaration.
 
 An adapter declaration (``protrelay.tools.declaration``) names where the effective model
-and each executable setting enter ``prepare`` and where the prepared request and the native
-receipt carry them. This module compares those places. It never starts a native process and
-never changes what ``prepare`` or ``collect`` do.
+and each executable setting enter ``prepare`` and where the native receipt reports them.
+``prepare`` records the values it applied in the invocation's ``settings["requested"]`` and
+the model in ``settings["model"]``. This module compares those values. It never starts a
+native process and never changes what ``prepare`` or ``collect`` do.
 
 * ``align`` returns diagnostics. Without a prepared request it predicts from the
   specification and the adapter defaults; with one it compares the values ``prepare``
@@ -16,9 +17,7 @@ never changes what ``prepare`` or ``collect`` do.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Literal
 
 from protrelay.contracts.roles import (
@@ -27,7 +26,6 @@ from protrelay.contracts.roles import (
     Declaration,
     ModelField,
     SettingField,
-    carrier_parts,
 )
 
 from protrelay.contracts.settings import (
@@ -45,6 +43,8 @@ from .protocol import canonical_model, recorded_policy
 ERROR, WARNING, INFO = "error", "warning", "info"
 _MISSING = object()
 _UNKNOWN = object()
+# The key of ``settings["model"]`` that holds each model field kind.
+_MODEL_KEYS = {"name": "name", "revision": "source_sha"}
 
 
 @dataclass(frozen=True)
@@ -66,50 +66,14 @@ def _walk(tree: Any, path: str) -> Any:
     return node
 
 
-def read_carrier(inv, locator: str) -> Any:
-    """Return the value a prepared invocation carries at ``locator``, or ``_MISSING``."""
-    index, path, selector = carrier_parts(locator)
-    if index is None:
-        root = inv.settings
-    else:
-        try:
-            root = json.loads(Path(inv.argv[index]).read_text())
-        except (IndexError, OSError, ValueError):
-            return _MISSING
-    value = _walk(root, path)
-    if selector is None or value is _MISSING:
-        return value
-    if not isinstance(value, list):
-        return _MISSING
-    if selector.startswith("--"):
-        for position, item in enumerate(value[:-1]):
-            if item == selector:
-                return value[position + 1]
-        return _MISSING
-    for item in value:
-        if isinstance(item, str) and item.startswith(selector):
-            return item.removeprefix(selector)
-    return _MISSING
+def _applied(inv, name: str) -> Any:
+    """The value ``prepare`` recorded for setting ``name``, or ``_MISSING``."""
+    return inv.settings.get("requested", {}).get(name, _MISSING)
 
 
-def _carried(inv, locators):
-    """Read every locator; return the first present value and the disagreements."""
-    present = []
-    for locator in locators:
-        value = read_carrier(inv, locator)
-        if value is not _MISSING:
-            present.append((locator, value, carrier_parts(locator)[2] is not None))
-    return present
-
-
-def _disagreement(present, normalize):
-    if not present:
-        return None
-    anchor = present[0]
-    for other in present[1:]:
-        if not same_value(anchor[1], other[1], normalize, textual=anchor[2] or other[2]):
-            return anchor, other
-    return None
+def _applied_model(inv, field: ModelField):
+    """The model name or revision ``prepare`` recorded, or None."""
+    return inv.settings.get("model", {}).get(_MODEL_KEYS[field.kind])
 
 
 def _spec_value(spec, paths):
@@ -233,19 +197,7 @@ def _check_model(field: ModelField, label, spec, protocol, binding, inv):
     kind = f"model {field.kind}"
     selected = _spec_value(spec, field.spec)
     if inv is not None:
-        present = _carried(inv, field.applied)
-        split = _disagreement(present, "")
-        if split:
-            (a, x, _), (b, y, _) = split
-            out.append(
-                Diagnostic(
-                    "carrier_conflict",
-                    ERROR,
-                    kind,
-                    f"The prepared request carries {kind} {x!r} at {a} and {y!r} at {b}",
-                )
-            )
-        prepared = present[0][1] if present else None
+        prepared = _applied_model(inv, field)
     elif selected is not _MISSING:
         prepared = selected
     else:
@@ -295,31 +247,22 @@ def _check_model(field: ModelField, label, spec, protocol, binding, inv):
 def _check_setting(setting, declaration, requested, spec, inv, context):
     name = setting.name
     out = []
-    present = _carried(inv, setting.applied) if inv is not None else []
-    split = _disagreement(present, setting.normalize)
-    if split:
-        (a, x, _), (b, y, _) = split
+    applied = _applied(inv, name) if inv is not None else _MISSING
+    selected = setting.specified(spec, _MISSING)
+    if (
+        applied is not _MISSING
+        and selected is not _MISSING
+        and not same_value(selected, applied, setting.normalize)
+    ):
         out.append(
             Diagnostic(
-                "carrier_conflict",
+                "setting_rewritten",
                 ERROR,
                 name,
-                f"The prepared request carries {name} {x!r} at {a} and {y!r} at {b}",
+                f"The specification selects {name} {selected!r} but the prepared request "
+                f"carries {applied!r}",
             )
         )
-    selected = setting.specified(spec, _MISSING)
-    if inv is not None and present and selected is not _MISSING:
-        anchor = present[0]
-        if not same_value(selected, anchor[1], setting.normalize, textual=anchor[2]):
-            out.append(
-                Diagnostic(
-                    "setting_rewritten",
-                    ERROR,
-                    name,
-                    f"The specification selects {name} {selected!r} but the prepared request "
-                    f"carries {anchor[1]!r} at {anchor[0]}",
-                )
-            )
     value = requested[0] if requested is not None else None
     protocol_bad = requested is not None and not accepted_request(setting, value)
     spelled = protocol_bad and bool(equivalent_spellings(setting, value))
@@ -370,30 +313,26 @@ def _check_setting(setting, declaration, requested, spec, inv, context):
                 )
             )
     if inv is not None:
-        if not setting.applied:
-            return out
-        if not present:
+        if applied is _MISSING:
             out.append(
                 Diagnostic(
                     "setting_dropped",
                     ERROR,
                     name,
-                    f"The protocol states {name}={value!r} but the prepared request carries "
-                    f"none at {list(setting.applied)!r}",
+                    f"The protocol states {name}={value!r} but the requested settings carry "
+                    f"no {name}",
                 )
             )
-        else:
-            anchor = present[0]
-            if not same_value(value, anchor[1], setting.normalize, textual=anchor[2]):
-                out.append(
-                    Diagnostic(
-                        "setting_conflict",
-                        ERROR,
-                        name,
-                        f"The protocol states {name}={value!r} but the prepared request "
-                        f"carries {anchor[1]!r} at {anchor[0]}",
-                    )
+        elif not same_value(value, applied, setting.normalize):
+            out.append(
+                Diagnostic(
+                    "setting_conflict",
+                    ERROR,
+                    name,
+                    f"The protocol states {name}={value!r} but the prepared request carries "
+                    f"{applied!r}",
                 )
+            )
     else:
         predicted = _predicted(setting, spec)
         if predicted is _UNKNOWN:
@@ -437,9 +376,9 @@ def _context(declaration, requests, spec, inv):
         if setting.name in requests:
             context[setting.name] = requests[setting.name][0]
             continue
-        present = _carried(inv, setting.applied) if inv is not None else []
-        if present:
-            context[setting.name] = present[0][1]
+        applied = _applied(inv, setting.name) if inv is not None else _MISSING
+        if applied is not _MISSING:
+            context[setting.name] = applied
             continue
         predicted = _predicted(setting, spec)
         if predicted is not _UNKNOWN:
@@ -564,17 +503,15 @@ def _model_row(declaration: Declaration, protocol: dict, inv):
     if field is None or not isinstance(name, str):
         return None
     row = {"requested": name, "canonical": canonical_model(name, field.equivalents)}
-    present = _carried(inv, field.applied) if inv is not None else []
+    applied = _applied_model(inv, field) if inv is not None else None
     if inv is None:
         row["applied"] = {"state": "unavailable"}
-    elif not present:
+    elif applied is None:
         row["applied"] = {"state": "dropped"}
     else:
-        locator, carried, _ = present[0]
         row["applied"] = {
-            "state": "applied" if _equivalent(field, name, carried) else "conflict",
-            "value": carried,
-            "carrier": locator,
+            "state": "applied" if _equivalent(field, name, applied) else "conflict",
+            "value": applied,
         }
     return row
 
@@ -623,20 +560,14 @@ def settings_report(tool: str, protocol: dict, inv=None, result=None, run=None) 
             continue
         verdict, reason = capability(declaration, name, value, context)
         row["capability"] = {"result": verdict, "reason": reason}
+        applied = _applied(inv, name) if inv is not None else _MISSING
         if inv is None:
             row["applied"] = {"state": "unavailable"}
+        elif applied is _MISSING:
+            row["applied"] = {"state": "dropped"}
         else:
-            present = _carried(inv, setting.applied)
-            if not present:
-                row["applied"] = {"state": "dropped"}
-            else:
-                locator, carried, textual = present[0]
-                same = same_value(value, carried, setting.normalize, textual=textual)
-                row["applied"] = {
-                    "state": "applied" if same else "conflict",
-                    "value": carried,
-                    "carrier": locator,
-                }
+            same = same_value(value, applied, setting.normalize)
+            row["applied"] = {"state": "applied" if same else "conflict", "value": applied}
         fields = [f for f in declaration.observed if f.setting == name]
         if not fields:
             row["observed"] = {"state": "unavailable", "reason": "producer_cannot_observe"}

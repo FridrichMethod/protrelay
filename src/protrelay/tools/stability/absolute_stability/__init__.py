@@ -114,7 +114,6 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         bound_assets=observed_assets,
         requested={"seed": seed, "ensemble": ensemble},
         model={"name": model},
-        ensemble=ensemble,
         scoring=scoring,
         resident={
             "module": str(Path(__file__).with_name("_resident_stability.py")),

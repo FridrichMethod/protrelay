@@ -79,18 +79,18 @@ The same declaration states how an adapter's effective model and executable sett
 enter `prepare` and come back in a receipt, so that a protocol and a binding can be
 compared with what `prepare` produced (see
 [execution](execution.md#alignment-of-protocol-binding-and-prepared-request)).
+`prepare` records what it applied at the top level of `NativeInvocation.settings`:
+`requested` maps the name of every declared setting to the typed value applied, leaving
+out an `ABSENT` setting the caller did not state, and `model` holds the effective model
+`name` and its `source_sha` for the model fields the declaration declares. Run provenance
+records both under `settings`.
 
 | Descriptor | Meaning |
 | --- | --- |
-| `ModelField(kind, applied, spec, default, fixed, equivalents)` | The effective model `name` or source `revision`. `spec` lists the specification paths that select it, `default` the value `prepare` uses otherwise, `fixed` a name the adapter always applies (`{label}` is the execution label), `applied` the prepared-request locators that carry it and `equivalents` groups of spellings that name one model, such as an adapter name and its registry identifier. |
-| `SettingField(name, spec, default, values, applied, normalize)` | One executable setting the adapter claims to support. `default` is `UNSET` when it depends on other fields and `ABSENT` when `prepare` applies nothing unless the caller sets it. `values` are the literal spellings the adapter accepts for a specification value. `applied` lists every place `prepare` records the value; they must agree. `normalize="dtype"` equates `bf16`, `bf16-mixed` and `torch.bfloat16` when a protocol value is compared with a carried or observed one; it never makes a spelling that `values` omits a specification value. |
+| `ModelField(kind, spec, default, fixed, equivalents)` | The effective model `name` or source `revision`, recorded as `settings["model"]["name"]` or `["source_sha"]`. `spec` lists the specification paths that select it, `default` the value `prepare` uses otherwise, `fixed` a name the adapter always applies (`{label}` is the execution label) and `equivalents` groups of spellings that name one model, such as an adapter name and its registry identifier. |
+| `SettingField(name, spec, default, values, normalize)` | One executable setting the adapter claims to support, recorded as `settings["requested"][name]`. `default` is `UNSET` when it depends on other fields and `ABSENT` when `prepare` applies nothing unless the caller sets it. `values` are the literal spellings the adapter accepts for a specification value. `normalize="dtype"` equates `bf16`, `bf16-mixed` and `torch.bfloat16` when a protocol value is compared with a requested or observed one; it never makes a spelling that `values` omits a specification value. |
 | `ObservedField(setting, source, path)` | A receipt value that reports how a setting ran: `resident` is the member record of a resident run (`run.provenance["resident"]`), `metadata` the `ToolResult.metadata`. |
 | `Capability(setting, value, result, reason, given)` | Whether a requested value is `supported`, `unsupported` (no code path applies it) or `unverifiable` (the code cannot establish that the native process ran it). `given` restricts the rule to requests whose other settings take the listed values. A value without a rule is supported when the setting is declared. |
-
-A prepared-request locator names a place in `NativeInvocation.settings`. `a.b.c` walks
-nested mappings. `argv[N]:a.b` walks the JSON document that `argv[N]` names.
-`a.b|--flag` is the element after `--flag` in the list at `a.b`, and `a.b|key=` the text
-after `key=` in the list element that starts with it.
 
 | Package | Model | Settings | Observed |
 | --- | --- | --- | --- |

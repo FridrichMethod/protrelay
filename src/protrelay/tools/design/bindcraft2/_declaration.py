@@ -66,30 +66,22 @@ DECLARATION = Declaration(
         ),
     ),
     # The executed source revision; the native document names the models it runs.
-    model=(
-        ModelField(
-            "revision",
-            applied=("source_sha", "resident.request.runtime.source_sha"),
-            spec=("runtime.source_sha",),
-        ),
-    ),
+    model=(ModelField("revision", spec=("runtime.source_sha",)),),
     # The run has no precision setting: JAX picks it, and a receipt reports it only when
     # the compute driver is selected with use_kernels="auto".
     settings=(
-        SettingField("seed", spec=("seed",), applied=("seed", "resident.request.seed")),
+        SettingField("seed", spec=("seed",)),
         SettingField(
             "endpoint",
             spec=("endpoint",),
             default="generation",
             values=("generation", "ranked"),
-            applied=("endpoint", "resident.compatibility.endpoint"),
         ),
         SettingField(
             "use_kernels",
             spec=("use_kernels",),
             default="auto",
             values=(None, False, "auto"),
-            applied=("resident.compatibility.use_kernels",),
         ),
     ),
     capabilities=(

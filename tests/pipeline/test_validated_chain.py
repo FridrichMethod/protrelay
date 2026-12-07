@@ -42,9 +42,9 @@ INSTANCES = {"A": "A", "B": "B"}
 STAGES = ("design", "sequence", "fold", "esm3dg", "saprotdg")
 
 # What the validated records say about each tool, written from the declarations: the setting
-# `dtype` is applied (a carrier of the prepared request holds it), observed (the producer
-# reports it) or neither. `imports` and `assets` are `declared` when the tool itself guards them
-# and `unverifiable` when only the binding's word backs them.
+# `dtype` is applied (the prepared invocation's requested settings hold it), observed (the
+# producer reports it) or neither. `imports` and `assets` are `declared` when the tool itself
+# guards them and `unverifiable` when only the binding's word backs them.
 CANNOT = "producer_cannot_observe"
 UNSUPPORTED = "unsupported_setting"
 DTYPE = {

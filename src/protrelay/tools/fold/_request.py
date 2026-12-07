@@ -123,10 +123,8 @@ def build(
         {k: str(v) for k, v in expected.items()},
         {
             "name": name,
-            "seed": seed,
             "molecule": mol.to_dict(),
             **({"smiles_inputs": ligands, "input_sha256": file_digest(path)} if ligands else {}),
-            "settings": settings,
             # Every declared setting as prepare applied it, and the model name and revision.
             "requested": {**settings, "seed": seed},
             "model": {k: v for k, v in req["model"].items() if k in ("name", "source_sha")},

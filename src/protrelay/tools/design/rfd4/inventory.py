@@ -11,7 +11,7 @@ from protrelay.contracts import file_digest
 
 
 def cif_block(path: Path) -> gemmi.cif.Block:
-    """Read one textual CIF, preserving all authored loops instead of rewriting atoms."""
+    """Read one CIF as text, preserving all authored loops instead of rewriting atoms."""
     if not any(
         str(path).endswith(suffix)
         for suffix in (".cif", ".mmcif", ".cif.gz", ".mmcif.gz")

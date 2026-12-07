@@ -127,12 +127,13 @@ def test_ensemble_preparation_and_complete_raw_collection(tmp_path):
     )
     for name in ["samples.xtc", "topology.cif"]:
         (directory / name).write_text("fixture")
+    profile = json.loads(Path(inv.settings["request"]).read_text())["profile"]
     Path(inv.expected["receipt"]).write_text(
         json.dumps(
             {
                 "request_sha256": inv.settings["request_sha256"],
                 "source_sha": source_sha,
-                "resolved_profile": inv.settings["profile"],
+                "resolved_profile": profile,
                 "runs": [{"seed": 123, "raw_frames": 3}],
             }
         )

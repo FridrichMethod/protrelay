@@ -31,11 +31,7 @@ DECLARATION = Declaration(
         FileSlot("templates.*", "template", (".json", ".a3m", ".hhr"), optional=True),
     ),
     # The adapter accepts the checkpoint names of its resident; the registry lists two of them.
-    model=(
-        ModelField(
-            applied=("resident.request.model.name",), spec=("model",), default="protenix-v2"
-        ),
-    ),
+    model=(ModelField(spec=("model",), default="protenix-v2"),),
     settings=(
         common.dtype(),
         common.setting("num_cycles", 10),

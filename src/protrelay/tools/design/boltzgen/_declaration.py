@@ -16,12 +16,6 @@ from protrelay.tools._precision import DTYPES
 _KERNELS = (False, True, "auto")
 
 
-def _flag(name, flag):
-    return SettingField(
-        name, spec=(name,), default=ABSENT, applied=(f"resident.request.native_argv|{flag}",)
-    )
-
-
 # The placeholder receipt (placeholder.json, schema 1) names the prepared structure and the
 # native metadata by its own vocabulary; the adapter emits them under other roles.
 _RECEIPT = "placeholder.json/1"
@@ -45,20 +39,13 @@ DECLARATION = Declaration(
             include=Include((".yaml", ".yml"), "path", elements=True),
         ),
     ),
-    model=(
-        ModelField(
-            "revision",
-            applied=("resident.request.runtime.source_sha",),
-            spec=("runtime.source_sha",),
-        ),
-    ),
+    model=(ModelField("revision", spec=("runtime.source_sha",)),),
     settings=(
         SettingField(
             "dtype",
             spec=("dtype",),
             default="bf16",
             values=DTYPES,
-            applied=("resident.request.settings.dtype", "resident.compatibility.dtype"),
             normalize="dtype",
         ),
         SettingField(
@@ -66,13 +53,12 @@ DECLARATION = Declaration(
             spec=("use_kernels",),
             default="auto",
             values=_KERNELS,
-            applied=("resident.request.use_kernels", "resident.compatibility.use_kernels"),
         ),
-        SettingField("seed", spec=("seed",), applied=("seed", "resident.request.seed")),
-        _flag("step_scale", "--step_scale"),
-        _flag("noise_scale", "--noise_scale"),
-        _flag("sampling_steps", "sampling_steps="),
-        _flag("recycling_steps", "recycling_steps="),
+        SettingField("seed", spec=("seed",)),
+        SettingField("step_scale", spec=("step_scale",), default=ABSENT),
+        SettingField("noise_scale", spec=("noise_scale",), default=ABSENT),
+        SettingField("sampling_steps", spec=("sampling_steps",), default=ABSENT),
+        SettingField("recycling_steps", spec=("recycling_steps",), default=ABSENT),
     ),
     # The command line never carries a precision. Only a resolved kernel selection of
     # fp32 adds trainer.precision=32-true, and no receipt that the worker reads returns the

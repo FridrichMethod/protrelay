@@ -132,7 +132,7 @@ def test_ordered_replay_binds_each_owner_to_the_shared_invocation(tmp_path, monk
             "rfd4",
             (),
             str(directory),
-            settings={"order": spec["members"], "replay": {"requested_dtype": "bf16"}},
+            settings={"order": spec["members"], "requested": {"dtype": "bf16"}},
         )
 
     def collect(invocation, member):

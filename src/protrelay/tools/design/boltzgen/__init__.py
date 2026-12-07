@@ -173,7 +173,6 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         {"native": str(output), "protocol": str(proof)},
         {
             "member_id": spec["member_id"],
-            "seed": seed,
             "assets": list(consumed.values()),
             "controls": bool(controls),
             "binder_length": spec.get("binder_length"),

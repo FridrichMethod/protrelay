@@ -10,19 +10,17 @@ DECLARATION = Declaration(
     # The execution label selects the backend; the lock registers its two models.
     model=(
         ModelField(
-            applied=("model.name", "resident.request.model"),
             spec=("variant",),
             equivalents=tuple((name, label, upstream) for label, (name, upstream) in MODELS.items()),
         ),
     ),
     settings=(
-        SettingField("seed", spec=("seed",), default=0, applied=("resident.request.seed",)),
+        SettingField("seed", spec=("seed",), default=0),
         SettingField(
             "ensemble",
             spec=("ensemble",),
             default="augmented",
             values=("augmented", "plain"),
-            applied=("ensemble", "resident.request.ensemble"),
         ),
     ),
     observed=(ObservedField("ensemble", "metadata", "variant"),),

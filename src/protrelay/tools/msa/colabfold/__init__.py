@@ -105,7 +105,6 @@ def prepare(spec: dict, workdir: Path) -> NativeInvocation:
         expected,
         dict(
             cache_key=key,
-            mode=mode,
             chain_order=ids,
             sequences=[c["sequence"] for c in chains],
             requested={"mode": mode},

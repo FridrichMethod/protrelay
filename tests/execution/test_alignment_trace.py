@@ -1,4 +1,4 @@
-"""Every declared setting reaches the prepared request where its declaration says.
+"""Every declared setting reaches the requested settings of the prepared invocation.
 
 Fixture evidence only: prepare runs on CPU and no native process starts.
 """
@@ -17,7 +17,7 @@ def packages():
     return sorted({module.rsplit(".", 1)[1] for module in set(tools.TOOLS.values())})
 
 
-# -- trace: every declared setting reaches the prepared request where the declaration says --
+# -- trace: every declared setting reaches the requested settings of the prepared invocation --
 
 BIOEMU2_SOURCE_SHA = "8d4a2b7238716a94543ceaf411dfe32f99c1ae7c"
 BIOEMU2_ASSETS = {
@@ -317,21 +317,23 @@ def test_trace_covers_every_adapter_package(tmp_path):
 
 
 @pytest.mark.parametrize("label", TRACED)
-def test_prepare_applies_every_declared_setting_where_the_declaration_says(label, tmp_path):
+def test_prepare_records_every_declared_setting_in_the_requested_settings(label, tmp_path):
     spec, protocol = traces(tmp_path)[label]
     inv = tools.adapter(label).prepare(spec, tmp_path / "work")
     declaration = tools.declaration(label)
     assert errors(alignment.align(label, spec, protocol, {}, inv)) == []
-    # The protocol above states a value off every default, so each carrier is checked for a value.
+    # The protocol above states a value off every default, so each stated setting and each
+    # model the specification selects or the adapter names is checked for a recorded value.
     stated = alignment.requested_settings(protocol, declaration)[0]
+    requested, model = inv.settings["requested"], inv.settings.get("model", {})
+    assert requested.keys() <= {s.name for s in declaration.settings}, label
     for setting in declaration.settings:
-        if setting.name in stated and setting.applied:
-            carried = [alignment.read_carrier(inv, loc) for loc in setting.applied]
-            assert alignment._MISSING not in carried, (label, setting.name)
+        if setting.name in stated:
+            assert setting.name in requested, (label, setting.name)
     for field in declaration.model:
-        if field.applied and (field.spec or field.kind == "name"):
-            values = [alignment.read_carrier(inv, loc) for loc in field.applied]
-            assert alignment._MISSING not in values and None not in values, (label, field.kind)
+        if field.spec or field.kind == "name":
+            key = "name" if field.kind == "name" else "source_sha"
+            assert model.get(key) is not None, (label, field.kind)
 
 
 @pytest.mark.parametrize("label", TRACED)

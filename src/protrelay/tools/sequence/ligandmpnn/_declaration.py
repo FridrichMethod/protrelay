@@ -10,34 +10,26 @@ DECLARATION = Declaration(
     inputs=(FileSlot("backbone", "structure", (".pdb", ".cif", ".mmcif")),),
     model=(
         ModelField(
-            applied=("resident.request.model_type", "resident.compatibility.model"),
             spec=("model_type",),
             default="ligand_mpnn",
             equivalents=(("ligand_mpnn", "ligandmpnn_v_32_020_25"),),
         ),
     ),
     settings=(
-        SettingField("seed", spec=("seed",), applied=("seed", "resident.request.seed")),
+        SettingField("seed", spec=("seed",)),
         SettingField(
             "use_kernels",
             spec=("use_kernels",),
             default="auto",
             values=(False, True, "auto"),
-            applied=("resident.request.use_kernels", "resident.compatibility.use_kernels"),
         ),
         SettingField(
             "use_side_chain_context",
             spec=("use_side_chain_context",),
             default=True,
             values=(False, True),
-            applied=(
-                "resident.request.use_side_chain_context",
-                "resident.compatibility.side_chain_context",
-            ),
         ),
-        SettingField(
-            "omit_AA", spec=("omit_AA",), default="", applied=("resident.request.omit_AA",)
-        ),
+        SettingField("omit_AA", spec=("omit_AA",), default=""),
     ),
     outputs=(
         # One native FASTA file per draw group: "sequences" for a single group and

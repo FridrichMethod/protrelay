@@ -246,7 +246,7 @@ def test_declarative_input_modes_and_local_features(tmp_path):
     inv = protenix.prepare(
         {**spec, "templates": {"A": str(template)}}, tmp_path / "templated"
     )
-    assert inv.settings["settings"]["use_template"]
+    assert inv.settings["requested"]["use_template"]
     with pytest.raises(ValueError, match="structural templates"):
         esmfold2.prepare(
             {**spec, "templates": {"A": str(template)}}, tmp_path / "esmtemplate"

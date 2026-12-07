@@ -158,13 +158,7 @@ def _provenance(binding: Binding, inv: NativeInvocation, argv):
         "assets": binding.assets,
         "image_sha256": binding.image_sha256,
         "settings": {k: v for k, v in inv.settings.items() if k != "resident"},
-        "requested_dtype": inv.settings.get(
-            "dtype",
-            inv.settings.get("resident", {})
-            .get("request", {})
-            .get("settings", {})
-            .get("dtype"),
-        ),
+        "requested_dtype": inv.settings.get("requested", {}).get("dtype"),
         "gpu_requested": binding.gpu,
         "argv": argv,
     }

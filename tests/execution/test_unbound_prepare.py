@@ -54,7 +54,7 @@ def test_a_partial_binding_is_not_an_installation_and_the_launcher_stays_the_aut
     inv = _prepare(
         tools.adapter("protenix"), spec, {}, binding, tmp_path / "work", {"dtype": "fp32"}
     )
-    assert inv.settings["seed"] == 5
+    assert inv.settings["requested"]["seed"] == 5
     from protrelay.runtime import run_resident
 
     with pytest.raises((TypeError, ValueError)):

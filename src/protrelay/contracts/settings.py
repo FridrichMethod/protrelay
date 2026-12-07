@@ -27,10 +27,8 @@ def normalized_value(value, normalize):
     return value
 
 
-def same_value(left, right, normalize="", *, textual=False) -> bool:
+def same_value(left, right, normalize="") -> bool:
     left, right = normalized_value(left, normalize), normalized_value(right, normalize)
-    if textual:
-        return str(left) == str(right)
     if isinstance(left, bool) or isinstance(right, bool):
         return type(left) is type(right) and left == right
     return left == right
@@ -41,7 +39,7 @@ def accepted(setting: SettingField, value) -> bool:
 
     The adapters check literal membership, so ``bf16-mixed`` is no ``bf16`` here. Any value is
     accepted when the setting lists none. The dtype normalizer is for comparing two values
-    that mean one precision (a protocol value with a carried or observed one), never for
+    that mean one precision (a protocol value with a requested or observed one), never for
     deciding whether a specification value reaches ``prepare``.
     """
     return not setting.values or any(same_value(value, v) for v in setting.values)
