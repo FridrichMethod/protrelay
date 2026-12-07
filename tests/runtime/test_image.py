@@ -525,6 +525,15 @@ def test_build_script_refuses_a_malformed_digest(name):
             _render(**{name: value})
 
 
+@pytest.mark.parametrize("name", ["base", "protrelay_wheel", "store", "work", "prebuild"])
+def test_build_script_refuses_a_path_that_is_not_an_absolute_string(name):
+    for value in ("inputs/relative.whl", "/inputs/../relative.whl"):
+        with pytest.raises(ValueError, match=f"{name} must be an absolute POSIX path"):
+            _render(**{name: value})
+    with pytest.raises(ValueError, match=f"{name} must be a string"):
+        _render(**{name: Path("/inputs") / WHEEL_NAME})
+
+
 @pytest.mark.parametrize("variable", ["PYTHONPATH", "PYTHONHOME", "CONDA_PREFIX"])
 def test_gate_refuses_a_python_variable_in_the_image_environment(tmp_path, variable):
     build = Build(tmp_path)

@@ -25,7 +25,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from protrelay import provision, revisions
-from protrelay.runtime.deployment import _SHA256, _sha256
+from protrelay.runtime.deployment import _SHA256, _host_path, _sha256
 from protrelay.tools import TOOLS
 
 # label -> directory name under /opt/protrelay; labels of one family share it.
@@ -87,13 +87,6 @@ def served(arch_list: Sequence[str], capability: str) -> bool:
     return False
 
 
-def _absolute(name: str, value: str) -> str:
-    path = PurePosixPath(value)
-    if not path.is_absolute() or ".." in path.parts:
-        raise ValueError(f"{name} must be an absolute path without '..': {value!r}")
-    return str(path)
-
-
 def render_build_script(
     label: str,
     *,
@@ -113,9 +106,10 @@ def render_build_script(
     The resolution is staged and validated now, which names the registered revision the
     image holds; a local resolution is copied into the build when the script runs, a URL
     is passed to `protrelay install`, which fetches it inside the sandbox. `base`,
-    `protrelay_wheel`, `store`, `work` and `prebuild` are absolute paths on the host that
-    runs the script; `work` must not contain ',' or ':', since it is part of a bind. A
-    resolution that records `policy.requires_prebuild` is refused without `prebuild`.
+    `protrelay_wheel`, `store`, `work` and `prebuild` are each a `str` holding an absolute
+    POSIX path on the host that runs the script; `work` must not contain ',' or ':', since
+    it is part of a bind. A resolution that records `policy.requires_prebuild` is refused
+    without `prebuild`.
     """
     if label not in provision.BACKENDS:
         raise ValueError(f"No resolution build is registered for {label!r}")
@@ -129,7 +123,7 @@ def render_build_script(
     }
     if prebuild is not None:
         paths["prebuild"] = prebuild
-    paths = {name: _absolute(name, value) for name, value in paths.items()}
+    paths = {name: str(PurePosixPath(_host_path(value, name))) for name, value in paths.items()}
     if re.search(r"[,:]", paths["work"]):
         raise ValueError(f"work must not contain ',' or ':': {work!r}")
     if not PurePosixPath(paths["protrelay_wheel"]).name.endswith(".whl"):

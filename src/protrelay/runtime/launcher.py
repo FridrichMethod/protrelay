@@ -16,9 +16,9 @@ import re
 import shlex
 from collections.abc import Sequence
 from importlib.resources import files
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
-from protrelay.runtime.deployment import Deployment, StoredObject
+from protrelay.runtime.deployment import Deployment, StoredObject, _host_path
 
 ENTRIES = {
     "protrelay": ("/ctl/venv/bin/python", "-m", "protrelay"),
@@ -58,12 +58,6 @@ def _object(stored: StoredObject) -> list[str]:
     return [shlex.quote(stored.path), stored.sha256, str(stored.size)]
 
 
-def _mirror(mirror: str) -> str:
-    if not mirror.startswith("/") or ".." in PurePosixPath(mirror).parts:
-        raise ValueError(f"mirror must be an absolute POSIX path without '..': {mirror!r}")
-    return shlex.quote(mirror)
-
-
 def render_launcher(
     deployment: Deployment, label: str, entry: str, *, mirror: str | None = None
 ) -> str:
@@ -76,7 +70,7 @@ def render_launcher(
     container = deployment.containers[label]
     sources = [_site_expression(source) for source in site.sources]
     if mirror is not None:
-        sources.insert(0, _mirror(mirror))
+        sources.insert(0, shlex.quote(_host_path(mirror, "mirror")))
     bundles = sorted(container.bundles, key=lambda bundle: bundle.guest)
     lines = [
         "#!/bin/bash",
@@ -282,7 +276,7 @@ def render_mirror_fill(deployment: Deployment, labels: Sequence[str], mirror: st
     writer: a window remains between each check and the write that follows it, which no
     bash script can close. The mirror directories must not be writable by untrusted users.
     """
-    quoted = _mirror(mirror)
+    quoted = shlex.quote(_host_path(mirror, "mirror"))
     objects = mirror_objects(deployment, labels)
     sources = [_site_expression(source) for source in deployment.site_runtime.sources]
     lines = [
@@ -315,7 +309,7 @@ def render_mirror_remove(deployment: Deployment, labels: Sequence[str], mirror: 
     it, which no bash script can close. The mirror directories must not be writable by
     untrusted users.
     """
-    quoted = _mirror(mirror)
+    quoted = shlex.quote(_host_path(mirror, "mirror"))
     paths = [shlex.quote(obj.path) for obj in mirror_objects(deployment, labels)]
     lines = [
         "#!/bin/bash",
