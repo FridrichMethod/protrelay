@@ -184,8 +184,8 @@ class FileSlot:
     ``"many"`` exactly when the path has a wildcard, ``optional`` whether the slot may be
     absent, and ``inline`` whether the adapter also accepts the document itself in place
     of a file reference. ``parse`` names how the adapter reads a ``document`` file whatever its
-    suffix: JSON, YAML, or BoltzGen YAML with unique explicit keys. ``None`` leaves the
-    reader to the suffix (``.json`` is JSON, anything else YAML). ``lists`` marks a field at
+    suffix, and only a document slot names it: ``"json"``, or ``"yaml"`` for YAML with unique
+    explicit keys (``contracts.strict_yaml``). ``lists`` marks a field at
     which the adapter accepts one file or a list of files: each element is then a located file.
     ``include`` marks a file kind that may itself be a specification naming one more file (see
     ``Include``). A document is decoded as UTF-8 text, as the adapters read it: a byte-order
@@ -217,7 +217,7 @@ class FileSlot:
     _: KW_ONLY
     optional: bool = False
     inline: bool = False
-    parse: Literal["json", "yaml", "boltzgen_yaml"] | None = None
+    parse: Literal["json", "yaml"] | None = None
     lists: bool = False
     include: Include | None = None
     finite: bool = False
@@ -235,8 +235,10 @@ class FileSlot:
             raise ValueError(f"Unknown content kind {self.kind!r}")
         if any(not re.fullmatch(r"\.[a-z0-9]+", f) for f in self.formats):
             raise ValueError("Formats are lower-case suffixes such as '.pdb'")
-        if self.parse not in (None, "json", "yaml", "boltzgen_yaml") or (self.parse and self.kind != "document"):
-            raise ValueError(f"Only a document slot is parsed, with a declared decoder: {self.field!r}")
+        if self.parse not in (None, "json", "yaml") or (self.parse is None) == (
+            self.kind == "document"
+        ):
+            raise ValueError(f"A document slot, and only it, declares its decoder: {self.field!r}")
         if self.include is not None and self.kind == "document":
             raise ValueError(f"A document slot is parsed, not included: {self.field!r}")
         if self.shape not in ("mapping", "container"):

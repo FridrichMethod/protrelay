@@ -213,32 +213,27 @@ def _load_document(path, parse, finite, shape, replaced=()):
     path can carry documents of one size and modification time in turn within a process, as
     staging a file of a release archive preserves the one time the archive gives its files.
 
-    The text is decoded as UTF-8 and parsed as the adapter does (``json.load`` or
-    ``yaml.safe_load`` of the text, so a byte-order mark or UTF-16 is no document of the JSON
-    rule), refuses a non-finite number when ``finite`` (outside the top-level keys ``replaced``)
-    and a root that the adapter takes no document with (``shape``: a mapping, or a mapping or a
-    list).
+    The text is decoded as UTF-8 and parsed as the adapter does (``json.load`` of the text for
+    ``parse="json"``, so a byte-order mark or UTF-16 is no document of the JSON rule, and YAML
+    with unique explicit keys for ``parse="yaml"``), refuses a non-finite number when ``finite``
+    (outside the top-level keys ``replaced``) and a root that the adapter takes no document with
+    (``shape``: a mapping, or a mapping or a list).
     """
-    import yaml
+    from protrelay.contracts.strict_yaml import load_yaml
 
     data = Path(path).read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    rule = parse or ("json" if Path(path).suffix.lower() == ".json" else "yaml")
     try:
         text = data.decode("utf-8")
-        if rule == "boltzgen_yaml":
-            from protrelay.contracts.strict_yaml import load_yaml
-
+        if parse == "yaml":
             content = load_yaml(text)
-        elif rule != "json":
-            content = yaml.safe_load(text)
         elif finite:
             content = _json_finite(text, replaced)
         else:
             content = json.loads(text)
     except RecursionError:
         return digest, None, "nesting too deep"
-    except (ValueError, yaml.YAMLError) as error:
+    except ValueError as error:
         return digest, None, (str(error).splitlines() or [type(error).__name__])[0]
     if not isinstance(content, (dict, list) if shape == "container" else dict):
         taken = "a mapping or a list" if shape == "container" else "a mapping"
@@ -314,7 +309,7 @@ def _followed(slot, file, located):
 def _inspect_included(slot, role, declared, show, *, strict, element=False):
     """Inspect one included YAML using the native parser's root-relative path rules."""
     file = declared.files[role]
-    content, reason, detail = _read_document(file, declared.digests.get(role), "boltzgen_yaml")
+    content, reason, detail = _read_document(file, declared.digests.get(role), "yaml")
     if reason and (strict or reason in REFUSED_REASONS):
         raise ValueError(
             f"Document {role!r} at {show(())} cannot be inspected: {reason}"
@@ -436,7 +431,7 @@ def _is_artifact(value):
     )
 
 
-def _read_document(path, digest=None, parse=None, *, finite=False, shape="mapping", replaced=()):
+def _read_document(path, digest, parse, *, finite=False, shape="mapping", replaced=()):
     """``(content, reason, detail)`` of a settings document file.
 
     ``parse``, ``finite``, ``shape`` and ``replaced`` are the rules of the adapter that reads the
@@ -495,7 +490,7 @@ def _document_files(tool, slot, base, scope, role, path, digest, declared, *, st
         lambda sub: f"{scope} {_render((*base, *sub))}",
         str(path),
         strict=strict,
-        relative=slot.parse == "boltzgen_yaml",
+        relative=slot.parse == "yaml",
     )
     return named, ""
 

@@ -142,11 +142,12 @@ EXPECTED = {
 }
 
 
-# How each adapter reads its document files, whatever the suffix: json.load or yaml.safe_load.
+# How each adapter reads its document files, whatever the suffix: json.load, or YAML with unique
+# explicit keys.
 PARSE = {
     "rfd4": {"source_spec": "json", "contract": "json", "kernel_selection": "json"},
     "bindcraft2": {"native": "json"},
-    "boltzgen": {"native": "boltzgen_yaml"},
+    "boltzgen": {"native": "yaml"},
     "pxdesign": {"native": "json"},
     "bioemu2": {"chemistry_contract": "json"},
 }
@@ -195,10 +196,12 @@ def test_a_read_rule_belongs_to_a_json_document():
 def test_only_a_document_slot_is_parsed():
     from protrelay.contracts.roles import FileSlot
 
-    with pytest.raises(ValueError, match="document"):
+    with pytest.raises(ValueError, match="only it, declares its decoder"):
         FileSlot("a.b", "structure", parse="json")
-    with pytest.raises(ValueError, match="declared decoder"):
+    with pytest.raises(ValueError, match="declares its decoder"):
         FileSlot("a", "document", parse="toml")
+    with pytest.raises(ValueError, match="declares its decoder"):
+        FileSlot("a", "document")
 
 
 # The document fields whose value the tool joins into a path of its own installation: a name, never
@@ -235,6 +238,7 @@ def test_a_document_slot_states_which_names_are_directories():
     slot = FileSlot(
         "doc",
         "document",
+        parse="json",
         names=("stem", "group[].code"),
         directories=("group[].code",),
     )
@@ -246,17 +250,17 @@ def test_a_document_slot_states_which_names_are_directories():
     ]
     assert slot.parents({"group": [{"code": {"..": 1}}]}) == [("group", 0, "code", "..")]
     assert slot.parents({"stem": ".."}) == [] and slot.parents(["..", "x"]) == []
-    assert FileSlot("doc", "document", names=("stem",)).parents(content) == []
+    assert FileSlot("doc", "document", parse="json", names=("stem",)).parents(content) == []
     with pytest.raises(ValueError, match="directory field"):
-        FileSlot("doc", "document", names=("stem",), directories=("other",))
+        FileSlot("doc", "document", parse="json", names=("stem",), directories=("other",))
     with pytest.raises(ValueError, match="directory field"):
-        FileSlot("doc", "document", directories=("stem",))
+        FileSlot("doc", "document", parse="json", directories=("stem",))
 
 
 def test_a_document_slot_states_names_by_field_path():
     from protrelay.contracts.roles import FileSlot
 
-    slot = FileSlot("doc", "document", names=("core", "a.b", "group[].tier"))
+    slot = FileSlot("doc", "document", parse="json", names=("core", "a.b", "group[].tier"))
     content = {
         "core": "x",
         "a": {"b": ["p", 3, "q"]},
@@ -276,7 +280,7 @@ def test_a_document_slot_states_names_by_field_path():
     with pytest.raises(ValueError, match="fields of its own"):
         FileSlot("a", "structure", mappings=("core",))
     with pytest.raises(ValueError, match="Invalid specification field"):
-        FileSlot("a", "document", names=("a..b",))
+        FileSlot("a", "document", parse="json", names=("a..b",))
 
 
 # The optional slots at which a null or an empty string is no file, and the document fields the tool
@@ -337,12 +341,12 @@ def test_a_replaced_field_is_a_top_level_key_of_a_finite_document():
 def test_a_document_slot_states_the_fields_that_must_be_mappings():
     from protrelay.contracts.roles import FileSlot
 
-    slot = FileSlot("doc", "document", mappings=("f.*.params",))
+    slot = FileSlot("doc", "document", parse="json", mappings=("f.*.params",))
     content = {"f": {"a": {"params": None}, "b": {"params": {}}, "c": {}, "d": {"params": [1]}}}
     assert slot.unmapped(content) == [(("f", "a", "params"), None), (("f", "d", "params"), [1])]
     assert slot.unmapped({"f": [{"params": None}]}) == []
     assert slot.unmapped(None) == []
-    entries = FileSlot("doc", "document", mappings=("f.*", "f.*.params"))
+    entries = FileSlot("doc", "document", parse="json", mappings=("f.*", "f.*.params"))
     content = {"f": {"a": None, "b": {"params": 3}, "c": [], "d": {}, "e": "x"}}
     assert entries.unmapped(content) == [
         (("f", "a"), None),
@@ -376,7 +380,7 @@ def test_an_included_specification_is_a_slot_of_its_own_root():
     assert slot.included().include is None
     assert slot.within("doc").include == slot.include
     with pytest.raises(ValueError, match="document slot"):
-        FileSlot("a", "document", include=Include())
+        FileSlot("a", "document", parse="yaml", include=Include())
     with pytest.raises(ValueError, match="suffixes"):
         Include((".YAML",))
     with pytest.raises(ValueError, match="one field"):
@@ -510,7 +514,9 @@ def test_slot_validation_and_addressing():
     with pytest.raises(ValueError, match="suffix"):
         FileSlot("a", "structure", ("pdb",))
     with pytest.raises(ValueError, match="Duplicate"):
-        Declaration("x", inputs=(FileSlot("a", "structure"), FileSlot("a", "document")))
+        Declaration(
+            "x", inputs=(FileSlot("a", "structure"), FileSlot("a", "document", parse="json"))
+        )
     spec = {
         "chains": [{"a3m": "x.a3m"}, {"id": "B"}, {"a3m": {"$artifact": "r"}}],
         "msa": {"A": {"paired": "p"}, "B": {"unpaired": "u"}},

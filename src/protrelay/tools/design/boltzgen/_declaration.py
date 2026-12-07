@@ -30,7 +30,7 @@ DECLARATION = Declaration(
     # for a file whose suffix is .yaml or .yml and for every element of a list whatever its suffix
     # (it opens ``random.choice(path)`` of a list as YAML without a suffix test).
     inputs=(
-        FileSlot("native", "document", (".yaml", ".yml", ".json"), inline=True, parse="boltzgen_yaml"),
+        FileSlot("native", "document", (".yaml", ".yml", ".json"), inline=True, parse="yaml"),
         FileSlot(
             "native.entities[].file.path",
             "structure",
