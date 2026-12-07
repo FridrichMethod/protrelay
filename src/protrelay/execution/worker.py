@@ -76,10 +76,10 @@ def members_of(shard: dict) -> list[str]:
     if any(field.name == "dtype" for field in decl.settings):
         if not protocol.get("dtype", protocol.get("settings", {}).get("dtype")):
             raise ValueError("Protocol requires the effective dtype")
-    if tool == "opendde" and not re.fullmatch(
+    if decl.model_from_binding and not re.fullmatch(
         "[0-9a-f]{64}", str(protocol.get("model_assets", ""))
     ):
-        raise ValueError("OpenDDE protocol.model_assets requires the model asset fingerprint")
+        raise ValueError(f"{tool} protocol.model_assets requires the model asset fingerprint")
     if shard.get("slurm_array_count", 1) < 1:
         raise ValueError("slurm_array_count must be positive")
     if decl.ordered_units and (len(ids) > 1 or "unit_spec" in shard):

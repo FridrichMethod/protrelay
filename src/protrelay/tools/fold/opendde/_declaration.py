@@ -59,4 +59,5 @@ DECLARATION = Declaration(
         Misplaced("source_sha", "runtime.source_sha"),
     ),
     guards=GuardFacts(imports=True, assets=True, download="hook"),
+    model_from_binding=True,
 )

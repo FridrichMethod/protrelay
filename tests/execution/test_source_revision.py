@@ -9,7 +9,7 @@ import pytest
 
 from protrelay import revisions
 from protrelay.execution import run_worker
-from protrelay.execution.protocol import check_source_revision
+from protrelay.execution.protocol import bound_native, check_source_revision
 from protrelay.execution.worker import write_json
 
 REGISTERED = revisions.lock("opendde").sole()
@@ -48,6 +48,15 @@ def test_native_and_source_declarations_must_agree():
     named["source"]["model_name"] = "opendde_v1"
     with pytest.raises(ValueError, match="native.model_name 'opendde_v2' differs"):
         check_source_revision("opendde", named, SERVED)
+
+
+def test_a_binding_selects_the_model_only_of_a_tool_that_declares_it():
+    assert bound_native("opendde", binding()) == {"source_sha": REGISTERED.sha}
+    stated = binding(source_sha="0" * 40)
+    stated["source"]["model_name"] = "opendde_v1"
+    # The native statements win; check_source_revision, not the resolver, refuses the conflict.
+    assert bound_native("opendde", stated) == {"source_sha": "0" * 40, "model_name": "opendde_v1"}
+    assert bound_native("boltz", binding()) == {}
 
 
 def test_unchecked_bindings_return_nothing():

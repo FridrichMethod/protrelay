@@ -401,18 +401,22 @@ def align(tool: str, spec: dict, protocol: dict, binding: dict | None = None, in
     out += _check_placement(declaration, spec, requests)
     out += _check_protocol_model(protocol)
     model_spec = spec
-    if tool == "opendde" and inv is None:
-        from protrelay.tools.fold.opendde import feature_defaults, resolve_model
+    if declaration.model_from_binding and inv is None:
+        from protrelay.tools import adapter
         from .protocol import bound_native
 
+        module = adapter(tool)
         if isinstance(spec.get("settings", {}), dict):
-            spec = {**spec, "settings": {**feature_defaults(spec), **spec.get("settings", {})}}
+            spec = {
+                **spec,
+                "settings": {**module.feature_defaults(spec), **spec.get("settings", {})},
+            }
         try:
             runtime = spec.get("runtime", {})
             if not isinstance(runtime, dict):
-                raise ValueError("OpenDDE runtime must be a mapping")
+                raise ValueError(f"{tool} runtime must be a mapping")
             runtime = {**bound_native(tool, binding or {}), **runtime}
-            model = resolve_model(runtime)
+            model = module.resolve_model(runtime)
         except ValueError as error:
             out.append(Diagnostic("model_conflict", ERROR, "model", str(error)))
         else:

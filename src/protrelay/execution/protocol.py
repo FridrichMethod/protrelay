@@ -756,6 +756,8 @@ def _same_model(key, left, right):
 
 
 def check_binding(binding, protocol, *, tool=None, deployed=False):
+    from protrelay.tools import declaration
+
     if protocol.get("binding_state") == "unbound":
         raise ValueError("Cannot execute an unbound planning protocol")
     source = binding.get("source", {})
@@ -766,7 +768,12 @@ def check_binding(binding, protocol, *, tool=None, deployed=False):
                 actual,
                 binding.get("native", {}).get("model_name" if key == "name" else "source_sha"),
             )
-            if key == "name" and resolved is None and tool == "opendde":
+            if (
+                key == "name"
+                and resolved is None
+                and tool is not None
+                and declaration(tool).model_from_binding
+            ):
                 # Adapter alignment compares the revision default at preflight and prepare.
                 continue
             if key in requested and not _same_model(key, requested[key], resolved):
@@ -827,10 +834,16 @@ def check_source_revision(tool, binding, served=None):
 
 
 def bound_native(tool, binding):
-    """Resolve the native options passed to the adapter from the installation binding."""
+    """Resolve the native options passed to the adapter from the installation binding.
+
+    For a tool whose declaration selects the model from the binding, the binding's
+    ``source.revision`` and ``source.model_name`` fill an absent ``source_sha`` and
+    ``model_name``. ``check_source_revision`` ties the two declarations together.
+    """
+    from protrelay.tools import declaration
+
     native = dict(binding.get("native", {}))
-    if tool == "opendde":
-        check_source_revision(tool, binding)
+    if declaration(tool).model_from_binding:
         source = binding.get("source", {})
         for key, source_key in (("source_sha", "revision"), ("model_name", "model_name")):
             if source_key in source:

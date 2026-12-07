@@ -739,7 +739,10 @@ class Declaration:
     ``misplaced`` lists the fields that sibling adapters read and this one does not. The
     containers may be empty. ``guards`` states the guards the native modules enforce.
     ``ordered_units`` marks a tool that runs a frozen ordered group of members as one native
-    request (a shard's ``unit_spec``).
+    request (a shard's ``unit_spec``). ``model_from_binding`` marks a tool whose binding's
+    source revision and model name select the model, whose protocol pins the model assets by
+    fingerprint (``model_assets``) and whose adapter exports ``feature_defaults(spec)`` and
+    ``resolve_model(runtime)`` for alignment without preparation.
     """
 
     adapter: str
@@ -752,6 +755,7 @@ class Declaration:
     misplaced: tuple[Misplaced, ...] = ()
     guards: GuardFacts = GuardFacts()
     ordered_units: bool = False
+    model_from_binding: bool = False
 
     def __post_init__(self):
         fields = [slot.field for slot in self.inputs]
