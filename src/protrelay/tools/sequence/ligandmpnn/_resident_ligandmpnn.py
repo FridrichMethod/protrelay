@@ -200,7 +200,6 @@ class Adapter:
         self.policy = importlib.import_module(f"{__package__}._kernel_policy")
         self.model_type = request["model_type"]
         self.use_side_chain_context = request["use_side_chain_context"]
-        started = time.monotonic()
         with patch.object(torch, "load", wraps=torch.load) as loads:
             self.loaded = self.driver["load_models"](
                 self._arguments(), torch.device("cuda")
@@ -209,11 +208,6 @@ class Adapter:
         if consumed != [self.checkpoint]:
             raise ValueError(f"Unexpected LigandMPNN checkpoint load(s): {consumed}")
         torch.cuda.synchronize()
-        self.initialization_timings = {
-            "checkpoint": self.checkpoint,
-            "model_loads": len(consumed),
-            "model_load_seconds": time.monotonic() - started,
-        }
 
     def _arguments(self):
         return self.parser.parse_args(
