@@ -127,6 +127,9 @@ def build(
             "molecule": mol.to_dict(),
             **({"smiles_inputs": ligands, "input_sha256": file_digest(path)} if ligands else {}),
             "settings": settings,
+            # Every declared setting as prepare applied it, and the model name and revision.
+            "requested": {**settings, "seed": seed},
+            "model": {k: v for k, v in req["model"].items() if k in ("name", "source_sha")},
             "resident": {
                 "module": str(Path(module).resolve().with_name("resident.py")),
                 "engine": "torch",
@@ -187,7 +190,8 @@ def validate_instances(tokens, molecule):
 
 def collect_draws(inv, member_id, reader, ordered=None):
     settings = inv.settings
-    count = settings["settings"]["samples_per_seed"]
+    requested = settings["requested"]
+    count = requested["samples_per_seed"]
     mol = system(settings)
     roles = reader_roles(mol)
     files = []
@@ -252,8 +256,8 @@ def collect_draws(inv, member_id, reader, ordered=None):
         tuple(files),
         {
             "molecule": settings["molecule"],
-            "seed": settings["seed"],
-            "settings": settings["settings"],
+            "seed": requested["seed"],
+            "settings": dict(requested),
             "draws": draws,
         },
     )

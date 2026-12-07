@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from protrelay.tools.fold.opendde.confidence import read_opendde_native_confidence
+from protrelay import tools
 from protrelay.contracts import Component, Molecule
 from protrelay.tools.fold import boltz, esmfold2, opendde, protenix
 
@@ -80,6 +81,71 @@ def test_single_owner_and_packaged_driver(adapter, tmp_path):
     assert adapter.collect(inv, "m1").state == "missing"
 
 
+# Every setting the declaration names, as prepare applied it to the spec of the test below.
+REQUESTED = {
+    boltz: {
+        "samples_per_seed": 3,
+        "dtype": "fp32",
+        "use_kernels": "auto",
+        "num_cycles": 3,
+        "num_steps": 200,
+        "use_potentials": True,
+        "max_parallel_samples": None,
+        "seed": 23,
+    },
+    esmfold2: {
+        "samples_per_seed": 3,
+        "dtype": "fp32",
+        "num_cycles": 3,
+        "num_steps": 50,
+        "use_kernels": "auto",
+        "seed": 23,
+    },
+    protenix: {
+        "dtype": "fp32",
+        "num_cycles": 10,
+        "num_steps": 200,
+        "samples_per_seed": 3,
+        "use_template": False,
+        "use_msa": False,
+        "use_kernels": "auto",
+        "seed": 23,
+    },
+    opendde: {
+        "dtype": "fp32",
+        "num_cycles": 10,
+        "num_steps": 200,
+        "samples_per_seed": 3,
+        "guided": False,
+        "use_msa": False,
+        "use_kernels": "auto",
+        "seed": 23,
+    },
+}
+
+
+@pytest.mark.parametrize("adapter", [boltz, esmfold2, protenix, opendde])
+def test_prepare_writes_the_requested_settings_and_the_model(adapter, tmp_path):
+    spec = {
+        "molecule": molecule(),
+        "seed": 23,
+        "settings": {"samples_per_seed": 3, "dtype": "fp32"},
+    }
+    inv = adapter.prepare(spec, tmp_path)
+    requested = inv.settings["requested"]
+    assert requested == REQUESTED[adapter]
+    assert requested.keys() == {s.name for s in tools.declaration(inv.tool).settings}
+    request = inv.settings["resident"]["request"]
+    assert requested == {**request["settings"], "seed": request["seed"]}
+    model = {
+        boltz: {"name": "boltz2_conf"},
+        esmfold2: {"name": "esmfold2-full"},
+        protenix: {"name": "protenix-v2"},
+        opendde: opendde.resolve_model({}),
+    }[adapter]
+    assert inv.settings["model"] == model == request["model"]
+
+
 @pytest.mark.parametrize("adapter", [opendde, protenix])
 def test_duplicate_instances_survive_readback(adapter, tmp_path):
     spec = {"molecule": molecule(), "seed": 1}
@@ -95,6 +161,8 @@ def test_duplicate_instances_survive_readback(adapter, tmp_path):
     result = adapter.collect(inv, "sample1")
     assert result.state == "complete"
     assert result.metadata["molecule"] == molecule()
+    assert result.metadata["seed"] == 1
+    assert result.metadata["settings"] == inv.settings["requested"]
     assert [a.role for a in result.artifacts] == [
         "structure",
         "full_confidence",

@@ -47,10 +47,7 @@ DECLARATION = Declaration(
         common.setting("max_parallel_samples", None),
         common.seed(),
     ),
-    observed=(
-        ObservedField("seed", "resident", "seed"),
-        ObservedField("samples_per_seed", "resident", "metrics.diffusion_samples"),
-    ),
+    observed=(ObservedField("samples_per_seed", "resident", "metrics.diffusion_samples"),),
     outputs=OUTPUTS,
     misplaced=(
         Misplaced("model", reason="Boltz selects boltz2_conf"),

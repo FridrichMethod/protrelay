@@ -149,7 +149,8 @@ def read_draw(files, roles, components):
 
 def collect(invocation, member_id):
     settings = invocation.settings
-    count = settings["settings"]["samples_per_seed"]
+    requested = settings["requested"]
+    count = requested["samples_per_seed"]
     mapping = Path(invocation.cwd) / "native" / "draw-ranks.json"
     ranks = [0]
     if count > 1 or mapping.exists():
@@ -164,7 +165,7 @@ def collect(invocation, member_id):
         ranks = data["draw_to_rank"]
         if (
             data["record_id"] != settings["name"]
-            or data["seed"] != settings["seed"]
+            or data["seed"] != requested["seed"]
             or data["samples_per_seed"] != count
             or any(type(i) is not int for i in ranks)
             or sorted(ranks) != list(range(count))
