@@ -390,7 +390,11 @@ label's deployment, then a static body. On the host it needs only bash, coreutil
 `sha256sum`, `tar`, `df` and Apptainer; it never runs Python there. It takes these steps:
 
 1. Expand `job_dir` and `node_cache`. Either one empty or not absolute exits 78:
-   `protrelay launcher: requires an allocation (<name> expands to '<value>')`.
+   `protrelay launcher: requires an allocation (<name> expands to '<value>')`. Then expand
+   `project` when the profile names one and normalize it: runs of `/` become one, and `.`
+   segments and trailing slashes are dropped. A value that is empty, not absolute or not a
+   directory, or the root `/`, exits 78 before any object is fetched: `protrelay launcher:
+   site_runtime.project expands to '<value>', which is not an absolute directory`.
 2. Obtain the image, the controller and every bundle. An object already in the node cache
    at `NODE_CACHE/<sha256>` with the right size is used. Otherwise the launcher holds a
    `flock` on `NODE_CACHE/<sha256>.lock`, checks again and tries each source root that holds
@@ -410,17 +414,22 @@ label's deployment, then a static body. On the host it needs only bash, coreutil
    `pass_env`, `TMPDIR=/cache/tmp`, `XDG_CACHE_HOME=/cache/home/.cache` and the identity
    `PROTRELAY_CONTAINER_LABEL`, `_IMAGE`, `_CONTROLLER`, `_BUNDLES` (`guest=sha256` joined
    by `,` in ascending guest order), `_SEED` (the applied seed's sha256 or empty),
-   `_GPU_MODEL` and `_NODE` (the kernel host name). Inherited `APPTAINERENV_` and
-   `SINGULARITYENV_` variables are dropped.
+   `_GPU_MODEL`, `_NODE` (the kernel host name) and `_PROJECT` (the normalized host path of
+   the project directory, or empty when the profile names none).
+   Inherited `APPTAINERENV_` and `SINGULARITYENV_` variables are dropped.
 6. `exec` `apptainer exec --containall --cleanenv`, with `--nv` for a GPU container, the home
    `JOB_DIR/cache/home` at `/cache/home`, every bundle read-only at its guest, the controller
-   read-only at `/ctl`, `JOB_DIR/cache` at `/cache`, `JOB_DIR/cache/tmp` at `/tmp` and every
-   `binds` entry at its own path. The working directory is the current one when it lies
-   under a `binds` entry and `/cache/home` otherwise. The launcher's arguments follow the
-   entry. A bind path that holds `,` or `:` exits 78, because Apptainer splits bind values
-   at those characters.
+   read-only at `/ctl`, the project directory read-only at `/project` when the profile names
+   one, `JOB_DIR/cache` at `/cache`, `JOB_DIR/cache/tmp` at `/tmp` and every `binds` entry
+   at its own path. The working directory is the same path below `/project` when the
+   current one is the project directory or below it, compared by whole path components;
+   otherwise the current one when it lies under a `binds` entry; otherwise `/cache/home`. A
+   project directory under a `binds` entry is read-only at `/project` and stays writable at
+   its own host path. The launcher's arguments follow the entry. A bind path that holds `,`
+   or `:` exits 78, because Apptainer splits bind values at those characters.
 
-Exit codes: 78 configuration, 66 an object cannot be obtained; otherwise the entry's own
+Exit codes: 78 configuration (no allocation, a `project` that is not an absolute directory,
+a bind path that holds `,` or `:`), 66 an object cannot be obtained; otherwise the entry's own
 status. The worker compares the identity variables with the `source.container` its binding
 states before any member starts. It refuses the shard when the image, the controller or the
 bundles differ, or when only one of the two states an identity; otherwise it records the

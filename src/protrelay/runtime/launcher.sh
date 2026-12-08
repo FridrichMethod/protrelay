@@ -7,8 +7,9 @@
 # prepares the job directory, applies a kernel seed for the allocated GPU model and runs
 # the entry inside the image with `apptainer exec`.
 #
-# Exit codes: 78 configuration (no allocation, a bind path holding ',' or ':'), 66 an
-# object cannot be obtained.
+# Exit codes: 78 configuration (no allocation, a site_runtime.project that does not expand
+# to an absolute directory, a bind path holding ',' or ':'), 66 an object cannot be
+# obtained.
 #
 # A list that can be rendered empty, such as the kernel seeds of a label with none, is
 # expanded as `${NAME[@]+"${NAME[@]}"}`: under `set -u` bash before 4.4 reads plain
@@ -27,6 +28,33 @@ pr_require_allocation() {
 pr_require_allocation PR_JOB_DIR "$PR_JOB_DIR"
 pr_require_allocation PR_NODE_CACHE "$PR_NODE_CACHE"
 pr_job=$PR_JOB_DIR
+
+# The project directory, normalized as bash keeps $PWD: runs of '/' become one, and '.'
+# segments and trailing slashes are dropped, so that the working directory rule compares
+# like with like. Empty when the profile names none. An expression whose variable is
+# unset expands to the empty string, which is refused rather than binding the wrong
+# directory or starting without the bind. The root, `/`, is empty once normalized and is
+# refused as well.
+pr_project=""
+# shellcheck disable=SC2153  # PR_PROJECT is the header's assignment, not pr_project misspelled
+for pr_value in ${PR_PROJECT[@]+"${PR_PROJECT[@]}"}; do
+    pr_project=$pr_value
+    while [[ $pr_project == *//* ]]; do
+        pr_project=${pr_project//\/\///}
+    done
+    while [[ $pr_project == */./* ]]; do
+        pr_project=${pr_project//\/.\///}
+    done
+    while [[ $pr_project == */ || $pr_project == */. ]]; do
+        pr_project=${pr_project%/}
+        pr_project=${pr_project%/.}
+    done
+    if [[ -z $pr_project || $pr_value != /* || ! -d $pr_value ]]; then
+        printf "protrelay launcher: site_runtime.project expands to '%s', %s\n" \
+            "$pr_value" "which is not an absolute directory" >&2
+        exit 78
+    fi
+done
 
 pr_digest() {
     local sum
@@ -157,14 +185,24 @@ export APPTAINERENV_PROTRELAY_CONTAINER_GPU_MODEL="$pr_model"
 # The kernel host name: bash keeps an inherited HOSTNAME, such as the submit host's.
 pr_node=$(cat /proc/sys/kernel/hostname 2>/dev/null || hostname)
 export APPTAINERENV_PROTRELAY_CONTAINER_NODE="$pr_node"
+export APPTAINERENV_PROTRELAY_CONTAINER_PROJECT="$pr_project"
 
+# The working directory: the same path below /project when the current one is the project
+# directory or below it, compared by whole path components; else the current one when it
+# lies under a binds entry; else /cache/home.
 pr_pwd=/cache/home
-for pr_bind_path in ${PR_BINDS[@]+"${PR_BINDS[@]}"}; do
-    if [[ $PWD == "$pr_bind_path" || $PWD == "${pr_bind_path%/}"/* ]]; then
-        pr_pwd=$PWD
-        break
-    fi
-done
+if [[ -n $pr_project && $PWD == "$pr_project" ]]; then
+    pr_pwd=/project
+elif [[ -n $pr_project && $PWD == "$pr_project"/* ]]; then
+    pr_pwd=/project/${PWD#"$pr_project"/}
+else
+    for pr_bind_path in ${PR_BINDS[@]+"${PR_BINDS[@]}"}; do
+        if [[ $PWD == "$pr_bind_path" || $PWD == "${pr_bind_path%/}"/* ]]; then
+            pr_pwd=$PWD
+            break
+        fi
+    done
+fi
 
 # bind SOURCE DESTINATION [OPTIONS]: Apptainer splits a --bind value at ',' into binds
 # and at ':' into fields, so a path holding either would bind something else.
@@ -190,6 +228,9 @@ for ((pr_i = 0; pr_i < ${#pr_bundle_binds[@]}; pr_i += 2)); do
     pr_bind "${pr_bundle_binds[pr_i]}" "${pr_bundle_binds[pr_i + 1]}" "image-src=/,ro"
 done
 pr_bind "$pr_controller_file" /ctl "image-src=/,ro"
+if [[ -n $pr_project ]]; then
+    pr_bind "$pr_project" /project ro
+fi
 pr_bind "$pr_job/cache" /cache
 # Under --containall /tmp is a small tmpfs; back it with the job's tmp directory.
 pr_bind "$pr_job/cache/tmp" /tmp

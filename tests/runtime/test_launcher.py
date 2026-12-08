@@ -280,6 +280,20 @@ def _relaunch(site: Site, name: str, **changes) -> Path:
     return write_launchers(deployment, "fold", site.root / "launchers" / "fold" / name)["protrelay"]
 
 
+def _project(site, expression="$PROJECT_ROOT/repo", root=None):
+    """Create ROOT/repo/scripts and return (launcher, directory, env) for that project."""
+    root = root or site.root / "checkout"
+    directory = root / "repo"
+    (directory / "scripts").mkdir(parents=True)
+    launcher = _relaunch(site, "project", project=expression)
+    return launcher, directory, {"PROJECT_ROOT": str(root)}
+
+
+def _pwd(site):
+    argv = site.recorded_argv()
+    return argv[argv.index("--pwd") + 1]
+
+
 @pytest.mark.parametrize("guest", ["/assets/fold ", "/assets/fold\nbeta", "/assets/a b"])
 def test_bundle_guest_is_bound_verbatim(site, guest):
     launcher = _relaunch(site, "guest", bundles=(Bundle(site.bundle, guest),))
@@ -476,6 +490,114 @@ def test_working_directory_outside_binds_falls_back(site):
     assert run(launcher, cwd=site.work).returncode == 0
     argv = site.recorded_argv()
     assert argv[argv.index("--pwd") + 1] == str(site.work)
+
+
+def test_project_directory_is_bound_read_only_and_reported(site):
+    launcher, directory, env = _project(site)
+    done = run(launcher, env=env)
+    assert done.returncode == 0, done.stderr
+    assert f"{directory}:/project:ro" in site.recorded_argv()
+    assert site.recorded_env()["PROTRELAY_CONTAINER_PROJECT"] == str(directory)
+
+
+def test_launcher_without_a_project_binds_nothing_there(site):
+    launcher = site.launcher("protrelay")
+    done = run(launcher)
+    assert done.returncode == 0, done.stderr
+    assert not any(":/project" in arg for arg in site.recorded_argv())
+    assert site.recorded_env()["PROTRELAY_CONTAINER_PROJECT"] == ""
+    assert "PR_PROJECT=()" in launcher.read_text().splitlines()
+
+
+@pytest.mark.parametrize("case", ["empty", "relative", "missing", "file", "root"])
+def test_project_that_is_not_a_directory_is_refused(site, case):
+    expression = "$PROJECT_ROOT" if case == "root" else "$PROJECT_ROOT/repo"
+    launcher, directory, env = _project(site, expression=expression)
+    cwd = None
+    if case == "empty":
+        env = {"PROJECT_ROOT": ""}
+    elif case == "root":
+        # A directory, but nothing is left of it once its slash is dropped.
+        env = {"PROJECT_ROOT": "/"}
+    elif case == "relative":
+        # checkout/repo exists below the working directory, but it is not absolute.
+        env, cwd = {"PROJECT_ROOT": "checkout"}, site.root
+    elif case == "missing":
+        shutil.rmtree(directory)
+    else:
+        shutil.rmtree(directory)
+        directory.write_text("a file, not a directory\n")
+    done = run(launcher, env=env, cwd=cwd)
+    assert done.returncode == 78, done.stderr
+    assert "site_runtime.project" in done.stderr
+    assert not (site.root / "apptainer-argv").exists()
+    assert site.copy_log() == ""
+
+
+def test_working_directory_in_the_project_maps_to_the_guest(site):
+    launcher, directory, env = _project(site)
+    sibling = directory.parent / "repo2"
+    sibling.mkdir()
+    for cwd, expected in (
+        (directory, "/project"),
+        (directory / "scripts", "/project/scripts"),
+        (sibling, "/cache/home"),
+    ):
+        done = run(launcher, env=env, cwd=cwd)
+        assert done.returncode == 0, done.stderr
+        assert _pwd(site) == expected, cwd
+
+
+def test_project_under_a_bind_keeps_the_guest_working_directory(site):
+    launcher, directory, env = _project(site, expression=str(site.work / "repo"), root=site.work)
+    for cwd, expected in (
+        (directory / "scripts", "/project/scripts"),
+        (site.work / "sub", str(site.work / "sub")),
+    ):
+        done = run(launcher, env=env, cwd=cwd)
+        assert done.returncode == 0, done.stderr
+        assert _pwd(site) == expected, cwd
+    # Read-only at /project, and writable at its own host path through the binds entry.
+    argv = site.recorded_argv()
+    assert f"{directory}:/project:ro" in argv and f"{site.work}:{site.work}" in argv
+
+
+def test_project_with_a_trailing_slash_is_the_same_directory(site):
+    launcher, directory, env = _project(site, expression="$PROJECT_ROOT/repo/")
+    done = run(launcher, env=env, cwd=directory / "scripts")
+    assert done.returncode == 0, done.stderr
+    assert f"{directory}:/project:ro" in site.recorded_argv()
+    assert site.recorded_env()["PROTRELAY_CONTAINER_PROJECT"] == str(directory)
+    assert _pwd(site) == "/project/scripts"
+
+
+@pytest.mark.parametrize(
+    ("expression", "value"),
+    [
+        ("$PROJECT_ROOT/repo", "{root}/"),
+        ("$PROJECT_ROOT/repo", "{parent}/./checkout"),
+        ("$PROJECT_ROOT/.//repo/.", "{root}"),
+    ],
+)
+def test_project_path_with_repeated_slashes_or_dot_segments_is_the_same_directory(
+    site, expression, value
+):
+    launcher, directory, _ = _project(site, expression=expression)
+    root = directory.parent
+    env = {"PROJECT_ROOT": value.format(root=root, parent=root.parent)}
+    done = run(launcher, env=env, cwd=directory / "scripts")
+    assert done.returncode == 0, done.stderr
+    assert f"{directory}:/project:ro" in site.recorded_argv()
+    assert site.recorded_env()["PROTRELAY_CONTAINER_PROJECT"] == str(directory)
+    assert _pwd(site) == "/project/scripts"
+
+
+def test_project_path_with_a_bind_separator_is_refused(site):
+    launcher, _, env = _project(site, root=site.root / "a:b")
+    done = run(launcher, env=env)
+    assert done.returncode == 78, done.stderr
+    assert "cannot pass" in done.stderr
+    assert not (site.root / "apptainer-argv").exists()
 
 
 def test_cpu_label_has_no_nv_and_no_seed(site):

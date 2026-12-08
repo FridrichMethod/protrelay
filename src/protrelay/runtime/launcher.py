@@ -84,6 +84,7 @@ def render_launcher(
         f"PR_NODE_CACHE={_site_expression(site.node_cache)}",
         f"PR_JOB_DIR={_site_expression(site.job_dir)}",
         _array("PR_BINDS", [shlex.quote(bind) for bind in site.binds]),
+        _array("PR_PROJECT", [] if site.project is None else [_site_expression(site.project)]),
         _array("PR_PASS_ENV", [shlex.quote(name) for name in site.pass_env]),
         f"PR_GPU={1 if container.gpu else 0}",
         _array("PR_IMAGE", _object(container.image)),
