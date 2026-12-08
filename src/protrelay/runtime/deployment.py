@@ -2,9 +2,10 @@
 
 A runtime profile that deploys tools as container images states three sections next to
 its `bindings`: `site_runtime` (how a launcher on the site finds Apptainer, the object
-sources, the node cache and the job directory), `controller` (the controller object
-mounted at `/ctl`) and `containers` (per label: the image, its bundles, its kernel seeds
-and its GPU requirements). The three sections are all present or all absent.
+sources, the node cache, the job directory and the optional project directory bound
+read-only at `/project`), `controller` (the controller object mounted at `/ctl`) and
+`containers` (per label: the image, its bundles, its kernel seeds and its GPU
+requirements). The three sections are all present or all absent.
 
 A launcher exports the identity of the container it started as `PROTRELAY_CONTAINER_*`
 variables; `check_container` compares them with the identity a binding states.
@@ -30,7 +31,12 @@ _PASS_ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\*?")
 _RESERVED_ENV = ("PROTRELAY_CONTAINER_", "APPTAINER", "SINGULARITY")
 _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _CAPABILITY = re.compile(r"[0-9]+\.[0-9]+")
-_RESERVED_GUESTS = (PurePosixPath("/ctl"), PurePosixPath("/cache"), PurePosixPath("/tmp"))
+_RESERVED_GUESTS = (
+    PurePosixPath("/ctl"),
+    PurePosixPath("/cache"),
+    PurePosixPath("/tmp"),
+    PurePosixPath("/project"),
+)
 _OBJECT_KEYS = frozenset({"path", "sha256", "size"})
 
 
@@ -138,12 +144,18 @@ class SiteRuntime:
     job_dir: str
     binds: tuple[str, ...]
     pass_env: tuple[str, ...]
+    project: str | None = None
 
 
 def _site_runtime(value: Any) -> SiteRuntime:
     where = "site_runtime"
     value = _mapping(value, where)
-    _keys(value, where, {"apptainer", "sources", "node_cache", "job_dir"}, {"binds", "pass_env"})
+    _keys(
+        value,
+        where,
+        {"apptainer", "sources", "node_cache", "job_dir"},
+        {"binds", "pass_env", "project"},
+    )
     sources = _list(value["sources"], f"{where}.sources")
     if not sources:
         raise ValueError(f"{where}.sources must not be empty")
@@ -163,6 +175,9 @@ def _site_runtime(value: Any) -> SiteRuntime:
         job_dir=_site_expression(value["job_dir"], f"{where}.job_dir"),
         binds=tuple(_host_path(bind, f"{where}.binds[{i}]") for i, bind in enumerate(binds)),
         pass_env=tuple(pass_env),
+        project=(
+            _site_expression(value["project"], f"{where}.project") if "project" in value else None
+        ),
     )
 
 
@@ -178,7 +193,8 @@ def _guest(value: Any, where: str) -> PurePosixPath:
         or any(path.is_relative_to(reserved) for reserved in _RESERVED_GUESTS)
     ):
         raise ValueError(
-            f"{where} must be an absolute normalized path outside /, /ctl, /cache and /tmp: {guest!r}"
+            f"{where} must be an absolute normalized path outside "
+            f"/, /ctl, /cache, /tmp and /project: {guest!r}"
         )
     return path
 

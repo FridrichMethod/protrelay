@@ -128,6 +128,15 @@ def test_site_runtime_paths_and_sources():
             Deployment.parse(profile(site_runtime={"binds": ["/scratch", value]}))
 
 
+def test_project_is_an_optional_site_expression():
+    assert Deployment.parse(profile()).site_runtime.project is None
+    d = Deployment.parse(profile(site_runtime={"project": "$PROJECT_ROOT/demo/repo"}))
+    assert d.site_runtime.project == "$PROJECT_ROOT/demo/repo"
+    for value in ("relative", "/a/../b", "$(id)", "/a b", "", None, 3):
+        with pytest.raises(ValueError, match="site_runtime.project"):
+            Deployment.parse(profile(site_runtime={"project": value}))
+
+
 @pytest.mark.parametrize(
     "guest",
     [
@@ -138,6 +147,8 @@ def test_site_runtime_paths_and_sources():
         "/cache/x",
         "/tmp",
         "/tmp/x",
+        "/project",
+        "/project/data",
         "assets",
         "/a/../b",
         "/assets/fold/",
@@ -146,7 +157,11 @@ def test_site_runtime_paths_and_sources():
 def test_bundle_guests_are_confined(guest):
     payload = profile()
     payload["containers"]["fold"]["bundles"][0]["guest"] = guest
-    with pytest.raises(ValueError, match=r"containers.fold.bundles\[0\].guest"):
+    with pytest.raises(
+        ValueError,
+        match=r"containers\.fold\.bundles\[0\]\.guest must be an absolute normalized "
+        r"path outside /, /ctl, /cache, /tmp and /project: ",
+    ):
         Deployment.parse(payload)
 
 

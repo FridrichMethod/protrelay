@@ -136,6 +136,7 @@ The [deployment lifecycle](slurm.md#lifecycle) orders the builds of these object
 | The `guest` of each bundle (by convention `/assets/<dir>/`) | Bundles: weights and databases mounted read-only from their own images. A bundle built with `protrelay container bundle-script` has the guest `/assets/<dir>` and `SHA256SUMS` at its root ([build a bundle](installation.md#build-a-bundle)). |
 | `/ctl` | The controller, mounted read-only: the interpreter in `/ctl/python` and the environment in `/ctl/venv` ([build a controller](installation.md#build-a-controller)); `/ctl/venv/bin/python` runs ProtRelay and `/ctl/venv/bin/shk` the Kit. |
 | `/cache` | The job's writable cache, with `home/` (the home directory) and `tmp/`. |
+| `/project` | The project directory of `site_runtime.project`, bound read-only: the consuming repository's tree, which the controller's editable install points at. Absent when the profile names none. |
 
 `<dir>` is the label's directory name, which the labels of one family share
 ([build a tool image](installation.md#build-a-tool-image)).

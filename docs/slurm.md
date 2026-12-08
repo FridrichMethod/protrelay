@@ -202,7 +202,8 @@ The [portable example](../examples/containers/profile.json) deploys one label:
     "node_cache": "$TMPDIR/protrelay-objects",
     "job_dir": "$TMPDIR/protrelay-job",
     "binds": [],
-    "pass_env": []
+    "pass_env": [],
+    "project": "/path/to/consuming-repository"
   },
   "controller": {
     "path": "controller/protrelay-controller",
@@ -305,8 +306,9 @@ default.
 | `job_dir` | Directory of one job; its `cache/` becomes `/cache` in the container. |
 | `binds` | Absolute host paths bound at the same path in the container. |
 | `pass_env` | Names of host variables passed into the container; a trailing `*` matches a prefix. Names starting with `PROTRELAY_CONTAINER_`, `APPTAINER` or `SINGULARITY` are refused. |
+| `project` | Optional. The host directory that holds the consuming repository's tree; the launcher binds it read-only at `/project`. |
 
-`sources`, `node_cache` and `job_dir` are site expressions: a path that starts with `/` or a
+`sources`, `node_cache`, `job_dir` and `project` are site expressions: a path that starts with `/` or a
 variable and holds only `[A-Za-z0-9_./-]` and variables (`$NAME` or `${NAME}`), with no `..`
 segment. The variables expand when the launcher runs. An expression expands to the empty
 string when a variable it names is unset or empty, so `$TMPDIR/protrelay-job` cannot
@@ -324,7 +326,7 @@ and must be a key of `bindings`; that binding must not be `kind: sif`.
 | Key | Meaning |
 | --- | --- |
 | `image` | Object record of the tool image. |
-| `bundles` | Object records with a `guest`: a read-only image mounted at that absolute, normalized path. A guest is not `/`, not `/ctl`, `/cache` or `/tmp` or under them, unique within the container and not under another guest. `protrelay container bundle-script` builds a bundle and prints its record with its `receipt_sha256` ([build a bundle](installation.md#build-a-bundle)). |
+| `bundles` | Object records with a `guest`: a read-only image mounted at that absolute, normalized path. A guest is not `/`, not `/ctl`, `/cache`, `/tmp` or `/project` or under them, unique within the container and not under another guest. `protrelay container bundle-script` builds a bundle and prints its record with its `receipt_sha256` ([build a bundle](installation.md#build-a-bundle)). |
 | `kernels` | Kernel seed records keyed by GPU model token: the GPU name with every character outside `[A-Za-z0-9._-]` replaced by `_`, such as `NVIDIA_A100-SXM4-80GB`. |
 | `gpu` | `true` to run with `--nv` and apply kernel seeds. |
 | `compute_capabilities` | Unique, ascending compute capabilities such as `8.0`; non-empty when `gpu` is true. |

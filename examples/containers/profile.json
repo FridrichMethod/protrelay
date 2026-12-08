@@ -30,7 +30,8 @@
     "node_cache": "$TMPDIR/protrelay-objects",
     "job_dir": "$TMPDIR/protrelay-job",
     "binds": [],
-    "pass_env": []
+    "pass_env": [],
+    "project": "/path/to/consuming-repository"
   },
   "controller": {
     "path": "controller/protrelay-controller",
