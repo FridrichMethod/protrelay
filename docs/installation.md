@@ -377,8 +377,10 @@ store=..., work=...)` in `protrelay.runtime.bundle` returns the script and
 A controller is the squashfs file that a container launcher mounts read-only at `/ctl`
 ([container images](environments.md#container-images)): the Python environment of one
 consuming repository, with the interpreter in `/ctl/python` and the environment in
-`/ctl/venv`. Render and run its build script on the host that holds a clone of the
-repository:
+`/ctl/venv`. The environment holds the repository's locked dependencies and the repository
+itself as an editable install whose links point at `/project`, where a
+[launcher](slurm.md#launcher) binds the project directory of the site. Render and run its
+build script on the host that holds a clone of the repository:
 
 ```sh
 protrelay container controller-script PROFILE REPO \
@@ -400,16 +402,25 @@ sorted path order are the inputs id. The command reads nothing else of the profi
 first build of a deployment can start from a profile whose `controller` holds only
 `inputs`; the record the build prints replaces it.
 
-List in `controller.inputs` every file the controller build reads: the package sources,
-`pyproject.toml`, `uv.lock` and `.python-version`, and any other file that `pyproject.toml`
-makes the build read, such as its readme. The controller's name, `<name>-<id>`, is derived
-from these entries only. A change to a file they leave out changes the controller but not
-its name: the profile's inputs still match the commit, and the store refuses the rebuilt
-controller because it holds one of that name with another digest. Keep the profile itself
-outside the input paths, since recording a build changes it.
+`controller.inputs` names `pyproject.toml`, `uv.lock` and `.python-version`, and every
+other file that decides the interpreter, the resolved dependencies, the editable links or
+the entry points, such as a `setup.py` that maps packages to directories. It names neither
+source directories, which the editable install reads at `/project`, nor files whose text
+the build only copies into the installed metadata, such as the readme and the license
+files. The controller's name, `<name>-<id>`, is derived from these entries only: two builds
+of one inputs id do the same and may differ in that copied text, and the store keeps the
+first, refusing the second because it holds a controller of that name with another digest.
+Keep the profile itself outside the input paths, since recording a build changes it.
 
-A profile without input paths, a path the commit does not hold, a commit
-without `.python-version` and a project name that is not a valid name are refused. The
+A dependency that the repository keeps in an ordinary tracked directory of its tree and
+declares as an editable path source, such as `{ path = "vendor/vend", editable = true }`, is
+installed the same way, with its link under `/project`. One outside the tree is refused by
+the editable check of step 6. One inside a git submodule is not supported, because the
+export of the commit holds no submodule content.
+
+A profile without input paths or whose input paths lack `pyproject.toml`, `uv.lock` or
+`.python-version`, a path the commit does not hold, a commit without `.python-version` and
+a project name that is not a valid name are refused. The
 repository, base image, store and work directory are paths on the host that runs the
 script; the work directory must not contain `,` or `:`. The command prints `{"name", "id",
 "script"}`.
@@ -421,18 +432,25 @@ delete. The script:
 
 1. verifies the base image against its sha256;
 2. exports the tree of the commit with `git archive` into `WORK/<name>-<id>/build/src`;
-3. runs `uv sync --frozen --no-dev --no-editable --python <interpreter>` in `/build/src`
-   inside the base image, with `apptainer exec --containall --cleanenv`, a home and `/tmp`
-   under the work directory and `WORK/<name>-<id>/ctl` bound at `/ctl`; uv installs a
-   managed interpreter into `/ctl/python` and the environment into `/ctl/venv`, copies
-   files out of its cache and compiles bytecode;
+3. runs `uv sync --frozen --no-dev --python <interpreter>` inside the base image, with
+   `apptainer exec --containall --cleanenv`, the exported tree bound at `/project` as the
+   working directory, a home and `/tmp` under the work directory and
+   `WORK/<name>-<id>/ctl` bound at `/ctl`; uv installs a managed interpreter into
+   `/ctl/python` and the environment into `/ctl/venv`, copies files out of its cache and
+   compiles bytecode; the repository and every path source it declares editable become
+   editable installs whose links point at `/project`;
 4. refuses a file under `/ctl` that names the work directory;
 5. packs `/ctl` with `mksquashfs ... -noappend -all-root -no-xattrs -processors "$(nproc)"`;
 6. mounts the packed file read-only at `/ctl` in the base image, as a launcher runs an
-   entry, and runs `/ctl/venv/bin/python -I -m protrelay --help` and
-   `/ctl/venv/bin/shk --version`; the controller's python then imports `protrelay` and the
-   project's package (the name in lowercase with `-` and `.` written `_`) and writes the
-   receipt;
+   entry, and runs it twice. With nothing at `/project`,
+   `/ctl/venv/bin/python -I -m protrelay --help` and `/ctl/venv/bin/shk --version` succeed.
+   With the exported tree bound read-only at `/project`, the controller's python runs the
+   editable check: every distribution installed editable (`dir_info.editable` in its
+   `direct_url.json`) has the URL `file:///project` or one below it, and the repository's
+   own distribution is among them (names compared in lowercase with runs of `-`, `_` and
+   `.` written `-`). It then imports `protrelay` and the project's package (the name in
+   lowercase with `-` and `.` written `_`), refuses a package whose file does not lie
+   under `/project/` and writes the receipt;
 7. copies the controller to `STORE/controllers/<name>/<name>-<id>.squashfs` and the receipt
    beside it as `<name>-<id>.receipt.json`, each through a `.partial` name, verified and
    made read-only (mode 0444). A stored file of the same name and digest is kept; one with
@@ -444,8 +462,8 @@ the store. Without `receipt_sha256` it is the profile's `controller` record. The
 keys are listed under [controller receipts](environments.md#controller-receipts).
 
 For example, a repository whose project is `consumer`, with its package under
-`src/consumer`, a `pyproject.toml` that names `README.md` as its readme and its profile at
-`configs/profile.json`, renders and runs the build from its root:
+`src/consumer` and its profile at `configs/profile.json`, renders and runs the build from
+its root:
 
 ```sh
 protrelay container controller-script configs/profile.json . \
@@ -465,9 +483,7 @@ The first command prints `{"name": "consumer", "id": "<inputs id>", "script":
   "size": 123456789,
   "inputs": {
     ".python-version": "<blob id>",
-    "README.md": "<blob id>",
     "pyproject.toml": "<blob id>",
-    "src/consumer": "<tree id>",
     "uv.lock": "<blob id>"
   }
 }

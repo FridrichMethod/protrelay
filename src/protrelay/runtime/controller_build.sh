@@ -7,15 +7,20 @@
 # that holds PR_REPO. Every write goes under PR_WORK/<name>-<id> until the controller and
 # its receipt are copied into PR_STORE:
 #
-#   build/src             the tree of PR_COMMIT, at /build/src
+#   build/src             the tree of PR_COMMIT, at /project; read-only there in the last read-back
 #   build/uv-cache        the uv cache, at /build/uv-cache
 #   home, tmp             the home and /tmp of the install
 #   ctl                   at /ctl: the interpreter in python/ and the environment in venv/
 #   check                 the home and /tmp of the read-back, under /cache
 #   <name>-<id>.squashfs  the packed controller, and <name>-<id>.receipt.json its receipt
 #
+# The install runs in /project, so the environment holds the locked dependencies and the
+# repository itself as an editable install whose links point at /project, where a launcher
+# binds the project directory of the site.
+#
 # Steps: 1 verify the base image; 2 export the tree; 3 install inside the base image;
-# 4 gate; 5 pack; 6 read back and write the receipt; 7 store. Every refusal prints a
+# 4 gate; 5 pack; 6 read back twice, with nothing at /project and with the tree bound
+# read-only there, and write the receipt from the second; 7 store. Every refusal prints a
 # `protrelay controller build:` message and exits 1; a command of a step that fails without
 # a refusal ends the script with that command's own exit status. stdout carries only the
 # final JSON line.
@@ -38,13 +43,15 @@ pr_squashfs=$pr_work/$pr_stem.squashfs
 pr_receipt=$pr_work/$pr_stem.receipt.json
 
 # Options of the install: nothing of the host but the directories below, a clean
-# environment and a home under the work directory. uv installs the interpreter into
-# /ctl/python and the environment into /ctl/venv, copies files out of its cache and
-# compiles bytecode, since the packed controller is mounted read-only.
+# environment and a home under the work directory. The tree is bound at /project and the
+# install runs there, so the build backend writes editable links to /project. uv installs
+# the interpreter into /ctl/python and the environment into /ctl/venv, copies files out of
+# its cache and compiles bytecode, since the packed controller is mounted read-only.
 pr_install=(
     --containall --cleanenv --home "$pr_work/home:/home/ctl"
-    --bind "$pr_ctl:/ctl" --bind "$pr_work/build:/build" --bind "$pr_work/tmp:/tmp"
-    --pwd /build/src --env TMPDIR=/tmp --env XDG_CACHE_HOME=/home/ctl/.cache
+    --bind "$pr_ctl:/ctl" --bind "$pr_work/build:/build"
+    --bind "$pr_work/build/src:/project" --bind "$pr_work/tmp:/tmp"
+    --pwd /project --env TMPDIR=/tmp --env XDG_CACHE_HOME=/home/ctl/.cache
     --env UV_CACHE_DIR=/build/uv-cache --env UV_PYTHON_INSTALL_DIR=/ctl/python
     --env UV_PROJECT_ENVIRONMENT=/ctl/venv --env UV_PYTHON_PREFERENCE=only-managed
     --env UV_COMPILE_BYTECODE=1 --env UV_LINK_MODE=copy
@@ -52,7 +59,7 @@ pr_install=(
 
 # Options of the read-back, as a container launcher runs an entry: the packed controller
 # read-only at /ctl, the home at /cache/home and /tmp backed by a directory under the work
-# directory.
+# directory, and nothing at /project.
 pr_check=(
     --containall --cleanenv --home "$pr_work/check/home:/cache/home"
     --bind "$pr_squashfs:/ctl:image-src=/,ro" --bind "$pr_work/check:/cache"
@@ -65,15 +72,41 @@ pr_check_exec() {
 }
 
 # Run by the controller's python with the name, the commit, the inputs, the inputs id and
-# the base image sha256 as arguments: import ProtRelay and the project's package, then
-# print the receipt.
+# the base image sha256 as arguments, with the tree bound read-only at /project: refuse an
+# editable install that points outside /project and a project that is not installed
+# editable, import ProtRelay and the project's package, refuse a package imported from
+# outside /project, then print the receipt.
 pr_receipt_code='
 import importlib, json, platform, re, sys
-from importlib.metadata import version
+from importlib.metadata import distributions, version
 
 name, commit, inputs, inputs_id, base = sys.argv[1:]
+
+
+def refuse(message):
+    raise SystemExit("protrelay controller build: " + message)
+
+
+def canonical(text):
+    return re.sub(r"[-_.]+", "-", text).lower()
+
+
+editable = set()
+for dist in distributions():
+    direct = json.loads(dist.read_text("direct_url.json") or "{}")
+    if not direct.get("dir_info", {}).get("editable"):
+        continue
+    url = direct["url"]
+    if url != "file:///project" and not url.startswith("file:///project/"):
+        refuse(f"the editable install of {dist.name} points outside /project: {url}")
+    editable.add(canonical(dist.name))
+if canonical(name) not in editable:
+    refuse(f"{name} is not installed editable")
 importlib.import_module("protrelay")
-importlib.import_module(re.sub(r"[-.]", "_", name).lower())
+package = importlib.import_module(re.sub(r"[-.]", "_", name).lower())
+location = getattr(package, "__file__", None)
+if not isinstance(location, str) or not location.startswith("/project/"):
+    refuse(f"the {name} package was imported from {location}, not from /project")
 record = {
     "schema_version": 1,
     "name": name,
@@ -126,8 +159,9 @@ mkdir -p -- "$pr_work/build/src" "$pr_work/build/uv-cache" "$pr_work/home" "$pr_
     "$pr_ctl" "$pr_work/check/home" "$pr_work/check/tmp"
 git -C "$PR_REPO" archive --format=tar "$PR_COMMIT" | tar -x -C "$pr_work/build/src"
 
-# 3. The interpreter and the locked environment, installed inside the base image.
-"$PR_APPTAINER" exec "${pr_install[@]}" "$PR_BASE" uv sync --frozen --no-dev --no-editable \
+# 3. The interpreter, the locked environment and the editable install of the repository,
+# installed inside the base image.
+"$PR_APPTAINER" exec "${pr_install[@]}" "$PR_BASE" uv sync --frozen --no-dev \
     --python "$PR_PYTHON" >&2
 
 # 4. Gate: no file under /ctl names the work directory.
@@ -150,13 +184,16 @@ esac
 pr_sha=$(pr_digest "$pr_squashfs") || pr_fail "cannot read $pr_squashfs"
 pr_size=$(stat -c %s -- "$pr_squashfs")
 
-# 6. Read back from the packed controller mounted at /ctl and write the receipt.
+# 6. Read back from the packed controller mounted at /ctl: with nothing at /project,
+# ProtRelay and the Kit start; with the tree bound read-only at /project, the editable
+# check passes, the project's package imports from there and the receipt is written.
 pr_check_exec /ctl/venv/bin/python -I -m protrelay --help >/dev/null ||
     pr_fail "python -m protrelay fails from the packed controller"
 pr_check_exec /ctl/venv/bin/shk --version >&2 ||
     pr_fail "shk --version fails from the packed controller"
-pr_check_exec /ctl/venv/bin/python -I -c "$pr_receipt_code" "$PR_NAME" "$PR_COMMIT" \
-    "$PR_INPUTS" "$PR_ID" "$PR_BASE_SHA256" >"$pr_receipt" ||
+"$PR_APPTAINER" exec "${pr_check[@]}" --bind "$pr_work/build/src:/project:ro" "$PR_BASE" \
+    /ctl/venv/bin/python -I -c "$pr_receipt_code" "$PR_NAME" "$PR_COMMIT" "$PR_INPUTS" \
+    "$PR_ID" "$PR_BASE_SHA256" >"$pr_receipt" ||
     pr_fail "the packed controller cannot import protrelay and the $PR_NAME package"
 pr_receipt_sha=$(pr_digest "$pr_receipt") || pr_fail "cannot read $pr_receipt"
 pr_receipt_size=$(stat -c %s -- "$pr_receipt")

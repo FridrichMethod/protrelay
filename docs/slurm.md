@@ -254,7 +254,8 @@ A deployment takes these steps in order; the linked sections hold the details.
    bindings' asset records place under `/assets/<dir>`, packs the source directory laid out
    as that guest and prints its record ([build a bundle](installation.md#build-a-bundle)).
 4. Controller: the script of `protrelay container controller-script` builds the consuming
-   repository's environment at a committed `HEAD` from the input paths of the profile's
+   repository's environment, with the repository itself as an editable install that points
+   at `/project`, at a committed `HEAD` from the input paths of the profile's
    `controller.inputs` and prints its record ([build a controller](installation.md#build-a-controller)).
 5. Profile: commit the printed records, without their `receipt_sha256`, as the `image`,
    `bundles` and `controller` of the profile ([profile sections](#profile-sections)).
@@ -317,8 +318,10 @@ become `/protrelay-job` outside an allocation.
 `controller` is the object record of the controller mounted at `/ctl`, with an optional
 `inputs` object that records what it was built from: each input path of the consuming
 repository and its git object id. `protrelay container controller-script` builds from the
-paths and prints the record with its `receipt_sha256`
-([build a controller](installation.md#build-a-controller)).
+paths, which must include `pyproject.toml`, `uv.lock` and `.python-version`, and prints the
+record with its `receipt_sha256`. The controller holds the repository as an editable install
+that reads its source at `/project`, so the source directories are not inputs and a source
+change needs no build ([build a controller](installation.md#build-a-controller)).
 
 `containers` maps a label to its container. A label matches `[A-Za-z0-9][A-Za-z0-9._-]*`
 and must be a key of `bindings`; that binding must not be `kind: sif`.
@@ -465,4 +468,6 @@ launchers written to an absolute site directory `DIR`, call `render_worker_scrip
 `worker` set to `DIR/protrelay`, start every entry of `score_commands` with `DIR/python`,
 and set `remote_kit` to `DIR/shk`. The runtime bindings that the worker manifests carry come
 from `load_binding` on the same profile, so each states the container identity its launcher
-reports.
+reports. When `site_runtime.project` names a project directory, code of the consuming
+repository runs through `DIR/python`, as a module (`DIR/python -m <package> ...`) or as a
+script under `/project`; updating that directory changes what later imports read.

@@ -2,15 +2,21 @@
 
 A controller is a squashfs file that a container launcher mounts read-only at `/ctl`: the
 Python environment of one consuming repository, with the interpreter that uv installs in
-`/ctl/python` and the environment that `uv sync --frozen --no-dev --no-editable` creates in
-`/ctl/venv` from the repository's tree at one commit. The paths of that tree whose change
-calls for a new controller are the keys of the profile's `controller.inputs`; their git
-object ids identify the build.
+`/ctl/python` and the environment that `uv sync --frozen --no-dev` creates in `/ctl/venv`
+from the repository's tree at one commit. The tree is bound at `/project` and the install
+runs there, so the environment holds the locked dependencies and the repository itself as an
+editable install whose links point at `/project`; a launcher binds the project directory of
+the site there. The paths of that tree whose change calls for a new controller are the keys
+of the profile's `controller.inputs`, which include `pyproject.toml`, `uv.lock` and
+`.python-version`; their git object ids identify the build.
 
 `render_controller_script` returns a bash script, `#!/bin/bash`, `set -euo pipefail`,
 assignments that carry one build and then the static body `controller_build.sh`. The script
-installs the environment inside a base image, packs it, reads it back mounted at `/ctl` and
-copies the controller and its receipt to a store.
+installs the environment inside a base image, packs it and reads it back mounted at `/ctl`
+twice: with nothing at `/project`, ProtRelay and the Kit start; with the tree bound
+read-only at `/project`, every editable install points at `/project` or below it, the
+repository's own distribution is one of them, its package imports from there and the
+receipt is written. It then copies the controller and its receipt to a store.
 """
 
 from __future__ import annotations
@@ -30,6 +36,9 @@ from protrelay.runtime.deployment import _host_path, _mapping, _script, _sha256
 
 # A project name: letters, digits, '.', '_' and '-', starting and ending with a letter or digit.
 _NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
+# The input paths that every controller names: they decide the dependencies, the packaging
+# metadata and the interpreter.
+_REQUIRED_INPUTS = ("pyproject.toml", "uv.lock", ".python-version")
 
 
 def _git(repo: str | os.PathLike, *args: str) -> str:
@@ -80,6 +89,9 @@ def _controller(profile: str | os.PathLike, repo: str) -> dict:
     paths = _mapping(controller.get("inputs", {}), "controller.inputs")
     if not paths:
         raise ValueError(f"controller.inputs of the profile {profile} names no path")
+    for required in _REQUIRED_INPUTS:
+        if required not in paths:
+            raise ValueError(f"controller.inputs of the profile {profile} lacks {required}")
     if _git(repo, "rev-parse", "--show-prefix").strip():
         raise ValueError(f"The repository {repo} is not the top level of its checkout")
     if _git(repo, "status", "--porcelain"):
@@ -154,10 +166,11 @@ def render_controller_script(
     `repo` must be the top level of a clean git checkout (`git status --porcelain` prints
     nothing). The build takes the full HEAD sha, the project name from `[project].name` of
     its `pyproject.toml`, the interpreter from its `.python-version` and the inputs named by
-    the keys of `profile`'s `controller.inputs`, which must name at least one path; nothing
-    else of `profile` is read. `repo`, `base`, `store` and `work` are each a `str` holding an
-    absolute POSIX path on the host that runs the script; `work` must not contain ',' or ':',
-    since it is part of a bind.
+    the keys of `profile`'s `controller.inputs`, which must include `pyproject.toml`,
+    `uv.lock` and `.python-version`; nothing else of `profile` is read. The script installs
+    the repository editable, with its links pointing at `/project`. `repo`, `base`, `store`
+    and `work` are each a `str` holding an absolute POSIX path on the host that runs the
+    script; `work` must not contain ',' or ':', since it is part of a bind.
     """
     return _render(
         _controller(profile, repo),

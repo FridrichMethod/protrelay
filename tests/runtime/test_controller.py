@@ -24,7 +24,7 @@ from protrelay.runtime.deployment import Deployment
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples/containers/profile.json"
 NAME = "demo-ctl"
-INPUTS = ("uv.lock", "pyproject.toml", "src/demo_ctl")
+INPUTS = (".python-version", "pyproject.toml", "uv.lock")
 HEADER = [
     "PR_NAME",
     "PR_COMMIT",
@@ -63,9 +63,12 @@ GIT_ENV = {
 
 # Records each call as one JSON line. The install writes a stand-in interpreter and
 # environment into the directory bound at /ctl; the receipt code of the read-back runs with
-# stand-in package versions and records the modules it imports.
+# stand-in package versions, one stand-in editable distribution per entry of STUB_EDITABLE
+# ({name: url}) beside a registry distribution without direct_url.json and a non-editable
+# install of a directory outside /project, and records the modules it imports, each of
+# which has the file STUB_FILE.
 APPTAINER_STUB = r"""
-import importlib, importlib.metadata, json, os, sys
+import importlib, importlib.metadata, json, os, sys, types
 from pathlib import Path
 
 def record(entry):
@@ -97,7 +100,38 @@ elif command == ["/ctl/venv/bin/shk", "--version"]:
 elif command[:3] == ["/ctl/venv/bin/python", "-I", "-c"]:
     versions = {"protrelay": "0.2.0", "sherlock-kit": "0.17.0", "demo-ctl": "1.0"}
     importlib.metadata.version = versions.__getitem__
-    importlib.import_module = lambda name: record(["import", name])
+
+    class Distribution:
+        def __init__(self, name, direct):
+            self.name, self.direct = name, direct
+
+        def read_text(self, filename):
+            if filename != "direct_url.json" or self.direct is None:
+                return None
+            return json.dumps(self.direct)
+
+    # The receipt code runs with these globals: the stand-ins bind what they use as defaults.
+    stub_editable = json.loads(
+        os.environ.get("STUB_EDITABLE", '{"demo-ctl": "file:///project"}')
+    )
+    entries = {
+        "registry-dep": None,
+        "local-dep": {"url": "file:///elsewhere/local-dep", "dir_info": {}},
+        **{
+            key: {"url": url, "dir_info": {"editable": True}}
+            for key, url in stub_editable.items()
+        },
+    }
+    importlib.metadata.distributions = lambda entries=entries, cls=Distribution: (
+        cls(key, direct) for key, direct in entries.items()
+    )
+    location = os.environ.get("STUB_FILE", "/project/src/demo_ctl/__init__.py")
+
+    def import_module(name, log=record, location=location):
+        log(["import", name])
+        return types.SimpleNamespace(__file__=location)
+
+    importlib.import_module = import_module
     sys.argv = ["-c", *command[4:]]
     exec(command[3])
 """
@@ -201,10 +235,11 @@ def test_inputs_id_is_the_sha256_of_sorted_path_lines():
 
 def test_controller_inputs_are_the_git_object_ids_of_the_paths(tmp_path):
     repo = make_repo(tmp_path / "repo")
+    paths = ("uv.lock", "pyproject.toml", "src/demo_ctl")
     first = git(repo, "rev-parse", "HEAD")
-    inputs = controller_inputs(repo, INPUTS, "HEAD")
-    assert list(inputs) == sorted(INPUTS)
-    assert inputs == {path: git(repo, "rev-parse", f"HEAD:{path}") for path in INPUTS}
+    inputs = controller_inputs(repo, paths, "HEAD")
+    assert list(inputs) == sorted(paths)
+    assert inputs == {path: git(repo, "rev-parse", f"HEAD:{path}") for path in paths}
     # A directory is identified by its tree, a file by its blob.
     assert git(repo, "cat-file", "-t", inputs["src/demo_ctl"]) == "tree"
     assert git(repo, "cat-file", "-t", inputs["uv.lock"]) == "blob"
@@ -212,13 +247,13 @@ def test_controller_inputs_are_the_git_object_ids_of_the_paths(tmp_path):
     # A change outside the inputs keeps the id; a change to an input moves it.
     (repo / "README.md").write_text("changed\n")
     commit(repo)
-    assert controller_inputs(repo, INPUTS, "HEAD") == inputs
+    assert controller_inputs(repo, paths, "HEAD") == inputs
     (repo / "src/demo_ctl/core.py").write_text("x = 1\n")
     commit(repo)
-    moved = controller_inputs(str(repo), INPUTS, "HEAD")
+    moved = controller_inputs(str(repo), paths, "HEAD")
     assert moved["src/demo_ctl"] != inputs["src/demo_ctl"]
     assert inputs_id(moved) != inputs_id(inputs)
-    assert controller_inputs(repo, INPUTS, first) == inputs
+    assert controller_inputs(repo, paths, first) == inputs
 
 
 def test_controller_inputs_refuse_a_missing_or_unnormalized_path(tmp_path):
@@ -304,6 +339,14 @@ def test_render_refuses_missing_or_empty_inputs(tmp_path):
         bare.write_text(json.dumps({"controller": controller}))
         with pytest.raises(ValueError, match=f"{where} must be an object"):
             render(bare, repo)
+
+
+@pytest.mark.parametrize("missing", [".python-version", "pyproject.toml", "uv.lock"])
+def test_render_refuses_inputs_without_a_required_file(tmp_path, missing):
+    repo = make_repo(tmp_path / "repo")
+    inputs = [path for path in INPUTS if path != missing] + ["README.md"]
+    with pytest.raises(ValueError, match=f"controller.inputs of the profile .* lacks {missing}"):
+        render(write_profile(tmp_path, inputs=inputs), repo)
 
 
 def test_render_reads_only_the_input_paths_of_the_profile(tmp_path):
@@ -463,24 +506,27 @@ def test_build_script_installs_packs_reads_back_and_stores(tmp_path):
         "apptainer", "mksquashfs", "apptainer", "apptainer", "apptainer", "import", "import",
     ]  # fmt: skip
 
-    # The install runs in the base image with nothing of the host but the work directory.
+    # The install runs in the base image with nothing of the host but the work directory,
+    # and in the tree bound at /project, so that the editable links point there.
     pairs, image, command = _exec(calls[0])
     assert image == str(site.base)
-    assert command == ["uv", "sync", "--frozen", "--no-dev", "--no-editable", "--python", "3.12"]
+    assert command == ["uv", "sync", "--frozen", "--no-dev", "--python", "3.12"]
     for pair in (
         ("--containall", ""),
         ("--cleanenv", ""),
         ("--home", f"{work}/home:/home/ctl"),
         ("--bind", f"{work}/ctl:/ctl"),
         ("--bind", f"{work}/build:/build"),
+        ("--bind", f"{work}/build/src:/project"),
         ("--bind", f"{work}/tmp:/tmp"),
-        ("--pwd", "/build/src"),
+        ("--pwd", "/project"),
         ("--env", "UV_PYTHON_INSTALL_DIR=/ctl/python"),
         ("--env", "UV_PROJECT_ENVIRONMENT=/ctl/venv"),
         ("--env", "UV_PYTHON_PREFERENCE=only-managed"),
         ("--env", "UV_COMPILE_BYTECODE=1"),
     ):
         assert pair in pairs, pair
+    assert ("--pwd", "/build/src") not in pairs
     for option, value in pairs:
         if option in ("--bind", "--home"):
             assert value.startswith(f"{work}/"), (option, value)
@@ -498,7 +544,8 @@ def test_build_script_installs_packs_reads_back_and_stores(tmp_path):
         "-processors", PROCESSORS,
     ]  # fmt: skip
 
-    # The read-back mounts the packed file at /ctl as a launcher does.
+    # The read-back mounts the packed file at /ctl as a launcher does. The first two runs
+    # have nothing at /project; the third has the tree bound there read-only.
     commands = []
     for call in calls[2:5]:
         pairs, image, command = _exec(call)
@@ -507,10 +554,14 @@ def test_build_script_installs_packs_reads_back_and_stores(tmp_path):
         assert ("--containall", "") in pairs and ("--cleanenv", "") in pairs
         assert ("--home", f"{work}/check/home:/cache/home") in pairs
         assert ("--bind", f"{work}/check/tmp:/tmp") in pairs
-        commands.append(command)
-    assert commands[0] == ["/ctl/venv/bin/python", "-I", "-m", "protrelay", "--help"]
-    assert commands[1] == ["/ctl/venv/bin/shk", "--version"]
-    assert commands[2][:3] == ["/ctl/venv/bin/python", "-I", "-c"]
+        commands.append((pairs, command))
+    assert commands[0][1] == ["/ctl/venv/bin/python", "-I", "-m", "protrelay", "--help"]
+    assert commands[1][1] == ["/ctl/venv/bin/shk", "--version"]
+    assert commands[2][1][:3] == ["/ctl/venv/bin/python", "-I", "-c"]
+    for pairs, _ in commands[:2]:
+        for _, value in pairs:
+            assert not value.endswith((":/project", ":/project:ro")), value
+    assert ("--bind", f"{work}/build/src:/project:ro") in commands[2][0]
     assert calls[5:] == [["import", "protrelay"], ["import", "demo_ctl"]]
 
     # stdout is one JSON line; without receipt_sha256 it is the profile's controller record.
@@ -577,6 +628,49 @@ def test_gate_refuses_a_controller_that_names_the_work_directory(tmp_path):
     assert f"files under /ctl name {tmp_path}/work: /ctl/venv/bin/python" in done.stderr
     assert [call[0] for call in site.calls()] == ["apptainer"]
     assert done.stdout == ""
+
+
+@pytest.mark.parametrize("url", ["file:///elsewhere/other", "file:///projectx/other"])
+def test_gate_refuses_an_editable_install_outside_the_project(tmp_path, url):
+    site = Site(tmp_path)
+    editable = json.dumps({NAME: "file:///project", "other": url})
+    done = site.run(site.script(), STUB_EDITABLE=editable)
+    assert done.returncode == 1
+    assert f"the editable install of other points outside /project: {url}" in done.stderr
+    assert done.stdout == ""
+    assert not site.store.exists()
+
+
+def test_gate_refuses_a_project_that_is_not_editable(tmp_path):
+    site = Site(tmp_path)
+    done = site.run(site.script(), STUB_EDITABLE="{}")
+    assert done.returncode == 1
+    assert f"{NAME} is not installed editable" in done.stderr
+    assert done.stdout == ""
+    assert not site.store.exists()
+
+
+def test_read_back_refuses_a_package_imported_from_elsewhere(tmp_path):
+    site = Site(tmp_path)
+    done = site.run(site.script(), STUB_FILE="/ctl/venv/lib/demo_ctl/__init__.py")
+    assert done.returncode == 1
+    assert "was imported from /ctl/venv/lib/demo_ctl/__init__.py, not from /project" in done.stderr
+    assert done.stdout == ""
+    assert not site.store.exists()
+
+
+def test_an_editable_path_source_below_the_project_is_accepted(tmp_path):
+    site = Site(tmp_path)
+    editable = json.dumps({NAME: "file:///project", "vend": "file:///project/vendor/vend"})
+    done = site.run(site.script(), STUB_EDITABLE=editable)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("spelling", ["Demo_Ctl", "demo.ctl"])
+def test_gate_compares_distribution_names_after_normalization(tmp_path, spelling):
+    site = Site(tmp_path)
+    done = site.run(site.script(), STUB_EDITABLE=json.dumps({spelling: "file:///project"}))
+    assert done.returncode == 0, done.stderr
 
 
 @pytest.mark.parametrize(
