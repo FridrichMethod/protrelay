@@ -414,9 +414,10 @@ Keep the profile itself outside the input paths, since recording a build changes
 
 A dependency that the repository keeps in an ordinary tracked directory of its tree and
 declares as an editable path source, such as `{ path = "vendor/vend", editable = true }`, is
-installed the same way, with its link under `/project`. One outside the tree is refused by
-the editable check of step 6. One inside a git submodule is not supported, because the
-export of the commit holds no submodule content.
+installed the same way, with its link under `/project`. One outside the tree fails the
+build: the install of step 3 does not find its path in the base image, or the editable
+check of step 6 refuses it. One inside a git submodule is not supported, because the export
+of the commit holds no submodule content.
 
 A profile without input paths or whose input paths lack `pyproject.toml`, `uv.lock` or
 `.python-version`, a path the commit does not hold, a commit without `.python-version` and
