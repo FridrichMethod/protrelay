@@ -434,6 +434,10 @@ status. The worker compares the identity variables with the `source.container` i
 states before any member starts. It refuses the shard when the image, the controller or the
 bundles differ, or when only one of the two states an identity; otherwise it records the
 observed identity as `execution["container"]` of every member result.
+That record also holds `project`: the host path of the project directory that the launcher
+reports as `PROTRELAY_CONTAINER_PROJECT`, or null when it reports none. The project is no
+part of the identity a binding states and its content is mutable, so a consuming repository
+that needs the commit of a run records it itself.
 
 ### Campaign mirror
 

@@ -248,6 +248,10 @@ before the tool starts and reports its digest as `PROTRELAY_CONTAINER_SEED`.
 A binding that already states a different `source.container` is a `ValueError`. A worker
 started by a launcher compares that identity with the one the launcher reports, so a worker
 manifest cannot run against an image, controller or bundle it was not bound to.
+The observed record the worker writes as `execution["container"]` also holds `project`:
+the host path of the project directory (`site_runtime.project`), or null when the launcher
+binds none. The project is no part of the identity a binding states and its content is
+mutable, so a consuming repository that needs the commit of a run records it itself.
 
 ## Native interface facts
 

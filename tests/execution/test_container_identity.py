@@ -29,7 +29,13 @@ ENV = {
 
 def test_matching_identity_is_returned():
     seen = check_container({"source": {"container": IDENTITY}}, ENV)
-    assert seen == IDENTITY | {"label": "fold", "node": "node1", "gpu_model": None, "seed": None}
+    assert seen == IDENTITY | {
+        "label": "fold",
+        "node": "node1",
+        "gpu_model": None,
+        "seed": None,
+        "project": None,
+    }
     env = ENV | {"PROTRELAY_CONTAINER_GPU_MODEL": "gpu-model", "PROTRELAY_CONTAINER_SEED": "4" * 64}
     seen = check_container({"source": {"container": IDENTITY}}, env)
     assert (seen["gpu_model"], seen["seed"]) == ("gpu-model", "4" * 64)
@@ -42,6 +48,15 @@ def test_matching_identity_is_returned():
     assert check_container({"source": {"container": IDENTITY | {"bundles": {}}}}, none)[
         "bundles"
     ] == {}
+
+
+def test_the_project_directory_is_recorded_and_not_compared():
+    env = ENV | {"PROTRELAY_CONTAINER_PROJECT": "/site/demo/repo"}
+    seen = check_container({"source": {"container": IDENTITY}}, env)
+    assert seen["project"] == "/site/demo/repo"
+    assert check_container({"source": {"container": IDENTITY}}, ENV)["project"] is None
+    empty = ENV | {"PROTRELAY_CONTAINER_PROJECT": ""}
+    assert check_container({"source": {"container": IDENTITY}}, empty)["project"] is None
 
 
 def test_identity_is_both_or_neither():
@@ -90,7 +105,7 @@ def _shard(tmp_path, monkeypatch, *, environ):
         return [Run(0, "", "", {}) for _ in invs]
 
     monkeypatch.setattr(runtime, "run_resident", resident)
-    for name in ENV:
+    for name in (*ENV, "PROTRELAY_CONTAINER_PROJECT"):
         monkeypatch.delenv(name, raising=False)
     for name, value in environ.items():
         monkeypatch.setenv(name, value)
@@ -144,5 +159,6 @@ def test_worker_records_the_observed_identity(tmp_path, monkeypatch):
         "node": "node1",
         "gpu_model": None,
         "seed": None,
+        "project": None,
     }
     assert "policy" in execution

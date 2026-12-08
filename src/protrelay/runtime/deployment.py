@@ -321,7 +321,9 @@ def check_container(binding: Mapping, environ: Mapping[str, str]) -> dict | None
     A binding states the identity as `source.container`; a launcher reports it in the
     `PROTRELAY_CONTAINER_*` variables. Neither returns None. Both must agree on the image,
     the controller and the bundles; the observed identity is returned with the label, the
-    node, the GPU model and the kernel seed (None when the launcher reports none).
+    node, the GPU model, the kernel seed and the host path of the project directory (None
+    when the launcher reports none). The project directory is recorded, not compared: it
+    is no part of the identity a binding states, and its content is mutable.
     """
     expected = binding.get("source", {}).get("container")
     inside = "PROTRELAY_CONTAINER_IMAGE" in environ
@@ -346,4 +348,5 @@ def check_container(binding: Mapping, environ: Mapping[str, str]) -> dict | None
         "node": environ.get("PROTRELAY_CONTAINER_NODE"),
         "gpu_model": environ.get("PROTRELAY_CONTAINER_GPU_MODEL") or None,
         "seed": environ.get("PROTRELAY_CONTAINER_SEED") or None,
+        "project": environ.get("PROTRELAY_CONTAINER_PROJECT") or None,
     }
