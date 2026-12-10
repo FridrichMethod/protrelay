@@ -12,7 +12,7 @@ installation guide. Use `protrelay install TOOL` to read these from the wheel.
 | `vendor/ligandmpnn` | [dauparas/LigandMPNN, 26ec57ac976a](https://github.com/dauparas/LigandMPNN/tree/26ec57ac976ade5379920dbd43c7f97a91cf82de) | MIT |
 | `vendor/boltz` | [jwohlwend/boltz, b1ebfc46ecf5](https://github.com/jwohlwend/boltz/tree/b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc) | MIT |
 | `vendor/protenix` | [bytedance/Protenix, 85767b811c40](https://github.com/bytedance/Protenix/tree/85767b811c40ed46e73a9b39519cf6bfca8701ba) | Apache-2.0 |
-| `vendor/esmfold2` | [Biohub/esm, 42fc6babbfe4](https://github.com/Biohub/esm/tree/42fc6babbfe499aeb42beaba232376d4e811bd71) | MIT |
+| `vendor/esmfold2` | [Biohub/esm, 0e49787c701f](https://github.com/Biohub/esm/tree/0e49787c701f63416d39b0007a2ee4269e740620) | MIT |
 | `vendor/absolute-stability-predictor` | [yehlincho/absolute-stability-predictor, ace72f01697b](https://github.com/yehlincho/absolute-stability-predictor/tree/ace72f01697bb0cb841326f040e804a2811fd747) | MIT |
 | `vendor/rfd4-proteina` | [RosettaCommons/RFD4-Proteina, db115afc6ebd](https://github.com/RosettaCommons/RFD4-Proteina/tree/db115afc6ebd9e00157e22151dda3dea94b8f183) | BSD-3-Clause |
 | `vendor/bindcraft2` | [PacesaLab/BindCraft2, b972681f4910](https://github.com/PacesaLab/BindCraft2/tree/b972681f4910fd4e343f06b70d6b86cde0b22896) | BindCraft2 Source-Available License (Hosting-Restricted) |
@@ -62,9 +62,10 @@ under BSD-3-Clause. Existing historical model/source receipts retain their terms
 - Protenix: `protenix-v2`, plus `protenix_base_20250630_v1.0.0` as a regression model;
   chemical-component and template metadata are separate prerequisites.
 
-- ESMFold2: [ESMFold2-Fast](https://huggingface.co/biohub/ESMFold2-Fast),
-  [ESMFold2](https://huggingface.co/biohub/ESMFold2) and
-  [ESMC-6B](https://huggingface.co/biohub/ESMC-6B), each pinned independently.
+- ESMFold2: [ESMFold2.1-Fast](https://huggingface.co/biohub/ESMFold2.1-Fast) and
+  [ESMFold2.1](https://huggingface.co/biohub/ESMFold2.1), each with its ESMC-6B language
+  model in the same checkpoint, and the chemical-component dictionary `ccd.pkl` of
+  [ESMFold2](https://huggingface.co/biohub/ESMFold2), each pinned independently.
 
 - Stability: ESM3-DeltaG/SaProt-DeltaG augmented ensembles from
   [Yehlin/absolute-stability](https://huggingface.co/Yehlin/absolute-stability), with

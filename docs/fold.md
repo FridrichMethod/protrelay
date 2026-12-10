@@ -123,7 +123,7 @@ when the result carries no record, and a value that contradicts the record raise
 `ValueError`. A declared `model` or `revision` must be a string with a visible character
 or `None`; anything else, an empty string and a string of white space included, raises
 `ValueError`, with or without a record. An adapter label and its registry name
-(for example `esmfold2-fast` and `biohub/ESMFold2-Fast`) are one model, and a declared
+(for example `esmfold2-fast` and `biohub/ESMFold2.1-Fast`) are one model, and a declared
 revision of seven or more hexadecimal digits that begins the recorded 40- or 64-digit hash
 is the same revision as the full one; the model keeps the spelling of the record. Only the
 declared value may be the abbreviation: a declared value longer than the recorded hash, one

@@ -586,6 +586,31 @@ def test_esmfold2_combined_checkpoint_uses_only_its_embedded_esmc(tmp_path):
         snapshot_config(runtime, "full")
 
 
+@pytest.mark.parametrize("precision", ["bf16", "fp32"])
+def test_esmfold2_loads_a_bundled_esmc_in_the_requested_dtype_not_fp8(precision):
+    """The pinned loader casts a bundled ESMC to its own default, fp8, unless told."""
+    from protrelay.tools.fold.esmfold2._esmfold2_driver import load_folding_checkpoint
+
+    class Torch:
+        float32 = "float32"
+
+    class Model:
+        @classmethod
+        def from_pretrained(cls, path, **kwargs):
+            cls.call = (path, kwargs)
+            return cls()
+
+        def eval(self):
+            return self
+
+    load_folding_checkpoint(Model, "/snapshot", Torch, precision)
+    path, kwargs = Model.call
+    assert path == "/snapshot"
+    assert kwargs.pop("esmc_precision") == precision
+    expected = {"load_esmc": False, "device": "cuda"}
+    assert kwargs == (expected | {"dtype": "float32"} if precision == "fp32" else expected)
+
+
 def test_esmfold2_portable_prepare_ignores_other_tools_assets_but_load_requires_a_snapshot(tmp_path):
     from protrelay.runtime.native._loader import load
 

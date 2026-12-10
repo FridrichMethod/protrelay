@@ -735,8 +735,8 @@ def _command(label: str, resolution: Path, output: Path, *extra: str) -> list[st
 @pytest.mark.parametrize(
     "label,resolution,directory,module",
     [
-        ("esmfold2-fast", "esmfold2-fast/v3.5.0/cuda12", "esmfold2", "esm"),
-        ("esmfold2-full", "esmfold2-full/v3.5.0/cuda12", "esmfold2", "esm"),
+        ("esmfold2-fast", "esmfold2-fast/v3.5.1/cuda12", "esmfold2", "esm"),
+        ("esmfold2-full", "esmfold2-full/v3.5.1/cuda12", "esmfold2", "esm"),
         ("esm3dg", "esm3dg/gace72f0/cuda12", "absolute-stability", "model_utils"),
         ("saprotdg", "saprotdg/gace72f0/cuda12", "absolute-stability", "model_utils"),
         # A backend without an importable module renders an empty, quoted value.

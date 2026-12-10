@@ -849,7 +849,7 @@ def test_a_boltz_record_names_the_boltz_model_and_no_other(tmp_path):
     reading = read_confidence(with_record(result, "boltz2_conf", "a" * 40), 0, instances=molecule)
     assert (reading.model, reading.model_basis) == ("boltz2_conf", "binding")
     assert (reading.revision, reading.revision_basis) == ("a" * 40, "observed")
-    for model in ("biohub/ESMFold2", "esmfold2-fast", "opendde_v1", "boltz"):
+    for model in ("biohub/ESMFold2.1", "esmfold2-fast", "opendde_v1", "boltz"):
         with pytest.raises(ValueError, match=rf"model {model!r}.*not a model of boltz"):
             read_confidence(with_record(result, model), 0, instances=molecule)
 

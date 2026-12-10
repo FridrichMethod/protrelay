@@ -25,7 +25,7 @@ from protrelay.runtime import Run
 from protrelay.tools.fold import describe_confidence, read_confidence
 
 SHA = "9d0d9c975178074c1ce722d2d6eefac8b7057062"
-MODEL = "biohub/ESMFold2-Fast"
+MODEL = "biohub/ESMFold2.1-Fast"
 CIF = """data_fixture
 loop_
 _atom_site.group_PDB
@@ -175,7 +175,7 @@ def test_a_declaration_that_agrees_with_the_record_keeps_the_basis_of_the_record
     ("change", "match"),
     [
         ({"model": "esmfold2-full"}, "model 'esmfold2-full' contradicts"),
-        ({"model": "biohub/ESMFold2"}, "model 'biohub/ESMFold2' contradicts"),
+        ({"model": "biohub/ESMFold2.1"}, "model 'biohub/ESMFold2.1' contradicts"),
         ({"revision": "0" * 40}, "revision .* contradicts"),
         ({"revision": SHA[:-1] + "0"}, "revision .* contradicts"),
         ({"revision": "main"}, "revision 'main' contradicts"),
@@ -252,13 +252,13 @@ def test_describing_a_native_object_names_a_supplied_model_as_declared(tmp_path,
     [
         (
             "esmfold2-fast",
-            ["esmfold2-fast", "biohub/ESMFold2-Fast"],
-            ["biohub/ESMFold2", "esmfold2-full", "boltz2_conf", "opendde_v1", "other"],
+            ["esmfold2-fast", "biohub/ESMFold2.1-Fast"],
+            ["biohub/ESMFold2.1", "esmfold2-full", "boltz2_conf", "opendde_v1", "other"],
         ),
         (
             "esmfold2-full",
-            ["esmfold2-full", "biohub/ESMFold2"],
-            ["biohub/ESMFold2-Fast", "esmfold2-fast", "boltz2_conf", "protenix-v2"],
+            ["esmfold2-full", "biohub/ESMFold2.1"],
+            ["biohub/ESMFold2.1-Fast", "esmfold2-fast", "boltz2_conf", "protenix-v2"],
         ),
     ],
 )

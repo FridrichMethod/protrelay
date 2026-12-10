@@ -9,36 +9,36 @@
   "entrypoint": "python",
   "revisions": [
     {
-      "id": "v3.5.0",
+      "id": "v3.5.1",
       "adapter_api": 1,
       "source": {
         "url": "https://github.com/Biohub/esm.git",
         "branch": "main",
-        "sha": "42fc6babbfe499aeb42beaba232376d4e811bd71",
-        "provenance_url": "https://github.com/Biohub/esm/commit/42fc6babbfe499aeb42beaba232376d4e811bd71"
+        "sha": "0e49787c701f63416d39b0007a2ee4269e740620",
+        "provenance_url": "https://github.com/Biohub/esm/commit/0e49787c701f63416d39b0007a2ee4269e740620"
       },
       "code_license": "MIT",
       "python": "3.12",
       "models": [
         {
-          "id": "biohub/ESMFold2-Fast",
-          "revision": "c6c7958d63f5f2f1f0fed0bb9462316f8ccceea6",
+          "id": "biohub/ESMFold2.1-Fast",
+          "revision": "7ccf7ba3d0b8fbd7833fa90461635b743d5a378a",
           "msa": false,
           "training_cutoff": "2021-09"
         },
         {
-          "id": "biohub/ESMFold2",
-          "revision": "8fc3ff471022fdce52c77030685eb775de0c00a3",
+          "id": "biohub/ESMFold2.1",
+          "revision": "af73f4eb996c88c0ffdfab1e20a7e7488fc53ec2",
           "msa": true,
           "training_cutoff": "2021-09"
         }
       ],
       "artifacts": [
         {
-          "id": "biohub/ESMFold2-Fast",
+          "id": "biohub/ESMFold2.1-Fast",
           "kind": "hf_snapshot",
-          "repo_id": "biohub/ESMFold2-Fast",
-          "revision": "c6c7958d63f5f2f1f0fed0bb9462316f8ccceea6",
+          "repo_id": "biohub/ESMFold2.1-Fast",
+          "revision": "7ccf7ba3d0b8fbd7833fa90461635b743d5a378a",
           "destination": "hf",
           "sha256": null,
           "allow_patterns": [
@@ -53,40 +53,32 @@
           ]
         },
         {
-          "id": "biohub/ESMFold2",
+          "id": "biohub/ESMFold2.1",
           "kind": "hf_snapshot",
+          "repo_id": "biohub/ESMFold2.1",
+          "revision": "af73f4eb996c88c0ffdfab1e20a7e7488fc53ec2",
+          "destination": "hf",
+          "sha256": null,
+          "allow_patterns": [
+            "*.json",
+            "*.safetensors",
+            "*.bin",
+            "*.pth",
+            "*.pkl",
+            "*.txt",
+            "*.model",
+            "*.pt"
+          ]
+        },
+        {
+          "id": "ccd.pkl",
+          "kind": "hf_file",
           "repo_id": "biohub/ESMFold2",
-          "revision": "8fc3ff471022fdce52c77030685eb775de0c00a3",
+          "repo_type": "model",
+          "revision": "8f063b19d1884c0d6ab5906426b0a4134892bafb",
+          "filename": "ccd.pkl",
           "destination": "hf",
-          "sha256": null,
-          "allow_patterns": [
-            "*.json",
-            "*.safetensors",
-            "*.bin",
-            "*.pth",
-            "*.pkl",
-            "*.txt",
-            "*.model",
-            "*.pt"
-          ]
-        },
-        {
-          "id": "biohub/ESMC-6B",
-          "kind": "hf_snapshot",
-          "repo_id": "biohub/ESMC-6B",
-          "revision": "45b0fa5d7fb06faefbd5e3b89bdcef35d564e79a",
-          "destination": "hf",
-          "sha256": null,
-          "allow_patterns": [
-            "*.json",
-            "*.safetensors",
-            "*.bin",
-            "*.pth",
-            "*.pkl",
-            "*.txt",
-            "*.model",
-            "*.pt"
-          ]
+          "sha256": "9ff44b1927c6b9198e38ffe0928706827a09a350c15530beeeabebfa88038fc5"
         }
       ]
     }

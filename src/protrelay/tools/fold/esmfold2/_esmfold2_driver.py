@@ -422,14 +422,10 @@ def _write_confidence(
 
 
 def load_folding_checkpoint(model_class, path, torch, precision):
-    """Request FP32 through the pinned loader when selected by device policy."""
-    options = (
-        {"dtype": torch.float32, "esmc_precision": "fp32"}
-        if precision == "fp32"
-        else {}
-    )
+    """Load in the selected dtype; a bundled ESMC is cast to it, never to the loader's fp8."""
+    options = {"dtype": torch.float32} if precision == "fp32" else {}
     return model_class.from_pretrained(
-        path, load_esmc=False, device="cuda", **options
+        path, load_esmc=False, esmc_precision=precision, device="cuda", **options
     ).eval()
 
 

@@ -14,7 +14,7 @@ from protrelay.execution.worker import prepare_member
 MOLECULE = {
     "components": [{"instance_id": "A", "role": "sample", "kind": "protein", "value": "AGT"}]
 }
-FAST, FULL = "biohub/ESMFold2-Fast", "biohub/ESMFold2"
+FAST, FULL = "biohub/ESMFold2.1-Fast", "biohub/ESMFold2.1"
 
 
 def shard(tool, spec, protocol):

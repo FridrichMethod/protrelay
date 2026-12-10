@@ -38,8 +38,8 @@ DECLARATION = Declaration(
         ModelField(
             fixed="{label}",
             equivalents=(
-                ("esmfold2-fast", "biohub/ESMFold2-Fast"),
-                ("esmfold2-full", "biohub/ESMFold2"),
+                ("esmfold2-fast", "biohub/ESMFold2.1-Fast"),
+                ("esmfold2-full", "biohub/ESMFold2.1"),
             ),
         ),
     ),

@@ -535,13 +535,13 @@ FROZEN_REVISIONS = {
         "g26ec57a",
         "ef872a6c3d799adb6b91596236891a1ff29e41e81b39bf11562af6aba5ebd84a",
     ),
-    ("esmfold2-fast", "42fc6babbfe499aeb42beaba232376d4e811bd71"): (
-        "v3.5.0",
-        "c843423d4e40fdf77765327811464734f7b0184a394d6707b8ed5724219c2a0c",
+    ("esmfold2-fast", "0e49787c701f63416d39b0007a2ee4269e740620"): (
+        "v3.5.1",
+        "044da29f5d28a098922577d8905228809fb612d1ea1bf7837ab91903d68e673e",
     ),
-    ("esmfold2-full", "42fc6babbfe499aeb42beaba232376d4e811bd71"): (
-        "v3.5.0",
-        "c843423d4e40fdf77765327811464734f7b0184a394d6707b8ed5724219c2a0c",
+    ("esmfold2-full", "0e49787c701f63416d39b0007a2ee4269e740620"): (
+        "v3.5.1",
+        "044da29f5d28a098922577d8905228809fb612d1ea1bf7837ab91903d68e673e",
     ),
     ("boltz", "b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc"): (
         "v2.2.1-6-gb1ebfc4",
@@ -576,8 +576,8 @@ HISTORY = {
     "boltzgen": ("v0.3.2-153-g6472b44", "6472b44e8072187e6eaa51271ae6838245206013"),
     "pxdesign": ("gf788441", "f788441313c84c3074fe9596ac2433f96b15c763"),
     "ligandmpnn": ("g26ec57a", "26ec57ac976ade5379920dbd43c7f97a91cf82de"),
-    "esmfold2-fast": ("v3.5.0", "42fc6babbfe499aeb42beaba232376d4e811bd71"),
-    "esmfold2-full": ("v3.5.0", "42fc6babbfe499aeb42beaba232376d4e811bd71"),
+    "esmfold2-fast": ("v3.5.1", "0e49787c701f63416d39b0007a2ee4269e740620"),
+    "esmfold2-full": ("v3.5.1", "0e49787c701f63416d39b0007a2ee4269e740620"),
     "boltz": ("v2.2.1-6-gb1ebfc4", "b1ebfc46ecf57f5414e0d1a6f9027bbb122c53bc"),
     "protenix": ("v2.0.0-14-g85767b8", "85767b811c40ed46e73a9b39519cf6bfca8701ba"),
     "opendde": ("v2.0.0-2-gc6e3cdb", "c6e3cdb41795fed8948e68999991c8779a642131"),

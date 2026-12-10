@@ -74,7 +74,7 @@ def test_validated_protenix_prepare_accepts_one_model_everywhere(tmp_path):
 
 
 def test_validated_esmfold2_accepts_the_registry_spelling_of_its_variant(tmp_path):
-    binding = {"source": {"model_name": "biohub/ESMFold2-Fast"}}
+    binding = {"source": {"model_name": "biohub/ESMFold2.1-Fast"}}
     spec = {"molecule": MOLECULE, "settings": {"dtype": "fp32"}}
     prepare("esmfold2-fast", spec, {"dtype": "fp32"}, binding, tmp_path / "a")
     with pytest.raises(ValueError, match="model"):

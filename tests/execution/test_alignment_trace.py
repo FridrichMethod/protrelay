@@ -110,7 +110,7 @@ def traces(root):
             {
                 "dtype": "fp32",
                 "seed": 5,
-                "model": "biohub/ESMFold2-Fast",
+                "model": "biohub/ESMFold2.1-Fast",
                 "settings": {
                     "num_cycles": 4,
                     "num_steps": 20,
