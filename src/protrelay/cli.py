@@ -85,7 +85,7 @@ def _container_arguments(commands) -> None:
     )
     actions = container.add_subparsers(dest="action", required=True)
     launchers = actions.add_parser(
-        "launchers", help="Write the protrelay, python and shk launchers of one label"
+        "launchers", help="Write the protrelay and python launchers of one label"
     )
     launchers.add_argument("profile", type=Path, help="Runtime profile with a deployment")
     launchers.add_argument("label")
@@ -386,7 +386,7 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=version("protrelay"))
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("tools", help="List installed native adapters and model variants")
-    commands.add_parser("sherlock-kit", help="Plan a Slurm array through a bound Kit executable")
+    commands.add_parser("sherlock-kit", help="Plan a Slurm array through the optional shk CLI")
     worker = commands.add_parser("worker", help="Run a finite shard on this host")
     worker.add_argument("shard", type=Path)
     preflight = commands.add_parser(

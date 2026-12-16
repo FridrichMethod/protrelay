@@ -12,7 +12,9 @@ def main(argv=None, *, prog=None):
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("command", choices=["dry-run"])
     parser.add_argument("profile", help="Path to the consumer project's profile.json")
-    parser.add_argument("--shk", required=True)
+    parser.add_argument(
+        "--shk", help="Kit executable name or path (default: SHK, then this venv or Conda, then PATH)"
+    )
     parser.add_argument("--project-dir", type=Path)
     parser.add_argument("--worker", default="/group/protrelay/bin/protrelay")
     parser.add_argument(

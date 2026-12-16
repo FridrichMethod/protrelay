@@ -108,7 +108,7 @@ location = getattr(package, "__file__", None)
 if not isinstance(location, str) or not location.startswith("/project/"):
     refuse(f"the {name} package was imported from {location}, not from /project")
 record = {
-    "schema_version": 1,
+    "schema_version": 2,
     "name": name,
     "commit": commit,
     "inputs": json.loads(inputs),
@@ -116,7 +116,6 @@ record = {
     "python": platform.python_version(),
     "base_image_sha256": base,
     "protrelay": version("protrelay"),
-    "shk": version("sherlock-kit"),
     "package": version(name),
 }
 print(json.dumps(record, indent=2))
@@ -185,12 +184,10 @@ pr_sha=$(pr_digest "$pr_squashfs") || pr_fail "cannot read $pr_squashfs"
 pr_size=$(stat -c %s -- "$pr_squashfs")
 
 # 6. Read back from the packed controller mounted at /ctl: with nothing at /project,
-# ProtRelay and the Kit start; with the tree bound read-only at /project, the editable
+# ProtRelay starts. With the tree bound read-only at /project, the editable
 # check passes, the project's package imports from there and the receipt is written.
 pr_check_exec /ctl/venv/bin/python -I -m protrelay --help >/dev/null ||
     pr_fail "python -m protrelay fails from the packed controller"
-pr_check_exec /ctl/venv/bin/shk --version >&2 ||
-    pr_fail "shk --version fails from the packed controller"
 "$PR_APPTAINER" exec "${pr_check[@]}" --bind "$pr_work/build/src:/project:ro" "$PR_BASE" \
     /ctl/venv/bin/python -I -c "$pr_receipt_code" "$PR_NAME" "$PR_COMMIT" "$PR_INPUTS" \
     "$PR_ID" "$PR_BASE_SHA256" >"$pr_receipt" ||

@@ -29,8 +29,9 @@ output paths, and checksums. The two A3M query sequences are `AGT` and `SEP`.
 
 To run a supplied shard on your workstation or inside a Slurm allocation, use
 `protrelay worker /path/to/shard.json`. The same CPU installation works in
-both places. A [minimal batch script](examples/slurm/worker.sh) runs the
-worker in an allocation with the resources your project selects.
+both places. Submit the [minimal batch script](examples/slurm/worker.sh)
+with your site's Slurm tools. Workers, controllers and container launchers
+run without sherlock-kit.
 
 ## Supported workflow stages
 
@@ -48,11 +49,11 @@ tool with a `resolution_backend`, such as RFD4, `protrelay install TOOL --apply`
 builds a hash-locked Conda environment from a frozen resolution you supply;
 the repository keeps a standard set in
 [examples/resolutions](examples/resolutions/). Bind an executable, venv,
-Conda prefix, or Apptainer image for each deployed tool. For remote dispatch,
-monitoring and collection through sherlock-kit, supply your project's
-`shk >= 0.13` and an explicit site profile. The [Slurm guide](docs/slurm.md)
-links the Sherlock and Marlowe templates. Keep runtime bindings and deployment
-settings in the project running the workflow.
+Conda prefix, or Apptainer image for each deployed tool. For optional remote
+dispatch, monitoring and collection through sherlock-kit, put `shk >= 0.13`
+on `PATH` and supply a site profile. The [Slurm guide](docs/slurm.md)
+describes executable selection and links the Sherlock and Marlowe templates.
+Keep runtime bindings and deployment settings in the project running the workflow.
 
 ## Documentation and tests
 

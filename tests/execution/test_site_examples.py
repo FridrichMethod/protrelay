@@ -1,5 +1,4 @@
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -42,7 +41,7 @@ def test_copied_site_template(
     assert config.get("account") == account
 
 
-def test_batch_script_runs_supplied_shard(tmp_path, monkeypatch):
+def test_batch_script_runs_supplied_shard_without_kit(tmp_path, monkeypatch):
     manifest = tmp_path / "CPU shard.json"
     spec = {"mode": "query-only", "chains": [{"id": "A", "sequence": "AGT"}]}
     shard = {
@@ -58,9 +57,12 @@ def test_batch_script_runs_supplied_shard(tmp_path, monkeypatch):
         "timeout": 30,
     }
     manifest.write_text(json.dumps(shard))
-    monkeypatch.setenv("PATH", str(Path(sys.executable).parent), prepend=os.pathsep)
+    (tmp_path / "protrelay").symlink_to(Path(sys.executable).with_name("protrelay"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("SLURM_JOB_ID", "123")
+    monkeypatch.setenv("SHK", str(tmp_path / "no-such-kit"))
     subprocess.run(
-        ["sh", EXAMPLES / "slurm" / "worker.sh", manifest],
+        ["/bin/sh", EXAMPLES / "slurm" / "worker.sh", manifest],
         cwd=tmp_path,
         check=True,
         timeout=60,

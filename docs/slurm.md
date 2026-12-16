@@ -10,21 +10,39 @@ shard, its inputs and its bound tool installation accessible. The manifest's
 protrelay worker "/path/to/shard.json"
 ```
 
-You can also pass the [worker script](../examples/slurm/worker.sh) and the
-manifest path to your site's submission command, with the account, partition,
-resources and time limit selected by your project. To try the script on a
-workstation or inside an existing allocation, download it and run
-`sh worker.sh "/path/to/shard.json"`. The script uses only the installed
-worker. The [worker guide](execution.md) includes a runnable CPU shard.
+On sites that use native Slurm submission, pass the
+[worker script](../examples/slurm/worker.sh) and the manifest to `sbatch`.
+Select the account, partition, resources and time limit for your site.
+The job needs the worker on `PATH` and access to the same files as above.
+
+```sh
+sbatch examples/slurm/worker.sh "/path/to/shard.json"
+```
+
+For a local check or inside an existing allocation, run
+`sh examples/slurm/worker.sh "/path/to/shard.json"`. Both paths use the same
+worker without installing sherlock-kit or providing a Kit site profile. The
+[worker guide](execution.md) includes a runnable CPU shard.
 
 ## Dispatch through sherlock-kit
 
 For workstation-driven remote dispatch, monitoring, recovery and collection,
-ProtRelay includes an optional Python adapter. The consuming project supplies
-its `shk` executable (sherlock-kit 0.13 or newer), site profile and remote
-worker installation. Constructing a `KitClient` checks the executable version.
-Each dispatch records the version line, executable and source identity. Kit
-responses use schema version 1.
+ProtRelay includes an optional adapter for the external `shk` CLI. Install
+sherlock-kit 0.13 or newer once on the workstation and put `shk` on `PATH`.
+The consuming project supplies the site profile and remote worker installation.
+The first match determines which executable `KitClient` checks and records.
+
+1. An explicit `--shk` or `KitClient(profile, executable=...)`.
+2. A nonempty `SHK` environment variable.
+3. The `shk` in the current venv or Conda environment's scripts directory,
+   even when its activation script was skipped.
+4. The first `shk` on `PATH`.
+
+Each override names one executable. A bare name searches `PATH` directly.
+An invalid selection fails without trying a different install. The client
+resolves symlinks once and checks the version. Keep the selected installation
+available for the lifetime of the client. Each dispatch records the version
+line, executable and source identity. Kit responses use schema version 1.
 
 Copy the three source templates for your site into the consuming repository.
 
@@ -44,14 +62,14 @@ Use your local Kit executable and the profile file to validate an offline
 request through `shk submit --dry-run`.
 
 ```sh
-protrelay sherlock-kit dry-run deployment/sherlock/profile.json --shk /path/to/shk
+protrelay sherlock-kit dry-run deployment/sherlock/profile.json
 ```
 
 Use `--project-dir DIR` to override `kit_project`. In Python load the
 same profile with `SiteProfile.load(path)`.
 
 Read the bound Kit's `shk --site SITE rules workstation` before site work. For
-Sherlock, verify the user's existing master with the project Kit's doctor, then
+Sherlock, verify the user's existing master with `shk doctor`, then
 read `/etc/agents/AGENTS.md` and its storage, Slurm, software and policy topics
 through that master. Marlowe follows its documentation. Scheduling snapshots
 describe observed capacity. Marlowe test-only start times do not predict queue
@@ -69,7 +87,7 @@ from pathlib import Path
 from protrelay.integrations.sherlock_kit import KitClient, SiteProfile, SlurmBackend
 
 profile = SiteProfile.load(Path("deployment/sherlock/profile.json"))
-client = KitClient(profile, "/path/to/shk")
+client = KitClient(profile)
 ```
 
 `SlurmBackend` implements the [backend protocol](execution.md#execution-backends):
@@ -128,8 +146,10 @@ backend has a `ReturnLocation` (or the campaign passes a collector). It depends 
 5. To score at the folding site, supply `score_commands` to the script renderer.
    Each element has its own argv for the installed scientific consumer, which
    reads native arrays and writes compact export files. Supply one distinct
-   `returns` directory per element, the absolute `remote_kit` and `site`:
-   Kit writes SHA256SUMS for the selected export after successful scoring.
+   `returns` directory per element, the absolute `remote_kit` and `site`.
+   The batch shell runs the cluster's `shk` after successful scoring to write
+   SHA256SUMS for the selected export. Use the resolved cluster executable
+   and keep it available through queued jobs and requeues.
    For a registered checkpoint use the consumer scorer's publish flag or
    `protrelay.execution.checkpoints.checkpoint_return(envelope, config,
    derived=member_scores)` to attach the
@@ -158,9 +178,9 @@ staging and atomic output transfer. Its optional `--executor local` refers to
 Slurm commands already inside the cluster. The workstation worker launches
 directly through ProtRelay.
 
-See the [Kit command contract](https://github.com/FridrichMethod/sherlock-kit/blob/v0.13.0/docs/cli.md),
-[placement guide](https://github.com/FridrichMethod/sherlock-kit/blob/v0.13.0/docs/campaign-throughput.md)
-and [site configuration](https://github.com/FridrichMethod/sherlock-kit/blob/v0.13.0/docs/install.md).
+See the [Kit command contract](https://github.com/FridrichMethod/sherlock-kit/blob/main/docs/cli.md),
+[placement guide](https://github.com/FridrichMethod/sherlock-kit/blob/main/docs/campaign-throughput.md)
+and [site configuration](https://github.com/FridrichMethod/sherlock-kit/blob/main/docs/install.md).
 
 ## Container deployment
 
@@ -350,11 +370,10 @@ protrelay container controller-script PROFILE REPO --base FILE --base-sha256 HEX
 protrelay container bundle-script PROFILE LABEL [LABEL ...] --source DIR --set NAME --store DIR --work DIR --output FILE [--mksquashfs PATH] [--unsquashfs PATH]
 ```
 
-- `launchers` writes `DIR/protrelay`, `DIR/python` and `DIR/shk` with mode 0755 and prints
-  `{"label", "launchers": {"protrelay", "python", "shk"}}` with their absolute paths. The
-  entries run `/ctl/venv/bin/python -m protrelay`, `/ctl/venv/bin/python` and
-  `/ctl/venv/bin/shk` inside the image. `--mirror` names an absolute campaign mirror that
-  becomes the first source root.
+- `launchers` writes `DIR/protrelay` and `DIR/python` with mode 0755 and prints
+  `{"label", "launchers": {"protrelay", "python"}}` with their absolute paths. The entries
+  run `/ctl/venv/bin/python -m protrelay` and `/ctl/venv/bin/python` inside the image.
+  `--mirror` names an absolute campaign mirror that becomes the first source root.
 - `mirror` writes `DIR/fill.sh` and `DIR/remove.sh` with mode 0755 for the named labels and
   prints `{"fill", "remove", "objects", "bytes"}`: the script paths, the number of distinct
   objects and their total size.
@@ -463,10 +482,12 @@ links and files already present, not against a concurrent writer.
 
 ### Workers in containers
 
-The launchers plug into the [Kit dispatch](#kit-dispatch-recovery-and-return) script. With
-launchers written to an absolute site directory `DIR`, call `render_worker_script` with
-`worker` set to `DIR/protrelay`, start every entry of `score_commands` with `DIR/python`,
-and set `remote_kit` to `DIR/shk`. The runtime bindings that the worker manifests carry come
+With launchers written to an absolute site directory `DIR`, run
+`DIR/protrelay worker SHARD` from a batch script. For optional
+[Kit dispatch](#kit-dispatch-recovery-and-return), call `render_worker_script` with
+`worker` set to `DIR/protrelay` and start each entry of `score_commands` with `DIR/python`.
+When using `returns`, set `remote_kit` to the cluster executable outside the container.
+The runtime bindings that the worker manifests carry come
 from `load_binding` on the same profile, so each states the container identity its launcher
 reports. When `site_runtime.project` names a project directory, code of the consuming
 repository runs through `DIR/python`, as a module (`DIR/python -m <package> ...`) or as a

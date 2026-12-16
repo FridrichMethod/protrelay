@@ -10,6 +10,28 @@ from protrelay.integrations.sherlock_kit import KitError, render_worker_script
 from .test_backend import KitReplies
 
 
+def test_external_manifest_writer_runs_after_the_worker(tmp_path):
+    worker = tmp_path / "container launcher"
+    worker.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    worker.chmod(0o755)
+    kit = tmp_path / "shared kit"
+    kit.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    kit.chmod(0o755)
+    script = render_worker_script(
+        str(worker),
+        ["/inputs/shard.json"],
+        returns=["/returns/export tree"],
+        remote_kit=str(kit),
+        site="sherlock",
+    )
+    result = subprocess.run(
+        ["/bin/bash"], input=script, capture_output=True, text=True, env={"PATH": ""}, check=True
+    )
+    assert result.stdout.splitlines() == [
+        "worker", "/inputs/shard.json", "--site", "sherlock", "manifest", "/returns/export tree"
+    ]
+
+
 def test_script_verifies_inputs_routes_array_and_bounds_restarts(tmp_path):
     work = tmp_path / "local input"
     work.mkdir()
@@ -37,10 +59,12 @@ def test_script_verifies_inputs_routes_array_and_bounds_restarts(tmp_path):
         ["bash", str(script)], env=env, capture_output=True, text=True, check=True
     )
     assert got.stdout == paths[1].name
-    stop = subprocess.run(["bash", str(script)], env=env | {"SLURM_RESTART_COUNT": "2"})
+    stop = subprocess.run(
+        ["bash", str(script)], env=env | {"SLURM_RESTART_COUNT": "2"}, check=False
+    )
     assert stop.returncode == 75
     paths[0].write_text("tampered")
-    assert subprocess.run(["bash", str(script)], env=env).returncode != 0
+    assert subprocess.run(["bash", str(script)], env=env, check=False).returncode != 0
 
 
 def test_pull_revalidates_locally_on_already_present(monkeypatch, tmp_path):
@@ -73,10 +97,9 @@ def test_terminal_partial_array_joins_compact_artifacts_on_separate_roots(tmp_pa
     from dataclasses import asdict
     from types import SimpleNamespace
 
-    from protrelay.execution.coordinator import Assignment
-
     from protrelay.contracts import Artifact, identity
     from protrelay.execution.checkpoints import checkpoint_return
+    from protrelay.execution.coordinator import Assignment
     from protrelay.integrations.sherlock_kit import (
         ReturnLocation,
         collect_returns,

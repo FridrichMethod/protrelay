@@ -13,8 +13,8 @@ of the profile's `controller.inputs`, which include `pyproject.toml`, `uv.lock` 
 `render_controller_script` returns a bash script, `#!/bin/bash`, `set -euo pipefail`,
 assignments that carry one build and then the static body `controller_build.sh`. The script
 installs the environment inside a base image, packs it and reads it back mounted at `/ctl`
-twice: with nothing at `/project`, ProtRelay and the Kit start; with the tree bound
-read-only at `/project`, every editable install points at `/project` or below it, the
+twice. With nothing at `/project`, ProtRelay starts. With the tree bound read-only
+at `/project`, every editable install points at `/project` or below it, the
 repository's own distribution is one of them, its package imports from there and the
 receipt is written. It then copies the controller and its receipt to a store.
 """

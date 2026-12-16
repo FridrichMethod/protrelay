@@ -12,7 +12,7 @@ import sys
 
 class NoKit:
     def find_spec(self, fullname, path, target=None):
-        if fullname == "protrelay.integrations.sherlock_kit":
+        if fullname in ("sherlock_kit", "protrelay.integrations.sherlock_kit"):
             raise AssertionError(f"Default CLI imported {fullname}")
 
 sys.meta_path.insert(0, NoKit())

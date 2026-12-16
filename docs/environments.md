@@ -134,7 +134,7 @@ The [deployment lifecycle](slurm.md#lifecycle) orders the builds of these object
 | `/opt/protrelay/<dir>/env` | The tool's installation; a Conda environment's prefix is `env/prefix`. |
 | `/opt/protrelay/<dir>/receipt.json` | The receipt of the image build. |
 | The `guest` of each bundle (by convention `/assets/<dir>/`) | Bundles: weights and databases mounted read-only from their own images. A bundle built with `protrelay container bundle-script` has the guest `/assets/<dir>` and `SHA256SUMS` at its root ([build a bundle](installation.md#build-a-bundle)). |
-| `/ctl` | The controller, mounted read-only: the interpreter in `/ctl/python` and the environment in `/ctl/venv`, with the consuming repository's locked dependencies and the repository itself as an editable install whose links point at `/project` ([build a controller](installation.md#build-a-controller)); `/ctl/venv/bin/python` runs ProtRelay and `/ctl/venv/bin/shk` the Kit. |
+| `/ctl` | The read-only controller holds the interpreter in `/ctl/python` and the environment in `/ctl/venv`, with the consuming repository's locked dependencies and the repository itself as an editable install whose links point at `/project` ([build a controller](installation.md#build-a-controller)). `/ctl/venv/bin/python` runs ProtRelay. |
 | `/cache` | The job's writable cache, with `home/` (the home directory) and `tmp/`. |
 | `/project` | The project directory of `site_runtime.project`, bound read-only: the consuming repository's tree, which the controller's editable install points at. Absent when the profile names none. |
 
@@ -211,7 +211,7 @@ A bundle built with `protrelay container bundle-script`
 
 A controller built with `protrelay container controller-script`
 ([build a controller](installation.md#build-a-controller)) is stored beside its receipt,
-`<name>-<id>.receipt.json`, `schema_version` 1, with exactly these keys:
+`<name>-<id>.receipt.json`. The receipt has `schema_version` 2 and the following fields.
 
 | Key | Content |
 | --- | --- |
@@ -220,7 +220,7 @@ A controller built with `protrelay container controller-script`
 | `inputs`, `inputs_id` | The git object id of each input path at that commit, and the inputs id. |
 | `python` | The version of `/ctl/venv/bin/python`, such as `3.13.5`. |
 | `base_image_sha256` | The sha256 of the base image file. |
-| `protrelay`, `shk`, `package` | The installed versions of ProtRelay and sherlock-kit, and the version of the repository's own distribution in the metadata that the build installed. |
+| `protrelay`, `package` | The installed versions of ProtRelay and the repository's own distribution. |
 
 ### Kernel seeds
 

@@ -48,7 +48,6 @@ RECEIPT_KEYS = {
     "python",
     "base_image_sha256",
     "protrelay",
-    "shk",
     "package",
 }
 # The repository's git runs without the user's or the system's configuration.
@@ -95,10 +94,8 @@ if command[:2] == ["uv", "sync"]:
     (ctl / "venv/bin/python").write_text(os.environ.get("STUB_PYTHON", "python\n"))
 elif os.environ.get("STUB_FAIL") in command:
     sys.exit(1)
-elif command == ["/ctl/venv/bin/shk", "--version"]:
-    print("shk 0.17.0")
 elif command[:3] == ["/ctl/venv/bin/python", "-I", "-c"]:
-    versions = {"protrelay": "0.2.0", "sherlock-kit": "0.17.0", "demo-ctl": "1.0"}
+    versions = {"protrelay": "0.2.0", "demo-ctl": "1.0"}
     importlib.metadata.version = versions.__getitem__
 
     class Distribution:
@@ -503,7 +500,7 @@ def test_build_script_installs_packs_reads_back_and_stores(tmp_path):
     squashfs = work / f"{site.stem}.squashfs"
     calls = site.calls()
     assert [call[0] for call in calls] == [
-        "apptainer", "mksquashfs", "apptainer", "apptainer", "apptainer", "import", "import",
+        "apptainer", "mksquashfs", "apptainer", "apptainer", "import", "import",
     ]  # fmt: skip
 
     # The install runs in the base image with nothing of the host but the work directory,
@@ -544,10 +541,9 @@ def test_build_script_installs_packs_reads_back_and_stores(tmp_path):
         "-processors", PROCESSORS,
     ]  # fmt: skip
 
-    # The read-back mounts the packed file at /ctl as a launcher does. The first two runs
-    # have nothing at /project; the third has the tree bound there read-only.
+    # Both checks run in a controller without sherlock-kit. Only the second binds /project.
     commands = []
-    for call in calls[2:5]:
+    for call in calls[2:4]:
         pairs, image, command = _exec(call)
         assert image == str(site.base)
         assert ("--bind", f"{squashfs}:/ctl:image-src=/,ro") in pairs
@@ -556,13 +552,11 @@ def test_build_script_installs_packs_reads_back_and_stores(tmp_path):
         assert ("--bind", f"{work}/check/tmp:/tmp") in pairs
         commands.append((pairs, command))
     assert commands[0][1] == ["/ctl/venv/bin/python", "-I", "-m", "protrelay", "--help"]
-    assert commands[1][1] == ["/ctl/venv/bin/shk", "--version"]
-    assert commands[2][1][:3] == ["/ctl/venv/bin/python", "-I", "-c"]
-    for pairs, _ in commands[:2]:
-        for _, value in pairs:
-            assert not value.endswith((":/project", ":/project:ro")), value
-    assert ("--bind", f"{work}/build/src:/project:ro") in commands[2][0]
-    assert calls[5:] == [["import", "protrelay"], ["import", "demo_ctl"]]
+    assert commands[1][1][:3] == ["/ctl/venv/bin/python", "-I", "-c"]
+    for _, value in commands[0][0]:
+        assert not value.endswith((":/project", ":/project:ro")), value
+    assert ("--bind", f"{work}/build/src:/project:ro") in commands[1][0]
+    assert calls[4:] == [["import", "protrelay"], ["import", "demo_ctl"]]
 
     # stdout is one JSON line; without receipt_sha256 it is the profile's controller record.
     lines = done.stdout.splitlines()
@@ -589,7 +583,7 @@ def test_build_script_installs_packs_reads_back_and_stores(tmp_path):
     record = json.loads(receipt.read_text())
     assert set(record) == RECEIPT_KEYS
     assert record == {
-        "schema_version": 1,
+        "schema_version": 2,
         "name": NAME,
         "commit": git(site.repo, "rev-parse", "HEAD"),
         "inputs": site.inputs,
@@ -597,7 +591,6 @@ def test_build_script_installs_packs_reads_back_and_stores(tmp_path):
         "python": record["python"],
         "base_image_sha256": sha256(site.base),
         "protrelay": "0.2.0",
-        "shk": "0.17.0",
         "package": "1.0",
     }
     assert re.fullmatch(r"\d+\.\d+\.\d+\S*", record["python"])
@@ -677,7 +670,6 @@ def test_gate_compares_distribution_names_after_normalization(tmp_path, spelling
     "step,message",
     [
         ("--help", "python -m protrelay fails from the packed controller"),
-        ("--version", "shk --version fails from the packed controller"),
         ("-c", f"the packed controller cannot import protrelay and the {NAME} package"),
     ],
 )

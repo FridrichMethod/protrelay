@@ -444,7 +444,7 @@ delete. The script:
 5. packs `/ctl` with `mksquashfs ... -noappend -all-root -no-xattrs -processors "$(nproc)"`;
 6. mounts the packed file read-only at `/ctl` in the base image, as a launcher runs an
    entry, and runs it twice. With nothing at `/project`,
-   `/ctl/venv/bin/python -I -m protrelay --help` and `/ctl/venv/bin/shk --version` succeed.
+   `/ctl/venv/bin/python -I -m protrelay --help` must succeed.
    With the exported tree bound read-only at `/project`, the controller's python runs the
    editable check: every distribution installed editable (`dir_info.editable` in its
    `direct_url.json`) has the URL `file:///project` or one below it, and the repository's

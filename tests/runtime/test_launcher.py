@@ -615,17 +615,20 @@ def test_cpu_label_has_no_nv_and_no_seed(site):
     assert not (site.job_cache / SEED_MEMBER).exists()
 
 
-def test_python_and_shk_entries(site):
+def test_worker_and_python_launchers_need_no_kit(site):
     directory = site.root / "launchers" / "fold" / "plain"
     paths = write_launchers(site.deployment, "fold", directory)
     assert paths == {name: directory / name for name in ENTRIES}
+    assert set(paths) == {"protrelay", "python"}
     for path in paths.values():
         assert stat.S_IMODE(path.stat().st_mode) == 0o755
         assert path.read_text().startswith("#!/bin/bash\nset -euo pipefail\n")
     assert run(paths["python"], "-c", "x").returncode == 0
     assert site.recorded_argv()[-3:] == ["/ctl/venv/bin/python", "-c", "x"]
-    assert run(paths["shk"], "--help").returncode == 0
-    assert site.recorded_argv()[-2:] == ["/ctl/venv/bin/shk", "--help"]
+    assert run(paths["protrelay"], "worker", "shard.json").returncode == 0
+    assert site.recorded_argv()[-5:] == [
+        "/ctl/venv/bin/python", "-m", "protrelay", "worker", "shard.json"
+    ]
 
 
 def test_unknown_label_or_entry_is_refused(site):

@@ -114,7 +114,7 @@ def seed_manifest(path: Path) -> dict:
         return json.loads(archive.extractfile("seed.json").read())
 
 
-def test_launchers_command_writes_three_executables(tmp_path, capsys):
+def test_launchers_command_writes_worker_and_python(tmp_path, capsys):
     profile = write_profile(tmp_path)
     output = tmp_path / "launchers"
 
@@ -133,7 +133,7 @@ def test_launchers_command_writes_three_executables(tmp_path, capsys):
     )
 
     assert result["label"] == "fold"
-    assert set(result["launchers"]) == {"protrelay", "python", "shk"}
+    assert set(result["launchers"]) == {"protrelay", "python"}
     for entry, filename in result["launchers"].items():
         path = Path(filename)
         assert path.is_absolute()

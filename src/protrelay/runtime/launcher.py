@@ -30,7 +30,6 @@ from protrelay.runtime.deployment import (
 ENTRIES = {
     "protrelay": ("/ctl/venv/bin/python", "-m", "protrelay"),
     "python": ("/ctl/venv/bin/python",),
-    "shk": ("/ctl/venv/bin/shk",),
 }
 
 

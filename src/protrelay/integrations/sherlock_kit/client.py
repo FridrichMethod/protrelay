@@ -7,6 +7,8 @@ import os
 import re
 import shutil
 import subprocess
+import sys
+import sysconfig
 import tempfile
 from dataclasses import asdict, dataclass
 from functools import cached_property
@@ -42,15 +44,31 @@ class KitIdentity:
     version_line: str
 
 
-class KitClient:
-    """One project-local Kit executable and a single configured site."""
+def _default_executable() -> str:
+    if override := os.environ.get("SHK"):
+        return override
+    # Calling an environment's console script directly does not activate its PATH.
+    if sys.prefix != sys.base_prefix or (Path(sys.prefix) / "conda-meta").is_dir():
+        local = Path(sysconfig.get_path("scripts")) / "shk"
+        if local.is_file():
+            return str(local)
+    return "shk"
 
-    def __init__(self, profile: SiteProfile, executable: str | Path):
+
+class KitClient:
+    """One external Kit executable and a single configured site."""
+
+    def __init__(self, profile: SiteProfile, executable: str | Path | None = None):
         self.profile = profile
+        if executable is None:
+            executable = _default_executable()
         path = shutil.which(os.fspath(executable))
         if not path:
-            raise KitError(f"Unable to resolve Kit executable {executable}")
-        self.executable = str(Path(path).absolute())
+            raise KitError(
+                f"Unable to resolve Kit executable {executable}. Install shk or set --shk."
+            )
+        # Keep the probed installation if a shared launcher link changes mid-run.
+        self.executable = str(Path(path).resolve(strict=True))
         result = subprocess.run(
             [self.executable, "--version"], capture_output=True, text=True, check=False
         )
@@ -77,7 +95,7 @@ class KitClient:
             *argv,
         ]
         # Kit owns the transport deadlines. Killing it early can lose a submit reply.
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
         try:
             data = json.loads(result.stdout)
         except ValueError as exc:
