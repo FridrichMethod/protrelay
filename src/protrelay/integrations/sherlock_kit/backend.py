@@ -203,7 +203,7 @@ class SlurmBackend:
                 "unknown", reply, job_id=assignment.job_id, check_after=delay
             )
 
-        if reply.get("truncated") is not False or name.get("history") != []:
+        if name.get("history") != []:
             return unresolved()
         current = name.get("current")
         if not current:  # A lost reply can predate the accounting row.

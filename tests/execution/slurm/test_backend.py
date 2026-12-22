@@ -229,7 +229,6 @@ def status_reply(state):
     return {
         "site": "marlowe",
         "executor": "ssh",
-        "truncated": False,
         "details": details,
         "names": [
             {

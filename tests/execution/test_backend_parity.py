@@ -203,7 +203,6 @@ class FakeKit:
         self.pull_error = None
         self.payloads = {}
         self.status_failure = False
-        self.truncated = False
 
     def check_dependencies(self, job):
         pass
@@ -258,7 +257,6 @@ class FakeKit:
             "ok": True,
             "site": SITE,
             "executor": "ssh",
-            "truncated": self.truncated,
             "details": {"queue": queue, "jobs": [], "complete": True},
             "names": names,
         }
@@ -317,8 +315,6 @@ class KitWorld:
         self.finish(a, a.admit)
         if kind == "transport_failure":
             self.client.status_failure = True
-        elif kind == "truncated":
-            self.client.truncated = True
         else:
             self.client.jobs[a.token]["quirk"] = kind
 
@@ -583,7 +579,6 @@ PARTIAL = [
     (KitWorld, "task_unfinished", "unknown"),
     (KitWorld, "live_queue_row", "unknown"),
     (KitWorld, "no_accounting_row", "unknown"),
-    (KitWorld, "truncated", "unknown"),
     (KitWorld, "transport_failure", "unknown"),
     # Local: the receipt or the process identity belong to another host or process.
     (LocalWorld, "foreign_host", "unknown"),
